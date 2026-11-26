@@ -197,6 +197,13 @@ impl Plan {
         self.ui[feature as usize].as_ref()
     }
 
+    /// Every entry point runs in-process. The transport is chosen per launch, all or nothing
+    /// (ruling, 2026-11-26, task 2.2.8): only then does the launch skip the proxy; otherwise the
+    /// whole launch goes through it and the in-process transport stays off.
+    pub fn in_process(&self) -> bool {
+        self.net.iter().all(|r| *r == Route::InProcess)
+    }
+
     /// No entry point runs in-process.
     pub fn proxy_only(&self) -> bool {
         self.net.iter().all(|r| *r != Route::InProcess)
@@ -415,5 +422,22 @@ mod tests {
             one.route(EntryPoint::Send),
             &Route::Proxy(Reason::Needs(EntryPoint::Dispatch))
         );
+    }
+
+    #[test]
+    fn in_process_only_when_every_entry_point_is() {
+        assert!(Plan::resolve(without(&[])).in_process());
+        // A missing UI locator does not change the transport.
+        assert!(Plan::resolve(without(&[Target::Ui(UiFeature::Theme)])).in_process());
+        assert!(!Plan::unknown_build().in_process());
+        for p in EntryPoint::ALL {
+            let plan = Plan::resolve(without(match p {
+                EntryPoint::Request => &[Target::Net(EntryPoint::Request)],
+                EntryPoint::Response => &[Target::Net(EntryPoint::Response)],
+                EntryPoint::Dispatch => &[Target::Net(EntryPoint::Dispatch)],
+                EntryPoint::Send => &[Target::Net(EntryPoint::Send)],
+            }));
+            assert!(!plan.in_process(), "{}", p.name());
+        }
     }
 }
