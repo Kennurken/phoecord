@@ -37,6 +37,8 @@ pub use crate::found;
 pub mod gateway;
 pub mod guard;
 pub mod http;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod settings_page;
 pub mod view_wrap;
 #[cfg(windows)]
 pub mod volume;

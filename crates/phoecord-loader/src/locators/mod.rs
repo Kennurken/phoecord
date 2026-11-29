@@ -40,6 +40,7 @@ pub mod discord_app;
 pub mod gateway;
 pub mod http_transport;
 mod index;
+pub mod settings_page;
 pub mod theme;
 
 pub use index::CallIndex;

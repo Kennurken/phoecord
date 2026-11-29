@@ -302,6 +302,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched = install_behaviour_patches(log, sigs, text, &v);
         patched |= install_volume_booster(log, sigs, text, &v);
         patched |= install_view_wraps(log, sigs, text, &v);
+        patched |= install_settings_page(log, text, &v);
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -480,6 +481,64 @@ fn install_context_menus(
     {
         let _ = (sigs, text, v);
         log.log("context menu: not on this architecture");
+        false
+    }
+}
+
+/// PhoeCord's own row on the native settings page (2.3.3): appends after the developer page's
+/// Developer Mode switch. Written but not yet live-tested (task 2.5.1, after the release, ruling
+/// 2026-11-29); see `crate::hooks::settings_page` for the call chain and what is still open.
+fn install_settings_page(log: &Logger, text: &[u8], v: &version::ClientVersion) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::settings_page;
+        use crate::locators::{Image, Region};
+        let image = Image {
+            text: Region {
+                rva: v.text_rva,
+                bytes: text,
+            },
+            rdata: Region { rva: 0, bytes: &[] },
+            functions: Vec::new(),
+            image_base: 0,
+        };
+        let found = match crate::locators::settings_page::find(&image) {
+            Ok(f) => f.value,
+            Err(e) => {
+                log.log(&format!("settings page: off ({e})"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: `found` is the unique match of the render's own entry, with the switch-row
+            // and append RVAs resolved from it (`locators::settings_page::find`'s own contract).
+            Ok(mut set) => unsafe { settings_page::prepare(&mut set, base, found, hook_log) }
+                .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log("settings page: off (hook set poisoned)");
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log("settings page: hooked (developer page, not yet live-tested)");
+                true
+            }
+            Err(e) => {
+                log.log(&format!("settings page: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (text, v);
+        log.log("settings page: not on this architecture");
         false
     }
 }
