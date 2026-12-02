@@ -157,6 +157,8 @@ pub struct Style {
     pub text_color: Option<Hsla>,
     /// In pixels, inherited by the text inside.
     pub text_size: Option<f32>,
+    /// From 0 (invisible) to 1; inherited by everything inside (2.4.9's motion fades with it).
+    pub opacity: Option<f32>,
     /// The pointing-hand cursor.
     pub pointer: bool,
     /// Hits on the block do not reach what is drawn under it: the byte at +0x4d9 of its
@@ -169,6 +171,8 @@ const FONT_SIZE: usize = 0x38;
 const TEXT_COLOR: usize = 0x88;
 const GROW: usize = 0xf0;
 const SHRINK: usize = 0xf8;
+/// `Option<f32>`: the same field `Builders::mark` dims a struck element with.
+const OPACITY: usize = 0x100;
 const BORDER_WIDTHS: [usize; 4] = [0x110, 0x118, 0x120, 0x128];
 const RADII: [usize; 4] = [0x130, 0x138, 0x140, 0x148];
 /// `Option<Fill>`: the background's kind (0 solid), then at [`BACKGROUND_SPACE`] its colour space,
@@ -273,6 +277,10 @@ impl Style {
         }
         fields.extend(self.grow.map(|v| words(GROW, NONE, SOME, &[v])));
         fields.extend(self.shrink.map(|v| words(SHRINK, NONE, SOME, &[v])));
+        fields.extend(
+            self.opacity
+                .map(|v| words(OPACITY, NONE, SOME, &[v.clamp(0.0, 1.0)])),
+        );
         if let Some(gap) = self.gap {
             fields.extend(GAPS.map(|at| words(at, NO_DEFINITE, PIXELS, &[gap])));
         }
@@ -440,6 +448,7 @@ mod tests {
             radius: Some(12.0),
             text_color: Some(color),
             text_size: Some(14.0),
+            opacity: Some(0.25),
             pointer: true,
             blocks_hits: false,
         }
@@ -455,6 +464,7 @@ mod tests {
         for (at, tag, value) in [
             (GROW, 1, 1.0),
             (SHRINK, 1, 0.0),
+            (OPACITY, 1, 0.25),
             (0x1b8, 0, 8.0),
             (0x1c0, 0, 8.0),
             (0x198, 0, 1.0),

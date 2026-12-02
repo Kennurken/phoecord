@@ -95,6 +95,8 @@ pub const ELEMENT_INPUT_READ: &str = "element_input_read";
 pub const ELEMENT_INPUT_VALUE: &str = "element_input_value";
 pub const ELEMENT_INPUT_BAR: &str = "element_input_bar";
 pub const ELEMENT_INPUT_INTO_ANY: &str = "element_input_into_any";
+pub const FRAME_SCHEDULE: &str = "frame_schedule";
+pub const APP_NOTIFY: &str = "app_notify";
 
 /// Why a locator found nothing usable.
 #[derive(Debug, PartialEq, Eq)]
@@ -491,6 +493,14 @@ pub struct ElementClicks {
     pub alloc_rva: u32,
 }
 
+/// What `crate::hooks::frames::Frames` needs. The `Found` RVA is the function that puts a
+/// callback on a window's next-frame list.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FrameRequests {
+    /// `App::notify` of one entity, its id in two halves.
+    pub notify_rva: u32,
+}
+
 /// What `crate::hooks::input::Inputs` needs. The `Found` RVA is the constructor of an input
 /// state that holds a value.
 #[derive(Debug, PartialEq, Eq)]
@@ -763,6 +773,16 @@ impl Scan<'_> {
                 id_read_rva: self.rva(ELEMENT_ID)?,
                 interactivity_rva: self.rva(ELEMENT_GROUP)?,
                 alloc_rva: self.allocator()?.rva,
+            },
+        })
+    }
+
+    /// Asking the client for one more frame: both functions, or none.
+    pub fn frame_requests(&self) -> Result<Found<FrameRequests>, LocatorError> {
+        Ok(Found {
+            rva: self.rva(FRAME_SCHEDULE)?,
+            target: FrameRequests {
+                notify_rva: self.rva(APP_NOTIFY)?,
             },
         })
     }
@@ -1119,6 +1139,51 @@ element_layout = { aob = \"AA 21\" }",
         for name in [ELEMENT_LAYOUT, ELEMENT_CLICK, ELEMENT_ID] {
             assert!(sigs.iter().any(|s| s.name == name), "{name}");
         }
+    }
+
+    #[test]
+    fn frame_requests_need_both_functions() {
+        let text = [0xCCu8, 0xCC, 0xAA, 0x01, 0xCC, 0xCC, 0xAA, 0x02];
+        let table = |names: &[&str]| {
+            let mut t = "[build.\"1\"]
+"
+            .to_string();
+            for (i, name) in names.iter().enumerate() {
+                t.push_str(&format!(
+                    "{name} = {{ aob = \"AA {:02X}\" }}
+",
+                    i + 1
+                ));
+            }
+            t
+        };
+        let both = SignatureSet::parse(&table(&[FRAME_SCHEDULE, APP_NOTIFY])).unwrap();
+        let (_, sigs) = both.select(&version("1")).unwrap();
+        let scan = Scan {
+            sigs,
+            text: &text,
+            text_rva: 0x1000,
+            image_len: 0x2000,
+        };
+        assert_eq!(
+            scan.frame_requests(),
+            Ok(Found {
+                rva: 0x1002,
+                target: FrameRequests { notify_rva: 0x1006 }
+            })
+        );
+        let one = SignatureSet::parse(&table(&[FRAME_SCHEDULE])).unwrap();
+        let (_, sigs) = one.select(&version("1")).unwrap();
+        let scan = Scan {
+            sigs,
+            text: &text,
+            text_rva: 0x1000,
+            image_len: 0x2000,
+        };
+        assert_eq!(
+            scan.frame_requests(),
+            Err(LocatorError::Missing(APP_NOTIFY))
+        );
     }
 
     #[test]

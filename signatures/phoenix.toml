@@ -92,6 +92,13 @@ element_input_read        = { aob = "55 56 57 48 83 EC 40 48 8D 6C 24 40 48 C7 4
 element_input_value       = { aob = "55 56 57 48 83 EC 40 48 8D 6C 24 40 48 C7 45 F8 FE FF FF FF 48 89 CE 48 8D 4A 50 4C 89 C2 E8 ?? ?? ?? ?? 48 8D 7D E0 48 89 F9 48 89 C2 E8 ?? ?? ?? ?? 90 48 89 F9 E8 ?? ?? ?? ?? 90 48 89 C1 E8 ?? ?? ?? ?? 90 49 89 D0 48 89 F1 48 89 C2 E8 ?? ?? ?? ?? 90 48 8D 4D E0 E8 C7 ?? ?? ??", rip = 46 }
 element_input_bar         = { aob = "56 48 83 EC 20 48 89 CE 48 81 C1 80 00 00 00 E8 ?? ?? ?? ?? C6 46 28 FF C6 46 50 FF C6 46 68 FF 48 C7 06 00 00 00 00 48 B8 00 00 00 00 00 01 02 02 48 89 86 D8 00 00 00 48 C7 86 A0 00 00 00 00 00 00 00 C6 86 E0 00 00 00 02 48 C7 86 C8 00 00 00 00 00 00 00 48 C7 46 10 00 00 00 00 0F 57 C0 0F 11 86 B0 00 00 00 48 C7 46 18 08 00 00 00 48 C7 46 20 00 00 00 00 48 89 F0 48 83 C4 20 5E C3" }
 element_input_into_any    = { aob = "56 48 81 EC C0 03 00 00 48 89 CE 48 8D 4C 24 30 41 B8 E8 00 00 00 E8 ?? ?? ?? ?? C7 84 24 A8 03 00 00 00 00 00 00 48 C7 84 24 18 01 00 00 02 00 00 00 48 C7 84 24 B0 03 00 00 00 00 00 00 48 C7 44 24 20 00 00 00 00 C6 84 24 B8 03 00 00 00 48 8D 05 ?? ?? ?? ?? 48 89 84 24 98 03 00 00 48 C7 84 24 A0 03 00 00 28 00 00 00 48 8D 54 24 20 48 89 F1 E8 ?? ?? ?? ?? 48 89 F0 48 81 C4 C0 03 00 00 5E C3" }
+# Motion on PhoeCord's own elements (2.4.9; ken's own RE, static, 0.1.0.2208): `frame_schedule` puts
+# a boxed callback on a window's next-frame list and wakes the platform; `app_notify` marks an
+# entity's views dirty. The next-frame list's offset in the window (0x3070), its RefCell's borrow
+# flag and the closure's size (0x10) are left unmasked on purpose: PhoeCord writes into that list,
+# so a build that moves them has to miss. Unique on 0.1.0.2208 (checked by a scan of `.text`).
+frame_schedule            = { aob = "55 41 56 56 57 53 48 83 EC ?? 48 8D 6C 24 ?? 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE E8 ?? ?? ?? ?? 4C 8B B6 70 30 00 00 49 83 7E 10 00 0F 85 ?? ?? ?? ?? 89 C3 49 C7 46 10 FF FF FF FF E8 ?? ?? ?? ?? B9 10 00 00 00 BA 08 00 00 00 E8" }
+app_notify                = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 45 89 C1 41 89 D0 48 89 CF 89 55 ?? 44 89 4D ?? 48 8D B1 ?? ?? ?? ?? 48 8D 4D ?? 48 89 F2 E8" }
 # VolumeBooster's two clamps (2.3.16), checked with `phoecord check` on 0.1.0.2208. The ceiling is
 # loaded 22 bytes into each match.
 volume_user_ceiling       = { aob = "48 89 0B 45 84 FF 0F 85 ?? ?? ?? ?? 0F 57 C9 0F 57 C0 F3 0F 5F C6 F3 0F 10 35" }

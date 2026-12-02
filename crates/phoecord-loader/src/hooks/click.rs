@@ -74,9 +74,56 @@ type Handler = Box<dyn Fn(usize) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 
 /// What a click does: `handler(key)`, on the client's UI thread, inside its click dispatch. The
-/// first call wins.
+/// first call wins. A key a [`route`] covers goes there instead.
 pub fn set_handler(handler: impl Fn(usize) + Send + Sync + 'static) {
     let _ = HANDLER.set(Box::new(handler));
+}
+
+/// The keys from here up are routed ([`route`]); the settings pages' keys stay far below.
+pub const ROUTED_KEYS: usize = 1 << 40;
+
+type Routed = std::sync::Arc<dyn Fn(usize) + Send + Sync>;
+
+fn routes() -> &'static Mutex<Vec<(usize, Routed)>> {
+    static ROUTES: OnceLock<Mutex<Vec<(usize, Routed)>>> = OnceLock::new();
+    ROUTES.get_or_init(Mutex::default)
+}
+
+/// Sends the clicks of keys from `base` (at least [`ROUTED_KEYS`]) up to the next routed base to
+/// `handler`, which is told the key less `base`: a surface other than the settings pages (the
+/// message rows of 2.4.9) gets clicks of its own. A second route at the same base replaces the
+/// first. `false` for a base below [`ROUTED_KEYS`].
+pub fn route(base: usize, handler: impl Fn(usize) + Send + Sync + 'static) -> bool {
+    if base < ROUTED_KEYS {
+        return false;
+    }
+    let mut routes = routes().lock().unwrap_or_else(PoisonError::into_inner);
+    routes.retain(|(b, _)| *b != base);
+    routes.push((base, std::sync::Arc::new(handler)));
+    routes.sort_by_key(|(b, _)| *b);
+    true
+}
+
+/// Calls the handler `key` goes to.
+fn dispatch(key: usize) {
+    if key >= ROUTED_KEYS {
+        let handler = {
+            let routes = routes().lock().unwrap_or_else(PoisonError::into_inner);
+            routes
+                .iter()
+                .rev()
+                .find(|(base, _)| *base <= key)
+                .map(|(base, h)| (*base, h.clone()))
+        };
+        // Called with the lock released: a handler may route again.
+        if let Some((base, handler)) = handler {
+            handler(key - base);
+        }
+        return;
+    }
+    if let Some(handler) = HANDLER.get() {
+        handler(key);
+    }
 }
 
 unsafe extern "C-unwind" fn on_click(data: *const usize, _: usize, _: usize, _: usize) {
@@ -84,11 +131,7 @@ unsafe extern "C-unwind" fn on_click(data: *const usize, _: usize, _: usize, _: 
     // one of the boxes `callback` leaked.
     let key = unsafe { *data };
     // Nothing may unwind into the client's click dispatch.
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(handler) = HANDLER.get() {
-            handler(key);
-        }
-    }));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(key)));
 }
 
 /// The `Rc<dyn Fn>` that reports `key`: the address of its box. One box per key, kept for the life
@@ -284,6 +327,22 @@ mod tests {
             stand_in::click(words);
         }
         assert_eq!(*CLICKED.lock().unwrap(), [7001, 7002, 7001]);
+    }
+
+    #[test]
+    fn a_routed_key_goes_to_its_route_less_the_base() {
+        static ROUTED: Mutex<Vec<(char, usize)>> = Mutex::new(Vec::new());
+        let low = ROUTED_KEYS + (1 << 20);
+        let high = low + (1 << 20);
+        assert!(!route(5, |_| ()), "below the routed keys");
+        assert!(route(high, |key| ROUTED.lock().unwrap().push(('h', key))));
+        assert!(route(low, |key| ROUTED.lock().unwrap().push(('x', key))));
+        assert!(route(low, |key| ROUTED.lock().unwrap().push(('l', key))));
+        dispatch(low + 3);
+        dispatch(high);
+        dispatch(high + 9);
+        dispatch(ROUTED_KEYS + 1);
+        assert_eq!(*ROUTED.lock().unwrap(), [('l', 3), ('h', 0), ('h', 9)]);
     }
 
     #[test]
