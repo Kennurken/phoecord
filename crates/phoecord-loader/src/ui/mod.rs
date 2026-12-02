@@ -26,6 +26,7 @@
 
 #[cfg(feature = "dll")]
 pub mod account;
+pub mod actions;
 #[cfg(feature = "dll")]
 pub mod backup;
 pub mod context_menu;
@@ -33,6 +34,7 @@ pub mod context_menu;
 pub mod file_dialog;
 #[cfg(feature = "dll")]
 pub mod labels;
+pub mod kit;
 pub mod message_logger;
 pub mod motion;
 #[cfg(feature = "dll")]

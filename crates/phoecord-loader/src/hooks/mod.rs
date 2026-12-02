@@ -37,6 +37,8 @@ pub mod early;
 pub mod element;
 /// Asking the client for one more frame, for motion (task 2.4.9).
 pub mod frames;
+/// The UI kit's nodes as the client's elements (task 2.4.9).
+pub mod kit_draw;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_frame;
 #[cfg(all(windows, target_arch = "x86_64"))]

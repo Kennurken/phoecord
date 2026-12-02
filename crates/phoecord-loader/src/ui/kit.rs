@@ -1,0 +1,309 @@
+//! The small design system of what PhoeCord draws inside the client's own views (task 2.4.9):
+//! message-row accessories, profile sections. Pure data; `hooks::kit_draw` turns a [`Node`] into
+//! the client's elements.
+//!
+//! The look follows Discord's own (and Vencord's): 4 px grid, 12–14 px text, pills with fully
+//! rounded ends, cards with a hairline border. Colours are Discord's semantic ones with an alpha,
+//! so a tint reads on a dark theme as on a light one; plain text takes the client's colour.
+//!
+//! Motion ([`super::motion`]) is already applied when a node is built: a node carries the
+//! opacity and the offset of this frame, and the drawing only writes them.
+
+use super::motion::Entrance;
+
+/// A colour role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+    /// The client's own text colour.
+    Text,
+    /// Secondary text.
+    Muted,
+    Accent,
+    Danger,
+    Success,
+    Warning,
+    /// An exact colour, `0xRRGGBB` (a role's colour).
+    Rgb(u32),
+}
+
+impl Tone {
+    /// `0xRRGGBB`; `None` for [`Tone::Text`].
+    pub fn rgb(self) -> Option<u32> {
+        Some(match self {
+            Tone::Text => return None,
+            Tone::Muted => 0x949BA4,
+            Tone::Accent => 0x5865F2,
+            Tone::Danger => 0xF23F43,
+            Tone::Success => 0x23A55A,
+            Tone::Warning => 0xF0B232,
+            Tone::Rgb(rgb) => rgb & 0xFF_FFFF,
+        })
+    }
+}
+
+/// Text sizes, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// 11 px: a pill's label, a time.
+    Caption,
+    /// 12 px: notes under a message.
+    Small,
+    /// 14 px: what a message says.
+    Body,
+}
+
+impl Size {
+    pub fn px(self) -> f32 {
+        match self {
+            Size::Caption => 11.0,
+            Size::Small => 12.0,
+            Size::Body => 14.0,
+        }
+    }
+}
+
+/// What a box looks like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surface {
+    /// Layout only.
+    Plain,
+    /// A tinted panel with a hairline border and 8 px corners.
+    Card(Tone),
+    /// A quote-like panel: a 2 px bar of the tone on its left, a faint tint.
+    Quote(Tone),
+    /// A small label with round ends.
+    Pill(Tone),
+    /// A button: a soft fill of the tone, its text in the tone.
+    Button(Tone),
+    /// A link-like button: only text, of the tone.
+    Link(Tone),
+    /// A round dot, `size` px across.
+    Dot { tone: Tone, size: f32 },
+    /// A message row's wash: the whole width, a faint tint of the tone.
+    Wash(Tone),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Row,
+    Column,
+}
+
+/// A click: `id` differs between every clickable box drawn at once, `key` is what the click
+/// reports ([`super::actions::Actions`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Press {
+    pub id: String,
+    pub key: usize,
+}
+
+/// How a box takes part in a group hover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hover {
+    None,
+    /// Hovering this box reveals the boxes of this group.
+    Group(&'static str),
+    /// Shown at `until` opacity until the group is hovered.
+    Reveal { group: &'static str, until: f32 },
+}
+
+/// One thing to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Text {
+        text: String,
+        tone: Tone,
+        size: Size,
+    },
+    Box(Boxed),
+}
+
+/// A box and what it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Boxed {
+    pub surface: Surface,
+    pub axis: Axis,
+    /// Pixels between children.
+    pub gap: f32,
+    /// This frame's place in its entrance.
+    pub motion: Entrance,
+    /// Extra opacity on top of the motion's (a dimmed, struck look).
+    pub dim: f32,
+    pub press: Option<Press>,
+    pub hover: Hover,
+    /// Take the whole width of the parent.
+    pub fill: bool,
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    pub fn text(text: impl Into<String>, tone: Tone, size: Size) -> Node {
+        Node::Text {
+            text: text.into(),
+            tone,
+            size,
+        }
+    }
+
+    /// A plain box along `axis` holding `children`.
+    pub fn stack(axis: Axis, gap: f32, children: Vec<Node>) -> Node {
+        Node::Box(Boxed {
+            surface: Surface::Plain,
+            axis,
+            gap,
+            motion: Entrance::SETTLED,
+            dim: 1.0,
+            press: None,
+            hover: Hover::None,
+            fill: false,
+            children,
+        })
+    }
+
+    pub fn row(gap: f32, children: Vec<Node>) -> Node {
+        Node::stack(Axis::Row, gap, children)
+    }
+
+    pub fn column(gap: f32, children: Vec<Node>) -> Node {
+        Node::stack(Axis::Column, gap, children)
+    }
+
+    /// A pill: `label` on a tinted capsule.
+    pub fn pill(label: impl Into<String>, tone: Tone) -> Node {
+        Node::stack(Axis::Row, 4.0, vec![Node::text(label, tone, Size::Caption)])
+            .surface(Surface::Pill(tone))
+    }
+
+    /// A button with `label`.
+    pub fn button(label: impl Into<String>, tone: Tone, press: Press) -> Node {
+        Node::stack(Axis::Row, 4.0, vec![Node::text(label, tone, Size::Small)])
+            .surface(Surface::Button(tone))
+            .press(press)
+    }
+
+    /// A link-like button with `label`.
+    pub fn link(label: impl Into<String>, tone: Tone, press: Press) -> Node {
+        Node::stack(Axis::Row, 4.0, vec![Node::text(label, tone, Size::Small)])
+            .surface(Surface::Link(tone))
+            .press(press)
+    }
+
+    pub fn dot(tone: Tone, size: f32) -> Node {
+        Node::stack(Axis::Row, 0.0, Vec::new()).surface(Surface::Dot { tone, size })
+    }
+
+    /// The box's [`Boxed`]; `None` for text.
+    pub fn boxed(&self) -> Option<&Boxed> {
+        match self {
+            Node::Box(b) => Some(b),
+            Node::Text { .. } => None,
+        }
+    }
+
+    fn map(self, f: impl FnOnce(&mut Boxed)) -> Node {
+        match self {
+            Node::Box(mut b) => {
+                f(&mut b);
+                Node::Box(b)
+            }
+            text => Node::stack(Axis::Row, 0.0, vec![text]).map(f),
+        }
+    }
+
+    pub fn surface(self, surface: Surface) -> Node {
+        self.map(|b| b.surface = surface)
+    }
+
+    pub fn press(self, press: Press) -> Node {
+        self.map(|b| b.press = Some(press))
+    }
+
+    pub fn hover(self, hover: Hover) -> Node {
+        self.map(|b| b.hover = hover)
+    }
+
+    pub fn motion(self, motion: Entrance) -> Node {
+        self.map(|b| b.motion = motion)
+    }
+
+    pub fn dim(self, opacity: f32) -> Node {
+        self.map(|b| b.dim = opacity.clamp(0.0, 1.0))
+    }
+
+    pub fn fill(self) -> Node {
+        self.map(|b| b.fill = true)
+    }
+
+    /// All text in the tree, depth first: what a test or a plain-text fallback reads.
+    pub fn texts(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        fn walk<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
+            match node {
+                Node::Text { text, .. } => out.push(text),
+                Node::Box(b) => b.children.iter().for_each(|c| walk(c, out)),
+            }
+        }
+        walk(self, &mut out);
+        out
+    }
+
+    /// Every press in the tree, depth first.
+    pub fn presses(&self) -> Vec<&Press> {
+        let mut out = Vec::new();
+        fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Press>) {
+            if let Node::Box(b) = node {
+                out.extend(b.press.as_ref());
+                b.children.iter().for_each(|c| walk(c, out));
+            }
+        }
+        walk(self, &mut out);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tones_are_discords_colours_and_text_is_the_clients() {
+        assert_eq!(Tone::Text.rgb(), None);
+        assert_eq!(Tone::Danger.rgb(), Some(0xF23F43));
+        assert_eq!(Tone::Rgb(0x12_345678).rgb(), Some(0x345678));
+    }
+
+    #[test]
+    fn builders_wrap_text_in_a_box_and_keep_settings() {
+        let press = Press {
+            id: "a".into(),
+            key: 3,
+        };
+        let node = Node::text("Hi", Tone::Muted, Size::Small)
+            .surface(Surface::Card(Tone::Accent))
+            .press(press.clone())
+            .dim(2.0)
+            .fill();
+        let b = node.boxed().unwrap();
+        assert_eq!(b.surface, Surface::Card(Tone::Accent));
+        assert_eq!(b.dim, 1.0);
+        assert!(b.fill);
+        assert_eq!(node.texts(), ["Hi"]);
+        assert_eq!(node.presses(), [&press]);
+    }
+
+    #[test]
+    fn a_pill_and_a_button_hold_their_label() {
+        let pill = Node::pill("Deleted", Tone::Danger);
+        assert_eq!(pill.boxed().unwrap().surface, Surface::Pill(Tone::Danger));
+        let button = Node::button(
+            "Dismiss",
+            Tone::Muted,
+            Press {
+                id: "d".into(),
+                key: 1,
+            },
+        );
+        assert_eq!(button.texts(), ["Dismiss"]);
+        assert_eq!(button.presses().len(), 1);
+    }
+}

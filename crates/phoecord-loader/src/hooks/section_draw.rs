@@ -183,6 +183,7 @@ impl Draw<'_> {
             style,
             click,
             children,
+            ..Block::default()
         };
         // SAFETY: forwarded from the caller's contract.
         unsafe { self.builders.block(&block) }

@@ -131,6 +131,21 @@ pub struct Block<'a> {
     pub style: Style,
     pub click: Option<Click>,
     pub children: &'a [Child],
+    /// How it takes part in a group hover (2.4.9).
+    pub hover: Hover,
+}
+
+/// A [`Block`] and the pointer: GPUI's group hover, which changes how a `Div` is painted (not
+/// the room it takes) while the pointer is over any `Div` of the group.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Hover {
+    #[default]
+    None,
+    /// The block names a group: hovering it reveals the blocks that wait on that name.
+    Group(&'static str),
+    /// The block has the opacity `until` while its group is not hovered, and full opacity while
+    /// it is. The block's own `Style::opacity` is left out: the two share a field.
+    Reveal { group: &'static str, until: f32 },
 }
 
 /// What a click on a [`Block`] reports ([`crate::hooks::click`]).
@@ -151,6 +166,8 @@ pub struct Built {
     pub styled: bool,
     /// It reports a click. `false` when none was asked for, too.
     pub clickable: bool,
+    /// Its [`Hover`] is on it. `false` when none was asked for, too.
+    pub hovers: bool,
 }
 
 /// A function of a pointer to a `Div` that returns a pointer into it.
@@ -843,12 +860,15 @@ impl Builders {
         let mut wanted = block.style;
         // The cursor also makes sure GPUI gives the `Div` a hitbox.
         wanted.pointer |= click.is_some();
+        if matches!(block.hover, Hover::Reveal { .. }) {
+            wanted.opacity = None;
+        }
         let mut div = DivSlot([0; 0x90]);
         let mut element = AnySlot([0; 4]);
         // SAFETY: forwarded from the caller's contract. The `Div` has just been made, so its
         // style is the client's default and its interactivity empty; each child is moved once,
         // and the `Div` is consumed once.
-        let (styled, clickable) = unsafe {
+        let (styled, clickable, hovers) = unsafe {
             (self.div)(address(&mut div), (&raw const LOCATION) as usize);
             let styled = match self.styling.filter(|_| self.layout) {
                 Some(styling) => {
@@ -867,16 +887,24 @@ impl Builders {
             let clickable = click.is_some_and(|(click, clicks)| {
                 clicks.attach(address(&mut div), click.id, click.key)
             });
+            let hovers = match (block.hover, self.styling) {
+                (Hover::None, _) | (_, None) => false,
+                (Hover::Group(name), Some(styling)) => styling.name_group(address(&mut div), name),
+                (Hover::Reveal { group, until }, Some(styling)) => {
+                    styling.reveal_on_hover(address(&mut div), group, until)
+                }
+            };
             for child in &mut children {
                 (self.push_child)(address(&mut div) + CHILDREN, address(child));
             }
             (self.into_any)(address(&mut element), address(&mut div));
-            (styled, clickable)
+            (styled, clickable, hovers)
         };
         Ok(Built {
             element: Child::Ready(element.0),
             styled,
             clickable,
+            hovers,
         })
     }
 
@@ -1634,6 +1662,7 @@ mod tests {
                 key: 5,
             }),
             children,
+            ..Block::default()
         }
     }
 
