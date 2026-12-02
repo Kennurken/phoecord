@@ -1736,6 +1736,67 @@ fn message_row_surface(
     }
 }
 
+/// PlatformIndicators on the member list (2.4.9): registered only when `platform_indicators` is
+/// on at start and the element functions (with their layout, to pin and colour) are found.
+#[cfg(target_arch = "x86_64")]
+fn member_row_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::member_row;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("platform_indicators") {
+        return;
+    }
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("member rows: off ({e})")),
+    };
+    let text = match scan.element_text() {
+        Ok(text) => text,
+        Err(e) => return log.log(&format!("member rows: off ({e})")),
+    };
+    // Pinned pills need the style functions and their layout; without them nothing is drawn.
+    let styling = match scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)))
+    {
+        Ok((styling, _)) => styling,
+        Err(e) => return log.log(&format!("member rows: off, no style ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    log.log("member rows: platform indicators on");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on `MemberRowView`'s
+    // render only.
+    unsafe {
+        member_row::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            member_row::presence,
+        );
+    }
+}
+
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
 /// `collapseDeleted` (Vencord's names and defaults), and the "Translate" button while Translate
 /// is on.
@@ -2043,6 +2104,7 @@ fn install_view_wraps(
         profile_surface(&mut hooks, &scan, base, log);
         overlay_surface(&mut hooks, &scan, base, log);
         message_row_surface(&mut hooks, &scan, base, log);
+        member_row_surface(&mut hooks, &scan, base, log);
         account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         if hooks.is_empty() {

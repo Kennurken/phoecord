@@ -54,6 +54,9 @@ pub mod guard;
 pub mod http;
 /// The client's text field on PhoeCord's pages (task 2.3.24).
 pub mod input;
+/// PlatformIndicators on the member list, drawn with the UI kit (task 2.4.9).
+#[cfg(feature = "dll")]
+pub mod member_row;
 pub mod message_row;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;

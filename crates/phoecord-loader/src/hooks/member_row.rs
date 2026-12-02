@@ -1,0 +1,265 @@
+//! PlatformIndicators on the member list (task 2.4.9), on the view-render wrap of 2.3.10: after
+//! `MemberRowView`'s render, a small platform pill (a status dot and the platform glyph) is pinned
+//! over the row for each platform the member is online on, as Vencord's PlatformIndicators shows
+//! next to names.
+//!
+//! The member's user id is read from the view at [`MEMBER_USER_ID`] (`MemberRowView::render` self
+//! +0x80, confirmed live on 0.1.0.2208 against the row's own avatar URL, private recon note
+//! `ken-static-2.4.9-frames-2026-12-02.md`). A value that is not a snowflake, or a member with no
+//! presence, leaves the row untouched. Pinned top-right so it does not move the row's layout.
+//!
+//! Needs the style functions (to pin and colour); without them nothing is drawn. The icons are
+//! text glyphs, not the client's platform images. Not run on Phoenix (2.5.1).
+
+use crate::found::View;
+use crate::hooks::abi::Memory;
+use crate::hooks::element::{Builders, Composed, Placement};
+use crate::hooks::kit_draw::KitDraw;
+use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
+use crate::ui::context_menu::plausible_snowflake;
+use crate::ui::kit::{Axis, Node, Size, Surface, Tone};
+use phoecord_plugins::platform_indicators::{Indicator, Platform, Status};
+
+/// Where `MemberRowView` (render's self, [`RenderCall::state`]) keeps the member's user id, a
+/// `u64`. Confirmed live on 0.1.0.2208 (the row's avatar URL carried the same id).
+pub const MEMBER_USER_ID: usize = 0x80;
+
+/// Pinned at the row's top-right, clear of the name and the member-list scrollbar.
+const AT: Placement = Placement {
+    top: 2.0,
+    right: 8.0,
+};
+
+/// The member's user id at `view`; `None` when it is not a snowflake.
+pub fn member_user(memory: &impl Memory, view: usize) -> Option<u64> {
+    let id = memory.word(view.checked_add(MEMBER_USER_ID)?)? as u64;
+    plausible_snowflake(id).then_some(id)
+}
+
+fn status_tone(status: Status) -> Tone {
+    match status {
+        Status::Online => Tone::Success,
+        Status::Idle => Tone::Warning,
+        Status::DoNotDisturb => Tone::Danger,
+    }
+}
+
+fn glyph(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Desktop => "🖥",
+        Platform::Mobile => "📱",
+        Platform::Web => "🌐",
+        Platform::Embedded => "🎮",
+        Platform::Vr => "🥽",
+    }
+}
+
+/// The indicators as a row of small pills (newest-style: a dot of the status colour and the
+/// platform glyph).
+pub fn pills(indicators: &[Indicator]) -> Node {
+    let pills = indicators
+        .iter()
+        .map(|ind| {
+            let tone = status_tone(ind.status);
+            Node::row(
+                3.0,
+                vec![
+                    Node::dot(tone, 6.0),
+                    Node::text(glyph(ind.platform), Tone::Muted, Size::Caption),
+                ],
+            )
+            .surface(Surface::Pill(tone))
+        })
+        .collect();
+    Node::stack(Axis::Row, 4.0, pills)
+}
+
+/// The member-list surface.
+pub struct MemberRowHook<M, P> {
+    memory: M,
+    builders: Builders,
+    presences: P,
+}
+
+impl<M, P> MemberRowHook<M, P>
+where
+    M: Memory + Send + Sync + 'static,
+    P: Fn(u64) -> Vec<Indicator> + Send + Sync + 'static,
+{
+    /// # Safety
+    /// `builders` must be the client's own functions (or stand-ins with their effects), and the
+    /// hook's `after` may run only right after `MemberRowView`'s render, on the thread that drew
+    /// it, with the [`RenderCall`] of that render.
+    pub unsafe fn new(memory: M, builders: Builders, presences: P) -> Self {
+        MemberRowHook {
+            memory,
+            builders,
+            presences,
+        }
+    }
+}
+
+impl<M, P> ViewHook for MemberRowHook<M, P>
+where
+    M: Memory + Send + Sync + 'static,
+    P: Fn(u64) -> Vec<Indicator> + Send + Sync + 'static,
+{
+    fn after(&self, call: &RenderCall) {
+        let Some(id) = member_user(&self.memory, call.state) else {
+            return;
+        };
+        let indicators = (self.presences)(id);
+        if indicators.is_empty() {
+            return;
+        }
+        let kit = KitDraw {
+            builders: &self.builders,
+            // The member list has no clickable accessory; keep it clear of the routed ranges.
+            key_base: 0,
+        };
+        // SAFETY: what `new` requires of the builders and of when this runs.
+        let Some(pinned) = (unsafe { kit.draw(&pills(&indicators)) }) else {
+            return;
+        };
+        let children = [pinned];
+        let composed = Composed {
+            pinned: Some((&children, AT)),
+            ..Composed::default()
+        };
+        // SAFETY: as above. A refusal leaves the row as the client drew it.
+        let _ = unsafe { self.builders.compose(&self.memory, call.out, &composed) };
+    }
+}
+
+/// What the built-in `platform_indicators` knows.
+pub fn presence(id: u64) -> Vec<Indicator> {
+    phoecord_plugins::platform_indicators::shared_presences().indicators(id)
+}
+
+/// Registers the surface on [`View::MemberRow`].
+///
+/// # Safety
+/// As [`MemberRowHook::new`].
+pub unsafe fn add<M, P>(hooks: &mut ViewHooks, memory: M, builders: Builders, presences: P)
+where
+    M: Memory + Send + Sync + 'static,
+    P: Fn(u64) -> Vec<Indicator> + Send + Sync + 'static,
+{
+    // SAFETY: forwarded from the caller's contract.
+    let hook = unsafe { MemberRowHook::new(memory, builders, presences) };
+    hooks.add(View::MemberRow, hook);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::element::stand_in;
+    use std::collections::HashMap;
+
+    const STATE: usize = 0x4000;
+    const ID: u64 = 1_315_719_335_662_190_733;
+    const ORIGINAL: [u64; 4] = [0x11, 0x22, 0x33, 0];
+
+    #[derive(Default)]
+    struct Words(HashMap<usize, u64>);
+    impl Memory for Words {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            buf.chunks_mut(8).enumerate().all(|(i, chunk)| {
+                self.0.get(&(addr + i * 8)).is_some_and(|w| {
+                    chunk.copy_from_slice(&w.to_le_bytes()[..chunk.len()]);
+                    true
+                })
+            })
+        }
+    }
+
+    fn two_platforms(id: u64) -> Vec<Indicator> {
+        if id != ID {
+            return Vec::new();
+        }
+        vec![
+            Indicator {
+                platform: Platform::Desktop,
+                status: Status::Online,
+            },
+            Indicator {
+                platform: Platform::Mobile,
+                status: Status::Idle,
+            },
+        ]
+    }
+
+    fn run(
+        presences: fn(u64) -> Vec<Indicator>,
+        id: u64,
+    ) -> (usize, [u64; 4], Vec<stand_in::Call>) {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mut words = Words::default();
+        words.0.insert(STATE + MEMBER_USER_ID, id);
+        for (i, w) in ORIGINAL.into_iter().enumerate() {
+            words.0.insert(at + i * 8, w);
+        }
+        stand_in::take();
+        // SAFETY: the stand-in builders over buffers of this test.
+        let hook = unsafe { MemberRowHook::new(words, stand_in::BUILDERS, presences) };
+        hook.after(&RenderCall {
+            view: View::MemberRow,
+            out: at,
+            state: STATE,
+            window: 0,
+            cx: 0,
+        });
+        (at, out, stand_in::take())
+    }
+
+    fn glyphs(calls: &[stand_in::Call]) -> Vec<String> {
+        calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn it_registers_on_the_member_row_only() {
+        let mut hooks = ViewHooks::new();
+        // SAFETY: stand-in builders, nothing runs the hook.
+        unsafe {
+            add(
+                &mut hooks,
+                Words::default(),
+                stand_in::BUILDERS,
+                two_platforms,
+            )
+        };
+        assert_eq!(hooks.views(), [View::MemberRow]);
+    }
+
+    #[test]
+    fn the_user_id_is_read_only_when_it_looks_like_one() {
+        let mut words = Words::default();
+        words.0.insert(STATE + MEMBER_USER_ID, ID);
+        assert_eq!(member_user(&words, STATE), Some(ID));
+        let mut small = Words::default();
+        small.0.insert(STATE + MEMBER_USER_ID, 42);
+        assert_eq!(member_user(&small, STATE), None);
+        assert_eq!(member_user(&Words::default(), STATE), None);
+    }
+
+    #[test]
+    fn a_member_with_presence_gets_a_platform_pill_each() {
+        let (_, out, calls) = run(two_platforms, ID);
+        assert_ne!(out, ORIGINAL, "the row was composed");
+        assert_eq!(glyphs(&calls), ["🖥", "📱"]);
+    }
+
+    #[test]
+    fn a_member_with_no_presence_is_left_alone() {
+        let (_, out, calls) = run(two_platforms, 1_000_000_000_000_000_000 + 1);
+        assert_eq!(out, ORIGINAL);
+        assert!(calls.is_empty());
+    }
+}
