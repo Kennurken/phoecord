@@ -84,7 +84,10 @@ impl Default for RowSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowAction {
     Dismiss(u64),
-    Translate { message: u64, channel: u64 },
+    Translate {
+        message: u64,
+        channel: u64,
+    },
     /// Open or close a message's history.
     History(u64),
     /// Show or fold a collapsed deleted message.
@@ -103,6 +106,10 @@ impl RowState {
         if !self.open_history.remove(&id) {
             self.open_history.insert(id);
         }
+    }
+
+    pub fn open_history_contains(&self, id: u64) -> bool {
+        self.open_history.contains(&id)
     }
 
     pub fn toggle_revealed(&mut self, id: u64) {
@@ -385,8 +392,8 @@ fn translated(id: u64, shown: &MessageTranslation, ctx: &mut Ctx<'_>) -> Node {
                     ),
                 ],
             );
-            let quote = Node::stack(Axis::Column, 2.0, vec![line])
-                .surface(Surface::Quote(Tone::Accent));
+            let quote =
+                Node::stack(Axis::Column, 2.0, vec![line]).surface(Surface::Quote(Tone::Accent));
             ctx.enter(quote, Key::new("tr", id, 0))
         }
         MessageTranslation::Translated {
@@ -524,7 +531,11 @@ mod tests {
     #[test]
     fn nothing_known_is_an_empty_plan() {
         let mut f = Fixture::new(true);
-        let plan = f.plan(&row(None, None), &RowSettings::default(), &RowState::default());
+        let plan = f.plan(
+            &row(None, None),
+            &RowSettings::default(),
+            &RowState::default(),
+        );
         assert!(plan.is_empty());
     }
 
@@ -677,7 +688,10 @@ mod tests {
         assert_eq!(quote.motion.opacity, 0.0, "it starts entering");
         let key = plan.below[0].presses()[0].key;
         assert_eq!(f.actions.get(key), Some(&RowAction::Dismiss(ID)));
-        assert!(plan.pinned.is_none(), "no translate button over a translation");
+        assert!(
+            plan.pinned.is_none(),
+            "no translate button over a translation"
+        );
     }
 
     #[test]

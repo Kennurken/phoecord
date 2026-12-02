@@ -982,8 +982,18 @@ mod tests {
     fn the_channel_of_each_message_seen_is_kept_for_the_rows_button() {
         let (model, p) = with_model();
         let mut h = Rec::default();
-        gateway(&p, &mut h, "MESSAGE_CREATE", r#"{"id":"11","channel_id":"8","content":"a"}"#);
-        gateway(&p, &mut h, "MESSAGE_UPDATE", r#"{"id":"12","channel_id":"9","content":"b"}"#);
+        gateway(
+            &p,
+            &mut h,
+            "MESSAGE_CREATE",
+            r#"{"id":"11","channel_id":"8","content":"a"}"#,
+        );
+        gateway(
+            &p,
+            &mut h,
+            "MESSAGE_UPDATE",
+            r#"{"id":"12","channel_id":"9","content":"b"}"#,
+        );
         let mut page = j(r#"[{"id":"13","channel_id":"7"},{"id":"14","channel_id":"7"}]"#);
         let event = Event::RestResponse {
             method: "GET",

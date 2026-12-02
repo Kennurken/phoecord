@@ -82,7 +82,9 @@ pub fn set_handler(handler: impl Fn(usize) + Send + Sync + 'static) {
 /// The keys from here up are routed ([`route`]); the settings pages' keys stay far below.
 pub const ROUTED_KEYS: usize = 1 << 40;
 
-type Routed = std::sync::Arc<dyn Fn(usize) + Send + Sync>;
+/// A routed click: its key less the route's base, and the client's `&mut App` (to notify a view,
+/// `crate::hooks::frames::notify`).
+type Routed = std::sync::Arc<dyn Fn(usize, usize) + Send + Sync>;
 
 fn routes() -> &'static Mutex<Vec<(usize, Routed)>> {
     static ROUTES: OnceLock<Mutex<Vec<(usize, Routed)>>> = OnceLock::new();
@@ -90,10 +92,10 @@ fn routes() -> &'static Mutex<Vec<(usize, Routed)>> {
 }
 
 /// Sends the clicks of keys from `base` (at least [`ROUTED_KEYS`]) up to the next routed base to
-/// `handler`, which is told the key less `base`: a surface other than the settings pages (the
-/// message rows of 2.4.9) gets clicks of its own. A second route at the same base replaces the
-/// first. `false` for a base below [`ROUTED_KEYS`].
-pub fn route(base: usize, handler: impl Fn(usize) + Send + Sync + 'static) -> bool {
+/// `handler`, which is told the key less `base` and the client's `&mut App`: a surface other than
+/// the settings pages (the message rows of 2.4.9) gets clicks of its own. A second route at the
+/// same base replaces the first. `false` for a base below [`ROUTED_KEYS`].
+pub fn route(base: usize, handler: impl Fn(usize, usize) + Send + Sync + 'static) -> bool {
     if base < ROUTED_KEYS {
         return false;
     }
@@ -105,7 +107,7 @@ pub fn route(base: usize, handler: impl Fn(usize) + Send + Sync + 'static) -> bo
 }
 
 /// Calls the handler `key` goes to.
-fn dispatch(key: usize) {
+fn dispatch(key: usize, app: usize) {
     if key >= ROUTED_KEYS {
         let handler = {
             let routes = routes().lock().unwrap_or_else(PoisonError::into_inner);
@@ -117,7 +119,7 @@ fn dispatch(key: usize) {
         };
         // Called with the lock released: a handler may route again.
         if let Some((base, handler)) = handler {
-            handler(key - base);
+            handler(key - base, app);
         }
         return;
     }
@@ -126,12 +128,17 @@ fn dispatch(key: usize) {
     }
 }
 
-unsafe extern "C-unwind" fn on_click(data: *const usize, _: usize, _: usize, _: usize) {
+unsafe extern "C-unwind" fn on_click(
+    data: *const usize,
+    _event: usize,
+    _window: usize,
+    app: usize,
+) {
     // SAFETY: the client calls this through `VTABLE` only, with `data` pointing at the `key` of
     // one of the boxes `callback` leaked.
     let key = unsafe { *data };
     // Nothing may unwind into the client's click dispatch.
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(key)));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(key, app)));
 }
 
 /// The `Rc<dyn Fn>` that reports `key`: the address of its box. One box per key, kept for the life
@@ -331,18 +338,30 @@ mod tests {
 
     #[test]
     fn a_routed_key_goes_to_its_route_less_the_base() {
-        static ROUTED: Mutex<Vec<(char, usize)>> = Mutex::new(Vec::new());
+        static ROUTED: Mutex<Vec<(char, usize, usize)>> = Mutex::new(Vec::new());
         let low = ROUTED_KEYS + (1 << 20);
         let high = low + (1 << 20);
-        assert!(!route(5, |_| ()), "below the routed keys");
-        assert!(route(high, |key| ROUTED.lock().unwrap().push(('h', key))));
-        assert!(route(low, |key| ROUTED.lock().unwrap().push(('x', key))));
-        assert!(route(low, |key| ROUTED.lock().unwrap().push(('l', key))));
-        dispatch(low + 3);
-        dispatch(high);
-        dispatch(high + 9);
-        dispatch(ROUTED_KEYS + 1);
-        assert_eq!(*ROUTED.lock().unwrap(), [('l', 3), ('h', 0), ('h', 9)]);
+        assert!(!route(5, |_, _| ()), "below the routed keys");
+        assert!(route(high, |key, app| ROUTED
+            .lock()
+            .unwrap()
+            .push(('h', key, app))));
+        assert!(route(low, |key, app| ROUTED
+            .lock()
+            .unwrap()
+            .push(('x', key, app))));
+        assert!(route(low, |key, app| ROUTED
+            .lock()
+            .unwrap()
+            .push(('l', key, app))));
+        dispatch(low + 3, 7);
+        dispatch(high, 7);
+        dispatch(high + 9, 8);
+        dispatch(ROUTED_KEYS + 1, 7);
+        assert_eq!(
+            *ROUTED.lock().unwrap(),
+            [('l', 3, 7), ('h', 0, 7), ('h', 9, 8)]
+        );
     }
 
     #[test]

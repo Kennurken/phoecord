@@ -73,6 +73,28 @@ unsafe extern "C-unwind" fn on_next_frame(data: usize, _window: usize, app: usiz
     }
 }
 
+/// Marks the views of `entity` dirty now, outside a draw (a click): the window draws again and
+/// renders them. `false` when `app_notify` was not located.
+///
+/// # Safety
+/// `app` is the client's `&mut App`, on its UI thread, and no draw is running.
+pub unsafe fn notify(app: usize, entity: u64) -> bool {
+    match NOTIFY.get() {
+        Some(notify) => {
+            // SAFETY: the caller's contract; an id the client gave PhoeCord.
+            unsafe { notify(app, entity as u32, (entity >> 32) as u32) };
+            true
+        }
+        None => false,
+    }
+}
+
+/// The entity id of the view whose render was given `cx`, as [`Frames::request`] reads it.
+pub fn entity_of(mem: &dyn Memory, cx: usize) -> Option<u64> {
+    let entity = mem.word(cx.checked_add(CX_ENTITY)?)? as u64;
+    (entity >> 32 != 0).then_some(entity)
+}
+
 /// What a frame is asked for with.
 #[derive(Clone, Copy)]
 pub struct Frames {

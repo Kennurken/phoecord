@@ -37,8 +37,6 @@ pub mod early;
 pub mod element;
 /// Asking the client for one more frame, for motion (task 2.4.9).
 pub mod frames;
-/// The UI kit's nodes as the client's elements (task 2.4.9).
-pub mod kit_draw;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_frame;
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -46,6 +44,8 @@ pub mod gateway_recv;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_send;
 pub mod gateway_send_text;
+/// The UI kit's nodes as the client's elements (task 2.4.9).
+pub mod kit_draw;
 pub use crate::found;
 /// Env switches to find which half of the settings section a crash needs (task 2.3.24).
 pub mod diag;
@@ -60,6 +60,9 @@ pub mod overlay;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
 pub mod patched_entry;
 pub mod profile;
+/// MessageLogger's and Translate's message row, drawn with the UI kit (task 2.4.9).
+#[cfg(feature = "dll")]
+pub mod row_ui;
 /// PhoeCord's settings pages as the client's elements (task 2.3.24).
 pub mod section_draw;
 #[cfg(all(windows, target_arch = "x86_64"))]

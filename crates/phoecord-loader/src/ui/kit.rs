@@ -104,7 +104,10 @@ pub enum Hover {
     /// Hovering this box reveals the boxes of this group.
     Group(&'static str),
     /// Shown at `until` opacity until the group is hovered.
-    Reveal { group: &'static str, until: f32 },
+    Reveal {
+        group: &'static str,
+        until: f32,
+    },
 }
 
 /// One thing to draw.

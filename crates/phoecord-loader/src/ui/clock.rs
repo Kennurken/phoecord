@@ -126,7 +126,12 @@ mod tests {
         assert_eq!(parse("2026-12-02T10:31:00"), Some(t));
         assert_eq!(t % 86_400, 10 * 3600 + 31 * 60);
         assert_eq!(parse("1970-01-01T00:00:00Z"), Some(0));
-        for bad in ["", "yesterday", "2026-13-02T10:31:00Z", "2026-12-02T10:31:00+0x:00"] {
+        for bad in [
+            "",
+            "yesterday",
+            "2026-13-02T10:31:00Z",
+            "2026-12-02T10:31:00+0x:00",
+        ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
     }

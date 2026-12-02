@@ -1636,6 +1636,14 @@ fn message_row_surface(
         }
     };
     let lang = crate::ui::settings::language(&config);
+    // The 2.4.9 row, drawn with the UI kit: it needs the style functions and their layout, else
+    // the older marks and lines below are drawn.
+    if builders.styling.is_some()
+        && let Ok(_) = scan.element_layout()
+    {
+        row_ui_surface(hooks, scan, base, log, builders, &config, &lang, veil);
+        return;
+    }
     // SAFETY: the builders are the client's own, and `add` puts the hook on `RowView`'s render
     // only.
     unsafe {
@@ -1655,6 +1663,131 @@ fn message_row_surface(
             message_row::translated,
         );
         // Last, so the veil covers what the hooks above put into the row.
+        if veil {
+            message_row::add_veil(
+                hooks,
+                crate::hooks::detour::ProcessMemory,
+                builders,
+                message_row::blurred,
+            );
+        }
+    }
+}
+
+/// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
+/// `collapseDeleted` (Vencord's names and defaults), and the "Translate" button while Translate
+/// is on.
+#[cfg(target_arch = "x86_64")]
+fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
+    use crate::ui::row_ui::{DeleteStyle, RowSettings};
+    let logger = config.plugins.get("message_logger");
+    let flag = |key: &str, default: bool| {
+        logger
+            .and_then(|t| t.get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(default)
+    };
+    RowSettings {
+        delete_style: logger
+            .and_then(|t| t.get("deleteStyle"))
+            .and_then(|v| v.as_str())
+            .map_or(DeleteStyle::Text, DeleteStyle::parse),
+        inline_edits: flag("inlineEdits", true),
+        collapse_deleted: flag("collapseDeleted", false),
+        translate_button: config.is_enabled("translate"),
+    }
+}
+
+/// The 2.4.9 message row ([`crate::hooks::row_ui`]): the UI kit's accessories, its clicks when
+/// the click functions are found, and motion when the frame functions are.
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+fn row_ui_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+    builders: crate::hooks::element::Builders,
+    config: &phoecord_transport::config::Config,
+    lang: &str,
+    veil: bool,
+) {
+    use crate::hooks::{frames::Frames, message_row, row_ui};
+    // SAFETY: the style's layout was located in this image.
+    let builders = unsafe { builders.with_layout() };
+    let builders = match scan.element_clicks() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        Ok(clicks) => builders.with_clicks(unsafe {
+            crate::hooks::click::Clicks::at(
+                base + clicks.target.interactivity_rva as usize,
+                base + clicks.target.alloc_rva as usize,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("message rows: no buttons ({e})"));
+            builders
+        }
+    };
+    let frames = match scan.frame_requests() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        Ok(found) => Some(unsafe {
+            Frames::at(
+                base + found.rva as usize,
+                base + found.target.notify_rva as usize,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("message rows: no motion ({e})"));
+            None
+        }
+    };
+    let shared = row_ui::Shared::new(frames.is_some());
+    if builders.clicks.is_some() {
+        let clicks = row_ui::RowClicks::new(
+            shared.clone(),
+            |channel, message| {
+                // The plugin fetches the message and the translation: never on the UI thread.
+                std::thread::spawn(move || {
+                    if let Some(transport) = crate::start::running() {
+                        let click = phoecord_transport::menu::MenuClick::Message {
+                            channel_id: channel,
+                            message_id: message,
+                        };
+                        if let Err(e) = transport.menu_action("translate", "translate", click) {
+                            Logger::from_env().log(&format!("message rows: translate: {e}"));
+                        }
+                    }
+                });
+            },
+            |message| phoecord_plugins::translate::shared_translations().dismiss(message),
+        );
+        if !clicks.route() {
+            log.log("message rows: clicks not routed");
+        }
+    }
+    log.log(&format!(
+        "message rows: UI kit (buttons {}, motion {})",
+        if builders.clicks.is_some() {
+            "on"
+        } else {
+            "off"
+        },
+        if frames.is_some() { "on" } else { "off" },
+    ));
+    // SAFETY: the builders and frames are the client's own, and `add` puts the hook on
+    // `RowView`'s render only.
+    unsafe {
+        row_ui::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            frames,
+            phoecord_i18n::Localizer::new(lang),
+            row_settings(config),
+            row_ui::Plugins,
+            shared,
+        );
+        // Last, so the veil covers what the row put into it.
         if veil {
             message_row::add_veil(
                 hooks,

@@ -516,6 +516,24 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             ),
         ],
         "message_logger" => vec![
+            SettingSpec::choice(
+                "deleteStyle",
+                vec![Val::Str("text".into()), Val::Str("overlay".into())],
+                Val::Str("text".into()),
+                "setting-delete-style",
+            ),
+            SettingSpec::new(
+                "inlineEdits",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-inline-edits",
+            ),
+            SettingSpec::new(
+                "collapseDeleted",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapse-deleted",
+            ),
             SettingSpec::new(
                 "logDeletes",
                 SettingKind::Bool,

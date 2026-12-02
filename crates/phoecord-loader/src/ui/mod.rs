@@ -33,9 +33,9 @@ pub mod clock;
 pub mod context_menu;
 #[cfg(all(feature = "dll", windows))]
 pub mod file_dialog;
+pub mod kit;
 #[cfg(feature = "dll")]
 pub mod labels;
-pub mod kit;
 pub mod message_logger;
 pub mod motion;
 #[cfg(feature = "dll")]

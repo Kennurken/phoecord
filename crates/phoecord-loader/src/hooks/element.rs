@@ -831,8 +831,7 @@ impl Builders {
             if let (Some((children, at)), Some(styling)) = (pinned, styling) {
                 let mut holder = DivSlot([0; 0x90]);
                 (self.div)(address(&mut holder), location);
-                if styling.pin(address(&mut holder), at) && (grouped || composed.group.is_none())
-                {
+                if styling.pin(address(&mut holder), at) && (grouped || composed.group.is_none()) {
                     for child in children {
                         let mut element = self.make(*child)?;
                         (self.push_child)(address(&mut holder) + CHILDREN, address(&mut element));
