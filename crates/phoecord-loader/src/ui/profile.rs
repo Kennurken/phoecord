@@ -334,6 +334,11 @@ pub trait ProfileClient: Send + Sync + 'static {
     fn enabled(&self, plugin: &str) -> bool;
     /// Adds `sections` to the element the client's render wrote into [`RenderCall::out`].
     fn append(&self, call: &RenderCall, sections: &[Section]);
+    /// As [`ProfileClient::append`], with the facts they were made from: a client that draws
+    /// more than text (2.4.9's kit) uses them. By default the text.
+    fn append_facts(&self, call: &RenderCall, _facts: &Facts, sections: &[Section]) {
+        self.append(call, sections);
+    }
 }
 
 /// The profile surface on [`View::Profile`]: after the client's render, appends [`sections`].
@@ -349,7 +354,7 @@ impl<C: ProfileClient> ViewHook for ProfileHook<C> {
             client.enabled(plugin)
         });
         if !added.is_empty() {
-            client.append(call, &added);
+            client.append_facts(call, &facts, &added);
         }
     }
 }

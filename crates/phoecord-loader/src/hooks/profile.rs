@@ -18,6 +18,7 @@ use crate::hooks::element::{Builders, Child, ElementError, intern};
 use crate::hooks::guard::LogFn;
 use crate::hooks::view_wrap::RenderCall;
 use crate::ui::profile::{Facts, Models, ProfileClient, Section, Seen, lines};
+use crate::ui::profile_ui::{self, ProfileAction, ProfileState};
 use phoecord_i18n::{Args, Localizer};
 use phoecord_transport::config::Config;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,6 +67,110 @@ pub struct PhoenixProfile<M> {
     strings: Localizer,
     log: LogFn,
     off: AtomicBool,
+    /// The UI kit's drawing (2.4.9), when the style functions are found.
+    kit: Option<Kit>,
+}
+
+/// What the profile draws with the UI kit.
+pub struct Kit {
+    /// With layout, and clicks when found.
+    pub builders: Builders,
+    pub frames: Option<crate::hooks::frames::Frames>,
+    pub shared: Arc<KitShared>,
+}
+
+/// What the draws and the clicks share.
+pub struct KitShared {
+    inner: Mutex<KitInner>,
+}
+
+struct KitInner {
+    motions: crate::ui::motion::Motions,
+    actions: crate::ui::actions::Actions<ProfileAction>,
+    state: ProfileState,
+    /// The view entity of the last profile drawn, by user.
+    entities: std::collections::HashMap<u64, u64>,
+}
+
+impl KitShared {
+    pub fn new(frames: bool) -> Arc<KitShared> {
+        Arc::new(KitShared {
+            inner: Mutex::new(KitInner {
+                motions: crate::ui::motion::Motions::new(frames),
+                actions: crate::ui::actions::Actions::default(),
+                state: ProfileState::default(),
+                entities: std::collections::HashMap::new(),
+            }),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, KitInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The click of `key` (less [`PROFILE_KEYS`]): acts, and returns the view entity to notify.
+    pub fn press(&self, key: usize, open: &dyn Fn(&str)) -> Option<u64> {
+        let action = self.lock().actions.get(key).cloned()?;
+        match action {
+            ProfileAction::OpenUrl(url) => {
+                open(&url);
+                None
+            }
+            ProfileAction::Expand { plugin, user } => {
+                let mut inner = self.lock();
+                inner.state.toggle(plugin, user);
+                inner.entities.get(&user).copied()
+            }
+        }
+    }
+
+    /// Routes the profile keys' clicks here.
+    pub fn route(self: &Arc<KitShared>) -> bool {
+        let shared = self.clone();
+        crate::hooks::click::route(PROFILE_KEYS, move |key, app| {
+            if let Some(entity) = shared.press(key, &|url| {
+                open_url(url);
+            }) {
+                // SAFETY: a click runs on the UI thread with the client's own app, outside a
+                // draw.
+                unsafe { crate::hooks::frames::notify(app, entity) };
+            }
+        })
+    }
+}
+
+/// The click keys of the profile: past the message rows'.
+pub const PROFILE_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (1 << 20);
+
+/// Opens `url` in the default browser: an `https` link without spaces or control characters
+/// only (a picture of Discord's CDN, as ViewIcons gives them). `false` when refused.
+pub fn open_url(url: &str) -> bool {
+    if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c == ' ') {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, target) = (wide("open"), wide(url));
+        // SAFETY: both strings are NUL-terminated and live through the call; no window owns it.
+        let done = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        done as usize > 32
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 impl<M: Memory + Send + Sync + 'static> PhoenixProfile<M> {
@@ -92,7 +197,14 @@ impl<M: Memory + Send + Sync + 'static> PhoenixProfile<M> {
             strings: Localizer::new(lang),
             log,
             off: AtomicBool::new(false),
+            kit: None,
         }
+    }
+
+    /// Draws with the UI kit from now on.
+    pub fn with_kit(mut self, kit: Kit) -> PhoenixProfile<M> {
+        self.kit = Some(kit);
+        self
     }
 }
 
@@ -143,6 +255,65 @@ impl<M: Memory + Send + Sync + 'static> ProfileClient for PhoenixProfile<M> {
 
     fn enabled(&self, plugin: &str) -> bool {
         self.config.is_enabled(plugin)
+    }
+
+    fn append_facts(&self, call: &RenderCall, facts: &Facts, sections: &[Section]) {
+        let Some(kit) = &self.kit else {
+            return self.append(call, sections);
+        };
+        let Some(user) = self
+            .memory
+            .word(call.state + USER_ID_OFFSET)
+            .map(|w| w as u64)
+        else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let ui = |key: &str, args: &[(&str, &str)]| self.text(key, args);
+        let (nodes, moving) = {
+            let mut inner = kit.shared.lock();
+            if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+                inner.entities.insert(user, entity);
+            }
+            let KitInner {
+                motions,
+                actions,
+                state,
+                ..
+            } = &mut *inner;
+            let mut ctx = profile_ui::Ctx {
+                motions,
+                actions,
+                now,
+                ui: &ui,
+                clickable: kit.builders.clicks.is_some(),
+            };
+            let nodes = profile_ui::nodes(user, facts, sections, state, &mut ctx);
+            (nodes, motions.moving(now))
+        };
+        let draw = crate::hooks::kit_draw::KitDraw {
+            builders: &kit.builders,
+            key_base: PROFILE_KEYS,
+        };
+        let all = crate::ui::kit::Node::column(12.0, nodes);
+        // SAFETY: `new`'s contract: the builders are the client's own, and this runs from the
+        // wrap of `ProfileView`'s render, right after it, on the UI thread.
+        let Some(child) = (unsafe { draw.draw(&all) }) else {
+            return;
+        };
+        // SAFETY: as above.
+        if let Err(e) = unsafe { kit.builders.append(&self.memory, call.out, &[child]) } {
+            self.turn_off(match e {
+                ElementError::Unreadable => "the render's output cannot be read",
+                ElementError::NotAnElement => "the render's output is not an element",
+                ElementError::NoText => "the client's text element is not found",
+            });
+            return;
+        }
+        if moving && let Some(frames) = kit.frames {
+            // SAFETY: the client's own functions, with this render's window and context.
+            let _ = unsafe { frames.request(&self.memory, call.window, call.cx) };
+        }
     }
 
     fn append(&self, call: &RenderCall, sections: &[Section]) {

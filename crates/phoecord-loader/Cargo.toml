@@ -49,6 +49,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     # Types and constants only: the two dialog libraries are loaded at run time (2.3.3).
     "Win32_UI_Controls_Dialogs",
+    # Opening a picture's link in the browser (ViewIcons, 2.4.9).
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

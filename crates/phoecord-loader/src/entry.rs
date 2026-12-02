@@ -1392,7 +1392,69 @@ fn profile_surface(
             out,
         )
     };
+    let client = match profile_kit(scan, base, log, builders) {
+        Some(kit) => client.with_kit(kit),
+        None => client,
+    };
     profile::register(hooks, client);
+}
+
+/// The profile's UI kit (2.4.9): with the style functions and their layout; buttons when the
+/// click functions are found, motion when the frame functions are.
+#[cfg(target_arch = "x86_64")]
+fn profile_kit(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+    builders: crate::hooks::element::Builders,
+) -> Option<crate::hooks::profile::Kit> {
+    let found = scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)));
+    let styling = match found {
+        Ok((styling, _)) => styling,
+        Err(e) => {
+            log.log(&format!("profile surface: text only ({e})"));
+            return None;
+        }
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and
+    // the style's layout was located in it.
+    let mut builders = unsafe {
+        builders
+            .with_styling(crate::hooks::element::Styling::at(
+                base + styling.rva as usize,
+                base + styling.target.interactivity_rva as usize,
+                base + styling.target.default_style_rva as usize,
+                base + styling.target.alloc_rva as usize,
+            ))
+            .with_layout()
+    };
+    if let Ok(clicks) = scan.element_clicks() {
+        // SAFETY: as above.
+        builders = builders.with_clicks(unsafe {
+            crate::hooks::click::Clicks::at(
+                base + clicks.target.interactivity_rva as usize,
+                base + clicks.target.alloc_rva as usize,
+            )
+        });
+    }
+    // SAFETY: as above.
+    let frames = scan.frame_requests().ok().map(|found| unsafe {
+        crate::hooks::frames::Frames::at(
+            base + found.rva as usize,
+            base + found.target.notify_rva as usize,
+        )
+    });
+    let shared = crate::hooks::profile::KitShared::new(frames.is_some());
+    if builders.clicks.is_some() && !shared.route() {
+        log.log("profile surface: clicks not routed");
+    }
+    Some(crate::hooks::profile::Kit {
+        builders,
+        frames,
+        shared,
+    })
 }
 
 /// The overlay (2.3.21): registered when the functions it wraps with are found. Its language is

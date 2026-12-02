@@ -136,6 +136,8 @@ pub struct Boxed {
     pub hover: Hover,
     /// Take the whole width of the parent.
     pub fill: bool,
+    /// Children that do not fit go on the next line.
+    pub wrap: bool,
     pub children: Vec<Node>,
 }
 
@@ -159,6 +161,7 @@ impl Node {
             press: None,
             hover: Hover::None,
             fill: false,
+            wrap: false,
             children,
         })
     }
@@ -235,6 +238,11 @@ impl Node {
 
     pub fn fill(self) -> Node {
         self.map(|b| b.fill = true)
+    }
+
+    /// Children that do not fit go on the next line (chips, pills).
+    pub fn wrap_children(self) -> Node {
+        self.map(|b| b.wrap = true)
     }
 
     /// All text in the tree, depth first: what a test or a plain-text fallback reads.

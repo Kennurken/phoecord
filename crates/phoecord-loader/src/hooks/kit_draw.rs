@@ -113,6 +113,7 @@ pub fn boxed_style(b: &Boxed) -> Style {
     if b.fill {
         style.width = Some(Length::Fraction(1.0));
     }
+    style.wrap |= b.wrap;
     style
 }
 
