@@ -57,6 +57,9 @@ const MENU_TRANSLATE: &str = "translate";
 const MESSAGES: usize = 2_000;
 /// Auto-translated sends whose message id has not come back yet.
 const PENDING: usize = 64;
+/// Messages whose channel is kept, for a row's "Translate" button (2.4.9): a few screens of
+/// history in every channel visited.
+const CHANNELS: usize = 20_000;
 
 /// What goes under a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +100,8 @@ struct Messages {
     entries: Bounded<u64, Entry>,
     /// By the nonce of the send.
     pending: Bounded<u64, Pending>,
+    /// The channel of each message seen, by its id.
+    channels: Bounded<u64, u64>,
 }
 
 /// The translations by message id: the model a UI reads.
@@ -112,6 +117,7 @@ impl Default for Translations {
             messages: Mutex::new(Messages {
                 entries: Bounded::new(MESSAGES),
                 pending: Bounded::new(PENDING),
+                channels: Bounded::new(CHANNELS),
             }),
             in_rows: AtomicBool::new(false),
         }
@@ -130,6 +136,21 @@ impl Translations {
     /// The messages with something under them, in no particular order.
     pub fn ids(&self) -> Vec<u64> {
         self.lock().entries.keys().copied().collect()
+    }
+
+    /// The channel of a message the client was sent (created, edited, or in a page of
+    /// history), while it is among the last [`CHANNELS`] seen: what a row's "Translate" button
+    /// needs to deliver the menu entry's click.
+    pub fn channel_of(&self, message: u64) -> Option<u64> {
+        self.lock().channels.get(&message).copied()
+    }
+
+    /// Notes the channel of `message`.
+    fn seen(&self, message: &Val) {
+        if let (Some(id), Some(channel)) = (message.id_at(&["id"]), message.id_at(&["channel_id"]))
+        {
+            self.lock().channels.insert(id, channel);
+        }
     }
 
     /// Takes what is under `message` away.
@@ -373,6 +394,12 @@ fn answer(host: &dyn Host, result: Result<Translation, String>) -> String {
     }
 }
 
+/// A page of a channel's messages.
+fn is_history(method: &str, route: &str) -> bool {
+    let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
+    method == "GET" && matches!(seg.as_slice(), ["channels", _, "messages"])
+}
+
 fn is_send(method: &str, route: &str) -> bool {
     let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
     method == "POST" && matches!(seg.as_slice(), ["channels", _, "messages"])
@@ -551,7 +578,9 @@ impl Plugin for Translate {
             EventKind::RestRequest { method, route } => {
                 is_interaction(method, route) || is_send(method, route)
             }
-            EventKind::RestResponse { method, route } => is_send(method, route),
+            EventKind::RestResponse { method, route } => {
+                is_send(method, route) || is_history(method, route)
+            }
             EventKind::Dispatch { name } => {
                 matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
             }
@@ -573,8 +602,14 @@ impl Plugin for Translate {
                 message_id,
             }) => self.clicked(host, channel_id, message_id),
             Event::Dispatch { name, payload, .. } => match name {
-                "MESSAGE_CREATE" => self.translations.named(dispatch_data(payload)),
-                "MESSAGE_UPDATE" => self.translations.updated(dispatch_data(payload)),
+                "MESSAGE_CREATE" => {
+                    self.translations.seen(dispatch_data(payload));
+                    self.translations.named(dispatch_data(payload))
+                }
+                "MESSAGE_UPDATE" => {
+                    self.translations.seen(dispatch_data(payload));
+                    self.translations.updated(dispatch_data(payload))
+                }
                 _ => {}
             },
             Event::RestResponse {
@@ -583,6 +618,16 @@ impl Plugin for Translate {
                 status: 200..=299,
                 body,
             } if is_send(method, route) => self.translations.named(body),
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                body,
+            } if is_history(method, route) => {
+                for message in body.as_list() {
+                    self.translations.seen(message);
+                }
+            }
             Event::RestRequest {
                 method,
                 route,
@@ -931,6 +976,31 @@ mod tests {
             extra: &mut Vec::new(),
         };
         assert_eq!(p.on_event(h, event), Verdict::Pass);
+    }
+
+    #[test]
+    fn the_channel_of_each_message_seen_is_kept_for_the_rows_button() {
+        let (model, p) = with_model();
+        let mut h = Rec::default();
+        gateway(&p, &mut h, "MESSAGE_CREATE", r#"{"id":"11","channel_id":"8","content":"a"}"#);
+        gateway(&p, &mut h, "MESSAGE_UPDATE", r#"{"id":"12","channel_id":"9","content":"b"}"#);
+        let mut page = j(r#"[{"id":"13","channel_id":"7"},{"id":"14","channel_id":"7"}]"#);
+        let event = Event::RestResponse {
+            method: "GET",
+            route: "/channels/7/messages",
+            status: 200,
+            body: &mut page,
+        };
+        assert!(p.wants(&event.kind()));
+        p.on_event(&mut h, event);
+        assert_eq!(
+            [11, 12, 13, 14, 15].map(|id| model.channel_of(id)),
+            [Some(8), Some(9), Some(7), Some(7), None]
+        );
+        assert!(!p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/7/pins"
+        }));
     }
 
     #[test]

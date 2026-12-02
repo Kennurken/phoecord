@@ -360,6 +360,24 @@ unsafe fn set_length(style: *mut u8, field: usize, tag: u32, value: f32) {
     }
 }
 
+/// What [`Builders::compose`] makes of a view's element (2.4.9): a root `div` holding the
+/// element (wrapped in a styled `div`, or left out), the children below it, and children pinned
+/// over it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Composed<'a> {
+    /// The style of a `div` around the client's element (red text, a wash). `None`: no wrapper.
+    pub around: Option<Style>,
+    /// Leave the client's element out (a collapsed deleted message). It is not dropped here: it
+    /// stays in the frame's arena, which drops it with the frame.
+    pub hide: bool,
+    /// The root names this hover group, so pinned children can wait on it.
+    pub group: Option<&'static str>,
+    /// Below the element, in order.
+    pub below: &'a [Child],
+    /// Pinned over the element at this place (a hover button).
+    pub pinned: Option<(&'a [Child], Placement)>,
+}
+
 /// What [`Builders::mark`] does to a view's element.
 #[derive(Clone, Copy, Debug)]
 pub struct Marking<'a> {
@@ -729,6 +747,104 @@ impl Builders {
             (self.into_any)(out, address(&mut root));
         }
         Ok(())
+    }
+
+    /// Replaces the element at `out` with a root `div` as `composed` says. A part that cannot be
+    /// styled is left out: without styling there is no wrapper style, no group and nothing
+    /// pinned (unpinned children would take the element's room), and the element is never hidden
+    /// (what cannot be shown again stays shown). `Ok(false)` when nothing was asked for that can
+    /// be done; then the element is as it was. On an error no client function has been called.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`]; every [`Child::Ready`] is used here and nowhere else.
+    pub unsafe fn compose(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        composed: &Composed<'_>,
+    ) -> Result<bool, ElementError> {
+        let styling = self.styling.filter(|_| self.layout);
+        let around = composed.around.filter(|_| styling.is_some());
+        let pinned = composed
+            .pinned
+            .filter(|(children, _)| styling.is_some() && !children.is_empty());
+        let hide = composed.hide && styling.is_some();
+        if around.is_none() && pinned.is_none() && !hide && composed.below.is_empty() {
+            return Ok(false);
+        }
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let texts = composed
+            .below
+            .iter()
+            .chain(pinned.iter().flat_map(|(c, _)| c.iter()));
+        if self.text.is_none() && texts.into_iter().any(|c| matches!(c, Child::Text(_))) {
+            return Err(ElementError::NoText);
+        }
+        let location = (&raw const LOCATION) as usize;
+        let mut made = Vec::with_capacity(composed.below.len());
+        for child in composed.below {
+            // SAFETY: forwarded from the caller's contract.
+            made.push(unsafe { self.make(*child)? });
+        }
+        // SAFETY: forwarded from the caller's contract. Every `Div` is fresh when styled; each
+        // value is moved once (a push consumes an `AnyElement`, `into_any` a `Div`); `original`
+        // is moved into the root, or left alone when hidden, before `out` is written over.
+        unsafe {
+            if let (Some(style), Some(styling)) = (around, styling) {
+                let mut wrapper = DivSlot([0; 0x90]);
+                let mut element = AnySlot([0; 4]);
+                (self.div)(address(&mut wrapper), location);
+                style::write((styling.style)(address(&mut wrapper)) as *mut u8, &style);
+                (self.push_child)(address(&mut wrapper) + CHILDREN, address(&mut original));
+                (self.into_any)(address(&mut element), address(&mut wrapper));
+                original = element;
+            }
+            let mut root = DivSlot([0; 0x90]);
+            (self.div)(address(&mut root), location);
+            let mut grouped = false;
+            if let Some(styling) = styling {
+                style::write(
+                    (styling.style)(address(&mut root)) as *mut u8,
+                    &Style {
+                        flex: Some(style::Direction::Column),
+                        ..Style::default()
+                    },
+                );
+                if let Some(name) = composed.group {
+                    grouped = styling.name_group(address(&mut root), name);
+                }
+            }
+            let list = address(&mut root) + CHILDREN;
+            if !hide {
+                (self.push_child)(list, address(&mut original));
+            }
+            for element in &mut made {
+                (self.push_child)(list, address(element));
+            }
+            if let (Some((children, at)), Some(styling)) = (pinned, styling) {
+                let mut holder = DivSlot([0; 0x90]);
+                (self.div)(address(&mut holder), location);
+                if styling.pin(address(&mut holder), at) && (grouped || composed.group.is_none())
+                {
+                    for child in children {
+                        let mut element = self.make(*child)?;
+                        (self.push_child)(address(&mut holder) + CHILDREN, address(&mut element));
+                    }
+                    let mut element = AnySlot([0; 4]);
+                    (self.into_any)(address(&mut element), address(&mut holder));
+                    (self.push_child)(list, address(&mut element));
+                }
+            }
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(true)
     }
 
     /// Makes the element at `out` nearly invisible until the pointer is over it. `Ok(false)`,

@@ -29,6 +29,7 @@ pub mod account;
 pub mod actions;
 #[cfg(feature = "dll")]
 pub mod backup;
+pub mod clock;
 pub mod context_menu;
 #[cfg(all(feature = "dll", windows))]
 pub mod file_dialog;
@@ -47,6 +48,8 @@ pub mod phoecord_page;
 pub mod plugins_page;
 #[cfg(feature = "dll")]
 pub mod profile;
+#[cfg(feature = "dll")]
+pub mod row_ui;
 #[cfg(feature = "dll")]
 pub mod section;
 #[cfg(feature = "dll")]

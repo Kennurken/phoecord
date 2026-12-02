@@ -159,6 +159,8 @@ pub struct Style {
     pub text_size: Option<f32>,
     /// From 0 (invisible) to 1; inherited by everything inside (2.4.9's motion fades with it).
     pub opacity: Option<f32>,
+    /// A line through the text inside, in the text's colour, 1 px.
+    pub strike: bool,
     /// The pointing-hand cursor.
     pub pointer: bool,
     /// Hits on the block do not reach what is drawn under it: the byte at +0x4d9 of its
@@ -173,6 +175,11 @@ const GROW: usize = 0xf0;
 const SHRINK: usize = 0xf8;
 /// `Option<f32>`: the same field `Builders::mark` dims a struck element with.
 const OPACITY: usize = 0x100;
+/// The strike-through's tag (`u32`; 0 is on with the text's colour, [`NO_STRIKE`] unset), and its
+/// thickness (`f32`), the fields `Builders::mark` strikes with.
+const STRIKE: usize = 0x40;
+const STRIKE_THICKNESS: usize = 0x54;
+const NO_STRIKE: u32 = 2;
 const BORDER_WIDTHS: [usize; 4] = [0x110, 0x118, 0x120, 0x128];
 const RADII: [usize; 4] = [0x130, 0x138, 0x140, 0x148];
 /// `Option<Fill>`: the background's kind (0 solid), then at [`BACKGROUND_SPACE`] its colour space,
@@ -277,6 +284,15 @@ impl Style {
         }
         fields.extend(self.grow.map(|v| words(GROW, NONE, SOME, &[v])));
         fields.extend(self.shrink.map(|v| words(SHRINK, NONE, SOME, &[v])));
+        if self.strike {
+            fields.push(words(STRIKE, NO_STRIKE, 0, &[]));
+            fields.push(Field {
+                tag: STRIKE,
+                unset: Tag::Word(NO_STRIKE),
+                at: STRIKE_THICKNESS,
+                bytes: 1.0f32.to_le_bytes().to_vec(),
+            });
+        }
         fields.extend(
             self.opacity
                 .map(|v| words(OPACITY, NONE, SOME, &[v.clamp(0.0, 1.0)])),
@@ -390,6 +406,7 @@ pub(crate) mod stand_in {
             word(offset, NO_ABSOLUTE);
         }
         word(BACKGROUND_SPACE, NO_BACKGROUND);
+        word(STRIKE, NO_STRIKE);
         for offset in [WRAP, DISPLAY, DIRECTION, ALIGN, JUSTIFY, CURSOR] {
             // SAFETY: as above.
             unsafe { at.add(offset).write(NO_ENUM) };
@@ -449,6 +466,7 @@ mod tests {
             text_color: Some(color),
             text_size: Some(14.0),
             opacity: Some(0.25),
+            strike: false,
             pointer: true,
             blocks_hits: false,
         }
@@ -550,5 +568,21 @@ mod tests {
         assert!(close(Hsla::rgb(0xffffff, 1.0), [0.0, 0.0, 1.0, 1.0]));
         // Discord's blurple.
         assert!(close(Hsla::rgb(0x5865f2, 1.0), [0.6527, 0.856, 0.647, 1.0]));
+    }
+
+    #[test]
+    fn a_strike_sets_its_tag_and_a_thickness() {
+        let mut style = fresh();
+        let struck = Style {
+            strike: true,
+            ..Style::default()
+        };
+        // SAFETY: a stand-in `StyleRefinement`.
+        assert!(unsafe { write(style.0.as_mut_ptr(), &struck) });
+        assert_eq!(word(&style, STRIKE), 0);
+        assert_eq!(float(&style, STRIKE_THICKNESS), 1.0);
+        // A second strike finds the tag set and writes nothing.
+        // SAFETY: as above.
+        assert!(!unsafe { write(style.0.as_mut_ptr(), &struck) });
     }
 }

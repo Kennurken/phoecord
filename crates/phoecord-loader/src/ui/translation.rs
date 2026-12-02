@@ -21,7 +21,7 @@ const TEXT_LINES: usize = 40;
 
 /// `text` as lines no longer than [`LINE_BYTES`], broken at its own line ends, else at spaces,
 /// else between characters. Empty lines are left out, and past [`TEXT_LINES`] the rest is `…`.
-fn wrapped(text: &str) -> Vec<String> {
+pub(crate) fn wrapped(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
         let mut rest = line.trim_end();

@@ -185,6 +185,26 @@ impl Motions {
         Entrance::at(self.progress(key, ENTER, now))
     }
 
+    /// How long `key` has been drawn, starting it at `now` the first time; zero when nothing
+    /// animates. For a looping motion (a pulse), with [`Motions::hold`].
+    pub fn elapsed(&mut self, key: Key, now: Instant) -> Duration {
+        if !self.frames {
+            return Duration::ZERO;
+        }
+        let start = *self.started.entry(key).or_insert_with(|| {
+            self.order.push_back(key);
+            now
+        });
+        now.saturating_duration_since(start)
+    }
+
+    /// Keeps asking for frames until `until`: something loops while it is drawn.
+    pub fn hold(&mut self, until: Instant) {
+        if self.frames {
+            self.busy_until = Some(self.busy_until.map_or(until, |b| b.max(until)));
+        }
+    }
+
     /// Starts `key` again at its next [`Motions::progress`]: an element shown again after it
     /// was hidden.
     pub fn restart(&mut self, key: Key) {
@@ -338,6 +358,22 @@ mod tests {
         assert_eq!(m.started.len(), KEPT);
         assert!(!m.started.contains_key(&Key::new("x", 0, 0)));
         assert!(m.started.contains_key(&Key::new("x", KEPT as u64 + 9, 0)));
+    }
+
+    #[test]
+    fn a_held_loop_keeps_frames_coming() {
+        let mut m = Motions::new(true);
+        let t0 = Instant::now();
+        let key = Key::new("p", 1, 0);
+        assert_eq!(m.elapsed(key, t0), Duration::ZERO);
+        assert_eq!(m.elapsed(key, t0 + MS(300)), MS(300));
+        m.hold(t0 + MS(350));
+        assert!(m.moving(t0 + MS(320)));
+        assert!(!m.moving(t0 + MS(400)));
+        let mut off = Motions::new(false);
+        off.hold(t0 + MS(100));
+        assert!(!off.moving(t0));
+        assert_eq!(off.elapsed(key, t0 + MS(5)), Duration::ZERO);
     }
 
     #[test]

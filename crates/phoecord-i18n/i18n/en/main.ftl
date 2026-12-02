@@ -853,6 +853,17 @@ phoenix-permission-bypass-slowmode = Bypass slowmode
 phoenix-translate-translating = Translating…
 phoenix-translate-from = Translated from { $language }
 phoenix-translate-failed = Could not translate: { $error }
+phoenix-translate-dismiss = Dismiss
+phoenix-translate-button = Translate
+# Phoenix: MessageLogger on the message row (task 2.4.9)
+phoenix-row-history = History ({ $count })
+phoenix-row-hide-history = Hide history
+phoenix-row-unlogged = Earlier versions were not logged
+phoenix-row-removed = Removed
+phoenix-row-hidden = Deleted message
+phoenix-row-show = Show
+phoenix-row-hide = Hide
+phoenix-row-sent = sent { $time }
 
 # Phoenix: PhoeCord's settings section, the PhoeCord page (task 2.3.24)
 phoenix-pc-title = PhoeCord
