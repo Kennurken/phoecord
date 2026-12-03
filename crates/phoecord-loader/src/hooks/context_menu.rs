@@ -606,7 +606,7 @@ extern "C" fn noop_drop(_value: usize) {}
 
 /// The handler's call slots: `Fn(&ClickEvent, &mut Window, &mut App)` with `self` (the value in
 /// PhoeCord's `RcBox`: the slot index) first.
-extern "C" fn on_click(value: *const u64, _event: usize, _window: usize, _app: usize) {
+extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: usize) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -637,6 +637,10 @@ extern "C" fn on_click(value: *const u64, _event: usize, _window: usize, _app: u
             let _ = std::thread::Builder::new()
                 .name("phoecord-menu-click".into())
                 .spawn(move || sink.click(&slot.plugin, &slot.entry, click));
+            // The plugin may open a modal on that thread: watch the next frames for it.
+            // SAFETY: a click handler runs on the client's UI thread, outside a draw, with its
+            // own window.
+            unsafe { crate::hooks::modal::watch(window) };
         },
     );
 }

@@ -67,6 +67,23 @@ static VTABLE: VTable = VTable {
 
 static NOTIFY: std::sync::OnceLock<Notify> = std::sync::OnceLock::new();
 
+/// The same box with [`on_poll`] as its `call_once` (2.4.10): a frame-by-frame poll.
+static POLL_VTABLE: VTable = VTable {
+    drop_in_place: AtomicUsize::new(0),
+    size: CLOSURE_SIZE,
+    align: 8,
+    call_once: on_poll,
+};
+
+/// What [`poll`] asks each frame, and the frames it asks with.
+struct Poller {
+    frames: Frames,
+    /// Told the client's `&mut App` outside a draw; `true` when the poll is over.
+    done: fn(usize) -> bool,
+}
+
+static POLLER: std::sync::OnceLock<Poller> = std::sync::OnceLock::new();
+
 /// The callback: `App::notify` of the id the box holds.
 unsafe extern "C-unwind" fn on_next_frame(data: usize, _window: usize, app: usize) {
     // SAFETY: the client calls this through `VTABLE` only, with the box `Frames::request` gave
@@ -76,6 +93,54 @@ unsafe extern "C-unwind" fn on_next_frame(data: usize, _window: usize, app: usiz
         // SAFETY: the client's own `App::notify`, with its own app and an id it gave PhoeCord.
         unsafe { notify(app, id as u32, (id >> 32) as u32) };
     }
+}
+
+/// The poll's callback: asks [`Poller::done`], and for one more frame while it says no and frames
+/// are left (the box's word).
+unsafe extern "C-unwind" fn on_poll(data: usize, window: usize, app: usize) {
+    // SAFETY: as `on_next_frame`: the box `Frames::push` gave the client, its first word ours.
+    let left = unsafe { (data as *const u64).read() };
+    let Some(poller) = POLLER.get() else { return };
+    if (poller.done)(app) || left <= 1 {
+        return;
+    }
+    // SAFETY: the client's UI thread, after its draw, with its own window; the list is checked
+    // for a borrow before the push.
+    let _ = unsafe {
+        poller.frames.push(
+            &crate::hooks::detour::ProcessMemory,
+            window,
+            left - 1,
+            &POLL_VTABLE,
+        )
+    };
+}
+
+/// Sets what [`poll`] asks each frame. The first one set stays.
+pub fn set_poller(frames: Frames, done: fn(usize) -> bool) {
+    let _ = POLLER.set(Poller { frames, done });
+}
+
+/// Asks `done` of [`set_poller`] after each of the next `frames` frames of `window` until it
+/// says it is done: how a UI-thread click waits for what a plugin's thread does with it (2.4.10,
+/// a modal opened from that thread). `false` when no poller is set or nothing was pushed.
+///
+/// # Safety
+/// On the client's UI thread, outside a draw, with its own window.
+pub unsafe fn poll(window: usize, frames: u64) -> bool {
+    let Some(poller) = POLLER.get() else {
+        return false;
+    };
+    // SAFETY: the caller's contract.
+    unsafe {
+        poller.frames.push(
+            &crate::hooks::detour::ProcessMemory,
+            window,
+            frames.max(1),
+            &POLL_VTABLE,
+        )
+    }
+    .is_ok()
 }
 
 /// Marks the views of `entity` dirty now, outside a draw (a click): the window draws again and
@@ -153,6 +218,22 @@ impl Frames {
         if entity >> 32 == 0 {
             return Err(FrameError::NoEntity);
         }
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { self.push(mem, window, entity, &VTABLE) }
+    }
+
+    /// Puts a box holding `word` on `window`'s next-frame list, called through `with`.
+    ///
+    /// # Safety
+    /// As [`Frames::request`]; `window` may also be used outside a draw, on the UI thread.
+    unsafe fn push(
+        &self,
+        mem: &dyn Memory,
+        window: usize,
+        word: u64,
+        with: &'static VTable,
+    ) -> Result<(), FrameError> {
+        let entity = word;
         let list = mem
             .word(window + NEXT_FRAME_CALLBACKS)
             .ok_or(FrameError::Unreadable)?;
@@ -180,11 +261,11 @@ impl Frames {
         }
         // The client's drop glue for this closure: every box `frame_schedule` makes has the same
         // vtable, so one word serves them all.
-        VTABLE.drop_in_place.store(drop, Ordering::Relaxed);
+        with.drop_in_place.store(drop, Ordering::Relaxed);
         // SAFETY: `last + 8` is the vtable word of the box the client has just pushed, in its
         // own list, which nothing borrows; the new vtable has the same drop glue, size and
         // alignment.
-        unsafe { ((last + 8) as *mut usize).write((&raw const VTABLE) as usize) };
+        unsafe { ((last + 8) as *mut usize).write(std::ptr::from_ref(with) as usize) };
         Ok(())
     }
 }

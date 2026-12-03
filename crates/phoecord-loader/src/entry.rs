@@ -1719,7 +1719,7 @@ fn overlay_surface(
 
 /// The modals plugins open (2.3.12): registered in an in-process launch, when the style and click
 /// functions it draws with are found (the text field and the frame functions are optional: without
-/// them a field is only a label, and Escape is seen at the next render of the layer host).
+/// them a field is only a label, and Escape is seen at the next render of the root view).
 #[cfg(target_arch = "x86_64")]
 fn modal_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -1799,12 +1799,15 @@ fn modal_surface(
     let memory = || crate::hooks::detour::ProcessMemory;
     let modals = crate::ui::modal::shared();
     // SAFETY: the builders are the client's own, and the client is only given to the view-render
-    // wrap, on the layer host's render.
+    // wrap, on the root view's render.
     let routed = match scan.frame_requests() {
         Ok(found) => {
             // SAFETY: as above.
             let frames =
                 unsafe { frames::Frames::at(abs(found.rva), abs(found.target.notify_rva)) };
+            // A plugin opens its modal on its own thread: a click watches the next frames for
+            // it (2.4.10).
+            frames::set_poller(frames, modal::redraw_if_wanted);
             let redraw = modal::FrameRedraw::new(frames, memory());
             let client =
                 unsafe { modal::WrapClient::new(builders, memory(), redraw, modal::escape_down) };
@@ -1835,10 +1838,10 @@ fn modal_surface(
     if !routed {
         log.log("modal: clicks not routed");
     }
-    log.log("modal: the layer host is hooked for plugin modals, once the detour is in");
+    log.log("modal: the root view is hooked for plugin modals, once the detour is in");
 }
 
-/// Puts the modal hook on the layer host and routes its clicks; whether the route took.
+/// Puts the modal hook on the root view and routes its clicks; whether the route took.
 #[cfg(target_arch = "x86_64")]
 fn register_modals<C: crate::hooks::modal::ModalClient>(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -2619,8 +2622,8 @@ fn install_view_wraps(
                 // The rows now say what was deleted or edited, so the plugin running in this
                 // process stops writing it into the messages' text; and they show
                 // translations, so Translate stops answering its menu entry in the chat.
-                // A plugin may open a modal only once the layer host's render is wrapped.
-                if on.contains(&View::LayerHost.signature()) {
+                // A plugin may open a modal only once the root view's render is wrapped.
+                if on.contains(&View::App.signature()) {
                     crate::ui::modal::set_available(true);
                 }
                 if on.contains(&View::MessageRow.signature()) {
