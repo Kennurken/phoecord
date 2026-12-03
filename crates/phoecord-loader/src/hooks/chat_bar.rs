@@ -10,7 +10,8 @@
 //! the button, `/phoecord autotranslate` and the menu entry share one switch.
 //!
 //! Needs the style functions (to pin and colour) and the click functions; without either nothing
-//! is drawn. Where the button sits ([`AT`]) is not checked on Phoenix (2.5.1).
+//! is drawn. Checked live on 0.1.0.2208: the button shows, a click flips `autoTranslate` both ways
+//! and the plugin keeps it.
 //!
 //! [`Translations::auto_translate`]: phoecord_plugins::translate::Translations::auto_translate
 //! [`Translations::expect_auto_translate`]: phoecord_plugins::translate::Translations::expect_auto_translate
@@ -30,11 +31,11 @@ pub const CHAT_BAR_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (3 << 20);
 /// The button's key (less [`CHAT_BAR_KEYS`]).
 const KEY_AUTO: usize = 0;
 
-/// Over the chat input's right side, left of the client's gift, GIF, sticker and emoji buttons
-/// (four buttons of about 40 px). Not checked on Phoenix (2.5.1).
+/// Over the chat input's right side, just left of the client's emoji and apps buttons; measured
+/// live on 0.1.0.2208 in a DM (2026-12-03).
 pub const AT: Placement = Placement {
-    top: 10.0,
-    right: 176.0,
+    top: 13.0,
+    right: 100.0,
 };
 
 /// The button for the state `on`, labelled `label`.
