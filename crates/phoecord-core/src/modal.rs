@@ -13,6 +13,8 @@
 pub const MAX_PARTS: usize = 32;
 /// The most characters of any one text of a modal; longer texts are refused by [`Modal::check`].
 pub const MAX_TEXT: usize = 4000;
+/// The longest side of a [`ModalItem::Image`], in pixels; a larger one is refused.
+pub const MAX_IMAGE_SIDE: u32 = 2048;
 
 /// One part of a modal's body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +30,14 @@ pub enum ModalItem {
     /// [`UiEvent::ModalField`](crate::UiEvent::ModalField) with `id` before each action, as long
     /// as it is not empty. A new field is empty: the client's text field cannot be given a value.
     Field { id: String, label: String },
+    /// A picture from an `https` URL, `width` by `height` pixels (task 2.4.10). The client loads
+    /// and draws it as it does its own pictures; where the host cannot build an image element
+    /// the link is shown as text instead.
+    Image {
+        url: String,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// How a button looks.
@@ -100,6 +110,8 @@ pub enum ModalError {
     TooLong,
     /// Two fields or two buttons share an id.
     Duplicate(String),
+    /// An image whose URL is not `https`, or whose size is zero or above [`MAX_IMAGE_SIDE`].
+    BadImage,
 }
 
 impl std::fmt::Display for ModalError {
@@ -109,6 +121,10 @@ impl std::fmt::Display for ModalError {
             ModalError::TooMany => write!(f, "more than {MAX_PARTS} body items or buttons"),
             ModalError::TooLong => write!(f, "a text of more than {MAX_TEXT} characters"),
             ModalError::Duplicate(id) => write!(f, "two fields or two buttons are called {id}"),
+            ModalError::BadImage => write!(
+                f,
+                "an image that is not https, or not 1 to {MAX_IMAGE_SIDE} pixels a side"
+            ),
         }
     }
 }
@@ -142,6 +158,15 @@ impl Modal {
         })
     }
 
+    /// A picture from an `https` URL ([`ModalItem::Image`]).
+    pub fn image(self, url: impl Into<String>, width: u32, height: u32) -> Modal {
+        self.with(ModalItem::Image {
+            url: url.into(),
+            width,
+            height,
+        })
+    }
+
     pub fn button(mut self, button: ModalButton) -> Modal {
         self.buttons.push(button);
         self
@@ -162,9 +187,23 @@ impl Modal {
             || self.body.iter().any(|item| match item {
                 ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => long(t),
                 ModalItem::Field { label, .. } => long(label),
+                ModalItem::Image { url, .. } => long(url),
             });
         if texts_long {
             return Err(ModalError::TooLong);
+        }
+        let side = |n: u32| (1..=MAX_IMAGE_SIDE).contains(&n);
+        let bad_image = self.body.iter().any(|item| match item {
+            ModalItem::Image { url, width, height } => {
+                !url.starts_with("https://")
+                    || url.len() <= "https://".len()
+                    || !side(*width)
+                    || !side(*height)
+            }
+            _ => false,
+        });
+        if bad_image {
+            return Err(ModalError::BadImage);
         }
         let mut fields = std::collections::HashSet::new();
         for item in &self.body {
@@ -260,5 +299,20 @@ mod tests {
             assert_eq!(CloseReason::from_name(reason.name()), Some(reason));
         }
         assert_eq!(CloseReason::from_name("timeout"), None);
+    }
+
+    #[test]
+    fn an_image_must_be_https_and_of_a_bounded_size() {
+        let ok = Modal::new("m", "t").image("https://cdn.discordapp.com/a.png", 64, 64);
+        assert_eq!(ok.check(), Ok(()));
+        for (url, w, h) in [
+            ("http://cdn.discordapp.com/a.png", 64, 64),
+            ("https://", 64, 64),
+            ("https://cdn.discordapp.com/a.png", 0, 64),
+            ("https://cdn.discordapp.com/a.png", 64, MAX_IMAGE_SIDE + 1),
+        ] {
+            let bad = Modal::new("m", "t").image(url, w, h);
+            assert_eq!(bad.check(), Err(ModalError::BadImage), "{url} {w}x{h}");
+        }
     }
 }

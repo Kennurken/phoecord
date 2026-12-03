@@ -9,7 +9,9 @@ pub mod plugin;
 pub mod route;
 mod val;
 
-pub use modal::{ButtonTone, CloseReason, Modal, ModalButton, ModalError, ModalItem};
+pub use modal::{
+    ButtonTone, CloseReason, MAX_IMAGE_SIDE, Modal, ModalButton, ModalError, ModalItem,
+};
 pub use plugin::{
     ChainHost, Event, EventKind, FilePart, Host, HostResponse, LOCAL_DELETE_EVENT, Layer, Manifest,
     MenuEntry, MenuKind, Plugin, SettingKind, SettingSpec, TIMER_EVENT, UiEvent, Verdict,
