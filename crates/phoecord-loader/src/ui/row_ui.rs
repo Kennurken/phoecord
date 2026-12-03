@@ -14,7 +14,8 @@
 //! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
 //! ([`phoecord_plugins::fake_nitro_view`]) gets a line under it naming them, with Vencord's notice
 //! ("renders like a real emoji only for you") at its end, shown while the row is hovered. Vencord puts that
-//! notice in the emoji's popout; the images themselves are task 2.4.10.
+//! notice in the emoji's popout. Over the line, the emoji and stickers themselves (2.4.10, with
+//! the client's image element of 2.4.12; not drawn where it is not located).
 
 use super::actions::Actions;
 use super::kit::{Axis, Hover, Node, Press, Size, Surface, Tone};
@@ -180,6 +181,11 @@ impl RowPlan {
 
 /// The most names listed on FakeNitro's line; the rest are counted.
 const FAKE_NAMES: usize = 6;
+/// The most emoji and stickers FakeNitro draws in a row (2.4.10), and their sizes.
+const FAKE_EMOJI_IMAGES: usize = 16;
+const FAKE_STICKER_IMAGES: usize = 3;
+const FAKE_EMOJI_PX: f32 = 32.0;
+const FAKE_STICKER_PX: f32 = 160.0;
 
 /// How long one pulse of "Translating…" takes.
 const PULSE: Duration = Duration::from_millis(1200);
@@ -256,8 +262,33 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
     out
 }
 
-/// FakeNitro's line: a pill, the names, and the notice while the row is hovered.
+/// FakeNitro's pictures (2.4.10): the emoji, then the stickers, over its line. Where the client's
+/// image element is not located they are not drawn and the line stays alone.
+fn fake_images(fake: &Transformed) -> Vec<Node> {
+    let emojis = fake
+        .emojis
+        .iter()
+        .take(FAKE_EMOJI_IMAGES)
+        .map(|e| Node::image(e.image_url(64), FAKE_EMOJI_PX, FAKE_EMOJI_PX));
+    let stickers = fake
+        .stickers
+        .iter()
+        .take(FAKE_STICKER_IMAGES)
+        .map(|s| Node::image(s.image_url(160), FAKE_STICKER_PX, FAKE_STICKER_PX));
+    emojis.chain(stickers).collect()
+}
+
+/// FakeNitro's pictures over its line: a pill, the names, and the notice while the row is hovered.
 fn fake_nitro(id: u64, fake: &Transformed, ctx: &mut Ctx<'_>) -> Node {
+    let line = fake_line(id, fake, ctx);
+    let images = fake_images(fake);
+    if images.is_empty() {
+        return line;
+    }
+    Node::column(4.0, vec![Node::row(4.0, images).wrap_children(), line])
+}
+
+fn fake_line(id: u64, fake: &Transformed, ctx: &mut Ctx<'_>) -> Node {
     let names: Vec<String> = fake
         .emojis
         .iter()
@@ -598,7 +629,23 @@ mod tests {
             texts.iter().any(|t| t.contains("FakeNitro emoji")),
             "{texts:?}"
         );
-        let line = out.below[0].boxed().expect("one line");
+        // The pictures (2.4.10) over the line.
+        let column = out.below[0].boxed().expect("pictures and a line");
+        let pictures = column.children[0].boxed().unwrap();
+        let urls: Vec<&str> = pictures
+            .children
+            .iter()
+            .filter_map(|n| match n {
+                Node::Image { url, width, .. } if *width == FAKE_EMOJI_PX => Some(url.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(urls.len(), 2);
+        assert!(
+            urls[0].starts_with("https://cdn.discordapp.com/emojis/"),
+            "{urls:?}"
+        );
+        let line = column.children[1].boxed().expect("one line");
         let notice = line.children.last().and_then(Node::boxed).unwrap();
         assert!(matches!(
             notice.hover,

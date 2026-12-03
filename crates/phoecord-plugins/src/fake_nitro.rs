@@ -17,7 +17,7 @@
 //! [`crate::fake_nitro_view`] (task 2.4.9).
 
 use crate::fake_nitro_view::{self, Rules, View};
-use crate::state::dispatch_data;
+use crate::state::{dispatch_data, dispatch_data_mut};
 use phoecord_core::route::message_route_channel;
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::sync::{Arc, Mutex};
@@ -200,7 +200,15 @@ impl Plugin for FakeNitro {
                 for message in body.as_list() {
                     self.view.observe_message(message, rules);
                 }
-                Verdict::Pass
+                let mut changed = false;
+                for message in body.as_list_mut().into_iter().flatten() {
+                    changed |= self.view.hide_embeds(message);
+                }
+                if changed {
+                    Verdict::Changed
+                } else {
+                    Verdict::Pass
+                }
             }
             Event::Dispatch { name, payload, .. } if fake_nitro_view::EVENTS.contains(&name) => {
                 // Before `unlock_pickers` rewrites the tier.
@@ -208,6 +216,10 @@ impl Plugin for FakeNitro {
                     .observe(name, dispatch_data(payload), Rules::read(host));
                 if matches_dispatch(name) {
                     unlock_pickers(self, host, name, payload)
+                } else if matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
+                    && self.view.hide_embeds(dispatch_data_mut(payload))
+                {
+                    Verdict::Changed
                 } else {
                     Verdict::Pass
                 }
@@ -515,6 +527,54 @@ mod tests {
         let mut history = json(&format!(r#"[{{"id":"6","content":"{link}"}}]"#));
         chain.rest_response(&mut host, "GET", "/channels/11/messages", 200, &mut history);
         assert!(view.message(6).is_some());
+    }
+
+    #[test]
+    fn once_rows_draw_the_images_their_embeds_are_hidden() {
+        let view = Arc::new(View::default());
+        let chain = Chain::new(vec![Box::new(FakeNitro::with_view(view.clone()))]);
+        let mut host = TestHost {
+            signed_in: true,
+            ..TestHost::default()
+        };
+        let mut extra = Vec::new();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut extra);
+        let link = "https://cdn.discordapp.com/emojis/222222.png";
+        let frame = |id: u32, content: &str| {
+            json(&format!(
+                r#"{{"op":0,"t":"MESSAGE_UPDATE","d":{{"id":"{id}",{content}"embeds":[
+                {{"type":"image","url":"{link}"}},{{"type":"rich","url":"https://example.com"}}]}}}}"#
+            ))
+        };
+        // Before: the client keeps its embeds.
+        let mut created = frame(5, &format!(r#""content":"{link}","#));
+        let out = chain.dispatch(&mut host, "MESSAGE_UPDATE", &mut created, &mut extra);
+        assert_eq!(out, Outcome::Untouched);
+        // After: the link's embed goes, the other stays; an embed update without text too.
+        view.show_images();
+        let mut later = frame(5, "");
+        let out = chain.dispatch(&mut host, "MESSAGE_UPDATE", &mut later, &mut extra);
+        assert_ne!(out, Outcome::Untouched);
+        let embeds = later.at(&["d", "embeds"]).unwrap().as_list();
+        assert_eq!(embeds.len(), 1);
+        assert_eq!(embeds[0].str_at(&["type"]), Some("rich"));
+        // And in the history.
+        let mut history = json(&format!(
+            r#"[{{"id":"6","content":"{link}","embeds":[{{"url":"{link}"}}]}}]"#
+        ));
+        chain.rest_response(&mut host, "GET", "/channels/11/messages", 200, &mut history);
+        assert!(
+            history.as_list()[0]
+                .get("embeds")
+                .unwrap()
+                .as_list()
+                .is_empty()
+        );
+        let e = &view.message(6).unwrap().emojis[0];
+        assert_eq!(
+            e.image_url(48),
+            "https://cdn.discordapp.com/emojis/222222.webp?size=48"
+        );
     }
 
     #[test]

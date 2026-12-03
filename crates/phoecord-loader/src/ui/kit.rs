@@ -118,6 +118,13 @@ pub enum Node {
         tone: Tone,
         size: Size,
     },
+    /// A picture from an `https` URL, `width` by `height` pixels (2.4.10, the client's image
+    /// element of 2.4.12); nothing is drawn where it cannot be built.
+    Image {
+        url: String,
+        width: f32,
+        height: f32,
+    },
     Box(Boxed),
 }
 
@@ -194,6 +201,14 @@ impl Node {
             .press(press)
     }
 
+    pub fn image(url: impl Into<String>, width: f32, height: f32) -> Node {
+        Node::Image {
+            url: url.into(),
+            width,
+            height,
+        }
+    }
+
     pub fn dot(tone: Tone, size: f32) -> Node {
         Node::stack(Axis::Row, 0.0, Vec::new()).surface(Surface::Dot { tone, size })
     }
@@ -202,7 +217,7 @@ impl Node {
     pub fn boxed(&self) -> Option<&Boxed> {
         match self {
             Node::Box(b) => Some(b),
-            Node::Text { .. } => None,
+            Node::Text { .. } | Node::Image { .. } => None,
         }
     }
 
@@ -251,6 +266,7 @@ impl Node {
         fn walk<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
             match node {
                 Node::Text { text, .. } => out.push(text),
+                Node::Image { .. } => {}
                 Node::Box(b) => b.children.iter().for_each(|c| walk(c, out)),
             }
         }

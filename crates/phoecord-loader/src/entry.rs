@@ -2303,7 +2303,16 @@ fn row_ui_surface(
 ) {
     use crate::hooks::{frames::Frames, message_row, row_ui};
     // SAFETY: the style's layout was located in this image.
-    let builders = unsafe { builders.with_layout() };
+    let mut builders = unsafe { builders.with_layout() };
+    // FakeNitro's emoji and stickers (2.4.10); once the rows are on, the plugin hides the embeds
+    // they would show twice.
+    match located_images(scan, base) {
+        Ok(images) => {
+            builders = builders.with_images(images);
+            ROW_IMAGES.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Err(e) => log.log(&format!("message rows: no pictures ({e})")),
+    }
     let builders = match scan.element_clicks() {
         // SAFETY: each address is the unique match of that function's locator in this image.
         Ok(clicks) => builders.with_clicks(unsafe {
@@ -2617,6 +2626,9 @@ fn install_view_wraps(
                 if on.contains(&View::MessageRow.signature()) {
                     phoecord_plugins::message_logger::shared_marks().show_in_rows();
                     phoecord_plugins::translate::shared_translations().show_in_rows();
+                    if ROW_IMAGES.load(std::sync::atomic::Ordering::Relaxed) {
+                        phoecord_plugins::fake_nitro_view::shared_view().show_images();
+                    }
                 }
                 true
             }
@@ -2814,6 +2826,9 @@ fn start_in_process(
         Logger::from_env().log("in-process: not on this architecture; nothing hooked");
     }
 }
+
+/// Whether the message rows got the image functions: FakeNitro's pictures are drawn.
+static ROW_IMAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The client's image functions (2.4.12), for the surfaces that draw pictures.
 fn located_images(
