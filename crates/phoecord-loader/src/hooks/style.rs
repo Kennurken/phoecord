@@ -149,6 +149,12 @@ pub struct Style {
     pub margin: Option<Edges>,
     pub width: Option<Length>,
     pub height: Option<Length>,
+    /// The least and the most height (2.4.10: a modal's panel and its scrolling body).
+    pub min_height: Option<Length>,
+    pub max_height: Option<Length>,
+    /// What does not fit scrolls up and down (`overflow-y: scroll`); the wheel moves it only on a
+    /// block with an id ([`crate::hooks::element::Block::id`]), else it is only cut off.
+    pub scroll_y: bool,
     pub background: Option<Hsla>,
     pub border: Option<Border>,
     /// All four corners, in pixels.
@@ -194,7 +200,16 @@ const PADDING: [usize; 4] = [0x198, 0x1a0, 0x1a8, 0x1b0];
 const GAPS: [usize; 2] = [0x1b8, 0x1c0];
 const WIDTH: usize = 0x1e8;
 const HEIGHT: usize = 0x1f0;
+/// `min_size.height` and `max_size.height` (`max_size.width` is at 0x208), found live on
+/// 0.1.0.2208 (ken, 2026-12-03: a panel's height capped by the one, its overflow cut by the
+/// other).
+const MIN_HEIGHT: usize = 0x200;
+const MAX_HEIGHT: usize = 0x210;
 const MARGIN: [usize; 4] = [0x218, 0x220, 0x228, 0x230];
+/// `overflow.y` (`overflow.x` is the byte before), one byte, `Overflow::Scroll` = [`SCROLL`]
+/// (found live with the heights above).
+const OVERFLOW_Y: usize = 0x271;
+const SCROLL: u8 = 3;
 const BORDER_COLOR: usize = 0x250;
 const WRAP: usize = 0x276;
 const DISPLAY: usize = 0x277;
@@ -309,6 +324,11 @@ impl Style {
             fields.extend(sides.map(|(at, px)| length(at, Length::Px(px))));
         }
         fields.extend(self.width.map(|w| length(WIDTH, w)));
+        fields.extend(self.min_height.map(|h| length(MIN_HEIGHT, h)));
+        fields.extend(self.max_height.map(|h| length(MAX_HEIGHT, h)));
+        if self.scroll_y {
+            fields.push(byte(OVERFLOW_Y, SCROLL));
+        }
         fields.extend(self.height.map(|h| length(HEIGHT, h)));
         if let Some(color) = self.background {
             // A solid fill in sRGB; the gradient's fields stay zero.
@@ -399,7 +419,10 @@ pub(crate) mod stand_in {
         for offset in PADDING.into_iter().chain(GAPS) {
             word(offset, NO_DEFINITE);
         }
-        for offset in MARGIN.into_iter().chain([WIDTH, HEIGHT]) {
+        for offset in MARGIN
+            .into_iter()
+            .chain([WIDTH, HEIGHT, MIN_HEIGHT, MAX_HEIGHT])
+        {
             word(offset, NO_LENGTH);
         }
         for offset in BORDER_WIDTHS.into_iter().chain(RADII).chain([FONT_SIZE]) {
@@ -407,7 +430,7 @@ pub(crate) mod stand_in {
         }
         word(BACKGROUND_SPACE, NO_BACKGROUND);
         word(STRIKE, NO_STRIKE);
-        for offset in [WRAP, DISPLAY, DIRECTION, ALIGN, JUSTIFY, CURSOR] {
+        for offset in [WRAP, DISPLAY, DIRECTION, ALIGN, JUSTIFY, CURSOR, OVERFLOW_Y] {
             // SAFETY: as above.
             unsafe { at.add(offset).write(NO_ENUM) };
         }
@@ -460,6 +483,9 @@ mod tests {
             margin: Some(Edges::xy(5.0, 6.0)),
             width: Some(Length::Fraction(1.0)),
             height: Some(Length::Auto),
+            min_height: Some(Length::Px(0.0)),
+            max_height: Some(Length::Fraction(0.9)),
+            scroll_y: true,
             background: Some(color),
             border: Some(Border { width: 1.5, color }),
             radius: Some(12.0),
@@ -477,8 +503,9 @@ mod tests {
         let mut style = fresh();
         // SAFETY: a stand-in `StyleRefinement`.
         assert!(unsafe { write(style.0.as_mut_ptr(), &all()) });
-        let bytes = [DISPLAY, DIRECTION, WRAP, ALIGN, JUSTIFY, CURSOR].map(|at| style.0[at]);
-        assert_eq!(bytes, [1, 1, 1, 4, 6, 5]);
+        let bytes =
+            [DISPLAY, DIRECTION, WRAP, ALIGN, JUSTIFY, CURSOR, OVERFLOW_Y].map(|at| style.0[at]);
+        assert_eq!(bytes, [1, 1, 1, 4, 6, 5, 3]);
         for (at, tag, value) in [
             (GROW, 1, 1.0),
             (SHRINK, 1, 0.0),
@@ -493,6 +520,8 @@ mod tests {
             (0x220, 0, 5.0),
             (WIDTH, 2, 1.0),
             (HEIGHT, u32::MAX, 0.0),
+            (MIN_HEIGHT, 0, 0.0),
+            (MAX_HEIGHT, 2, 0.9),
             (0x110, 0, 1.5),
             (0x128, 0, 1.5),
             (0x130, 0, 12.0),

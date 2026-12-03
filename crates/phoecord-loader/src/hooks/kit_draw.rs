@@ -207,6 +207,7 @@ impl KitDraw<'_> {
                     click,
                     children: &children,
                     hover,
+                    id: None,
                 };
                 // SAFETY: forwarded from the caller's contract; each child is used once.
                 unsafe { self.builders.block(&block) }
