@@ -879,7 +879,7 @@ impl PermissionsViewer {
             UiEvent::UserMenuAction {
                 entry: MENU_USER, ..
             } => {
-                let body = host.t("notice-no-server", &[]);
+                let body = host.t("perm-no-server", &[]);
                 return host.notify("PermissionsViewer", &body);
             }
             UiEvent::ServerMenuAction {
@@ -906,12 +906,12 @@ impl PermissionsViewer {
             _ => return,
         };
         let Some(modal) = modal else {
-            let body = host.t("notice-not-known", &[]);
+            let body = host.t("perm-not-known", &[]);
             return host.notify("PermissionsViewer", &body);
         };
         if let Err(e) = host.open_modal(modal) {
             host.log(&format!("permissions_viewer: no window ({e})"));
-            let body = host.t("notice-no-window", &[]);
+            let body = host.t("perm-no-window", &[]);
             host.notify("PermissionsViewer", &body);
         }
     }
@@ -1154,9 +1154,9 @@ Bobby: Send Messages"]
         let no_server = click(&model, true, user(5, None));
         let no_modals = click(&model, false, user(5, Some(1)));
         for (h, key) in [
-            (stranger, "notice-not-known"),
-            (no_server, "notice-no-server"),
-            (no_modals, "notice-no-window"),
+            (stranger, "perm-not-known"),
+            (no_server, "perm-no-server"),
+            (no_modals, "perm-no-window"),
         ] {
             assert!(h.modals.is_empty());
             assert_eq!(h.notes[0].1, crate::testutil::tr("", key, &[]), "{key}");

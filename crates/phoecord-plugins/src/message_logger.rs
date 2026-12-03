@@ -116,7 +116,7 @@ pub fn history_window(host: &dyn Host, mark: &Mark) -> Modal {
         let line = host.t("window-removed", &[("files", &names.join(", "))]);
         items.push(ModalItem::Muted(cut(&line)));
     }
-    let mut modal = Modal::new(WINDOW, host.t("window-title", &[]));
+    let mut modal = Modal::new(WINDOW, host.t("history-title", &[]));
     for item in items {
         modal = modal.with(item);
     }
@@ -871,9 +871,9 @@ impl Plugin for MessageLogger {
                     let key = match e {
                         Some(e) => {
                             host.log(&format!("message_logger: no window ({e})"));
-                            "notice-no-window"
+                            "history-no-window"
                         }
-                        None => "notice-no-history",
+                        None => "history-none",
                     };
                     let body = host.t(key, &[]);
                     host.notify("MessageLogger", &body);
@@ -1595,7 +1595,7 @@ hej"
         }));
         click(&p, &mut h, open);
         assert!(h.modals.is_empty());
-        assert_eq!(h.notes, [crate::testutil::tr("", "notice-no-history", &[])]);
+        assert_eq!(h.notes, [crate::testutil::tr("", "history-none", &[])]);
         dispatch(&p, &mut h, CREATE);
         dispatch(&p, &mut h, EDIT);
         dispatch(&p, &mut h, DELETE);
@@ -1622,7 +1622,7 @@ hej"
         click(&p, &mut plain, open);
         assert_eq!(
             plain.notes,
-            [crate::testutil::tr("", "notice-no-window", &[])]
+            [crate::testutil::tr("", "history-no-window", &[])]
         );
     }
 
