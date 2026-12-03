@@ -17,3 +17,13 @@ setting-sent-input = Язык ваших сообщений
 setting-sent-output = Переводить ваши сообщения на
 setting-received-input = Язык входящих сообщений
 setting-received-output = Переводить входящие на
+
+# The window (2.4.10)
+menu-translate-window = Настройки перевода
+window-title = Перевод
+window-auto-on = Автоперевод включён: ваши сообщения переводятся перед отправкой.
+window-auto-off = Автоперевод выключен.
+window-hint = Оставьте поле пустым, чтобы не менять язык. Введите код вроде de или название вроде German; auto определяет язык исходника.
+window-save = Сохранить
+window-close = Закрыть
+window-not-here = Окну перевода нужен PhoeCord внутри Phoenix; используйте вкладку настроек или /phoecord translate.

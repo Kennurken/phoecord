@@ -691,7 +691,10 @@ impl Plugin for ViewIcons {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),
             EventKind::RestResponse { method, route } => is_profile(method, route),
-            EventKind::Ui { name } => matches!(*name, "user_menu_action" | "server_menu_action"),
+            EventKind::Ui { name } => matches!(
+                *name,
+                "user_menu_action" | "server_menu_action" | "modal_action" | "modal_closed"
+            ),
             _ => false,
         }
     }
@@ -1221,6 +1224,9 @@ mod tests {
         };
         plugin.on_event(&mut h, Event::Ui(banner));
         assert!(h.notes.is_empty());
+        for name in ["modal_action", "modal_closed"] {
+            assert!(plugin.wants(&EventKind::Ui { name }), "{name}");
+        }
         let modal = &h.modals[0];
         assert_eq!(modal.id, WINDOW);
         let phoecord_core::ModalItem::Image { url, width, height } = &modal.body[0] else {
