@@ -31,11 +31,13 @@ pub const CHAT_BAR_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (3 << 20);
 /// The button's key (less [`CHAT_BAR_KEYS`]).
 const KEY_AUTO: usize = 0;
 
-/// Over the chat input's right side, just left of the client's emoji and apps buttons; measured
-/// live on 0.1.0.2208 in a DM (2026-12-03).
+/// Over the chat input's right side, left of the client's buttons: a server channel has five
+/// (gift, GIF, stickers, emoji, apps), a bot's DM two, and a button placed for the DM covered
+/// the server's (measured live on 0.1.0.2208, 2026-12-03).
 pub const AT: Placement = Placement {
     top: 13.0,
-    right: 100.0,
+    right: 212.0,
+    from_bottom: false,
 };
 
 /// The button for the state `on`, labelled `label`.
