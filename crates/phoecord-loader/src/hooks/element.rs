@@ -1073,9 +1073,10 @@ impl Builders {
     /// Puts `children` over the whole of the element at `out` (2.3.12, a modal over the layer
     /// stack): a new `div` as large as its parent holds the element and an absolutely placed
     /// `div` that covers all of it, with the children in it. Like [`Builders::overlay`], but the
-    /// pinned `div` is as large as the element, so a scrim in it dims all of it. `Ok(false)`, with
-    /// the element left as it was, when there is nothing to add, no styling, or a fresh `Div` does
-    /// not look as expected.
+    /// pinned `div` is as large as the element, so a scrim in it dims all of it. The new `div` is a
+    /// flex column, as with [`Builders::overlay_column`]: the element it holds (`DiscordApp`'s
+    /// content) keeps its height. `Ok(false)`, with the element left as it was, when there is
+    /// nothing to add, no styling, or a fresh `Div` does not look as expected.
     ///
     /// # Safety
     /// As [`Builders::mark`].
@@ -1111,7 +1112,7 @@ impl Builders {
         let styled = unsafe {
             (self.div)(address(&mut root), location);
             (self.div)(address(&mut holder), location);
-            styling.fill(address(&mut root))
+            styling.fill_column(address(&mut root))
                 && styling.fill(address(&mut holder))
                 && styling.pin(
                     address(&mut holder),
@@ -1781,6 +1782,16 @@ mod tests {
         );
         assert_eq!((holder.width.0, holder.height.0), (RELATIVE, RELATIVE));
         assert_eq!((holder.top.0, holder.right.0), (PIXELS, PIXELS));
+        let root = &looks
+            .iter()
+            .find(|l| l.layout.position != ABSOLUTE && l.layout.width.0 == RELATIVE)
+            .expect("the root fills its parent")
+            .layout;
+        assert_eq!(
+            (root.display, root.direction),
+            (FLEX_DISPLAY, COLUMN),
+            "the root is a flex column, so the element keeps its height"
+        );
         let calls = stand_in::take();
         let Some(stand_in::Call::Push { child, .. }) = calls
             .iter()

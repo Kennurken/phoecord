@@ -23,9 +23,9 @@
 //! **Run on Phoenix 0.1.0.2208** (2.4.10, ken's sandbox): the first plan, a hook on
 //! `nav::overlays::LayerHost`'s render, never ran there (the client did not call that render
 //! once in minutes, its own dialogs open or not), so no modal was ever drawn. On the root view a
-//! modal shows, its buttons, Escape and a click outside close it, and its pictures load. Known
-//! limits: the content under the scrim is laid out a little shorter while a modal is open (it is
-//! put in a new parent), and a panel taller than the window is cut off (no scrolling).
+//! modal shows, its buttons, Escape and a click outside close it, and its pictures load. The
+//! content's new parent is a flex column, as its own is, so it keeps its height under the scrim.
+//! Known limit: a panel taller than the window is cut off (no scrolling).
 //!
 //! **Redraw.** A plugin opens a modal on its own thread, where the client cannot be told to draw
 //! again; the opening only raises a flag ([`crate::ui::modal::take_redraw`]). A click on the UI
@@ -223,10 +223,10 @@ pub unsafe fn watch(window: usize) {
     }
 }
 
-/// Where `DiscordApp`'s render puts the window's content element in its output: one
-/// `AnyElement` of four words (ken's live run, 0.1.0.2208; the start of the output is not an
-/// element). [`Builders::cover`] checks its shape and refuses anything else.
-pub const APP_CONTENT: usize = 0x40;
+/// Where `DiscordApp`'s render puts the window's content element in its output (the overlay's
+/// [`crate::hooks::overlay::APP_CONTENT`]). [`Builders::cover`] checks its shape and refuses
+/// anything else.
+pub const APP_CONTENT: usize = crate::hooks::overlay::APP_CONTENT;
 
 /// Registers the hook for every render of the root view.
 pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogFn) {
