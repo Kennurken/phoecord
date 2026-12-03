@@ -10,10 +10,13 @@
 //! platform. Its closure then looks that word up in a registry of the client's own animations.
 //!
 //! [`Frames::request`] calls it with the rendered view's entity id, then gives the box it just
-//! pushed PhoeCord's own vtable ([`VTABLE`]): same size, same alignment, no drop glue, and a
-//! `call_once` that calls `App::notify` (signature `app_notify`) with that id. GPUI calls a
-//! `Box<dyn FnOnce>` through its vtable and frees it with the vtable's size and alignment, so the
-//! client's allocation is freed as it would have been.
+//! pushed PhoeCord's own vtable ([`VTABLE`]): the client's own drop glue, same size, same
+//! alignment, and a `call_once` that calls `App::notify` (signature `app_notify`) with that id.
+//! GPUI calls a `Box<dyn FnOnce>` through its vtable and frees it with the vtable's size and
+//! alignment, so the client's allocation is freed as it would have been. The drop word is copied
+//! from the vtable the client gave the box, never left at 0: a box dropped without being called
+//! (a window closed with the callback pending) goes through it, and the client's code may call it
+//! without a null check.
 //!
 //! A render's last argument is its `&mut Context<T>`: the app at [`CX_APP`] and the entity's id,
 //! two `u32` halves, at [`CX_ENTITY`] (read from the client's own inlined `cx.notify()`s).
@@ -21,6 +24,7 @@
 //! **Not run on Phoenix** (2.5.1).
 
 use crate::hooks::abi::Memory;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// In a `Window`: the next-frame callbacks, an `Rc<RefCell<Vec<Box<dyn FnOnce(&mut Window, &mut
 /// App)>>>>`. In its `RcBox`: the borrow flag, then the `Vec` (capacity, pointer, length).
@@ -44,17 +48,18 @@ pub type Schedule = unsafe extern "C-unwind" fn(usize, u64);
 pub type Notify = unsafe extern "C-unwind" fn(usize, u32, u32);
 type CallOnce = unsafe extern "C-unwind" fn(usize, usize, usize);
 
-/// A Rust `dyn FnOnce` vtable: drop glue (none), size, alignment, `call_once`.
+/// A Rust `dyn FnOnce` vtable: drop glue, size, alignment, `call_once`. The drop glue is the
+/// client's own, written once it is read (an `AtomicUsize` is laid out as a `usize`).
 #[repr(C)]
 struct VTable {
-    drop_in_place: usize,
+    drop_in_place: AtomicUsize,
     size: usize,
     align: usize,
     call_once: CallOnce,
 }
 
 static VTABLE: VTable = VTable {
-    drop_in_place: 0,
+    drop_in_place: AtomicUsize::new(0),
     size: CLOSURE_SIZE,
     align: 8,
     call_once: on_next_frame,
@@ -165,6 +170,7 @@ impl Frames {
             .ok_or(FrameError::NotPushed)?;
         let data = mem.word(last).ok_or(FrameError::Unreadable)?;
         let vtable = mem.word(last + 8).ok_or(FrameError::Unreadable)?;
+        let drop = mem.word(vtable).ok_or(FrameError::Unreadable)?;
         if mem.word(data) != Some(entity as usize)
             || mem.word(vtable + 8) != Some(CLOSURE_SIZE)
             || mem.word(vtable + 16) != Some(8)
@@ -172,8 +178,12 @@ impl Frames {
         {
             return Err(FrameError::NotPushed);
         }
+        // The client's drop glue for this closure: every box `frame_schedule` makes has the same
+        // vtable, so one word serves them all.
+        VTABLE.drop_in_place.store(drop, Ordering::Relaxed);
         // SAFETY: `last + 8` is the vtable word of the box the client has just pushed, in its
-        // own list, which nothing borrows; the new vtable has the same size and alignment.
+        // own list, which nothing borrows; the new vtable has the same drop glue, size and
+        // alignment.
         unsafe { ((last + 8) as *mut usize).write((&raw const VTABLE) as usize) };
         Ok(())
     }
@@ -210,7 +220,11 @@ mod tests {
     #[repr(C, align(8))]
     struct Window([u8; NEXT_FRAME_CALLBACKS + 8]);
 
-    static THEIRS: [usize; 6] = [0, CLOSURE_SIZE, 8, 0, 0, 0];
+    /// The client's drop glue for its closure: nothing to drop.
+    unsafe extern "C-unwind" fn their_drop(_data: usize) {}
+
+    /// The client's vtable; its drop word is set in [`setup`] (a function address is not a const).
+    static THEIRS: Mutex<[usize; 6]> = Mutex::new([0, CLOSURE_SIZE, 8, 0, 0, 0]);
 
     /// What `frame_schedule` does: box the word and a `u32`, push it with its own vtable.
     unsafe extern "C-unwind" fn schedule(window: usize, word: u64) {
@@ -221,7 +235,7 @@ mod tests {
             let data = Box::leak(Box::new([word, 7])).as_mut_ptr() as usize;
             list.ptr
                 .add(list.len)
-                .write([data, THEIRS.as_ptr() as usize]);
+                .write([data, THEIRS.lock().unwrap().as_ptr() as usize]);
             list.len += 1;
         }
     }
@@ -232,6 +246,7 @@ mod tests {
     }
 
     fn setup() -> (Box<Window>, Box<RcList>, Vec<[usize; 2]>) {
+        THEIRS.lock().unwrap()[0] = their_drop as unsafe extern "C-unwind" fn(usize) as usize;
         let mut items = vec![[0usize; 2]; 4];
         let list = Box::new(RcList {
             strong: 1,
@@ -268,6 +283,20 @@ mod tests {
         unsafe { (VTABLE.call_once)(data, 0, 0xA99) };
         assert!(NOTIFIED.lock().unwrap().contains(&(0xA99, 42, 3)));
         assert_eq!((VTABLE.size, VTABLE.align), (CLOSURE_SIZE, 8));
+    }
+
+    #[test]
+    fn the_replaced_vtable_keeps_the_clients_drop_glue() {
+        let (window, _list, items) = setup();
+        let cx: [u32; 4] = [0, 0, 9, 2];
+        // SAFETY: stand-ins and buffers of this test.
+        let result =
+            unsafe { frames().request(&Direct, window.0.as_ptr() as usize, cx.as_ptr() as usize) };
+        assert_eq!(result, Ok(()));
+        assert_eq!(items[0][1], (&raw const VTABLE) as usize);
+        let drop = VTABLE.drop_in_place.load(Ordering::Relaxed);
+        assert_ne!(drop, 0);
+        assert_eq!(drop, THEIRS.lock().unwrap()[0]);
     }
 
     #[test]
