@@ -22,15 +22,22 @@
 //! Message History" (a message) and "Clear Message Log" (a channel) are menu entries of this
 //! plugin: they forget the history, and a message kept after its deletion goes from the screen.
 //!
+//! The history window (task 2.4.10): the message menu's "View Edit History" opens Vencord's
+//! window as a modal where the host draws modals: each logged version with its time, oldest first,
+//! then the current one, the attachments edits removed, and a line when earlier states were
+//! missed. A message with nothing logged, or a host without modals, gets a notification.
+//!
 //! Settings (`[plugins.message_logger]`): `cache_size` (5000), `ignore_self` (true), `ignore_bots`
 //! (false), `show_edits` (true), `write_log` (true), and Vencord's `logDeletes` (true),
 //! `logDeletedAttachments` (true), `ignoreUsers`, `ignoreChannels` and `ignoreGuilds` (ids
 //! separated by commas or spaces). A channel's category does not count for `ignoreChannels`.
 //! Ephemeral messages (only you saw them) are never kept after their deletion.
 
+use phoecord_core::modal::{MAX_PARTS, MAX_TEXT};
 use phoecord_core::route::message_route_channel;
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, ModalItem, Plugin,
+    UiEvent, Val, Verdict,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +53,75 @@ const MIN_CACHE: usize = 100;
 const EPHEMERAL: i64 = 1 << 6;
 const MENU_CLEAR_MESSAGE: &str = "clear_message_history";
 const MENU_CLEAR_CHANNEL: &str = "clear_channel_log";
+const MENU_HISTORY: &str = "view_edit_history";
+/// The history window's modal id.
+const WINDOW: &str = "history";
+
+/// A server time (ISO 8601) as `2026-12-03 15:10`; empty when not known.
+fn short_time(at: Option<&str>) -> String {
+    at.map(|t| t.chars().take(16).collect::<String>().replace('T', " "))
+        .unwrap_or_default()
+}
+
+/// Vencord's history window of `mark`.
+pub fn history_window(host: &dyn Host, mark: &Mark) -> Modal {
+    let cut = |s: &str| -> String { s.chars().take(MAX_TEXT).collect() };
+    let mut items: Vec<ModalItem> = Vec::new();
+    if mark.deleted {
+        items.push(ModalItem::Alert(host.t("window-deleted", &[])));
+    }
+    if mark.has_unlogged_versions() {
+        items.push(ModalItem::Muted(host.t("window-unlogged", &[])));
+    }
+    let current = host.t("window-current", &[]);
+    let versions = mark
+        .history
+        .iter()
+        .map(|v| (v, None))
+        .chain([(&mark.current, Some(current))]);
+    // Two items a version, the newest kept when there are too many: room for the head, the
+    // removed attachments' line and one "earlier versions not shown".
+    let room = (MAX_PARTS - items.len() - 2) / 2;
+    let all: Vec<_> = versions.collect();
+    let skipped = all.len().saturating_sub(room);
+    if skipped > 0 {
+        let more = host.t("window-earlier", &[("count", &skipped.to_string())]);
+        items.push(ModalItem::Muted(more));
+    }
+    for (version, label) in all.into_iter().skip(skipped) {
+        let mut time = short_time(version.at.as_deref());
+        if let Some(label) = label {
+            time = if time.is_empty() {
+                label
+            } else {
+                format!("{time} · {label}")
+            };
+        }
+        if !time.is_empty() {
+            items.push(ModalItem::Muted(time));
+        }
+        let text = if version.content.is_empty() {
+            host.t("window-empty", &[])
+        } else {
+            cut(&version.content)
+        };
+        items.push(ModalItem::Text(text));
+    }
+    if !mark.removed_attachments.is_empty() {
+        let names: Vec<&str> = mark
+            .removed_attachments
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect();
+        let line = host.t("window-removed", &[("files", &names.join(", "))]);
+        items.push(ModalItem::Muted(cut(&line)));
+    }
+    let mut modal = Modal::new(WINDOW, host.t("window-title", &[]));
+    for item in items {
+        modal = modal.with(item);
+    }
+    modal.button(ModalButton::new("close", host.t("window-close", &[])))
+}
 
 struct Entry {
     msg: Val,
@@ -340,6 +416,7 @@ impl MessageLogger {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
+                    MenuEntry::new(MENU_HISTORY, "menu-view-edit-history"),
                     MenuEntry::new(MENU_CLEAR_MESSAGE, "menu-clear-message-history"),
                     MenuEntry::new(MENU_CLEAR_CHANNEL, "menu-clear-channel-log")
                         .in_menu(MenuKind::Channel),
@@ -782,6 +859,28 @@ impl Plugin for MessageLogger {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
             Event::Ui(UiEvent::MenuAction {
+                entry: MENU_HISTORY,
+                message_id,
+                ..
+            }) => {
+                let opened = match self.marks.get(message_id) {
+                    Some(mark) => host.open_modal(history_window(host, &mark)).map_err(Some),
+                    None => Err(None),
+                };
+                if let Err(e) = opened {
+                    let key = match e {
+                        Some(e) => {
+                            host.log(&format!("message_logger: no window ({e})"));
+                            "notice-no-window"
+                        }
+                        None => "notice-no-history",
+                    };
+                    let body = host.t(key, &[]);
+                    host.notify("MessageLogger", &body);
+                }
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::MenuAction {
                 entry: MENU_CLEAR_MESSAGE,
                 message_id,
                 ..
@@ -860,6 +959,9 @@ mod tests {
         lines: Vec<String>,
         /// What was shown to the client alone.
         local: Vec<Val>,
+        draws_modals: bool,
+        modals: Vec<Modal>,
+        notes: Vec<String>,
     }
 
     impl Host for TestHost {
@@ -873,11 +975,24 @@ mod tests {
         fn self_id(&self) -> Option<u64> {
             self.me
         }
-        fn notify(&mut self, _: &str, _: &str) {}
+        fn notify(&mut self, _: &str, body: &str) {
+            self.notes.push(body.into());
+        }
         fn log(&mut self, _: &str) {}
         fn emit_send(&mut self, _: i64, _: Val) {}
         fn emit_dispatch(&mut self, payload: Val) {
             self.local.push(payload);
+        }
+        fn open_modal(&mut self, modal: Modal) -> Result<(), String> {
+            modal.check().map_err(|e| e.to_string())?;
+            if !self.draws_modals {
+                return Err("no modals".into());
+            }
+            self.modals.push(modal);
+            Ok(())
+        }
+        fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
+            crate::testutil::tr("", key, args)
         }
         fn guild_emojis(&self, _: u64) -> Vec<u64> {
             Vec::new()
@@ -1460,6 +1575,81 @@ hej"
             channel_id: 9,
             message_id,
         }
+    }
+
+    #[test]
+    fn the_history_window_shows_each_version_and_the_deletion() {
+        let marks = Arc::new(Marks::default());
+        let p = MessageLogger::with_marks(marks.clone());
+        let mut h = TestHost {
+            draws_modals: true,
+            ..host()
+        };
+        let open = UiEvent::MenuAction {
+            entry: MENU_HISTORY,
+            channel_id: 9,
+            message_id: 95,
+        };
+        assert!(p.wants(&EventKind::Ui {
+            name: "menu_action"
+        }));
+        click(&p, &mut h, open);
+        assert!(h.modals.is_empty());
+        assert_eq!(h.notes, [crate::testutil::tr("", "notice-no-history", &[])]);
+        dispatch(&p, &mut h, CREATE);
+        dispatch(&p, &mut h, EDIT);
+        dispatch(&p, &mut h, DELETE);
+        click(&p, &mut h, open);
+        let window = &h.modals[0];
+        assert_eq!(window.id, WINDOW);
+        let body: Vec<String> = window
+            .body
+            .iter()
+            .map(|item| match item {
+                ModalItem::Text(t) => format!("text {t}"),
+                ModalItem::Muted(t) => format!("muted {t}"),
+                ModalItem::Alert(t) => format!("alert {t}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(body[0], "alert This message was deleted.");
+        assert!(body.contains(&"text v1".to_string()), "{body:?}");
+        assert_eq!(body.last().unwrap(), "text v2");
+        assert!(body.contains(&"muted current".to_string()), "{body:?}");
+        // Without modals the plugin says where the window works.
+        let mut plain = host();
+        dispatch(&p, &mut plain, CREATE);
+        click(&p, &mut plain, open);
+        assert_eq!(
+            plain.notes,
+            [crate::testutil::tr("", "notice-no-window", &[])]
+        );
+    }
+
+    #[test]
+    fn a_long_history_keeps_the_newest_versions_in_one_modal() {
+        let mark = Mark {
+            history: (0..100)
+                .map(|n| Version {
+                    content: format!("v{n}"),
+                    at: Some("2026-12-03T15:10:00.000+00:00".into()),
+                })
+                .collect(),
+            current: Version {
+                content: "now".into(),
+                at: None,
+            },
+            ..Mark::default()
+        };
+        let modal = history_window(&host(), &mark);
+        assert_eq!(modal.check(), Ok(()));
+        assert!(modal.body.len() <= MAX_PARTS);
+        assert_eq!(modal.body.last(), Some(&ModalItem::Text("now".into())));
+        assert!(
+            modal
+                .body
+                .contains(&ModalItem::Muted("2026-12-03 15:10".into()))
+        );
     }
 
     #[test]
