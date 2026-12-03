@@ -35,8 +35,17 @@
 //! A button translates a message by delivering this plugin's `translate` menu action for it
 //! (`UiEvent::MenuAction`). The chat bar button (2.4.11) shows [`Translations::auto_translate`]
 //! and flips it by delivering the channel menu's `auto_translate`
-//! (`UiEvent::ChannelMenuAction`), as a right click on Vencord's button does. Not ported: the
-//! chat bar button's window (2.4.10) and translating only the selected text.
+//! (`UiEvent::ChannelMenuAction`), as a right click on Vencord's button does.
+//!
+//! # The window (task 2.4.10)
+//!
+//! The channel menu's "Translate Settings" opens Vencord's window as a modal (where the host
+//! draws modals): whether auto-translate is on, with a button to flip it, and the four languages
+//! as fields. A field left empty keeps its language; a typed one (a code like `de` or a name like
+//! `German`) is kept in the plugin's kv store as `lang.<setting>` and wins over the setting, as
+//! `autoTranslate`'s kv entry does. An unknown language is told in a notification and not kept.
+//!
+//! Not ported: translating only the selected text.
 
 use crate::commands::{
     Invocation, Kept, Subcommand, invocation, is_interaction, kept_answer, local_message,
@@ -47,7 +56,8 @@ use crate::state::{Bounded, dispatch_data};
 use phoecord_core::plugin::HostResponse;
 use phoecord_core::route::message_route_channel;
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+    ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton,
+    ModalItem, Plugin, UiEvent, Val, Verdict,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -61,6 +71,20 @@ const MENU_TRANSLATE: &str = "translate";
 /// The channel menu's "Auto-translate my messages", which flips `autoTranslate` (as
 /// `/phoecord autotranslate` does); the chat bar button (2.4.11) delivers it too.
 pub const MENU_AUTO_TRANSLATE: &str = "auto_translate";
+/// The channel menu entry that opens the window (2.4.10).
+pub const MENU_WINDOW: &str = "translate_window";
+/// The window's modal id and its buttons.
+const WINDOW: &str = "settings";
+const WINDOW_SAVE: &str = "save";
+const WINDOW_AUTO: &str = "auto";
+const WINDOW_CLOSE: &str = "close";
+/// The language settings the window edits: (setting, default, label key).
+const LANGUAGES: [(&str, &str, &str); 4] = [
+    ("receivedInput", "auto", "setting-received-input"),
+    ("receivedOutput", "en", "setting-received-output"),
+    ("sentInput", "auto", "setting-sent-input"),
+    ("sentOutput", "en", "setting-sent-output"),
+];
 const MESSAGES: usize = 2_000;
 /// Auto-translated sends whose message id has not come back yet.
 const PENDING: usize = 64;
@@ -244,6 +268,8 @@ pub struct Translate {
     manifest: Manifest,
     kept: Kept,
     translations: Arc<Translations>,
+    /// What the user typed in the open window's fields, until its button says what to do.
+    typed: Mutex<Vec<(String, String)>>,
 }
 
 impl Translate {
@@ -268,11 +294,13 @@ impl Translate {
                     MenuEntry::new(MENU_TRANSLATE, "menu-translate"),
                     MenuEntry::new(MENU_AUTO_TRANSLATE, "menu-auto-translate")
                         .in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_WINDOW, "menu-translate-window").in_menu(MenuKind::Channel),
                 ];
                 m
             },
             kept: Kept::default(),
             translations,
+            typed: Mutex::new(Vec::new()),
         }
     }
 
@@ -322,9 +350,15 @@ pub struct Translation {
     pub text: String,
 }
 
+/// A language setting: the window's choice (kv `lang.<key>`), else the setting, else `default`.
 fn setting(host: &dyn Host, key: &str, default: &str) -> String {
-    host.setting(key)
+    host.kv_get(&format!("lang.{key}"))
         .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            host.setting(key)
+                .and_then(|v| v.as_str().map(str::to_string))
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default.to_string())
 }
@@ -437,6 +471,63 @@ impl Translate {
         host.kv_set(KV_AUTO, Val::Bool(on));
         self.translations.expect_auto_translate(on);
         on
+    }
+
+    /// The window: auto-translate's state and the four languages ([`MENU_WINDOW`]).
+    fn window(&self, host: &mut dyn Host) {
+        self.typed_now().clear();
+        let auto = if auto_on(host) {
+            "window-auto-on"
+        } else {
+            "window-auto-off"
+        };
+        let mut modal = Modal::new(WINDOW, host.t("window-title", &[]))
+            .text(host.t(auto, &[]))
+            .with(ModalItem::Muted(host.t("window-hint", &[])));
+        for (key, default, label) in LANGUAGES {
+            let now = setting(host, key, default);
+            let name = language_name(&now).unwrap_or(&now).to_string();
+            let label = format!("{} ({name})", host.t(label, &[]));
+            modal = modal.field(key, label);
+        }
+        let modal = modal
+            .button(
+                ModalButton::new(WINDOW_SAVE, host.t("window-save", &[])).tone(ButtonTone::Primary),
+            )
+            .button(ModalButton::new(
+                WINDOW_AUTO,
+                host.t("menu-auto-translate", &[]),
+            ))
+            .button(ModalButton::new(WINDOW_CLOSE, host.t("window-close", &[])));
+        if let Err(e) = host.open_modal(modal) {
+            host.log(&format!("translate: no window ({e})"));
+            let body = host.t("window-not-here", &[]);
+            host.notify("Translate", &body);
+        }
+    }
+
+    fn typed_now(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.typed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The window's "Save": keeps each typed language, tells the unknown ones.
+    fn save(&self, host: &mut dyn Host) {
+        let typed = std::mem::take(&mut *self.typed_now());
+        for (field, value) in typed {
+            if !LANGUAGES.iter().any(|(key, ..)| *key == field) {
+                continue;
+            }
+            match language_code(&value) {
+                // Only the source may be "detect".
+                Some(code) if code != "auto" || field.ends_with("Input") => {
+                    host.kv_set(&format!("lang.{field}"), Val::Str(code.into()));
+                }
+                _ => {
+                    let body = host.t("translate-bad-language", &[("language", value.trim())]);
+                    host.notify("Translate", &body);
+                }
+            }
+        }
     }
 
     fn run(&self, host: &mut dyn Host, inv: &Invocation) -> String {
@@ -616,7 +707,14 @@ impl Plugin for Translate {
             EventKind::Dispatch { name } => {
                 matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
             }
-            EventKind::Ui { name } => matches!(*name, "menu_action" | "channel_menu_action"),
+            EventKind::Ui { name } => matches!(
+                *name,
+                "menu_action"
+                    | "channel_menu_action"
+                    | "modal_field"
+                    | "modal_action"
+                    | "modal_closed"
+            ),
             _ => false,
         }
     }
@@ -641,6 +739,28 @@ impl Plugin for Translate {
             }) => {
                 self.flip_auto(host);
             }
+            Event::Ui(UiEvent::ChannelMenuAction {
+                entry: MENU_WINDOW, ..
+            }) => self.window(host),
+            Event::Ui(UiEvent::ModalField {
+                modal: WINDOW,
+                field,
+                value,
+            }) => self.typed_now().push((field.into(), value.into())),
+            Event::Ui(UiEvent::ModalAction {
+                modal: WINDOW,
+                action,
+            }) => match action {
+                WINDOW_SAVE => self.save(host),
+                WINDOW_AUTO => {
+                    // The languages typed so far are kept too; the window reopens with both.
+                    self.save(host);
+                    self.flip_auto(host);
+                    self.window(host);
+                }
+                _ => self.typed_now().clear(),
+            },
+            Event::Ui(UiEvent::ModalClosed { modal: WINDOW, .. }) => self.typed_now().clear(),
             Event::Dispatch { name, payload, .. } => match name {
                 "MESSAGE_CREATE" => {
                     self.translations.seen(dispatch_data(payload));
@@ -834,7 +954,7 @@ pub const GOOGLE_LANGUAGES: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::commands::Args;
-    use crate::testutil::{Rec, j};
+    use crate::testutil::{Rec, j, tr};
     use std::sync::Arc;
 
     fn url(from: &str, to: &str, text: &str) -> String {
@@ -1048,6 +1168,104 @@ mod tests {
         assert!(!model.auto_translate());
         flip(&p, &mut h);
         assert!(model.auto_translate());
+    }
+
+    #[test]
+    fn the_window_shows_the_languages_and_save_keeps_the_typed_ones() {
+        let (model, p) = with_model();
+        let mut h = Rec {
+            draws_modals: true,
+            ..Default::default()
+        }
+        .with("sentOutput", Val::Str("es".into()));
+        for name in ["modal_field", "modal_action", "modal_closed"] {
+            assert!(p.wants(&EventKind::Ui { name }), "{name}");
+        }
+        let ui = |p: &Translate, h: &mut Rec, event: UiEvent<'_>| {
+            assert_eq!(p.on_event(h, Event::Ui(event)), Verdict::Pass);
+        };
+        let open = UiEvent::ChannelMenuAction {
+            entry: MENU_WINDOW,
+            channel_id: 8,
+            guild_id: None,
+        };
+        ui(&p, &mut h, open);
+        let window = h.modals.last().unwrap().clone();
+        assert_eq!(window.id, WINDOW);
+        let fields: Vec<(String, String)> = window
+            .body
+            .iter()
+            .filter_map(|item| match item {
+                ModalItem::Field { id, label } => Some((id.clone(), label.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fields.len(), 4);
+        assert!(fields[3].1.ends_with("(Spanish)"), "{:?}", fields[3]);
+        // Typed: a name, a code, an unknown one and "detect" as a target (refused).
+        for (field, value) in [
+            ("receivedOutput", "German"),
+            ("sentInput", "fr"),
+            ("receivedInput", "klingon"),
+            ("sentOutput", "auto"),
+        ] {
+            let typed = UiEvent::ModalField {
+                modal: WINDOW,
+                field,
+                value,
+            };
+            ui(&p, &mut h, typed);
+        }
+        let save = UiEvent::ModalAction {
+            modal: WINDOW,
+            action: WINDOW_SAVE,
+        };
+        ui(&p, &mut h, save);
+        assert_eq!(setting(&h, "receivedOutput", "en"), "de");
+        assert_eq!(setting(&h, "sentInput", "auto"), "fr");
+        assert_eq!(setting(&h, "receivedInput", "auto"), "auto");
+        assert_eq!(setting(&h, "sentOutput", "en"), "es");
+        assert_eq!(h.notes.len(), 2, "{:?}", h.notes);
+        // The switch button flips auto-translate and reopens the window with it.
+        let auto = UiEvent::ModalAction {
+            modal: WINDOW,
+            action: WINDOW_AUTO,
+        };
+        ui(&p, &mut h, auto);
+        assert!(model.auto_translate());
+        assert_eq!(h.modals.len(), 2);
+        assert_eq!(
+            h.modals[1].body[0],
+            ModalItem::Text(tr("", "window-auto-on", &[]))
+        );
+        // Typing then closing keeps nothing.
+        let typed = UiEvent::ModalField {
+            modal: WINDOW,
+            field: "sentOutput",
+            value: "ja",
+        };
+        ui(&p, &mut h, typed);
+        let closed = UiEvent::ModalClosed {
+            modal: WINDOW,
+            reason: phoecord_core::CloseReason::Outside,
+        };
+        ui(&p, &mut h, closed);
+        ui(&p, &mut h, save);
+        assert_eq!(setting(&h, "sentOutput", "en"), "es");
+    }
+
+    #[test]
+    fn without_modals_the_window_says_where_it_works() {
+        let p = Translate::new();
+        let mut h = Rec::default();
+        let open = UiEvent::ChannelMenuAction {
+            entry: MENU_WINDOW,
+            channel_id: 8,
+            guild_id: None,
+        };
+        p.on_event(&mut h, Event::Ui(open));
+        assert!(h.modals.is_empty());
+        assert_eq!(h.notes[0].1, tr("", "window-not-here", &[]));
     }
 
     #[test]

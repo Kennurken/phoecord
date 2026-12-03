@@ -2,7 +2,7 @@
 //! `ComposerView`'s render, a small "Translate" button is pinned over the chat input, left of the
 //! client's own buttons. It shows whether `autoTranslate` is on (accent when on, muted when off)
 //! and a click flips it, as a right click on Vencord's button does. Vencord's left click opens
-//! the plugin's window, which is a modal and goes to 2.4.10.
+//! the plugin's window; here the window is the channel menu's "Translate Settings" (2.4.10).
 //!
 //! The state is the built-in plugin's ([`Translations::auto_translate`]); a click shows the new
 //! state at once ([`Translations::expect_auto_translate`]) and delivers the plugin's channel menu
