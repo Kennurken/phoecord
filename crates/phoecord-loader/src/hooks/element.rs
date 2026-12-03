@@ -79,6 +79,11 @@ pub(crate) const RELATIVE: u32 = 2;
 const NO_LENGTH: u32 = 0xffff_fffe;
 /// In a `StyleRefinement`: the position, one byte: [`ABSOLUTE`], or [`NO_POSITION`].
 const STYLE_POSITION: usize = 0x275;
+/// `Display` and `FlexDirection`, one byte each (as `hooks::style` writes them).
+const STYLE_DISPLAY: usize = 0x277;
+const STYLE_DIRECTION: usize = 0x278;
+const FLEX_DISPLAY: u8 = 1;
+const COLUMN: u8 = 1;
 const ABSOLUTE: u8 = 1;
 const NO_POSITION: u8 = 2;
 /// In a `Div`'s interactivity: the byte (0 unset) that stops a hit from reaching what is under
@@ -231,6 +236,24 @@ impl Styling {
             }
             set_length(style, STYLE_WIDTH, RELATIVE, 1.0);
             set_length(style, STYLE_HEIGHT, RELATIVE, 1.0);
+        }
+        true
+    }
+
+    /// As [`Styling::fill`], and a flex column too, so a child made to fill a flex parent
+    /// (`flex-1`, as `DiscordApp`'s content element) keeps its height inside it.
+    ///
+    /// # Safety
+    /// As [`Styling::fill`].
+    unsafe fn fill_column(&self, div: usize) -> bool {
+        // SAFETY: the caller's contract; both bytes are inside the `Div`'s own style.
+        unsafe {
+            if !self.fill(div) {
+                return false;
+            }
+            let style = (self.style)(div) as *mut u8;
+            style.add(STYLE_DISPLAY).write(FLEX_DISPLAY);
+            style.add(STYLE_DIRECTION).write(COLUMN);
         }
         true
     }
@@ -928,6 +951,35 @@ impl Builders {
         children: &[Child],
         at: Placement,
     ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pinned(mem, out, children, at, false) }
+    }
+
+    /// As [`Builders::overlay`], with the new `div` a flex column: for an element laid out as
+    /// the flexible child of a column (`DiscordApp`'s content, 2.3.21), which a plain `div`
+    /// leaves short of its height.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn overlay_column(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        at: Placement,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pinned(mem, out, children, at, true) }
+    }
+
+    unsafe fn pinned(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        at: Placement,
+        column: bool,
+    ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
         };
@@ -954,7 +1006,12 @@ impl Builders {
         let styled = unsafe {
             (self.div)(address(&mut root), location);
             (self.div)(address(&mut holder), location);
-            styling.fill(address(&mut root)) && styling.pin(address(&mut holder), at)
+            let filled = if column {
+                styling.fill_column(address(&mut root))
+            } else {
+                styling.fill(address(&mut root))
+            };
+            filled && styling.pin(address(&mut holder), at)
         };
         if !styled {
             return Ok(false);
@@ -1208,6 +1265,9 @@ pub(crate) mod stand_in {
         pub right: (u32, f32),
         pub width: (u32, f32),
         pub height: (u32, f32),
+        /// The `Display` and `FlexDirection` bytes.
+        pub display: u8,
+        pub direction: u8,
     }
 
     /// A style nobody wrote to.
@@ -1221,6 +1281,8 @@ pub(crate) mod stand_in {
                 right: unset,
                 width: unset,
                 height: unset,
+                display: u8::MAX,
+                direction: u8::MAX,
             }
         }
     }
@@ -1327,6 +1389,8 @@ pub(crate) mod stand_in {
                     right: read_length(style, STYLE_RIGHT),
                     width: read_length(style, STYLE_WIDTH),
                     height: read_length(style, STYLE_HEIGHT),
+                    display: style.add(STYLE_DISPLAY).read(),
+                    direction: style.add(STYLE_DIRECTION).read(),
                 },
             }
         }
@@ -1681,6 +1745,68 @@ mod tests {
         };
         assert_eq!(*child, ORIGINAL);
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn a_column_overlay_makes_its_root_a_flex_column_and_pins_from_the_bottom() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        let corner = Placement {
+            top: 88.0,
+            right: 24.0,
+            from_bottom: true,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        // SAFETY: as above.
+        let done =
+            unsafe { stand_in::BUILDERS.overlay_column(&mem, at, &[Child::EmptyDiv], corner) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let root = &looks
+            .iter()
+            .find(|l| l.layout.width.0 == RELATIVE && l.layout.position != ABSOLUTE)
+            .expect("the root fills its parent")
+            .layout;
+        assert_eq!((root.display, root.direction), (FLEX_DISPLAY, COLUMN));
+        let pinned = &looks
+            .iter()
+            .find(|l| l.layout.position == ABSOLUTE)
+            .expect("one div is pinned")
+            .layout;
+        assert_eq!(pinned.bottom, (PIXELS, 88.0));
+        assert_eq!(pinned.right, (PIXELS, 24.0));
+        assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn a_plain_overlay_leaves_its_roots_display_alone() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        let corner = Placement {
+            top: 8.0,
+            right: 8.0,
+            from_bottom: false,
+        };
+        stand_in::take_looks();
+        // SAFETY: as above.
+        let done = unsafe { stand_in::BUILDERS.overlay(&mem, at, &[Child::EmptyDiv], corner) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let root = &looks
+            .iter()
+            .find(|l| l.layout.width.0 == RELATIVE && l.layout.position != ABSOLUTE)
+            .expect("the root fills its parent")
+            .layout;
+        assert_ne!(root.display, FLEX_DISPLAY);
     }
 
     #[test]

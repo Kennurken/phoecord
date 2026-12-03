@@ -1649,6 +1649,11 @@ fn overlay_surface(
             return;
         }
     };
+    // Styled cards need the style functions and their layout; without them the cards are lines.
+    let styling = scan
+        .element_styling()
+        .ok()
+        .filter(|_| scan.element_layout().is_ok());
     // The cards are text: without the text element there is nothing to draw.
     let text = match scan.element_text() {
         Ok(text) => text,
@@ -1665,6 +1670,20 @@ fn overlay_surface(
             base + found.target.into_any_rva as usize,
         )
         .with_text(base + text.rva as usize)
+    };
+    let builders = match styling {
+        // SAFETY: as above, and the style's layout was located in this image.
+        Some(styling) => unsafe {
+            builders
+                .with_styling(crate::hooks::element::Styling::at(
+                    base + styling.rva as usize,
+                    base + styling.target.interactivity_rva as usize,
+                    base + styling.target.default_style_rva as usize,
+                    base + styling.target.alloc_rva as usize,
+                ))
+                .with_layout()
+        },
+        None => builders,
     };
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let lang = crate::ui::settings::language(&config);
