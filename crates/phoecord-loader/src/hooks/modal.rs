@@ -170,6 +170,10 @@ pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogF
 }
 
 const PANEL_WIDTH: f32 = 440.0;
+/// The widest a panel gets for a picture (2.4.10).
+const PANEL_MAX_WIDTH: f32 = 1000.0;
+/// The panel's padding on each side.
+const PANEL_PADDING: f32 = 20.0;
 const PANEL_BACKGROUND: u32 = 0x313338;
 const PANEL_TEXT: u32 = 0xDBDEE1;
 const MUTED_TEXT: u32 = 0x949BA4;
@@ -245,6 +249,9 @@ pub unsafe fn scrim(
             ModalItem::Field { id, label } => unsafe {
                 field(builders, mem, inputs.as_mut(), id, label, typed, *field_key)
             },
+            ModalItem::Image { url, width, height } => unsafe {
+                image(builders, url, *width, *height)
+            },
             _ => None,
         };
         parts.extend(part);
@@ -278,8 +285,8 @@ pub unsafe fn scrim(
         parts.extend(unsafe { block(builders, style, None, &buttons) });
     }
     let panel = Style {
-        width: Some(Length::Px(PANEL_WIDTH)),
-        padding: Some(Edges::all(20.0)),
+        width: Some(Length::Px(panel_width(view))),
+        padding: Some(Edges::all(PANEL_PADDING)),
         background: Some(Hsla::rgb(PANEL_BACKGROUND, 1.0)),
         border: Some(Border {
             width: 1.0,
@@ -311,6 +318,38 @@ pub unsafe fn scrim(
     };
     // SAFETY: forwarded from the caller's contract.
     unsafe { block(builders, shade, Some(click), &[panel]) }
+}
+
+/// The panel's width: [`PANEL_WIDTH`], or wide enough for its widest picture and the padding,
+/// up to [`PANEL_MAX_WIDTH`].
+fn panel_width(view: &ModalView) -> f32 {
+    let widest = view
+        .body
+        .iter()
+        .filter_map(|drawn| match &drawn.item {
+            ModalItem::Image { width, .. } => Some(*width as f32 + 2.0 * PANEL_PADDING),
+            _ => None,
+        })
+        .fold(PANEL_WIDTH, f32::max);
+    widest.min(PANEL_MAX_WIDTH)
+}
+
+/// A picture, scaled down to fit the widest panel; its link as text when it cannot be built.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn image(builders: &Builders, url: &str, width: u32, height: u32) -> Option<Child> {
+    let room = PANEL_MAX_WIDTH - 2.0 * PANEL_PADDING;
+    let (mut w, mut h) = (width as f32, height as f32);
+    if w > room {
+        h *= room / w;
+        w = room;
+    }
+    // SAFETY (both calls): forwarded from the caller's contract.
+    match unsafe { builders.image(url, w, h) } {
+        Some(picture) => unsafe { block(builders, Style::default(), None, &[picture]) },
+        None => unsafe { text(builders, url, text_style(13.0, MUTED_TEXT)) },
+    }
 }
 
 /// # Safety
@@ -732,5 +771,74 @@ mod tests {
             take_looks().iter().any(|l| l.layout.width.0 != 0),
             "the scrim and the panel are sized"
         );
+    }
+
+    fn image_modal(width: u32) -> ModalView {
+        let mut modals = Modals::new();
+        modals
+            .open(
+                "p",
+                Modal::new("m", "Avatar").image("https://cdn.discordapp.com/a.png", width, 300),
+            )
+            .unwrap();
+        modals.top().unwrap()
+    }
+
+    #[test]
+    fn a_picture_is_the_clients_image_element_in_the_panel() {
+        let view = image_modal(300);
+        let builders = Builders {
+            images: Some(crate::hooks::image::stand_in::IMAGES),
+            ..BUILDERS
+        };
+        take();
+        crate::hooks::image::stand_in::take();
+        let mem = Words([0; 4]);
+        // SAFETY: the stand-in builders over stand-in memory.
+        let cover = unsafe { scrim(&builders, &mem, &view, None) };
+        assert!(matches!(cover, Some(Child::Ready(_))));
+        let seen = crate::hooks::image::stand_in::take();
+        assert_eq!(seen.urls, ["https://cdn.discordapp.com/a.png"]);
+        assert_eq!(seen.built[0].3, [300.0, 300.0]);
+        let pushed_picture = take()
+            .iter()
+            .any(|c| matches!(c, Call::Push { child, .. } if child[0] == 0xa7e4a));
+        assert!(pushed_picture, "the picture is a child of the panel");
+    }
+
+    #[test]
+    fn without_the_image_functions_the_link_is_shown() {
+        let view = image_modal(300);
+        take();
+        let mem = Words([0; 4]);
+        // SAFETY: the stand-in builders over stand-in memory.
+        let cover = unsafe { scrim(&BUILDERS, &mem, &view, None) };
+        assert!(matches!(cover, Some(Child::Ready(_))));
+        let texts: Vec<String> = take()
+            .iter()
+            .filter_map(|c| match c {
+                Call::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Avatar", "https://cdn.discordapp.com/a.png"]);
+    }
+
+    #[test]
+    fn the_panel_widens_for_a_picture_and_a_huge_one_is_scaled_down() {
+        assert_eq!(panel_width(&image_modal(100)), PANEL_WIDTH);
+        assert_eq!(panel_width(&image_modal(600)), 600.0 + 2.0 * PANEL_PADDING);
+        assert_eq!(panel_width(&image_modal(2048)), PANEL_MAX_WIDTH);
+        let builders = Builders {
+            images: Some(crate::hooks::image::stand_in::IMAGES),
+            ..BUILDERS
+        };
+        crate::hooks::image::stand_in::take();
+        let mem = Words([0; 4]);
+        // SAFETY: the stand-in builders over stand-in memory.
+        unsafe { scrim(&builders, &mem, &image_modal(2048), None) };
+        let built = crate::hooks::image::stand_in::take().built;
+        let room = PANEL_MAX_WIDTH - 2.0 * PANEL_PADDING;
+        assert_eq!(built[0].3, [room, 300.0 * room / 2048.0]);
     }
 }

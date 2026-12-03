@@ -137,6 +137,8 @@ pub struct Builders {
     pub clicks: Option<Clicks>,
     /// What [`Builders::text_input`] draws with; `None` when not located.
     pub inputs: Option<Inputs>,
+    /// What [`Builders::image`] builds pictures with (2.4.12); `None` when not located.
+    pub images: Option<crate::hooks::image::Images>,
 }
 
 /// A `div` of PhoeCord's own ([`Builders::block`]).
@@ -603,10 +605,31 @@ impl Builders {
             layout: false,
             clicks: None,
             inputs: None,
+            images: None,
         }
     }
 
     /// These builders, also able to make a [`Builders::text_input`].
+    pub fn with_images(self, images: crate::hooks::image::Images) -> Builders {
+        Builders {
+            images: Some(images),
+            ..self
+        }
+    }
+
+    /// The picture at `url`, `width` by `height` pixels, as a child ([`crate::hooks::image`]);
+    /// `None` without the image functions, for a URL that is not `https` or a size that is none.
+    ///
+    /// # Safety
+    /// As the other builders: the client's functions, on its UI thread inside a draw; the child is
+    /// used once, in that draw.
+    pub unsafe fn image(&self, url: &str, width: f32, height: f32) -> Option<Child> {
+        let images = self.images?;
+        let size = crate::hooks::image::Size::Pixels { width, height };
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { images.image(url, size) }.map(|image| image.element)
+    }
+
     pub fn with_inputs(self, inputs: Inputs) -> Builders {
         Builders {
             inputs: Some(inputs),
@@ -1534,6 +1557,7 @@ pub(crate) mod stand_in {
         layout: true,
         clicks: Some(CLICKS),
         inputs: Some(crate::hooks::input::stand_in::INPUTS),
+        images: None,
     };
 
     /// The calls of one append onto the element `original`, checked; panics when they differ.
@@ -2254,6 +2278,7 @@ mod tests {
         };
         let plain = Builders {
             inputs: None,
+            images: None,
             ..stand_in::BUILDERS
         };
         // SAFETY: the builders are the stand-ins.

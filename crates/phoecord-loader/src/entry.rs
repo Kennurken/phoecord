@@ -1786,6 +1786,10 @@ fn modal_surface(
         }
         Err(e) => log.log(&format!("modal: no text fields ({e})")),
     }
+    match located_images(scan, base) {
+        Ok(images) => builders = builders.with_images(images),
+        Err(e) => log.log(&format!("modal: pictures as links ({e})")),
+    }
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     let deliver: modal::Deliver = std::sync::Arc::new(|said| match crate::start::running() {
@@ -2809,4 +2813,22 @@ fn start_in_process(
         let _ = (launched, found, text_hash);
         Logger::from_env().log("in-process: not on this architecture; nothing hooked");
     }
+}
+
+/// The client's image functions (2.4.12), for the surfaces that draw pictures.
+fn located_images(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) -> Result<crate::hooks::image::Images, String> {
+    let found = scan.element_image().map_err(|e| e.to_string())?;
+    let abs = |rva: u32| base + rva as usize;
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // constructor's style default was checked to be the located `element_layout`.
+    Ok(unsafe {
+        crate::hooks::image::Images::at(
+            abs(found.target.source_rva),
+            abs(found.rva),
+            abs(found.target.into_any_rva),
+        )
+    })
 }
