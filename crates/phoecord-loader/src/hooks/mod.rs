@@ -48,6 +48,8 @@ pub mod gateway_recv;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_send;
 pub mod gateway_send_text;
+/// A picture from an `https` URL, built by the client's own functions (task 2.4.12).
+pub mod image;
 /// The UI kit's nodes as the client's elements (task 2.4.9).
 pub mod kit_draw;
 pub use crate::found;

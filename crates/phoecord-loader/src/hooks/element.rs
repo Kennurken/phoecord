@@ -54,7 +54,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 pub const CHILDREN: usize = 0x40;
 
 /// Size of a `StyleRefinement`; its alignment is 8.
-const STYLE_SIZE: usize = 0x280;
+pub(crate) const STYLE_SIZE: usize = 0x280;
 /// In a `StyleRefinement`: the strike-through's tag (`u32`; 0 is on with the text's colour, 2 is
 /// unset).
 const STYLE_STRIKE: usize = 0x40;
@@ -70,12 +70,12 @@ const STYLE_RIGHT: usize = 0x1d0;
 /// The inset's third edge: GPUI's `Edges` run top, right, bottom, left (between `STYLE_RIGHT` and
 /// `STYLE_WIDTH`).
 const STYLE_BOTTOM: usize = 0x1d8;
-const STYLE_WIDTH: usize = 0x1e8;
-const STYLE_HEIGHT: usize = 0x1f0;
+pub(crate) const STYLE_WIDTH: usize = 0x1e8;
+pub(crate) const STYLE_HEIGHT: usize = 0x1f0;
 /// A length in pixels.
-const PIXELS: u32 = 0;
+pub(crate) const PIXELS: u32 = 0;
 /// A length as a part of the parent's (`1.0` is all of it).
-const RELATIVE: u32 = 2;
+pub(crate) const RELATIVE: u32 = 2;
 const NO_LENGTH: u32 = 0xffff_fffe;
 /// In a `StyleRefinement`: the position, one byte: [`ABSOLUTE`], or [`NO_POSITION`].
 const STYLE_POSITION: usize = 0x275;
@@ -357,14 +357,14 @@ pub struct Placement {
 
 /// # Safety
 /// `style` is a `StyleRefinement`, and `field` one of its `Option<Length>`s.
-unsafe fn length_unset(style: *const u8, field: usize) -> bool {
+pub(crate) unsafe fn length_unset(style: *const u8, field: usize) -> bool {
     // SAFETY: the field is inside the style and aligned.
     unsafe { style.add(field).cast::<u32>().read() == NO_LENGTH }
 }
 
 /// # Safety
 /// As [`length_unset`], and the length is unset.
-unsafe fn set_length(style: *mut u8, field: usize, tag: u32, value: f32) {
+pub(crate) unsafe fn set_length(style: *mut u8, field: usize, tag: u32, value: f32) {
     // SAFETY: both words are inside the style and aligned.
     unsafe {
         style.add(field).cast::<u32>().write(tag);

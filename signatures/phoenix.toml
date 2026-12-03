@@ -68,6 +68,14 @@ layer_host_render         = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 # GPUI's text element, into_any_element of a SharedString, checked with `phoecord check` on
 # 0.1.0.2208.
 element_text              = { aob = "55 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE 31 C9 E8 ?? ?? ?? ?? 80 38 00 0F 84 ?? ?? ?? ?? 48 8B 47 10 48 89 45 ?? 0F 10 07 0F 29 45 ??" }
+# The client's image element (2.4.12; ken's own RE, static then live, 0.1.0.2208): its constructor
+# (whole: the source's offset 0x2e0 and the style's size 0x280 are left unmasked on purpose, PhoeCord
+# sizes that style, so a build that moves them has to miss), `ImageSource` from a `&str` (a twin
+# copy exists, so it is read from one call of it, the one right before a constructor call) and the
+# element's into_any_element (its 0x320-byte move unmasked). Unique on 0.1.0.2208.
+element_image             = { aob = "55 56 57 53 48 81 EC D8 02 00 00 48 8D AC 24 80 00 00 00 48 C7 85 50 02 00 00 FE FF FF FF 48 89 D6 48 89 CB C6 85 28 02 00 00 18 4C 89 85 30 02 00 00 4C 89 8D 38 02 00 00 C6 85 20 02 00 00 02 48 89 95 48 02 00 00 48 8D 4D A0 E8 ?? ?? ?? ?? 90 0F 57 C0 0F 11 83 E8 02 00 00 0F 10 85 20 02 00 00 0F 10 8D 30 02 00 00 0F 11 83 B8 02 00 00 0F 11 8B C8 02 00 00 48 8B 85 40 02 00 00 48 89 83 D8 02 00 00 48 89 B3 E0 02 00 00 48 8D 75 A0 B9 80 02 00 00 48 89 DF F3 A4" }
+element_image_source      = { aob = "E8 ?? ?? ?? ?? 4C 8D 05 ?? ?? ?? ?? 48 8D BC 24 40 03 00 00 41 B9 0C 00 00 00 48 89 F9 48 89 C2 E8 ?? ?? ?? ??", rip = 1 }
+element_image_into_any    = { aob = "56 48 81 EC 00 06 00 00 48 89 CE 48 8D 4C 24 38 41 B8 20 03 00 00 E8 ?? ?? ?? ??" }
 # A Div's base style, its interactivity (the call in its `.group()` setter, which also fixes the
 # group's offset) and StyleRefinement::default (one call of it, with the style's size before it),
 # for MessageLogger's rows (2.3.4), checked with `phoecord check` on 0.1.0.2208. The two struct

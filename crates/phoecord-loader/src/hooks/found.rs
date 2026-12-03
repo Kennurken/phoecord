@@ -37,6 +37,7 @@
 //! | `element_layout` | the whole of `StyleRefinement::default()`, the function `element_style_default` leads to ([`ElementLayout`]) | the layout and colours of PhoeCord's own divs (2.3.24) |
 //! | `element_click`, `element_id` | where paint takes a `Div`'s click listeners and where layout reads its element id ([`ElementClicks`], with `element_group` and `rust_alloc`) | clicks on PhoeCord's own divs (2.3.24) |
 //! | `element_input_new`, `_read`, `_value`, `_bar`, `_into_any` (the first three through `rip`: one call each) | the client's text field ([`ElementInput`], with `rust_alloc` and `rust_dealloc`) | text fields on PhoeCord's pages (2.3.24) |
+//! | `element_image`, `element_image_source` (through `rip`: one call of it), `element_image_into_any` | the client's image element constructor (whole; its `call` of `StyleRefinement::default` must lead to `element_layout`), `ImageSource` from a `&str` and the element's `into_any_element` ([`ElementImage`], all or none) | pictures from an `https` URL (2.4.12) |
 //! | `element_text` | entry of `<SharedString as IntoElement>::into_any_element` ([`ElementText`]; the function behind its thunk) | text in a view's element |
 //! | `element_style`, `element_group` (through `rip`: its call), `element_style_default` (through `rip`: one call of it) | a `Div`'s base style, its interactivity (read from its `.group()` setter) and `StyleRefinement::default`; with the allocator shims ([`ElementStyling`], all or none) | strike-through and show-on-hover (2.3.4) |
 //! | `settings_header`, `settings_title` | the settings pane's header (entry, inline hook) and the function that gives a page's title ([`SettingsTitle`], both or none) | the title of PhoeCord's pages (2.3.24) |
@@ -152,6 +153,12 @@ pub const ELEMENT_DIV: &str = "element_div";
 pub const ELEMENT_PUSH_CHILD: &str = "element_push_child";
 pub const ELEMENT_INTO_ANY: &str = "element_into_any";
 pub const ELEMENT_TEXT: &str = "element_text";
+pub const ELEMENT_IMAGE: &str = "element_image";
+pub const ELEMENT_IMAGE_SOURCE: &str = "element_image_source";
+pub const ELEMENT_IMAGE_INTO_ANY: &str = "element_image_into_any";
+/// Where, in the image element's constructor (the `element_image` signature's bytes), it calls
+/// `StyleRefinement::default`.
+pub const IMAGE_STYLE_CALL: u32 = 0x4b;
 pub const ELEMENT_STYLE: &str = "element_style";
 pub const ELEMENT_GROUP: &str = "element_group";
 pub const ELEMENT_STYLE_DEFAULT: &str = "element_style_default";
@@ -611,6 +618,16 @@ pub struct ElementInput {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ElementText;
 
+/// What `crate::hooks::image::Images` needs (2.4.12). The `Found` RVA is the client's image
+/// element constructor.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ElementImage {
+    /// `ImageSource` from a `&str`.
+    pub source_rva: u32,
+    /// The element's `into_any_element`.
+    pub into_any_rva: u32,
+}
+
 /// Another context menu's entry-append helper (the `Found` RVA) and its anchor.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ContextMenu {
@@ -870,6 +887,27 @@ impl Scan<'_> {
         Ok(Found {
             rva: self.rva(ELEMENT_TEXT)?,
             target: ElementText,
+        })
+    }
+
+    /// The image element's functions, or none (2.4.12). The constructor writes a
+    /// `StyleRefinement` PhoeCord then sizes, so its call of the default must be the very
+    /// function [`Scan::element_layout`] takes: else the build is not the one read.
+    pub fn element_image(&self) -> Result<Found<ElementImage>, LocatorError> {
+        let rva = self.rva(ELEMENT_IMAGE)?;
+        let layout = self.element_layout()?.rva;
+        let call = rva + IMAGE_STYLE_CALL;
+        match self.call_target(call) {
+            None => return Err(LocatorError::NotACall(ELEMENT_IMAGE, call)),
+            Some(to) if to != layout => return Err(LocatorError::Disagrees(ELEMENT_IMAGE, to)),
+            Some(_) => {}
+        }
+        Ok(Found {
+            rva,
+            target: ElementImage {
+                source_rva: self.rva(ELEMENT_IMAGE_SOURCE)?,
+                into_any_rva: self.rva(ELEMENT_IMAGE_INTO_ANY)?,
+            },
         })
     }
 
@@ -1309,6 +1347,102 @@ element_layout = { aob = \"AA 21\" }",
         let set = SignatureSet::parse(crate::signatures::BUILTIN).unwrap();
         let (_, sigs) = set.select(&version("0.1.0.2208")).unwrap();
         for name in [ELEMENT_LAYOUT, ELEMENT_CLICK, ELEMENT_ID] {
+            assert!(sigs.iter().any(|s| s.name == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_image_locators_come_whole_and_with_the_known_style() {
+        let mut text = vec![0xCCu8; 0x200];
+        // The constructor at +0x100, its call of the default at IMAGE_STYLE_CALL to +0x80.
+        text[0x100..0x102].copy_from_slice(&[0xAA, 0x31]);
+        let call = 0x100 + IMAGE_STYLE_CALL as usize;
+        let rel = (0x80i32 - (call as i32 + 5)).to_le_bytes();
+        text[call] = 0xE8;
+        text[call + 1..call + 5].copy_from_slice(&rel);
+        text[0x80..0x82].copy_from_slice(&[0xAA, 0x26]);
+        // A `call` of the source at +0x40 to +0x60, then the element's into_any at +0x70.
+        text[0x40..0x47].copy_from_slice(&[0xE8, 0x1B, 0, 0, 0, 0xAA, 0x32]);
+        text[0x70..0x72].copy_from_slice(&[0xAA, 0x33]);
+        let table = |layout: &str, skip: &str| {
+            let mut t = "[build.\"1\"]\n".to_owned();
+            for (name, aob) in [
+                (ELEMENT_IMAGE, "aob = \"AA 31\""),
+                (
+                    ELEMENT_IMAGE_SOURCE,
+                    "aob = \"E8 ?? ?? ?? ?? AA 32\", rip = 1",
+                ),
+                (ELEMENT_IMAGE_INTO_ANY, "aob = \"AA 33\""),
+                (ELEMENT_STYLE_DEFAULT, "aob = \"AA 26\""),
+                (ELEMENT_LAYOUT, layout),
+            ] {
+                if name != skip {
+                    t.push_str(&format!("{name} = {{ {aob} }}\n"));
+                }
+            }
+            SignatureSet::parse(&t).unwrap()
+        };
+        let image = |set: &SignatureSet| {
+            let (_, sigs) = set.select(&version("1")).unwrap();
+            Scan {
+                sigs,
+                text: &text,
+                text_rva: 0x1000,
+                image_len: 0x2000,
+            }
+            .element_image()
+        };
+        assert_eq!(
+            image(&table("aob = \"AA 26\"", "")),
+            Ok(Found {
+                rva: 0x1100,
+                target: ElementImage {
+                    source_rva: 0x1060,
+                    into_any_rva: 0x1070,
+                },
+            })
+        );
+        for name in [
+            ELEMENT_IMAGE,
+            ELEMENT_IMAGE_SOURCE,
+            ELEMENT_IMAGE_INTO_ANY,
+            ELEMENT_LAYOUT,
+        ] {
+            assert!(image(&table("aob = \"AA 26\"", name)).is_err(), "{name}");
+        }
+        // A constructor whose default is not the one PhoeCord knows.
+        let mut moved = text.clone();
+        moved[0x80..0x82].copy_from_slice(&[0xCC, 0xCC]);
+        moved[0x90..0x92].copy_from_slice(&[0xAA, 0x26]);
+        let set = table("aob = \"AA 26\"", "");
+        let (_, sigs) = set.select(&version("1")).unwrap();
+        assert_eq!(
+            Scan {
+                sigs,
+                text: &moved,
+                text_rva: 0x1000,
+                image_len: 0x2000,
+            }
+            .element_image(),
+            Err(LocatorError::Disagrees(ELEMENT_IMAGE, 0x1080))
+        );
+        // No call where the default is called.
+        let mut no_call = text.clone();
+        no_call[call] = 0x90;
+        assert_eq!(
+            Scan {
+                sigs,
+                text: &no_call,
+                text_rva: 0x1000,
+                image_len: 0x2000,
+            }
+            .element_image(),
+            Err(LocatorError::NotACall(ELEMENT_IMAGE, 0x1000 + call as u32))
+        );
+        // The real table has all three.
+        let set = SignatureSet::parse(crate::signatures::BUILTIN).unwrap();
+        let (_, sigs) = set.select(&version("0.1.0.2208")).unwrap();
+        for name in [ELEMENT_IMAGE, ELEMENT_IMAGE_SOURCE, ELEMENT_IMAGE_INTO_ANY] {
             assert!(sigs.iter().any(|s| s.name == name), "{name}");
         }
     }
