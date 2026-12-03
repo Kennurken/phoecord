@@ -35,6 +35,7 @@ const AT: Placement = Placement {
     top: 2.0,
     right: 8.0,
     from_bottom: false,
+    from_left: false,
 };
 
 /// The member's user id at `view`; `None` when it is not a snowflake.

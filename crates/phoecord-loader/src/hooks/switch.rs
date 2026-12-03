@@ -71,15 +71,23 @@ struct RcBox {
     key: usize,
 }
 
-type Handler = Box<dyn Fn(usize, bool) + Send + Sync>;
+type Handler = Box<dyn Fn(usize, bool, usize) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 
-/// What a click does: `handler(key, new_state)`. The first call wins.
-pub fn set_handler(handler: impl Fn(usize, bool) + Send + Sync + 'static) {
+/// What a click does: `handler(key, new_state, app)`, `app` the client's `&mut App` (the switch's
+/// listener is `Fn(&bool, &mut Window, &mut App)`; checked live on 0.1.0.2208, 2026-12-04: the
+/// window and the app a render of the same window was given), on the UI thread outside a draw.
+/// The first call wins.
+pub fn set_handler(handler: impl Fn(usize, bool, usize) + Send + Sync + 'static) {
     let _ = HANDLER.set(Box::new(handler));
 }
 
-unsafe extern "C-unwind" fn on_change(data: *const usize, value: usize, _: usize, _: usize) {
+unsafe extern "C-unwind" fn on_change(
+    data: *const usize,
+    value: usize,
+    _window: usize,
+    app: usize,
+) {
     // SAFETY: the client calls this through `VTABLE` only, with `data` pointing at the `key` of
     // one of the boxes `callback` leaked.
     let key = unsafe { *data };
@@ -87,7 +95,7 @@ unsafe extern "C-unwind" fn on_change(data: *const usize, value: usize, _: usize
     // Nothing may unwind into the client's click dispatch.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let Some(handler) = HANDLER.get() {
-            handler(key, on);
+            handler(key, on, app);
         }
     }));
 }
@@ -278,12 +286,15 @@ pub(crate) mod stand_in {
     ///
     /// # Safety
     /// `on_change` must be the words of a row [`SWITCHES`] finished.
+    /// The `&mut App` a stand-in click passes.
+    pub const APP: usize = 0xa99;
+
     pub unsafe fn click(on_change: [usize; 2], value: usize) {
         let [rc, vtable] = on_change;
         // SAFETY: forwarded from the caller's contract; the data follows the two counts.
         unsafe {
             let vtable = vtable as *const VTable;
-            ((*vtable).call)((rc + 16) as *const usize, value, 0, 0);
+            ((*vtable).call)((rc + 16) as *const usize, value, 0, APP);
         }
     }
 }
@@ -311,7 +322,8 @@ mod tests {
     #[test]
     fn a_key_keeps_one_box_and_a_click_reports_it_with_the_new_state() {
         static CLICKS: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
-        set_handler(|key, on| {
+        set_handler(|key, on, app| {
+            assert_eq!(app, stand_in::APP);
             CLICKS.lock().unwrap().push((key, on));
             assert_ne!(key, 9003, "a panic stays on this side");
         });

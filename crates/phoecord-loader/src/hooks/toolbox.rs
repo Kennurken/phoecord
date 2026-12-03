@@ -1,7 +1,13 @@
 //! The toolbox surface (task 2.3.23): after `ChromeView`'s render, the switches of
-//! [`crate::ui::toolbox`] pinned over the window's top right corner
-//! ([`Builders::overlay`]). They are the client's own switch rows ([`crate::hooks::switch`])
-//! with the settings page's click handler.
+//! [`crate::ui::toolbox`] pinned over the title bar ([`Builders::overlay`]), in one row. They are
+//! the client's own switch rows ([`crate::hooks::switch`]) with the settings page's click
+//! handler.
+//!
+//! Run on Phoenix 0.1.0.2208 (ken, 2026-12-04): the title bar is the window's drag area, so the
+//! row blocks hits (the client's own buttons do the same) or the OS takes every click on it; the
+//! title bar renders rarely, so a click asks for it to be drawn again ([`redraw`], with the
+//! entity its last render was given); and the row sits in the empty left part by default, not
+//! over the client's buttons on the right.
 //!
 //! The render of 0.1.0.2208 returns an element on both of its paths, and the position, inset and
 //! size fields of a style are read statically (private recon note
@@ -11,13 +17,31 @@
 
 use crate::hooks::abi::Memory;
 use crate::hooks::account::Source;
-use crate::hooks::element::{Builders, Placement, holds_element};
+use crate::hooks::element::{Block, Builders, Placement, holds_element};
 use crate::hooks::guard::LogFn;
+use crate::hooks::style::{Align, Direction, Style};
 use crate::hooks::switch::Switches;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::settings_view;
-use crate::ui::toolbox::{Toolbox, items};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::ui::toolbox::{Side, Toolbox, items};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// The entity whose render drew the toolbox last (`ChromeView`'s), 0 before the first.
+static CHROME: AtomicU64 = AtomicU64::new(0);
+
+/// Asks the client to draw the title bar again, so the toolbox shows what a switch click just
+/// changed. Nothing happens before the toolbox was drawn once.
+pub fn redraw(app: usize) {
+    let entity = CHROME.load(Ordering::Acquire);
+    if entity != 0 {
+        // SAFETY: called from a switch's click, on the UI thread with the client's own app,
+        // outside a draw; the id is one the client gave a render.
+        unsafe { crate::hooks::frames::notify(app, entity) };
+    }
+}
+
+/// The space between the switches of the row.
+const GAP: f32 = 12.0;
 
 /// The start of the element ids: other surfaces' rows have ids of their own.
 const ID_PREFIX: &str = "phoecord-box";
@@ -84,10 +108,18 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ViewHook for ToolboxHo
             &self.wanted.plugins,
             self.source.toolbox_open(),
         );
+        if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+            CHROME.store(entity, Ordering::Release);
+        }
+        let (right, from_left) = match self.wanted.side {
+            Side::Left(px) => (px, true),
+            Side::Right(px) => (px, false),
+        };
         let at = Placement {
             top: self.wanted.top,
-            right: self.wanted.right,
+            right,
             from_bottom: false,
+            from_left,
         };
         // SAFETY: `new`'s contract: the functions are the client's own, and this runs from the
         // wrap of `ChromeView`'s render, right after it, on the UI thread. The rows are used
@@ -99,7 +131,28 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ViewHook for ToolboxHo
                 &mut self.source.actions(),
                 ID_PREFIX,
             );
-            self.builders.overlay(&self.memory, call.out, &children, at)
+            // One row: the title bar cuts off what is below it. Unstyled (no layout functions),
+            // the block keeps the switches one under the other.
+            let row = Block {
+                style: Style {
+                    flex: Some(Direction::Row),
+                    align: Some(Align::Center),
+                    gap: Some(GAP),
+                    // The title bar is the window's drag area: without this the OS takes the
+                    // click (`WM_NCHITTEST` answers "caption") and the switches never hear it.
+                    blocks_hits: true,
+                    ..Style::default()
+                },
+                children: &children,
+                ..Block::default()
+            };
+            match self.builders.block(&row) {
+                // The children are used in the block: never again.
+                Ok(built) => self
+                    .builders
+                    .overlay(&self.memory, call.out, &[built.element], at),
+                Err(e) => Err(e),
+            }
         };
         match drawn {
             Ok(true) => {}
@@ -165,6 +218,14 @@ mod tests {
     type Surface = ToolboxHook<Out, Arc<Fixed>>;
 
     fn surface(out: usize, builders: Builders) -> (Surface, Arc<Fixed>, Arc<Mutex<Vec<String>>>) {
+        surface_at(out, builders, Side::Left(80.0))
+    }
+
+    fn surface_at(
+        out: usize,
+        builders: Builders,
+        side: Side,
+    ) -> (Surface, Arc<Fixed>, Arc<Mutex<Vec<String>>>) {
         let source = Arc::new(Fixed::default());
         let lines = Arc::new(Mutex::new(Vec::new()));
         let sink = lines.clone();
@@ -172,7 +233,7 @@ mod tests {
         let wanted = Toolbox {
             plugins: vec!["a".into()],
             top: 4.0,
-            right: 160.0,
+            side,
         };
         // SAFETY: the functions are the stand-ins; nothing is registered in a client.
         let surface = unsafe {
@@ -211,12 +272,17 @@ mod tests {
         assert_eq!(rows, ["phoecord-box-toolbox"]);
         assert_ne!(out, [0x11, 0x22, 0x33, 0]);
         let looks = stand_in::take_looks();
-        let [holder, root] = &looks[..] else {
-            panic!("two divs: {looks:?}");
+        let [_row, holder, root] = &looks[..] else {
+            panic!("three divs: {looks:?}");
         };
         assert_eq!(holder.layout.position, 1);
         assert_eq!(holder.layout.top, (0, 4.0));
-        assert_eq!(holder.layout.right, (0, 160.0));
+        assert_eq!(
+            holder.layout.left,
+            (0, 80.0),
+            "after the back and forward arrows"
+        );
+        assert_eq!(holder.layout.right, stand_in::Layout::default().right);
         assert_eq!(root.layout.width, (2, 1.0));
         assert_eq!(root.layout.height, (2, 1.0));
         assert!(lines.lock().unwrap().is_empty());
@@ -229,6 +295,32 @@ mod tests {
         surface.after(&call(at));
         let rows: Vec<String> = switches::take().into_iter().map(|r| r.id).collect();
         assert_eq!(rows, ["phoecord-box-toolbox", "phoecord-box-plugin-a"]);
+    }
+
+    #[test]
+    fn a_place_from_the_right_pins_from_the_right() {
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let (surface, ..) = surface_at(at, stand_in::BUILDERS, Side::Right(220.0));
+        stand_in::take_looks();
+        surface.after(&call(at));
+        let looks = stand_in::take_looks();
+        let holder = looks.iter().find(|l| l.layout.position == 1).unwrap();
+        assert_eq!(holder.layout.right, (0, 220.0));
+        assert_eq!(holder.layout.left, stand_in::Layout::default().left);
+    }
+
+    #[test]
+    fn a_click_redraws_the_title_bar_only_once_it_was_drawn() {
+        CHROME.store(0, Ordering::Release);
+        // Nothing to notify: no entity yet (and no `App::notify` located in a test).
+        redraw(0xa99);
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let (surface, ..) = surface(at, stand_in::BUILDERS);
+        surface.after(&call(at));
+        // The stand-in context holds no entity id: still nothing kept.
+        assert_eq!(CHROME.load(Ordering::Acquire), 0);
     }
 
     #[test]

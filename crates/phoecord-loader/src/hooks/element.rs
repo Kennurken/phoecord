@@ -70,6 +70,9 @@ const STYLE_RIGHT: usize = 0x1d0;
 /// The inset's third edge: GPUI's `Edges` run top, right, bottom, left (between `STYLE_RIGHT` and
 /// `STYLE_WIDTH`).
 const STYLE_BOTTOM: usize = 0x1d8;
+/// The inset's fourth edge (the left one was unset on the account panel's root, read live on
+/// 0.1.0.2208, 2026-12-04).
+const STYLE_LEFT: usize = 0x1e0;
 pub(crate) const STYLE_WIDTH: usize = 0x1e8;
 pub(crate) const STYLE_HEIGHT: usize = 0x1f0;
 /// A length in pixels.
@@ -87,8 +90,11 @@ const COLUMN: u8 = 1;
 const ABSOLUTE: u8 = 1;
 const NO_POSITION: u8 = 2;
 /// In a `Div`'s interactivity: the byte (0 unset) that stops a hit from reaching what is under
-/// the `Div`, as `occlude()` does.
-const BLOCKS_HITS: usize = 0x4d9;
+/// the `Div`, as `occlude()` does (its `HitboxBehavior`, `BlockMouse` = 1). Found live on
+/// 0.1.0.2208 (ken, 2026-12-04): with 1 here a block over the title bar's drag area made
+/// `WM_NCHITTEST` answer "client" and a click reached the switch in it; the byte at 0x4d9
+/// written before did neither.
+const BLOCKS_HITS: usize = 0x4df;
 /// In a `Div`'s interactivity: its group's name, a `SharedString` whose first byte `0xff` is
 /// unset.
 const GROUP: usize = 0x3b8;
@@ -273,15 +279,20 @@ impl Styling {
             } else {
                 STYLE_TOP
             };
+            let horizontal = if at.from_left {
+                STYLE_LEFT
+            } else {
+                STYLE_RIGHT
+            };
             if style.add(STYLE_POSITION).read() != NO_POSITION
                 || !length_unset(style, vertical)
-                || !length_unset(style, STYLE_RIGHT)
+                || !length_unset(style, horizontal)
             {
                 return false;
             }
             style.add(STYLE_POSITION).write(ABSOLUTE);
             set_length(style, vertical, PIXELS, at.top);
-            set_length(style, STYLE_RIGHT, PIXELS, at.right);
+            set_length(style, horizontal, PIXELS, at.right);
         }
         true
     }
@@ -368,7 +379,7 @@ unsafe fn set_opacity(style: *mut u8, opacity: f32) {
 }
 
 /// Where [`Builders::overlay`] pins its children: pixels from the top (or, with `from_bottom`,
-/// the bottom) and the right edge.
+/// the bottom) and the right (or, with `from_left`, the left) edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub top: f32,
@@ -376,6 +387,9 @@ pub struct Placement {
     /// `top` counts from the bottom edge: for a block whose top holds things of varying height,
     /// such as a message row with a date divider or a channel's opening header.
     pub from_bottom: bool,
+    /// `right` counts from the left edge (2.3.17, 2.3.23: the account panel and the title bar's
+    /// left part, whose places do not move with the window's width).
+    pub from_left: bool,
 }
 
 /// # Safety
@@ -1082,6 +1096,7 @@ impl Builders {
                         top: 0.0,
                         right: 0.0,
                         from_bottom: false,
+                        from_left: false,
                     },
                 )
         };
@@ -1263,6 +1278,7 @@ pub(crate) mod stand_in {
         pub top: (u32, f32),
         pub bottom: (u32, f32),
         pub right: (u32, f32),
+        pub left: (u32, f32),
         pub width: (u32, f32),
         pub height: (u32, f32),
         /// The `Display` and `FlexDirection` bytes.
@@ -1279,6 +1295,7 @@ pub(crate) mod stand_in {
                 top: unset,
                 bottom: unset,
                 right: unset,
+                left: unset,
                 width: unset,
                 height: unset,
                 display: u8::MAX,
@@ -1335,6 +1352,7 @@ pub(crate) mod stand_in {
                 STYLE_TOP,
                 STYLE_RIGHT,
                 STYLE_BOTTOM,
+                STYLE_LEFT,
                 STYLE_WIDTH,
                 STYLE_HEIGHT,
             ] {
@@ -1387,6 +1405,7 @@ pub(crate) mod stand_in {
                     top: read_length(style, STYLE_TOP),
                     bottom: read_length(style, STYLE_BOTTOM),
                     right: read_length(style, STYLE_RIGHT),
+                    left: read_length(style, STYLE_LEFT),
                     width: read_length(style, STYLE_WIDTH),
                     height: read_length(style, STYLE_HEIGHT),
                     display: style.add(STYLE_DISPLAY).read(),
@@ -1641,6 +1660,7 @@ mod tests {
                     top: 2.0,
                     right: 16.0,
                     from_bottom: true,
+                    from_left: false,
                 },
             )),
             ..Composed::default()
@@ -1683,6 +1703,7 @@ mod tests {
                     top: 2.0,
                     right: 132.0,
                     from_bottom: false,
+                    from_left: false,
                 },
             )),
             ..Composed::default()

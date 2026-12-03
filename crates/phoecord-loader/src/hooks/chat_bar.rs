@@ -38,6 +38,7 @@ pub const AT: Placement = Placement {
     top: 13.0,
     right: 212.0,
     from_bottom: false,
+    from_left: false,
 };
 
 /// The button for the state `on`, labelled `label`.

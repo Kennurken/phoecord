@@ -2,9 +2,10 @@
 //! [`crate::ui::profile::ProfileHook`].
 //!
 //! * **Whose profile:** the view keeps the viewed user's id at [`USER_ID_OFFSET`]. A read that
-//!   fails, or a value that is no snowflake, turns the surface off for the rest of the run.
-//!   Checked live (by the owner, not by this code) only on the profile panel beside a DM; the
-//!   popout and the full-profile modal were not checked.
+//!   fails turns the surface off for the rest of the run; a value that is no snowflake leaves
+//!   that one view without the sections (said once), and the others are still drawn. Checked
+//!   live on the profile panel beside a DM (the owner, 2026-11-29) and on the member popout
+//!   (ken, 2026-12-04); the full-profile modal was not checked.
 //! * **The facts:** what [`Seen`] kept of the client's own profile answers (linked accounts and
 //!   the server asked for) and what the plugins' [`Models`] know (platforms, picture links,
 //!   permissions), so only an in-process launch has any.
@@ -26,9 +27,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Offset in `ProfileView` (render's `self`, [`RenderCall::state`]) of the viewed user's id, a
-/// `u64`. Phoenix 0.1.0.2208, private recon note `re-2-3-10-render-abi-2026-11-29.md`,
-/// "Live read" (two users, equal to the client's "Copy User ID").
-pub const USER_ID_OFFSET: usize = 0x260;
+/// `u64`. Phoenix 0.1.0.2208: on the panel beside a DM the id is at `0x260` and four more
+/// places, `0x1018` among them (private recon note `re-2-3-10-render-abi-2026-11-29.md`, "Live
+/// read"); on the member popout only at `0x1018` (ken, 2026-12-04, equal to the client's "Copy
+/// User ID"; `0x260` held no snowflake there, which had turned the surface off).
+pub const USER_ID_OFFSET: usize = 0x1018;
 
 /// Whether `id` can be a user's id at `now_ms` (Unix milliseconds): its time is after the first
 /// day of Discord's epoch and not in the future. Pointers and small numbers are neither.
@@ -67,6 +70,8 @@ pub struct PhoenixProfile<M> {
     strings: Localizer,
     log: LogFn,
     off: AtomicBool,
+    /// A view without a user id was reported (once).
+    no_id_said: AtomicBool,
     /// The UI kit's drawing (2.4.9), when the style functions are found.
     kit: Option<Kit>,
 }
@@ -197,6 +202,7 @@ impl<M: Memory + Send + Sync + 'static> PhoenixProfile<M> {
             strings: Localizer::new(lang),
             log,
             off: AtomicBool::new(false),
+            no_id_said: AtomicBool::new(false),
             kit: None,
         }
     }
@@ -232,7 +238,12 @@ impl<M: Memory + Send + Sync + 'static> ProfileClient for PhoenixProfile<M> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         if !is_snowflake(id, now) {
-            self.turn_off("the view holds no user id where it is expected");
+            // One kind of profile view laid out otherwise must not take the others' sections.
+            if !self.no_id_said.swap(true, Ordering::AcqRel) {
+                (self.log)(
+                    "profile surface: a view holds no user id where it is expected; it is left as it is",
+                );
+            }
             return None;
         }
         let mut facts = self
@@ -469,21 +480,33 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_read_or_a_value_that_is_no_snowflake_turns_the_surface_off() {
-        for (id, why) in [
-            (None, "cannot be read"),
-            (Some(0x0273_7c79_c390), "no user id"),
-        ] {
-            let log = Arc::default();
-            let mut client = surface(id, 0, &log);
-            assert_eq!(client.facts(&call(0)), None);
-            // Even with a good id afterwards it stays off, and says so once.
-            client.memory.id = Some(USER);
-            assert_eq!(client.facts(&call(0)), None);
-            let lines = log.lock().unwrap();
-            assert_eq!(lines.len(), 1, "{lines:?}");
-            assert!(lines[0].contains(why), "{lines:?}");
-        }
+    fn a_failed_read_turns_the_surface_off() {
+        let log = Arc::default();
+        let mut client = surface(None, 0, &log);
+        assert_eq!(client.facts(&call(0)), None);
+        // Even with a good id afterwards it stays off, and says so once.
+        client.memory.id = Some(USER);
+        assert_eq!(client.facts(&call(0)), None);
+        assert_eq!(client.facts(&call(0)), None);
+        let lines = log.lock().unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot be read"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_view_without_a_user_id_is_skipped_and_the_next_one_is_still_read() {
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let log = Arc::default();
+        let mut client = surface(Some(0x0273_7c79_c390), at, &log);
+        assert_eq!(client.facts(&call(at)), None);
+        assert_eq!(client.facts(&call(at)), None);
+        // A view with an id: its facts are looked up (none seen here), and nothing is off.
+        client.memory.id = Some(USER);
+        assert!(!client.off.load(Ordering::Acquire));
+        let lines = log.lock().unwrap();
+        assert_eq!(lines.len(), 1, "said once: {lines:?}");
+        assert!(lines[0].contains("no user id"), "{lines:?}");
     }
 
     fn one_section() -> Vec<Section> {

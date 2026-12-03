@@ -43,6 +43,7 @@ pub const BUTTON_AT: Placement = Placement {
     top: 2.0,
     right: 16.0,
     from_bottom: true,
+    from_left: false,
 };
 
 /// The most messages whose view entity is kept for their clicks.

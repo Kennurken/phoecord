@@ -594,7 +594,14 @@ fn settings_host_of_process() -> Result<std::sync::Arc<crate::hooks::settings_ho
     let log: crate::hooks::guard::LogFn = std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     let host = HOST.get_or_init(|| Host::new(plugins, Paths::resolve(), log));
     let clicks = host.clone();
-    crate::hooks::switch::set_handler(move |key, on| clicks.click(key, on));
+    crate::hooks::switch::set_handler(move |key, on, app| {
+        clicks.click(key, on);
+        // The title bar and the account panel are not drawn again by themselves: the toolbox
+        // (2.3.23) and the quick toggles (2.3.17) show a flip, made there or anywhere else, only
+        // once asked. Nothing happens for a surface that is not drawn.
+        crate::hooks::toolbox::redraw(app);
+        crate::hooks::account::redraw(app);
+    });
     // The buttons of PhoeCord's pages (2.3.24): a click on a block says only its key.
     let buttons = host.clone();
     crate::hooks::click::set_handler(move |key| buttons.section_press(key, true));
@@ -1859,11 +1866,18 @@ fn account_surface(
     if ids.is_empty() {
         return;
     }
+    // The switches are a card pinned over the panel's root: styled, laid out (2.3.17, run on
+    // 0.1.0.2208).
     let found = scan
         .element_builders()
+        .and_then(|b| Ok((b, scan.element_styling()?)))
+        .and_then(|both| {
+            scan.element_layout()?;
+            Ok(both)
+        })
         .map_err(|e| e.to_string())
-        .and_then(|b| Ok((b, switch_rows?, settings_host_of_process()?)));
-    let (builders, rows, host) = match found {
+        .and_then(|both| Ok((both, switch_rows?, settings_host_of_process()?)));
+    let ((builders, styling), rows, host) = match found {
         Ok(found) => found,
         Err(e) => {
             log.log(&format!("account panel surface: off ({e})"));
@@ -1871,14 +1885,22 @@ fn account_surface(
         }
     };
     let abs = |rva: u32| base + rva as usize;
-    // SAFETY: each address is the unique match of that function's locator in this image.
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
     let (builders, switches) = unsafe {
         (
             element::Builders::at(
                 abs(builders.rva),
                 abs(builders.target.push_child_rva),
                 abs(builders.target.into_any_rva),
-            ),
+            )
+            .with_styling(element::Styling::at(
+                abs(styling.rva),
+                abs(styling.target.interactivity_rva),
+                abs(styling.target.default_style_rva),
+                abs(styling.target.alloc_rva),
+            ))
+            .with_layout(),
             switch::Switches::at(
                 abs(rows.switch_row_rva),
                 abs(rows.switch_label_rva),
@@ -1931,6 +1953,9 @@ fn toolbox_surface(
             return;
         }
     };
+    // The row of switches is laid out when the style's layout is found; else one under the
+    // other (the title bar cuts off all but the first).
+    let laid_out = scan.element_layout().is_ok();
     let abs = |rva: u32| base + rva as usize;
     // SAFETY: each address is the unique match of that function's locator in this image.
     let (builders, switches) = unsafe {
@@ -1952,6 +1977,12 @@ fn toolbox_surface(
                 abs(rows.switch_into_any_rva),
             ),
         )
+    };
+    let builders = if laid_out {
+        // SAFETY: the style's layout was located in this image.
+        unsafe { builders.with_layout() }
+    } else {
+        builders
     };
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
