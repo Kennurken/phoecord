@@ -143,18 +143,18 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 
 | # | Plugin | Layer | Status |
 |---:|:---|:---|:---|
-| 1 | MessageLogger | Network + UI | ✅ network (1.2.6; Phoenix in-process 2.4.1), ✅ UI data, ⏳ UI drawing (2.4.9) |
+| 1 | MessageLogger | Network + UI | ✅ network (1.2.6; Phoenix in-process 2.4.1), ✅ UI data, ✅ row drawn (2.4.9, not checked live), ⏳ history window (2.4.10) |
 | 2 | FakeNitro | Network | 🔄 emoji ✅, stickers and stream quality ⏳ |
 | 3 | NoTrack | Network | ✅ |
 | 4 | ClearURLs | Network | ✅ native (1.2.7); WASM build is 1.3.8 |
 | 5 | SilentTyping | Network | ✅ |
 | 6 | ShowHiddenChannels | Network + UI | ⛔ removed (owner's ruling, 2026-11-26) |
-| 7 | Translate | Network + UI | ✅ network (`/phoecord translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data and the text under the message, ⏳ buttons (2.4.9) |
-| 8 | PlatformIndicators | Network + UI | ✅ data (`/phoecord platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ⏳ icons (2.4.9) |
-| 9 | PermissionsViewer | UI | ✅ data, ⏳ UI (2.4.9) |
-| 10 | ViewIcons | UI | ✅ data, ⏳ UI (2.4.9) |
+| 7 | Translate | Network + UI | ✅ network (`/phoecord translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data, ✅ translation, "Dismiss" and hover button on the row (2.4.9, not checked live), ⏳ chat bar button and window (2.4.10) |
+| 8 | PlatformIndicators | Network + UI | ✅ data (`/phoecord platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ✅ pills on the profile and member list (2.4.9, not checked live) |
+| 9 | PermissionsViewer | UI | ✅ data, ✅ chips on the profile (2.4.9, not checked live), ⏳ popout and modal (2.4.10) |
+| 10 | ViewIcons | UI | ✅ data, ✅ picture buttons on the profile (2.4.9, not checked live), ⏳ image window (2.4.10) |
 
-- The plugins above work on Phoenix Canary, network and UI parts (2.4.9), and their network parts on today's client: every plugin of the v1.0 scope (`docs/PLUGINS.md`, release `v1.0`) is ready before the release; Decor, USRBG and the others marked `—` stay out (owner's rulings, 2026-11-30, 2026-11-26)
+- The plugins above work on Phoenix Canary, network and UI parts (2.4.9, 2.4.10), and their network parts on today's client: every plugin of the v1.0 scope (`docs/PLUGINS.md`, release `v1.0`) is ready before the release; Decor, USRBG and the others marked `—` stay out (owner's rulings, 2026-11-30, 2026-11-26)
 - The rest of the v1.0 scope above
 - Docs for third-party developers in `docs/plugins/`: quick start (Rust and TypeScript), event reference, rights, publishing, localizing a plugin
 - Plugin API stabilization: `API_VERSION = 1` is frozen, changes are minor-only

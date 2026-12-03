@@ -556,14 +556,27 @@ Added by the owner's ruling of 2026-12-01: PhoeCord gets its own section in Phoe
 
 ### 2.4.9. UI parts of the top plugins on Phoenix (ken: UI, Nanda: backend; before 1.0)
 
-Split from 2.4.1 (ruling, 2026-11-29, issue #232). Part of v1.0 (ruling, 2026-11-30: every plugin is ready before the release; the ruling of 2026-11-29 had moved it after 1.0): ken writes the UI, Nanda the backend.
+Split from 2.4.1 (ruling, 2026-11-29, issue #232). Part of v1.0 (ruling, 2026-11-30: every plugin is ready before the release; the ruling of 2026-11-29 had moved it after 1.0): ken writes the UI, Nanda the backend. Split by dependency (ruling, 2026-12-03, [recon #6](https://github.com/Nanda070/phoecord-recon/issues/6)): the image- and modal-bound parts are **2.4.10**.
 
-**Files:** `crates/phoecord-plugins/src/`, `crates/phoecord-loader/src/ui/`
+**Files:** `crates/phoecord-plugins/src/`, `crates/phoecord-loader/src/ui/`, `crates/phoecord-loader/src/hooks/`
 
-- MessageLogger's deleted-message view and edit history (on 2.3.4's `RowView` hook), FakeNitro's and PlatformIndicators' UI (both already read `READY` in-process), PermissionsViewer, ViewIcons, Translate's buttons and message accessory (ruling, 2026-11-30).
-- Uses the UI hooks of 2.3 (2.3.10 first); each plugin follows `docs/PORTING_PLUGINS.md` with Vencord attribution.
+- Motion for PhoeCord's own elements (time-based, with a next-frame request), a small UI kit, bounded click keys.
+- MessageLogger on the message row (`deleteStyle`, `inlineEdits` with times, `collapseDeleted`, removed attachments) and Translate (the translation with "Dismiss", a hover "Translate" button), on 2.3.4's `RowView` hook.
+- PlatformIndicators on the profile and the member list; PermissionsViewer's chips and ViewIcons' picture buttons (open the link in the browser) on the profile.
+- Each plugin follows `docs/PORTING_PLUGINS.md` with Vencord attribution.
 
-**Done when:** these plugins show their UI on Phoenix, checked live.
+**Done when:** the parts above are drawn by the loader on Phoenix 0.1.0.2208 (unit-tested, hooks wired). The live run is 2.5.1.
+
+### 2.4.10. Image and modal UI of the top plugins on Phoenix (ken)
+
+Split from 2.4.9 (ruling, 2026-12-03, [recon #6](https://github.com/Nanda070/phoecord-recon/issues/6)). **Depends on 2.3.12 (modals) and on a safe image element constructor**: no GPUI image element is built by hand (a fault in `paint` is outside the breaker).
+
+**Files:** `crates/phoecord-loader/src/ui/`, `crates/phoecord-loader/src/hooks/`
+
+- FakeNitro's inline emoji and sticker images, ViewIcons' image window, PermissionsViewer's popout and modal with its menu entries.
+- Left from 2.4.9's first list, to be confirmed with the owner: MessageLogger's history window, Translate's chat bar button and its window, ViewIcons' menu entries, FakeNitro's hidden embeds and notice, and the client patches (replies, edit-last and `+:emoji:` skip deleted messages; a deleted message's actions hidden).
+
+**Done when:** FakeNitro's emoji and stickers show as images, ViewIcons opens a picture in an image window and PermissionsViewer opens its popout and modal, on Phoenix with the client's own image element and 2.3.12's modals. The live run is 2.5.1.
 
 ### 2.4.2. Remaining v1.0 scope (Nanda)
 
