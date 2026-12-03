@@ -28,6 +28,8 @@
 //! | `jump_rejection` | entry of the check that refuses jumping to a blocked, ignored or likely spamming author's message (inline hook) | NoUnblockToJump (2.3.20) |
 //! | `modifier_update` | entry of the per-event keyboard/modifier-state writer: `GetKeyState(VK_SHIFT)` (among the other modifiers) into the window input state, read generically by GPUI's own hover/conditional-style machinery, not by one message-row function (inline hook, calls through to the original; live probe, `re-2-3-20-shift-probe-2026-12-01.md`) | ShowAllMessageButtons (2.3.20) |
 //! | `last_editable_pick` | entry of the predicate the "last editable message of a channel" scan (the Up arrow's `chat::EditLastMessage`) calls on each message, newest first (inline hook) | MessageLogger's edit-last patch (2.4.11) |
+//! | `reaction_add` | entry of the call that builds and sends `PUT /channels/{c}/messages/{m}/reactions/{e}/@me`: `(out, channel, message, emoji, …)` (inline hook, calls through) | MessageLogger's `+:emoji:` patch (2.4.11) |
+//! | `reaction_command_step` | entry of a step of the composer command's future that adds a `+:emoji:` reaction; a reaction from a click on a reaction never goes through it (inline hook, calls through; live probe, ken, 2026-12-03) | MessageLogger's `+:emoji:` patch (2.4.11) |
 //! | `<view>_render` ([`View`]) | entry of a view's `Render::render` (no hook yet) | UI surfaces 2.3.4, 2.3.14, 2.3.15, 2.3.17–2.3.19, 2.3.21, 2.3.23 |
 //! | `volume_*` ([`VolumeSite`]) | the instructions that use the 200 % volume ceiling: clamps and sliders, [`VolumeSite::offset`] bytes into the match, the menu slider's [`VolumeSite::in_callee`] bytes into the function called there (operand patch) | VolumeBooster (2.3.16) |
 //! | `picture_url_*`, `picture_size_*`, `picture_attachment_url` ([`PictureUrl`]) | entry of a media library function that builds or sizes a picture URL (the user banner and decoration ones are hooked, `cdn`; the attachment one, `attachment_size`) | CDN pictures (2.3.8, 2.3.9) |
@@ -75,6 +77,8 @@ pub const LINK_SUSPICIOUS_DOWNLOAD: &str = "link_suspicious_download";
 pub const JUMP_REJECTION: &str = "jump_rejection";
 pub const MODIFIER_UPDATE: &str = "modifier_update";
 pub const LAST_EDITABLE_PICK: &str = "last_editable_pick";
+pub const REACTION_ADD: &str = "reaction_add";
+pub const REACTION_COMMAND_STEP: &str = "reaction_command_step";
 /// Not a signature: the name [`Scan::menu_item_drop`] reports its misses under.
 pub const MENU_ITEM_DROP: &str = "message_menu_item_drop";
 
@@ -264,6 +268,12 @@ pub struct ModifierUpdate;
 /// message when it is the user's and editable, else null (2.4.11).
 #[derive(Debug, PartialEq, Eq)]
 pub struct LastEditablePick;
+/// The `+:emoji:` patch's two functions (2.4.11): the reaction call and the command's step that
+/// leads to it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct EmojiCommand {
+    pub command_step_rva: u32,
+}
 /// The drop glue of the message menu's entry record, `drop_in_place(record)`: what the client
 /// runs on a record it no longer keeps (2.4.11).
 #[derive(Debug, PartialEq, Eq)]
@@ -790,6 +800,16 @@ impl Scan<'_> {
         Ok(Found {
             rva,
             target: MenuItemDrop,
+        })
+    }
+
+    /// `rva` is `reaction_add`'s.
+    pub fn emoji_command(&self) -> Result<Found<EmojiCommand>, LocatorError> {
+        Ok(Found {
+            rva: self.rva(REACTION_ADD)?,
+            target: EmojiCommand {
+                command_step_rva: self.rva(REACTION_COMMAND_STEP)?,
+            },
         })
     }
 

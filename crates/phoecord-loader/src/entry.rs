@@ -328,6 +328,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_no_unblock_to_jump(log, sigs, text, &v);
         patched |= install_show_all_message_buttons(log, sigs, text, &v);
         patched |= install_edit_last_patch(log, sigs, text, &v);
+        patched |= install_emoji_command_patch(log, sigs, text, &v);
         patched |= install_volume_booster(log, sigs, text, &v);
         patched |= install_picture_hook(log, sigs, text, &v);
         patched |= install_attachment_size(log, sigs, text, &v);
@@ -1072,6 +1073,75 @@ fn install_edit_last_patch(
             }
             Err(e) => {
                 log.log(&format!("{id}: edit-last patch not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// MessageLogger's `+:emoji:` patch (2.4.11), if MessageLogger is on: the command reacts to the
+/// newest live message instead of one kept after its deletion. Returns whether it is installed.
+fn install_emoji_command_patch(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::deleted_messages;
+        use phoecord_transport::config::{Config, Paths};
+        let id = "message_logger";
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        if !Config::load(&paths.config).is_ok_and(|cfg| cfg.is_enabled(id)) {
+            return false;
+        }
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+        };
+        let found = match scan.emoji_command() {
+            Ok(found) => found,
+            Err(e) => {
+                log.log(&format!("{id}: +:emoji: patch off ({e})"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: both targets are the unique matches of their locators in this image.
+            Ok(mut set) => unsafe {
+                deleted_messages::prepare_emoji_command(
+                    &mut set,
+                    base + found.target.command_step_rva as usize,
+                    base + found.rva as usize,
+                )
+            }
+            .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: +:emoji: patch off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{id}: +:emoji: patched"));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: +:emoji: patch not installed ({e})"));
                 false
             }
         }

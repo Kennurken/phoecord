@@ -31,6 +31,20 @@
 //! Windows x64: `pick(env, item) -> *const Message`, `item` a 16-byte slot of the channel's
 //! list. A returned message holds its id at [`MESSAGE_ID`].
 //!
+//! # `+:emoji:`
+//!
+//! From ken's live stack probe on 0.1.0.2208 (2026-12-03, private recon note
+//! `ken-static-2.4.11-edit-last-2026-12-03.md`): the composer command reacts through the
+//! reaction call ([`crate::hooks::found::EmojiCommand`], `reaction_add`:
+//! `(out, channel, message, emoji, …)`) from one step of the command's future
+//! (`reaction_command_step`), synchronously, on the UI thread; a click on a reaction reaches the
+//! same call by another path. A detour on the step marks the thread while it runs
+//! ([`in_command`]); one on the call swaps a message MessageLogger keeps after deletion for the
+//! newest live message of the channel before it ([`retarget`], from the plugin's
+//! `Marks::newest_live_before`), as Vencord's MessageLogger has `+:emoji:` skip deleted
+//! messages. With none known the call goes out unchanged. A click on a deleted message's reaction
+//! is left as it is.
+//!
 //! The marks are those of the built-in plugin in this process ([`deleted`]): an in-process
 //! launch. Through the proxy nothing is marked here and the patch changes nothing. On with
 //! `[plugins.message_logger] enabled = true`. **Not run on Phoenix** (2.5.1).
@@ -56,12 +70,54 @@ pub fn deleted(id: u64) -> bool {
     phoecord_plugins::message_logger::shared_marks().is_deleted(id)
 }
 
+/// The message `+:emoji:` reacts to: `message` unless it is one `deleted` says yes to, then
+/// `live(channel, message)` (the newest live message before it) when known.
+pub fn retarget(
+    channel: u64,
+    message: u64,
+    deleted: impl Fn(u64) -> bool,
+    live: impl Fn(u64, u64) -> Option<u64>,
+) -> u64 {
+    if deleted(message) {
+        live(channel, message).unwrap_or(message)
+    } else {
+        message
+    }
+}
+
+/// The newest live message of `channel` before `message`, as the built-in plugin saw them.
+pub fn newest_live(channel: u64, message: u64) -> Option<u64> {
+    phoecord_plugins::message_logger::shared_marks().newest_live_before(channel, message)
+}
+
+thread_local! {
+    static IN_COMMAND: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether this thread is inside the `+:emoji:` command's step.
+pub fn in_command() -> bool {
+    IN_COMMAND.with(|c| c.get() > 0)
+}
+
+/// Runs `f` marked as inside the command's step (nested calls count).
+pub fn as_command<R>(f: impl FnOnce() -> R) -> R {
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            IN_COMMAND.with(|c| c.set(c.get().saturating_sub(1)));
+        }
+    }
+    IN_COMMAND.with(|c| c.set(c.get() + 1));
+    let _leave = Leave;
+    f()
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::prepare_edit_last;
+pub use install::{prepare_edit_last, prepare_emoji_command};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod install {
-    use super::{deleted, skip};
+    use super::{as_command, deleted, in_command, newest_live, retarget, skip};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::detour::ProcessMemory;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -86,6 +142,73 @@ mod install {
         Ok(())
     }
 
+    /// Windows x64: the command's step, a future's poll `(out, state) -> out`.
+    type StepFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
+    /// Windows x64: the reaction call, `(out, channel, message, emoji, emoji_len, a5, a6)`
+    /// (live probe: the channel and the message are the 2nd and 3rd arguments).
+    type ReactFn = unsafe extern "C-unwind" fn(usize, u64, u64, usize, usize, usize, usize);
+
+    static STEP: AtomicUsize = AtomicUsize::new(0);
+    static REACT: AtomicUsize = AtomicUsize::new(0);
+
+    /// Prepares the `+:emoji:` detours over the command's step at `step` and the reaction call
+    /// at `react`.
+    ///
+    /// # Safety
+    /// Both must be the entries their signatures located, with enough relocatable bytes at their
+    /// start, and have the signatures above.
+    pub unsafe fn prepare_emoji_command(
+        set: &mut HookSet,
+        step: usize,
+        react: usize,
+    ) -> Result<(), HookError> {
+        // SAFETY: forwarded from the caller's contract; each detour has the signature and ABI of
+        // the function it covers and passes its arguments on.
+        let hook = unsafe { set.add(react as *const (), on_react as ReactFn as *const ()) }?;
+        REACT.store(hook.original() as usize, Ordering::Release);
+        // SAFETY: as above.
+        let hook = unsafe { set.add(step as *const (), on_step as StepFn as *const ()) }?;
+        STEP.store(hook.original() as usize, Ordering::Release);
+        Ok(())
+    }
+
+    unsafe extern "C-unwind" fn on_step(out: usize, state: usize) -> usize {
+        as_command(|| {
+            // SAFETY: the trampoline stored before install; arguments passed on as received.
+            unsafe {
+                let original: StepFn = std::mem::transmute(STEP.load(Ordering::Acquire));
+                original(out, state)
+            }
+        })
+    }
+
+    unsafe extern "C-unwind" fn on_react(
+        out: usize,
+        channel: u64,
+        message: u64,
+        emoji: usize,
+        emoji_len: usize,
+        a5: usize,
+        a6: usize,
+    ) {
+        let chosen = if in_command() {
+            std::panic::catch_unwind(|| retarget(channel, message, deleted, newest_live))
+                .unwrap_or(message)
+        } else {
+            message
+        };
+        if chosen != message {
+            crate::log::Logger::from_env()
+                .log("message_logger: +:emoji: skipped a deleted message");
+        }
+        // SAFETY: the trampoline stored before install; every argument but the message passed
+        // on as received, the message a snowflake of the same channel.
+        unsafe {
+            let original: ReactFn = std::mem::transmute(REACT.load(Ordering::Acquire));
+            original(out, channel, chosen, emoji, emoji_len, a5, a6)
+        }
+    }
+
     /// The client's own predicate; a message MessageLogger marked deleted is not picked.
     unsafe extern "C-unwind" fn pick(env: usize, item: usize) -> usize {
         // SAFETY: the trampoline of the function this detour covers, stored before the detour
@@ -105,6 +228,28 @@ mod install {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emoji_on_a_deleted_message_goes_to_the_newest_live_one() {
+        let deleted = |id| id == 60;
+        let live = |channel, before| (channel == 9 && before == 60).then_some(50);
+        assert_eq!(retarget(9, 60, deleted, live), 50);
+        assert_eq!(retarget(9, 55, deleted, live), 55, "a live message stays");
+        assert_eq!(retarget(8, 60, deleted, live), 60, "none known: unchanged");
+    }
+
+    #[test]
+    fn the_command_mark_holds_inside_nested_steps_only() {
+        assert!(!in_command());
+        as_command(|| {
+            assert!(in_command());
+            as_command(|| assert!(in_command()));
+            assert!(in_command());
+        });
+        assert!(!in_command());
+        let _ = std::panic::catch_unwind(|| as_command(|| panic!("step")));
+        assert!(!in_command(), "left after an unwind too");
+    }
     use std::collections::HashMap;
 
     struct Words(HashMap<usize, u64>);

@@ -32,7 +32,7 @@ use phoecord_core::route::message_route_channel;
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -198,7 +198,14 @@ pub struct Marks {
     map: Mutex<MarkMap>,
     /// A UI in this process shows the marks, so the messages' text need not.
     in_rows: AtomicBool,
+    /// The newest messages seen in each channel and not deleted since, for a client patch that
+    /// must pick another message than a deleted one (`+:emoji:`, task 2.4.11).
+    live: Mutex<HashMap<u64, BTreeSet<u64>>>,
 }
+
+/// Live messages kept per channel, and channels kept.
+const LIVE_PER_CHANNEL: usize = 64;
+const LIVE_CHANNELS: usize = 256;
 
 impl Marks {
     fn lock(&self) -> std::sync::MutexGuard<'_, MarkMap> {
@@ -233,6 +240,51 @@ impl Marks {
             .filter(|(_, mark)| mark.channel_id == channel)
             .map(|(&id, _)| id)
             .collect()
+    }
+
+    fn live(&self) -> std::sync::MutexGuard<'_, HashMap<u64, BTreeSet<u64>>> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A message of `channel` the client holds.
+    fn seen_live(&self, channel: u64, id: u64) {
+        let mut live = self.live();
+        let ids = live.entry(channel).or_default();
+        ids.insert(id);
+        while ids.len() > LIVE_PER_CHANNEL {
+            ids.pop_first();
+        }
+        if live.len() > LIVE_CHANNELS {
+            // The channel whose newest message is the oldest goes.
+            let quiet = live
+                .iter()
+                .min_by_key(|(_, ids)| ids.last().copied().unwrap_or(0))
+                .map(|(&c, _)| c);
+            if let Some(c) = quiet {
+                live.remove(&c);
+            }
+        }
+    }
+
+    /// A message was deleted (kept on screen or not): it is no longer a live one.
+    fn forget_live(&self, id: u64) {
+        for ids in self.live().values_mut() {
+            ids.remove(&id);
+        }
+    }
+
+    /// The newest message of `channel` older than `before` that the plugin saw and that is not
+    /// deleted: what the client's `+:emoji:` reacts to instead of a deleted message (2.4.11).
+    /// `None` when none is known.
+    pub fn newest_live_before(&self, channel: u64, before: u64) -> Option<u64> {
+        let candidates: Vec<u64> = self
+            .live()
+            .get(&channel)?
+            .range(..before)
+            .rev()
+            .copied()
+            .collect();
+        candidates.into_iter().find(|&id| !self.is_deleted(id))
     }
 
     fn remove(&self, id: u64) -> Option<Mark> {
@@ -489,6 +541,9 @@ impl MessageLogger {
 
     fn remember(&self, s: &Settings, msg: &Val) {
         if let Some(id) = msg.id_at(&["id"]) {
+            if let Some(channel) = msg.id_at(&["channel_id"]) {
+                self.marks.seen_live(channel, id);
+            }
             self.with_cache(s, |c| c.put(id, msg.clone()));
         }
     }
@@ -505,6 +560,7 @@ impl MessageLogger {
 
     /// The message to show instead of its deletion, or `None` to let the deletion through.
     fn deleted(&self, host: &mut dyn Host, s: &Settings, id: u64) -> Option<Val> {
+        self.marks.forget_live(id);
         let e = self.with_cache(s, |c| c.pop(id))?;
         let (msg, history) = (e.msg, e.history);
         let flags = msg.get("flags").and_then(Val::as_i64).unwrap_or(0);
@@ -908,6 +964,44 @@ mod tests {
         );
         assert_eq!(v, Verdict::Pass);
         assert_eq!(d.str_at(&["t"]), Some("MESSAGE_DELETE"));
+    }
+
+    /// `+:emoji:` (2.4.11): the client reacts to the channel's newest message; when that is one
+    /// kept after its deletion, the loader asks for the newest live one before it.
+    #[test]
+    fn the_newest_live_message_before_a_deleted_one_is_known() {
+        let marks: Arc<Marks> = Arc::default();
+        let p = MessageLogger::with_marks(marks.clone());
+        let mut h = host();
+        for (id, ch) in [("40", "9"), ("45", "8"), ("50", "9"), ("60", "9")] {
+            dispatch(
+                &p,
+                &mut h,
+                &format!(
+                    r#"{{"op":0,"t":"MESSAGE_CREATE","d":{{"id":"{id}","channel_id":"{ch}","content":"x","author":{{"id":"2"}}}}}}"#
+                ),
+            );
+        }
+        // 60 is kept on screen after its deletion; then 50 is deleted too.
+        dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"60","channel_id":"9"}}"#,
+        );
+        assert!(marks.is_deleted(60));
+        assert_eq!(marks.newest_live_before(9, 60), Some(50));
+        dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"50","channel_id":"9"}}"#,
+        );
+        assert_eq!(
+            marks.newest_live_before(9, 60),
+            Some(40),
+            "both deletions skipped"
+        );
+        assert_eq!(marks.newest_live_before(9, 40), None);
+        assert_eq!(marks.newest_live_before(7, 60), None, "an unknown channel");
     }
 
     /// Vencord keeps a reply's preview of a deleted message by making the client's
