@@ -140,7 +140,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | PictureInPicture | Picture-in-picture for videos | 🎨 UI | v1.0 | 2 |
 | PinDMs | Pin DMs to the top | 🎨 UI | v1.0 | 2 |
 | PlainFolderIcon | Plain folder icons | 🎨 UI | 1.x | 2 |
-| PlatformIndicators | Desktop, mobile, web indicators | 🌐 + 🎨 | v1.0 | done: data — `/phoecord platforms`; 2.4.9: indicators per user for the UI (desktop, mobile, web, console, VR; your own from your sessions), 2.4.9 UI: on Phoenix, platform pills with a status dot on the profile and on each member list row (text glyphs), not checked live |
+| PlatformIndicators | Desktop, mobile, web indicators | 🌐 + 🎨 | v1.0 | done: data — `/phoecord platforms`; 2.4.9: indicators per user for the UI (desktop, mobile, web, console, VR; your own from your sessions), 2.4.9 UI: on Phoenix, platform pills with a status dot on the profile and on each member list row (text glyphs); the member list pills checked live (2.4.9 fix, recon #9) |
 | PreviewMessage | Preview a message before sending | 🎨 UI | 1.x | 2 |
 | QuickMention | Quick mention button | 🎨 UI | 1.x | 2 |
 | QuickReply | Reply and edit with keybinds | 🎨 UI | v1.0 | 2 |
@@ -176,7 +176,7 @@ The 30 🎨 plugins of v1.0: BetterFolders, ShowMeYourName, RoleColorEverywhere,
 | SuperReactionTweaks | Super reaction limits and default | 🎨 UI | 1.x | 2 |
 | TextReplace | Replace text in your messages by rules | 🌐 Network | v1.0 | done |
 | ThemeAttributes | Data attributes for CSS themes | ♻️ Replaced | — | theme engine (no CSS in Phoenix) |
-| Translate | Translate messages | 🌐 + 🎨 | v1.0 | done: data — `/phoecord translate`, `autoTranslate` (Google) / 2.4.9: a "Translate" entry in the message menu; on Phoenix (in-process) the translation, or "Translated from …" for your own auto-translated message, is written under the message's row, not checked live; 2.4.9 UI: the translation in a quote with "Dismiss", "Translating…" while it waits, a "Translate" button on the hovered row, not checked live; its window: 2.4.10; 2.4.11: on Phoenix a chat bar button shows and flips `autoTranslate` (checked live) and the channel menu has "Auto-translate my messages" |
+| Translate | Translate messages | 🌐 + 🎨 | v1.0 | done: data — `/phoecord translate`, `autoTranslate` (Google) / 2.4.9: a "Translate" entry in the message menu; on Phoenix (in-process) the translation, or "Translated from …" for your own auto-translated message, is written under the message's row, not checked live; 2.4.9 UI: the translation in a quote with "Dismiss", "Translating…" while it waits, a "Translate" button at the hovered row's bottom-right (checked live); its window: 2.4.10; 2.4.11: on Phoenix a chat bar button shows and flips `autoTranslate` (checked live) and the channel menu has "Auto-translate my messages" |
 | TypingIndicator | Who is typing, per channel | 🌐 + 🎨 | v1.0 | done: data — `/phoecord typing` / 2 (dots and avatars) |
 | TypingTweaks | Avatars and role colours in typing | 🎨 UI | v1.0 | 2 |
 | Unindent | Trim indentation in code blocks | 🌐 Network | v1.0 | done: shared indentation removed from fenced code blocks of sent and edited messages, also of messages with files through the proxy (their `payload_json`, 2.4.2 a, up to 64 MiB); in-process not yet |

@@ -6,7 +6,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- 2.4.9: PlatformIndicators' pills in the member list now compose over the row's element at `out + 0x40` of `MemberRowView`'s render, where the 2.3.13 names probe found it (recon #9); at `+0` the compose was refused and nothing was drawn. Not run on Phoenix yet (2.5.1).
+- 2.4.9: PlatformIndicators' pills in the member list now compose over the row's element at `out + 0x40` of `MemberRowView`'s render, where the 2.3.13 names probe found it (recon #9); at `+0` the compose was refused and nothing was drawn. Checked live on 0.1.0.2208.
+- 2.4.9: with the row UI on, a message row is as wide as the chat again: it had shrunk to its text, so the client's hover toolbar sat at the left and a right click on the row's empty part opened no menu. The row's "Translate" button sits at the row's bottom-right; from the top it floated over a date divider or a channel's opening header. Checked live on 0.1.0.2208.
+- 2.4.11: Translate's chat bar button no longer covers a server channel's gift, GIF and sticker buttons. Checked live on 0.1.0.2208.
 
 ### Added
 
