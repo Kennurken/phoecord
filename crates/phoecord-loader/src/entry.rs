@@ -421,6 +421,36 @@ fn report_send_text(log: &Logger, sigs: &[signatures::Signature]) {
     }
 }
 
+/// MessageLogger's patch of the message menu (2.4.11): a message it keeps after its deletion
+/// shows no actions that would fail on it. On with `[plugins.message_logger] enabled = true`;
+/// `push_rva` is the menu's append helper, whose cleanup leads to the record's drop glue.
+#[cfg(target_arch = "x86_64")]
+fn hide_deleted_actions(
+    log: &Logger,
+    scan: &crate::hooks::found::Scan<'_>,
+    push_rva: u32,
+    base: usize,
+) -> Option<crate::hooks::context_menu::HideDeleted> {
+    use phoecord_transport::config::{Config, Paths};
+    let id = "message_logger";
+    let paths = Paths::resolve();
+    if !paths.config.is_file() || !Config::load(&paths.config).is_ok_and(|c| c.is_enabled(id)) {
+        return None;
+    }
+    match scan.menu_item_drop(push_rva) {
+        Ok(f) => Some(crate::hooks::context_menu::HideDeleted {
+            drop: base + f.rva as usize,
+            deleted: crate::hooks::deleted_messages::deleted,
+        }),
+        Err(e) => {
+            log.log(&format!(
+                "{id}: a deleted message's menu keeps its actions ({e})"
+            ));
+            None
+        }
+    }
+}
+
 /// The context menu hooks (2.3.5, 2.3.11): plugin entries in Phoenix's own menus. Its entries and
 /// clicks go to the engine of an in-process launch, or to the proxy over the loader IPC. Returns
 /// whether it is on.
@@ -451,6 +481,7 @@ fn install_context_menus(
                 push: base + f.rva as usize,
                 after_anchor: base + f.target.after_anchor_rva as usize,
                 ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+                hide: hide_deleted_actions(log, &scan, f.rva, base),
             }),
             Err(e) => log.log(&format!("context menu: message menu off ({e})")),
         }
@@ -465,6 +496,7 @@ fn install_context_menus(
                     push: base + f.rva as usize,
                     after_anchor: base + f.target.after_anchor_rva as usize,
                     ids: IdSource::Closure(at),
+                    hide: None,
                 }),
                 Err(e) => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
             }

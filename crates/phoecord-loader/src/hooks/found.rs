@@ -42,6 +42,7 @@
 //! | `settings_sidebar_row`, `settings_sidebar_row_vtable` (through `rip`: the builder's load of it) | the sidebar's page row builder and the vtable it gives a row's click | the settings section |
 //! | `settings_sidebar_push` (through `rip`: one call of it, the divider's), `settings_sidebar_clone_context`, `settings_sidebar_clone_weak` | `Vec<Item>::push` (it has identical twins) and the two copies a row's click is made of | the settings section |
 //! | `message_menu_build_call` | the `call` (E8 rel32) of the menu build function in its live caller; its target is the build function | message menu |
+//! | (from `message_menu_push`, [`MENU_ITEM_DROP_TAIL`]) | the entry record's drop glue: the call in the cleanup the compiler puts right after the append helper, which drops the record when growing the `Vec` fails ([`MenuItemDrop`]) | a deleted message's menu entries (2.4.11) |
 
 use crate::signatures::{ResolveError, Signature};
 use std::fmt;
@@ -74,6 +75,75 @@ pub const LINK_SUSPICIOUS_DOWNLOAD: &str = "link_suspicious_download";
 pub const JUMP_REJECTION: &str = "jump_rejection";
 pub const MODIFIER_UPDATE: &str = "modifier_update";
 pub const LAST_EDITABLE_PICK: &str = "last_editable_pick";
+/// Not a signature: the name [`Scan::menu_item_drop`] reports its misses under.
+pub const MENU_ITEM_DROP: &str = "message_menu_item_drop";
+
+/// The message menu's append helper from `+0x3b`, `None` a masked byte: the tail of the copy and
+/// return (`mov ecx, 0x1f8` .. `ret`), then the helper's cleanup (`mov [rsp+0x10], rdx` .. `mov rcx,
+/// [rbp-0x10]`) and its `call rel32` of the record's drop glue (the last five bytes). Every copy
+/// of the helper in 0.1.0.2208 has this tail with the drop glue of its own record type.
+pub const MENU_ITEM_DROP_TAIL: (u32, &[Option<u8>]) = {
+    const B: &[Option<u8>] = &[
+        Some(0xB9),
+        Some(0xF8),
+        Some(0x01),
+        Some(0x00),
+        Some(0x00), // mov ecx, 0x1f8
+        Some(0x48),
+        Some(0x8B),
+        Some(0x75),
+        Some(0xF0), // mov rsi, [rbp-0x10]
+        Some(0xF3),
+        Some(0xA4), // rep movsb
+        Some(0x49),
+        Some(0xFF),
+        Some(0xC6), // inc r14
+        Some(0x4C),
+        Some(0x89),
+        Some(0x73),
+        Some(0x10), // mov [rbx+0x10], r14
+        Some(0x48),
+        Some(0x83),
+        Some(0xC4),
+        Some(0x30), // add rsp, 0x30
+        Some(0x5B),
+        Some(0x5F),
+        Some(0x5E),
+        Some(0x41),
+        Some(0x5E),
+        Some(0x5D),
+        Some(0xC3),
+        Some(0x48),
+        Some(0x89),
+        Some(0x54),
+        Some(0x24),
+        Some(0x10), // mov [rsp+0x10], rdx
+        Some(0x55),
+        Some(0x41),
+        Some(0x56),
+        Some(0x56),
+        Some(0x57),
+        Some(0x53),
+        Some(0x48),
+        Some(0x83),
+        Some(0xEC),
+        Some(0x20), // sub rsp, 0x20
+        Some(0x48),
+        Some(0x8D),
+        Some(0x6A),
+        Some(0x30), // lea rbp, [rdx+0x30]
+        Some(0x48),
+        Some(0x8B),
+        Some(0x4D),
+        Some(0xF0), // mov rcx, [rbp-0x10]
+        Some(0xE8),
+        None,
+        None,
+        None,
+        None, // call drop
+    ];
+    (0x3b, B)
+};
 pub const ELEMENT_DIV: &str = "element_div";
 pub const ELEMENT_PUSH_CHILD: &str = "element_push_child";
 pub const ELEMENT_INTO_ANY: &str = "element_into_any";
@@ -194,6 +264,10 @@ pub struct ModifierUpdate;
 /// message when it is the user's and editable, else null (2.4.11).
 #[derive(Debug, PartialEq, Eq)]
 pub struct LastEditablePick;
+/// The drop glue of the message menu's entry record, `drop_in_place(record)`: what the client
+/// runs on a record it no longer keeps (2.4.11).
+#[derive(Debug, PartialEq, Eq)]
+pub struct MenuItemDrop;
 /// A function of the client's media library that builds a picture's URL (2.3.8, 2.3.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureUrl {
@@ -691,6 +765,34 @@ impl Scan<'_> {
         })
     }
 
+    /// The record's drop glue, from the message menu's append helper at `push_rva`: its tail
+    /// must match [`MENU_ITEM_DROP_TAIL`], whose last instruction calls it.
+    pub fn menu_item_drop(&self, push_rva: u32) -> Result<Found<MenuItemDrop>, LocatorError> {
+        let (offset, pattern) = MENU_ITEM_DROP_TAIL;
+        let at = push_rva.checked_add(offset);
+        let tail = at.and_then(|at| {
+            let i = at.checked_sub(self.text_rva)? as usize;
+            self.text.get(i..i.checked_add(pattern.len())?)
+        });
+        let matches = tail.is_some_and(|t| {
+            t.iter()
+                .zip(pattern)
+                .all(|(b, p)| p.is_none_or(|p| p == *b))
+        });
+        let call = at.map_or(0, |at| at + pattern.len() as u32 - 5);
+        let rva = matches
+            .then(|| self.call_target(call))
+            .flatten()
+            .ok_or(LocatorError::NotACall(MENU_ITEM_DROP, call))?;
+        if rva >= self.image_len {
+            return Err(LocatorError::OutOfImage(MENU_ITEM_DROP, rva));
+        }
+        Ok(Found {
+            rva,
+            target: MenuItemDrop,
+        })
+    }
+
     pub fn last_editable_pick(&self) -> Result<Found<LastEditablePick>, LocatorError> {
         Ok(Found {
             rva: self.rva(LAST_EDITABLE_PICK)?,
@@ -1072,6 +1174,43 @@ mod element_tests {
             find(&without_the_last),
             Err(LocatorError::Missing(ELEMENT_INTO_ANY))
         );
+    }
+
+    #[test]
+    fn the_menu_records_drop_glue_comes_from_the_helpers_cleanup() {
+        let (offset, pattern) = MENU_ITEM_DROP_TAIL;
+        let mut text = vec![0xCCu8; 0x200];
+        let at = 0x20 + offset as usize;
+        for (i, b) in pattern.iter().enumerate() {
+            text[at + i] = b.unwrap_or(0);
+        }
+        // The call's target: 0x80 bytes past its end.
+        let call = at + pattern.len() - 5;
+        text[call + 1..call + 5].copy_from_slice(&0x80i32.to_le_bytes());
+        let scan = |text: &[u8]| {
+            Scan {
+                sigs: &[],
+                text,
+                text_rva: 0x1000,
+                image_len: 0x2000,
+            }
+            .menu_item_drop(0x1020)
+        };
+        assert_eq!(
+            scan(&text),
+            Ok(Found {
+                rva: 0x1000 + call as u32 + 5 + 0x80,
+                target: MenuItemDrop,
+            })
+        );
+        // Another tail (a changed helper) turns the part off.
+        text[at] = 0x90;
+        assert_eq!(
+            scan(&text),
+            Err(LocatorError::NotACall(MENU_ITEM_DROP, 0x1000 + call as u32))
+        );
+        // A helper too close to the end of `.text`.
+        assert!(scan(&text[..0x40]).is_err());
     }
 
     #[test]

@@ -23,6 +23,12 @@
 //!
 //! The entries are read from a list a background thread refreshes ([`refresh`]); a frame never
 //! waits for the proxy.
+//!
+//! On a message MessageLogger keeps after its deletion, the message menu leaves out the actions
+//! Vencord's MessageLogger removes (task 2.4.11, [`HideDeleted`]): right after the build function
+//! appended one of them (told by its element id, [`layout::HIDDEN_WHEN_DELETED`]), the `Vec` is
+//! made one shorter and the record is dropped with the client's own drop glue, as the client
+//! drops any record it does not keep.
 
 use super::abi::Memory;
 use super::detour::ProcessMemory;
@@ -70,6 +76,17 @@ pub struct MenuTarget {
     /// Return address of the call that appends the native anchor entry.
     pub after_anchor: usize,
     pub ids: IdSource,
+    /// The message menu only: leave a deleted message's actions out.
+    pub hide: Option<HideDeleted>,
+}
+
+/// What the message menu needs to leave a deleted message's actions out.
+#[derive(Clone, Copy)]
+pub struct HideDeleted {
+    /// The entry record's drop glue, `drop_in_place(record)` (`found::MenuItemDrop`).
+    pub drop: usize,
+    /// Whether the message with this id is one MessageLogger keeps after its deletion.
+    pub deleted: fn(u64) -> bool,
 }
 
 /// An entry PhoeCord made a record for once; kept for the life of the process, because the
@@ -103,6 +120,8 @@ struct State {
     /// The ids of the last menu of each kind built ([`kind_index`]).
     current: Mutex<[Option<MenuClick>; 4]>,
     vtable: usize,
+    /// The message menu's helper index, with what hiding needs.
+    hide: Option<(usize, HideDeleted)>,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -212,6 +231,7 @@ pub unsafe fn prepare(
     let mut helpers: Vec<usize> = Vec::new();
     let mut menus = Vec::new();
     let mut build_call = None;
+    let mut hide = None;
     for t in targets {
         let index = match helpers.iter().position(|h| *h == t.push) {
             Some(i) => i,
@@ -230,6 +250,7 @@ pub unsafe fn prepare(
         let closure = match t.ids {
             IdSource::BuildCall(site) => {
                 build_call = Some(site);
+                hide = t.hide.map(|h| (index, h));
                 None
             }
             IdSource::Closure(c) => Some(c),
@@ -250,6 +271,7 @@ pub unsafe fn prepare(
         shown: RwLock::new(Vec::new()),
         current: Mutex::new([None; 4]),
         vtable: vtable.as_ptr() as usize,
+        hide,
     };
     if STATE.set(state).is_err() {
         return Err(HookError::Detour(
@@ -381,6 +403,14 @@ extern "C" fn on_build(ctx: usize) {
 /// After helper copy `helper` appended a record to `vec`, called from `ret`.
 extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
     let Some(state) = STATE.get() else { return };
+    let hidden = state.breaker.guard(
+        &state.log,
+        || false,
+        || hide_deleted(state, helper as usize, vec, ret),
+    );
+    if hidden {
+        return;
+    }
     let Some(menu) = state
         .menus
         .iter()
@@ -391,6 +421,61 @@ extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
     state
         .breaker
         .guard(&state.log, || (), || append(state, menu, vec));
+}
+
+/// When the message menu's build function just appended to `vec` one of the actions a deleted
+/// message leaves out, and its message is one MessageLogger keeps after its deletion: takes the
+/// record out again. Whether it did.
+fn hide_deleted(state: &State, helper: usize, vec: usize, ret: usize) -> bool {
+    let Some((index, hide)) = state.hide else {
+        return false;
+    };
+    let message = MESSAGE.load(Ordering::Relaxed);
+    if helper != index || message == 0 || !(hide.deleted)(message) || !in_builder(ret) {
+        return false;
+    }
+    let mem = ProcessMemory;
+    let (Some(ptr), Some(len)) = (mem.word(vec + 8), mem.word(vec + 0x10)) else {
+        return false;
+    };
+    let Some(at) = len
+        .checked_sub(1)
+        .and_then(|last| last.checked_mul(ITEM_SIZE))
+        .and_then(|off| ptr.checked_add(off))
+    else {
+        return false;
+    };
+    let mut record = [0u8; ITEM_SIZE];
+    if !mem.read(at, &mut record) || !layout::hidden_when_deleted(&record) {
+        return false;
+    }
+    // SAFETY: `vec` is the client's `Vec<Item>` (capacity, pointer, length) the append helper was
+    // just called with on this thread, and `at` its last record, which the helper copied in. The
+    // length goes down first, so the record is no longer the Vec's; then the client's drop glue for
+    // that record type (`found::MenuItemDrop`, the one the helper's own cleanup calls on a record)
+    // drops it in place, once. The bytes stay in the Vec's spare capacity, never read again.
+    unsafe {
+        *((vec + 0x10) as *mut usize) = len - 1;
+        let drop: unsafe extern "C" fn(usize) = std::mem::transmute(hide.drop);
+        drop(at);
+    }
+    true
+}
+
+/// Whether `ret` is inside the message menu's build function (the helper is shared with other
+/// menus and lists), by the image's unwind table.
+fn in_builder(ret: usize) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::RtlLookupFunctionEntry;
+    let builder = BUILDER.load(Ordering::Acquire);
+    if builder == 0 {
+        return false;
+    }
+    let mut base = 0u64;
+    // SAFETY: a lookup in the loaded modules' function tables; `ret` is an address in the client's
+    // code, `base` receives the module's base, no history table.
+    let entry = unsafe { RtlLookupFunctionEntry(ret as u64, &mut base, std::ptr::null_mut()) };
+    // SAFETY: a non-null result points at the module's `RUNTIME_FUNCTION` for `ret`.
+    !entry.is_null() && base as usize + unsafe { (*entry).BeginAddress } as usize == builder
 }
 
 /// The ids of `menu` from its anchor record (`template`), as the click its entries will send.

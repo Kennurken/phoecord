@@ -118,6 +118,36 @@ pub fn inline_id(id: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
+/// The message menu's entries MessageLogger hides on a message it keeps after its deletion, by
+/// the element ids of the client's own records (the same in every language). Vencord's
+/// MessageLogger removes these from the menu (its `apps` entry has no counterpart here); "pin",
+/// "bookmark" and "reminder" are both the add and the remove entry.
+pub const HIDDEN_WHEN_DELETED: &[&str] = &[
+    "edit",
+    "reply",
+    "forward",
+    "thread",
+    "pin",
+    "delete",
+    "mark-unread",
+    "bookmark",
+    "reminder",
+];
+
+/// The element id of a record, when it is an inline one of valid UTF-8.
+pub fn record_id(record: &[u8; ITEM_SIZE]) -> Option<&str> {
+    let len = record[ELEMENT_ID] as usize;
+    if len == 0 || len > ID_MAX {
+        return None;
+    }
+    std::str::from_utf8(&record[ELEMENT_ID + 1..=ELEMENT_ID + len]).ok()
+}
+
+/// Whether the record is one of the entries a deleted message's menu leaves out.
+pub fn hidden_when_deleted(record: &[u8; ITEM_SIZE]) -> bool {
+    record_id(record).is_some_and(|id| HIDDEN_WHEN_DELETED.contains(&id))
+}
+
 /// The element id of PhoeCord's `n`-th menu entry (unique next to the native ones).
 pub fn element_id(n: usize) -> String {
     format!("phoecord-{n}")
@@ -222,6 +252,35 @@ mod tests {
         assert!(inline_id("").is_none());
         assert!(inline_id(&"x".repeat(16)).is_none());
         assert!(inline_id(&element_id(99_999)).is_some());
+    }
+
+    fn record_with_id(id: &str) -> [u8; ITEM_SIZE] {
+        let mut r = [0u8; ITEM_SIZE];
+        if let Some(inline) = inline_id(id) {
+            r[ELEMENT_ID..ELEMENT_ID + 16].copy_from_slice(&inline);
+        }
+        r
+    }
+
+    #[test]
+    fn a_deleted_messages_actions_are_told_by_their_element_id() {
+        for id in ["edit", "reply", "delete", "pin", "mark-unread"] {
+            assert!(hidden_when_deleted(&record_with_id(id)), "{id}");
+        }
+        for id in [
+            "copy-link",
+            "copy-text",
+            "add-reaction",
+            "copy-id",
+            "phoecord-0",
+        ] {
+            assert!(!hidden_when_deleted(&record_with_id(id)), "{id}");
+        }
+        assert_eq!(record_id(&record_with_id("reply")), Some("reply"));
+        assert_eq!(record_id(&[0u8; ITEM_SIZE]), None, "no id");
+        let mut long = [0u8; ITEM_SIZE];
+        long[ELEMENT_ID] = 16;
+        assert_eq!(record_id(&long), None, "not an inline id");
     }
 
     #[test]
