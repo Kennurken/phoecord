@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- 2.4.9: PlatformIndicators' pills in the member list now compose over the row's element at `out + 0x40` of `MemberRowView`'s render, where the 2.3.13 names probe found it (recon #9); at `+0` the compose was refused and nothing was drawn. Not run on Phoenix yet (2.5.1).
+
 ### Added
 
 - 2.4.11 (UI that waits on nothing): in an in-process launch on Phoenix, MessageLogger's client patches: the Up arrow and `s/old/new` skip a message it keeps after deletion, `+:emoji:` reacts to the newest live message instead of such a one (checked live on 0.1.0.2208), a reply's preview keeps the deleted message (no patch needed), and a deleted message's menu leaves out the actions that would fail. Translate's chat bar button over the chat input shows whether `autoTranslate` is on and flips it (checked live); its channel menu entry "Auto-translate my messages" does the same. ViewIcons' entries in the user and server menus open the avatar, server avatar, banner, server icon and server banner at full size. FakeNitro's notice on a message with fake emoji or stickers. New signatures `reaction_add`, `reaction_command_step`, `last_editable_pick`. FakeNitro's hidden embeds moved to 2.4.10 (ruling recon #7).

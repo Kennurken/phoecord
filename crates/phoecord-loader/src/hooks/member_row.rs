@@ -7,6 +7,7 @@
 //! +0x80, confirmed live on 0.1.0.2208 against the row's own avatar URL, private recon note
 //! `ken-static-2.4.9-frames-2026-12-02.md`). A value that is not a snowflake, or a member with no
 //! presence, leaves the row untouched. Pinned top-right so it does not move the row's layout.
+//! The render leaves the row's element at [`MEMBER_ELEMENT`] in its output, not at its start.
 //!
 //! Needs the style functions (to pin and colour); without them nothing is drawn. The icons are
 //! text glyphs, not the client's platform images. Not run on Phoenix (2.5.1).
@@ -23,6 +24,11 @@ use phoecord_plugins::platform_indicators::{Indicator, Platform, Status};
 /// Where `MemberRowView` (render's self, [`RenderCall::state`]) keeps the member's user id, a
 /// `u64`. Confirmed live on 0.1.0.2208 (the row's avatar URL carried the same id).
 pub const MEMBER_USER_ID: usize = 0x80;
+
+/// Where the element sits in what `MemberRowView`'s render leaves in `out`: not at `+0` (that is
+/// not an element) but at `+0x40` (Nanda's and jinjer's 2.3.13 names probe runs on 0.1.0.2208,
+/// private recon #9).
+pub const MEMBER_ELEMENT: usize = 0x40;
 
 /// Pinned at the row's top-right, clear of the name and the member-list scrollbar.
 const AT: Placement = Placement {
@@ -126,8 +132,11 @@ where
             pinned: Some((&children, AT)),
             ..Composed::default()
         };
+        let Some(out) = call.out.checked_add(MEMBER_ELEMENT) else {
+            return;
+        };
         // SAFETY: as above. A refusal leaves the row as the client drew it.
-        let _ = unsafe { self.builders.compose(&self.memory, call.out, &composed) };
+        let _ = unsafe { self.builders.compose(&self.memory, out, &composed) };
     }
 }
 
@@ -159,6 +168,8 @@ mod tests {
     const STATE: usize = 0x4000;
     const ID: u64 = 1_315_719_335_662_190_733;
     const ORIGINAL: [u64; 4] = [0x11, 0x22, 0x33, 0];
+    /// What the render leaves in `out`: eight words, then the element.
+    const WORDS: usize = MEMBER_ELEMENT / 8;
 
     #[derive(Default)]
     struct Words(HashMap<usize, u64>);
@@ -193,11 +204,13 @@ mod tests {
         presences: fn(u64) -> Vec<Indicator>,
         id: u64,
     ) -> (usize, [u64; 4], Vec<stand_in::Call>) {
-        let mut out = ORIGINAL;
+        // Not an element in the head words: a hook composing at `+0` would be refused.
+        let mut out = [0u64; WORDS + 4];
+        out[WORDS..].copy_from_slice(&ORIGINAL);
         let at = (&raw mut out) as usize;
         let mut words = Words::default();
         words.0.insert(STATE + MEMBER_USER_ID, id);
-        for (i, w) in ORIGINAL.into_iter().enumerate() {
+        for (i, w) in out.into_iter().enumerate() {
             words.0.insert(at + i * 8, w);
         }
         stand_in::take();
@@ -210,7 +223,13 @@ mod tests {
             window: 0,
             cx: 0,
         });
-        (at, out, stand_in::take())
+        assert_eq!(
+            out[..WORDS],
+            [0u64; WORDS],
+            "the words before the element stay"
+        );
+        let element: [u64; 4] = out[WORDS..].try_into().unwrap();
+        (at + MEMBER_ELEMENT, element, stand_in::take())
     }
 
     fn glyphs(calls: &[stand_in::Call]) -> Vec<String> {
