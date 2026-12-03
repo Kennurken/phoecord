@@ -21,8 +21,8 @@
 //! may take its time and may open another modal).
 //!
 //! **Run on Phoenix 0.1.0.2208** (2.4.10, ken's sandbox): the first plan, a hook on
-//! `nav::overlays::LayerHost`'s render, never ran there (the client did not call that render
-//! once in minutes, its own dialogs open or not), so no modal was ever drawn. On the root view a
+//! `nav::overlays::LayerHost`'s render, drew nothing there: the client renders it only while one
+//! of its own layers (the user settings) is open, so with none open a plugin's modal never showed. On the root view a
 //! modal shows, its buttons, Escape and a click outside close it, and its pictures load. The
 //! content's new parent is a flex column, as its own is, so it keeps its height under the scrim.
 //! Known limit: a panel taller than the window is cut off (no scrolling).
