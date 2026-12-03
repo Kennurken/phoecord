@@ -24,12 +24,17 @@
 //! profile's buttons do); with none, or when the opener refuses, the link is shown as a
 //! notification. A picture nothing was heard about yet gives a notification saying so.
 //!
-//! Not ported: the clicks on avatars and banners and the image window (task 2.4.10).
+//! Image window (task 2.4.10): where the host draws modals (an in-process launch on Phoenix) a
+//! menu entry opens the picture in one, with "Open in Browser" (the full-size link, through the
+//! opener) and "Close"; elsewhere it opens in the browser as above.
+//!
+//! Not ported: the clicks on avatars and banners themselves.
 
 use crate::state::{Bounded, Members, dispatch_data, is_one_of, patch_text};
 use phoecord_core::route::query_pairs;
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+    ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, Plugin,
+    UiEvent, Val, Verdict,
 };
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -69,6 +74,13 @@ const MENU_SERVER_AVATAR: &str = "view_server_avatar";
 const MENU_BANNER: &str = "view_banner";
 const MENU_ICON: &str = "view_icon";
 const MENU_SERVER_BANNER: &str = "view_server_banner";
+/// The image window's modal id and its buttons.
+const WINDOW: &str = "picture";
+const WINDOW_OPEN: &str = "open";
+const WINDOW_CLOSE: &str = "close";
+/// How big the window shows a square picture, and a banner (Discord's 5:2).
+const WINDOW_SQUARE: u32 = 512;
+const WINDOW_BANNER: (u32, u32) = (600, 240);
 
 /// Opens a link outside the client (the browser); `false` when it was not opened.
 pub type Opener = fn(&str) -> bool;
@@ -533,19 +545,52 @@ pub fn shared_icons() -> Arc<Icons> {
     SHARED.get_or_init(Arc::default).clone()
 }
 
-/// Opens a menu entry's picture at full size, or says why not.
-fn show(host: &mut dyn Host, picture: Option<Picture>) {
+/// Opens a full-size link in the browser, or shows it.
+fn open_original(host: &mut dyn Host, original: &str) {
+    if !OPENER.get().is_some_and(|open| open(original)) {
+        host.notify("ViewIcons", original);
+    }
+}
+
+/// The image window of `picture` ([`WINDOW`]).
+fn window(host: &dyn Host, kind: Kind, picture: &Picture) -> Modal {
+    let title = match kind {
+        Kind::ServerAvatar => "menu-view-server-avatar",
+        Kind::Banner | Kind::ServerBanner => "menu-view-banner",
+        Kind::ServerIcon | Kind::GroupIcon => "menu-view-icon",
+        Kind::Avatar | Kind::Decoration => "menu-view-avatar",
+    };
+    let (width, height) = match kind {
+        Kind::Banner | Kind::ServerBanner => WINDOW_BANNER,
+        _ => (WINDOW_SQUARE, WINDOW_SQUARE),
+    };
+    Modal::new(WINDOW, host.t(title, &[]))
+        .image(picture.url.clone(), width, height)
+        .button(
+            ModalButton::new(WINDOW_OPEN, host.t("window-open-browser", &[]))
+                .tone(ButtonTone::Primary)
+                .keep_open(),
+        )
+        .button(ModalButton::new(WINDOW_CLOSE, host.t("window-close", &[])))
+}
+
+/// Opens a menu entry's picture: in the image window where the host draws modals, else at full
+/// size in the browser; or says why not. Returns the full-size link of an open window.
+fn show(host: &mut dyn Host, kind: Kind, picture: Option<Picture>) -> Option<String> {
     match picture {
         Some(p) => {
-            if !OPENER.get().is_some_and(|open| open(&p.original)) {
-                host.notify("ViewIcons", &p.original);
+            let modal = window(host, kind, &p);
+            if host.open_modal(modal).is_ok() {
+                return Some(p.original);
             }
+            open_original(host, &p.original);
         }
         None => {
             let body = host.t("notice-not-known", &[]);
             host.notify("ViewIcons", &body);
         }
     }
+    None
 }
 
 /// `GET /users/{id}/profile`.
@@ -561,6 +606,8 @@ fn is_profile(method: &str, route: &str) -> bool {
 pub struct ViewIcons {
     manifest: Manifest,
     model: Arc<Icons>,
+    /// The full-size link of the picture in the open image window.
+    window: Mutex<Option<String>>,
 }
 
 impl ViewIcons {
@@ -585,11 +632,15 @@ impl ViewIcons {
             MenuEntry::new(MENU_ICON, "menu-view-icon").in_menu(MenuKind::Server),
             MenuEntry::new(MENU_SERVER_BANNER, "menu-view-banner").in_menu(MenuKind::Server),
         ];
-        ViewIcons { manifest: m, model }
+        ViewIcons {
+            manifest: m,
+            model,
+            window: Mutex::new(None),
+        }
     }
 
     /// The picture a menu entry asks for, from what was heard so far.
-    fn menu_picture(&self, event: &UiEvent<'_>) -> Option<Option<Picture>> {
+    fn menu_picture(&self, event: &UiEvent<'_>) -> Option<(Kind, Option<Picture>)> {
         let (entries, kind) = match *event {
             UiEvent::UserMenuAction {
                 entry,
@@ -615,12 +666,13 @@ impl ViewIcons {
             }
             _ => return None,
         };
-        Some(
+        Some((
+            kind,
             entries
                 .into_iter()
                 .find(|e| e.kind == kind)
                 .map(|e| e.picture),
-        )
+        ))
     }
 }
 
@@ -671,9 +723,28 @@ impl Plugin for ViewIcons {
                 state.options = options;
                 state.profile(body, guild);
             }
+            Event::Ui(UiEvent::ModalAction {
+                modal: WINDOW,
+                action,
+            }) => {
+                let original = self
+                    .window
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let (WINDOW_OPEN, Some(original)) = (action, original) {
+                    open_original(host, &original);
+                }
+            }
+            Event::Ui(UiEvent::ModalClosed { modal: WINDOW, .. }) => {
+                *self.window.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             Event::Ui(ui) => {
-                if let Some(picture) = self.menu_picture(&ui) {
-                    show(host, picture);
+                if let Some((kind, picture)) = self.menu_picture(&ui) {
+                    let open = show(host, kind, picture);
+                    if open.is_some() {
+                        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = open;
+                    }
                 }
             }
             _ => {}
@@ -1127,6 +1198,66 @@ mod tests {
                 "{path} in {opened:?}"
             );
         }
+    }
+
+    #[test]
+    fn where_modals_are_drawn_a_menu_entry_opens_the_image_window() {
+        let (model, chain, mut h) = setup();
+        feed(
+            &chain,
+            &mut h,
+            "GUILD_CREATE",
+            r#"{"id":"11","icon":"ico","banner":"ban","members":[]}"#,
+        );
+        set_opener(opener);
+        let plugin = ViewIcons::with_model(model.clone());
+        let mut h = crate::testutil::Rec {
+            draws_modals: true,
+            ..Default::default()
+        };
+        let banner = UiEvent::ServerMenuAction {
+            entry: MENU_SERVER_BANNER,
+            guild_id: 11,
+        };
+        plugin.on_event(&mut h, Event::Ui(banner));
+        assert!(h.notes.is_empty());
+        let modal = &h.modals[0];
+        assert_eq!(modal.id, WINDOW);
+        let phoecord_core::ModalItem::Image { url, width, height } = &modal.body[0] else {
+            panic!("no picture: {modal:?}");
+        };
+        assert!(
+            url.starts_with(&format!("{CDN}/banners/11/ban.webp?size=1024")),
+            "{url}"
+        );
+        assert_eq!((*width, *height), WINDOW_BANNER);
+        let ids: Vec<&str> = modal.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, [WINDOW_OPEN, WINDOW_CLOSE]);
+        // "Open in Browser" opens the full-size link (counted by its own guild: tests run at once).
+        let full = format!("{CDN}/banners/11/ban.webp?size=4096");
+        let count = || {
+            OPENED
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|u| u.starts_with(&full))
+                .count()
+        };
+        assert_eq!(count(), 0);
+        let open = UiEvent::ModalAction {
+            modal: WINDOW,
+            action: WINDOW_OPEN,
+        };
+        plugin.on_event(&mut h, Event::Ui(open));
+        assert_eq!(count(), 1);
+        // After the window closed, the button of a stale one opens nothing.
+        let closed = UiEvent::ModalClosed {
+            modal: WINDOW,
+            reason: phoecord_core::CloseReason::Escape,
+        };
+        plugin.on_event(&mut h, Event::Ui(closed));
+        plugin.on_event(&mut h, Event::Ui(open));
+        assert_eq!(count(), 1);
     }
 
     #[test]

@@ -5,3 +5,5 @@ menu-view-server-avatar = View Server Avatar
 menu-view-banner = View Banner
 menu-view-icon = View Icon
 notice-not-known = This picture has not been seen yet: open the profile or the server once, then try again.
+window-open-browser = Open in Browser
+window-close = Close

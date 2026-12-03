@@ -112,6 +112,12 @@ pub struct Rec {
     pub fetch_answers: HashMap<String, phoecord_core::plugin::HostResponse>,
     /// Every `fetch_with` call as `("METHOD url", headers, body)`.
     pub fetch_calls: Vec<FetchCall>,
+    /// Whether `open_modal` succeeds, as on a host that draws the client's UI.
+    pub draws_modals: bool,
+    /// Every modal opened (when [`Rec::draws_modals`]), in order.
+    pub modals: Vec<phoecord_core::Modal>,
+    /// Every `close_modal` id, in order.
+    pub closed_modals: Vec<String>,
 }
 
 impl Rec {
@@ -148,6 +154,17 @@ impl Rec {
 }
 
 impl Host for Rec {
+    fn open_modal(&mut self, modal: phoecord_core::Modal) -> Result<(), String> {
+        modal.check().map_err(|e| e.to_string())?;
+        if !self.draws_modals {
+            return Err("no modals on this host".into());
+        }
+        self.modals.push(modal);
+        Ok(())
+    }
+    fn close_modal(&mut self, id: &str) {
+        self.closed_modals.push(id.into());
+    }
     fn setting(&self, key: &str) -> Option<Val> {
         self.settings.get(key).cloned()
     }
