@@ -14,3 +14,16 @@ setting-ignore-channels = Ignored channel ids
 setting-ignore-guilds = Ignored server ids
 menu-clear-message-history = Clear message history
 menu-clear-channel-log = Clear message log
+
+# The history window (2.4.10)
+menu-view-edit-history = View Edit History
+window-title = Message Edit History
+window-deleted = This message was deleted.
+window-unlogged = Earlier versions were not logged.
+window-current = current
+window-earlier = { $count } earlier versions not shown
+window-empty = (no text)
+window-removed = Removed attachments: { $files }
+window-close = Close
+notice-no-history = Nothing logged for this message: no edit or deletion seen.
+notice-no-window = The history window needs PhoeCord inside Phoenix.

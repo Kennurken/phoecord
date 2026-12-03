@@ -14,3 +14,16 @@ setting-ignore-channels = ID игнорируемых каналов
 setting-ignore-guilds = ID игнорируемых серверов
 menu-clear-message-history = Очистить историю сообщения
 menu-clear-channel-log = Очистить журнал сообщений
+
+# The history window (2.4.10)
+menu-view-edit-history = История правок
+window-title = История правок сообщения
+window-deleted = Это сообщение удалено.
+window-unlogged = Более ранние версии не записаны.
+window-current = сейчас
+window-earlier = Не показано ранних версий: { $count }
+window-empty = (без текста)
+window-removed = Удалённые вложения: { $files }
+window-close = Закрыть
+notice-no-history = Для этого сообщения ничего не записано: ни правок, ни удаления.
+notice-no-window = Окну истории нужен PhoeCord внутри Phoenix.
