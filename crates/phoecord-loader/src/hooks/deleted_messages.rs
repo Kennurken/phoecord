@@ -5,6 +5,12 @@
 //! an ordinary one. Without a patch the Up arrow (`chat::EditLastMessage`) opens the editor on a
 //! deleted message of yours, whose edit then fails.
 //!
+//! # Replies
+//!
+//! Needs no patch here. Vencord makes the client's `ReferencedMessageStore` ignore deletions so
+//! a reply's preview keeps the deleted message; MessageLogger already keeps the deletion of a
+//! message it holds from the client (an update arrives instead), so the preview stays.
+//!
 //! # Edit-last
 //!
 //! From ken's static RE of 0.1.0.2208 (private recon note

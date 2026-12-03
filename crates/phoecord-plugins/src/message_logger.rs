@@ -910,6 +910,39 @@ mod tests {
         assert_eq!(d.str_at(&["t"]), Some("MESSAGE_DELETE"));
     }
 
+    /// Vencord keeps a reply's preview of a deleted message by making the client's
+    /// `ReferencedMessageStore` ignore deletions. Here the client never gets the deletion of a
+    /// kept message, only an update with the message itself, so the preview stays as it was.
+    #[test]
+    fn a_replys_preview_keeps_its_deleted_message() {
+        let p = MessageLogger::new();
+        let mut h = host();
+        dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"52","channel_id":"9","content":"parent","author":{"id":"2"}}}"#,
+        );
+        dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"53","channel_id":"9","content":"reply","author":{"id":"3"},"message_reference":{"message_id":"52","channel_id":"9"}}}"#,
+        );
+        let (v, d, extra) = dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"52","channel_id":"9"}}"#,
+        );
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(d.str_at(&["t"]), Some("MESSAGE_UPDATE"));
+        assert_eq!(d.str_at(&["d", "id"]), Some("52"));
+        assert!(
+            extra.iter().all(|f| !f
+                .str_at(&["t"])
+                .is_some_and(|t| t.starts_with("MESSAGE_DELETE"))),
+            "no deletion reaches the client"
+        );
+    }
+
     #[test]
     fn works_with_snowflake_ints_and_atoms() {
         let p = MessageLogger::new();
