@@ -87,6 +87,7 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ViewHook for ToolboxHo
         let at = Placement {
             top: self.wanted.top,
             right: self.wanted.right,
+            from_bottom: false,
         };
         // SAFETY: `new`'s contract: the functions are the client's own, and this runs from the
         // wrap of `ChromeView`'s render, right after it, on the UI thread. The rows are used

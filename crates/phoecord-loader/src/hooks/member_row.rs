@@ -34,6 +34,7 @@ pub const MEMBER_ELEMENT: usize = 0x40;
 const AT: Placement = Placement {
     top: 2.0,
     right: 8.0,
+    from_bottom: false,
 };
 
 /// The member's user id at `view`; `None` when it is not a snowflake.

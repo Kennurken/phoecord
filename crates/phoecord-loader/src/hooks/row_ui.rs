@@ -36,10 +36,13 @@ use std::time::Instant;
 /// The click keys of the message rows: [`crate::hooks::click::ROUTED_KEYS`] and up.
 pub const ROW_KEYS: usize = crate::hooks::click::ROUTED_KEYS;
 
-/// Where the "Translate" button sits over the row: left of the client's own hover toolbar.
+/// Where the "Translate" button sits over the row: at its bottom-right, on the message's last
+/// line. Not from the top: a row's top can hold a date divider or the channel's opening header,
+/// and a button placed from there floated over them (seen live on 0.1.0.2208, 2026-12-03).
 pub const BUTTON_AT: Placement = Placement {
-    top: 4.0,
-    right: 132.0,
+    top: 2.0,
+    right: 16.0,
+    from_bottom: true,
 };
 
 /// The most messages whose view entity is kept for their clicks.

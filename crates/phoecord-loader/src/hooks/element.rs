@@ -67,6 +67,9 @@ const STYLE_OPACITY: usize = 0x100;
 /// and an `f32`.
 const STYLE_TOP: usize = 0x1c8;
 const STYLE_RIGHT: usize = 0x1d0;
+/// The inset's third edge: GPUI's `Edges` run top, right, bottom, left (between `STYLE_RIGHT` and
+/// `STYLE_WIDTH`).
+const STYLE_BOTTOM: usize = 0x1d8;
 const STYLE_WIDTH: usize = 0x1e8;
 const STYLE_HEIGHT: usize = 0x1f0;
 /// A length in pixels.
@@ -242,14 +245,19 @@ impl Styling {
         // is inside it.
         unsafe {
             let style = (self.style)(div) as *mut u8;
+            let vertical = if at.from_bottom {
+                STYLE_BOTTOM
+            } else {
+                STYLE_TOP
+            };
             if style.add(STYLE_POSITION).read() != NO_POSITION
-                || !length_unset(style, STYLE_TOP)
+                || !length_unset(style, vertical)
                 || !length_unset(style, STYLE_RIGHT)
             {
                 return false;
             }
             style.add(STYLE_POSITION).write(ABSOLUTE);
-            set_length(style, STYLE_TOP, PIXELS, at.top);
+            set_length(style, vertical, PIXELS, at.top);
             set_length(style, STYLE_RIGHT, PIXELS, at.right);
         }
         true
@@ -336,11 +344,15 @@ unsafe fn set_opacity(style: *mut u8, opacity: f32) {
     }
 }
 
-/// Where [`Builders::overlay`] pins its children: pixels from the top and the right edge.
+/// Where [`Builders::overlay`] pins its children: pixels from the top (or, with `from_bottom`,
+/// the bottom) and the right edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub top: f32,
     pub right: f32,
+    /// `top` counts from the bottom edge: for a block whose top holds things of varying height,
+    /// such as a message row with a date divider or a channel's opening header.
+    pub from_bottom: bool,
 }
 
 /// # Safety
@@ -1012,6 +1024,7 @@ impl Builders {
                     Placement {
                         top: 0.0,
                         right: 0.0,
+                        from_bottom: false,
                     },
                 )
         };
@@ -1191,6 +1204,7 @@ pub(crate) mod stand_in {
     pub struct Layout {
         pub position: u8,
         pub top: (u32, f32),
+        pub bottom: (u32, f32),
         pub right: (u32, f32),
         pub width: (u32, f32),
         pub height: (u32, f32),
@@ -1203,6 +1217,7 @@ pub(crate) mod stand_in {
             Layout {
                 position: NO_POSITION,
                 top: unset,
+                bottom: unset,
                 right: unset,
                 width: unset,
                 height: unset,
@@ -1254,7 +1269,13 @@ pub(crate) mod stand_in {
             crate::hooks::style::stand_in::unset(at);
             at.add(STYLE_STRIKE).cast::<u32>().write(2);
             at.add(STYLE_POSITION).write(NO_POSITION);
-            for field in [STYLE_TOP, STYLE_RIGHT, STYLE_WIDTH, STYLE_HEIGHT] {
+            for field in [
+                STYLE_TOP,
+                STYLE_RIGHT,
+                STYLE_BOTTOM,
+                STYLE_WIDTH,
+                STYLE_HEIGHT,
+            ] {
                 at.add(field).cast::<u32>().write(NO_LENGTH);
             }
         }
@@ -1302,6 +1323,7 @@ pub(crate) mod stand_in {
                 layout: Layout {
                     position: style.add(STYLE_POSITION).read(),
                     top: read_length(style, STYLE_TOP),
+                    bottom: read_length(style, STYLE_BOTTOM),
                     right: read_length(style, STYLE_RIGHT),
                     width: read_length(style, STYLE_WIDTH),
                     height: read_length(style, STYLE_HEIGHT),
@@ -1537,6 +1559,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_placement_from_the_bottom_sets_the_bottom_inset_not_the_top() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        let pinned = [Child::EmptyDiv];
+        let composed = Composed {
+            pinned: Some((
+                &pinned,
+                Placement {
+                    top: 2.0,
+                    right: 16.0,
+                    from_bottom: true,
+                },
+            )),
+            ..Composed::default()
+        };
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let holder = &looks
+            .iter()
+            .find(|l| l.layout.position == ABSOLUTE)
+            .expect("one div is pinned")
+            .layout;
+        assert_eq!(holder.bottom, (PIXELS, 2.0));
+        assert_eq!(holder.right, (PIXELS, 16.0));
+        assert_eq!(holder.top.0, NO_LENGTH, "the top stays unset");
+    }
+
     /// Seen live on 0.1.0.2208 (2026-12-03): a composed row sized to its content shrank, so the
     /// client's hover toolbar went left and a button pinned from the right edge drifted.
     #[test]
@@ -1560,6 +1618,7 @@ mod tests {
                 Placement {
                     top: 2.0,
                     right: 132.0,
+                    from_bottom: false,
                 },
             )),
             ..Composed::default()
