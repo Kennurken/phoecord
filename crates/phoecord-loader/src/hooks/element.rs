@@ -801,6 +801,11 @@ impl Builders {
                 let mut wrapper = DivSlot([0; 0x90]);
                 let mut element = AnySlot([0; 4]);
                 (self.div)(address(&mut wrapper), location);
+                // As wide as the slot, like the root below, unless the caller says otherwise.
+                let style = Style {
+                    width: style.width.or(Some(style::Length::Fraction(1.0))),
+                    ..style
+                };
                 style::write((styling.style)(address(&mut wrapper)) as *mut u8, &style);
                 (self.push_child)(address(&mut wrapper) + CHILDREN, address(&mut original));
                 (self.into_any)(address(&mut element), address(&mut wrapper));
@@ -812,8 +817,14 @@ impl Builders {
             if let Some(styling) = styling {
                 style::write(
                     (styling.style)(address(&mut root)) as *mut u8,
+                    // As wide as the slot the client's element had: a list row is laid out in a
+                    // column that does not stretch it, so a root sized to its content shrank the
+                    // row (the client's hover toolbar went left, a right click on the empty part
+                    // missed it) and a pinned child placed from the right edge drifted left
+                    // (seen live on 0.1.0.2208, 2026-12-03).
                     &Style {
                         flex: Some(style::Direction::Column),
+                        width: Some(style::Length::Fraction(1.0)),
                         ..Style::default()
                     },
                 );
@@ -1524,6 +1535,53 @@ mod tests {
             head: [0x18, 0, 0, 0, 0, 0, 0, 0],
             text: text.into(),
         }
+    }
+
+    /// Seen live on 0.1.0.2208 (2026-12-03): a composed row sized to its content shrank, so the
+    /// client's hover toolbar went left and a button pinned from the right edge drifted.
+    #[test]
+    fn a_composed_element_and_its_wrapper_are_as_wide_as_the_slot() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        let pinned = [Child::EmptyDiv];
+        let composed = Composed {
+            around: Some(Style {
+                opacity: Some(0.5),
+                ..Style::default()
+            }),
+            pinned: Some((
+                &pinned,
+                Placement {
+                    top: 2.0,
+                    right: 132.0,
+                },
+            )),
+            ..Composed::default()
+        };
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let full = looks
+            .iter()
+            .filter(|l| l.layout.position != ABSOLUTE && l.layout.width == (RELATIVE, 1.0))
+            .count();
+        assert_eq!(
+            full, 2,
+            "the wrapper and the root fill the width: {looks:?}"
+        );
+        assert!(
+            looks
+                .iter()
+                .any(|l| l.layout.position == ABSOLUTE && l.layout.right.0 == PIXELS),
+            "the button is still pinned from the right edge"
+        );
     }
 
     #[test]
