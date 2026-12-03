@@ -155,6 +155,10 @@ impl KitDraw<'_> {
                     .ok()
                     .map(|b| b.element)
             }
+            Node::Image { url, width, height } => {
+                // SAFETY: forwarded from the caller's contract.
+                unsafe { self.builders.image(url, *width, *height) }
+            }
             Node::Box(b) => {
                 let mut children = Vec::with_capacity(b.children.len() + 1);
                 if let Surface::Quote(tone) = b.surface {
@@ -283,5 +287,34 @@ mod tests {
         assert!(boxed_style(b.boxed().unwrap()).pointer);
         assert_eq!(text_style(Tone::Text, Size::Body).text_color, None);
         assert_eq!(text_style(Tone::Text, Size::Body).text_size, Some(14.0));
+    }
+
+    #[test]
+    fn a_picture_is_the_clients_image_element_or_nothing() {
+        use crate::hooks::element::stand_in::BUILDERS;
+        let node = Node::image(
+            "https://cdn.discordapp.com/emojis/1.webp?size=64",
+            32.0,
+            32.0,
+        );
+        let with = Builders {
+            images: Some(crate::hooks::image::stand_in::IMAGES),
+            ..BUILDERS
+        };
+        crate::hooks::image::stand_in::take();
+        let draw = KitDraw {
+            builders: &with,
+            key_base: 0,
+        };
+        // SAFETY: the stand-in builders.
+        assert!(matches!(unsafe { draw.draw(&node) }, Some(Child::Ready(_))));
+        let seen = crate::hooks::image::stand_in::take();
+        assert_eq!(seen.built[0].3, [32.0, 32.0]);
+        let without = KitDraw {
+            builders: &BUILDERS,
+            key_base: 0,
+        };
+        // SAFETY: as above.
+        assert!(unsafe { without.draw(&node) }.is_none());
     }
 }

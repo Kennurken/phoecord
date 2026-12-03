@@ -13,11 +13,22 @@
 //!
 //! The notice Vencord adds to the popout of such an emoji or sticker is the loader's
 //! `phoenix-fake-nitro-emoji` and `phoenix-fake-nitro-sticker`.
+//!
+//! # Images (task 2.4.10)
+//!
+//! A row draws each emoji and sticker from [`FakeEmoji::image_url`] and
+//! [`FakeSticker::image_url`]. Once rows draw them in this process ([`View::show_images`]), the
+//! plugin hides what would show them twice ([`View::hide_embeds`], Vencord's `shouldIgnoreEmbed`
+//! and `filterAttachments`): the image embeds of the [`Transformed::hidden`] links and the GIF
+//! attachments that are stickers, in `MESSAGE_CREATE`, `MESSAGE_UPDATE` and the history. Before
+//! that the client is left to show them, so nothing goes from the screen with nothing in its
+//! place.
 
 use crate::state::Bounded;
 use phoecord_core::route::query_pairs;
 use phoecord_core::{Host, Val};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Gateway events [`View::observe`] reads.
@@ -83,6 +94,28 @@ pub struct FakeSticker {
     pub name: String,
     /// An animated sticker, sent as a GIF.
     pub gif: bool,
+}
+
+impl FakeEmoji {
+    /// The emoji's picture, `size` pixels (a GIF when animated).
+    pub fn image_url(&self, size: u32) -> String {
+        let ext = if self.animated { "gif" } else { "webp" };
+        format!(
+            "https://cdn.discordapp.com/emojis/{}.{ext}?size={size}",
+            self.id
+        )
+    }
+}
+
+impl FakeSticker {
+    /// The sticker's picture, `size` pixels.
+    pub fn image_url(&self, size: u32) -> String {
+        let ext = if self.gif { "gif" } else { "png" };
+        format!(
+            "https://media.discordapp.net/stickers/{}.{ext}?size={size}",
+            self.id
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -283,7 +316,7 @@ impl Default for State {
 
 /// What FakeNitro's UI reads.
 #[derive(Default)]
-pub struct View(Mutex<State>);
+pub struct View(Mutex<State>, AtomicBool);
 
 impl View {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -294,6 +327,44 @@ impl View {
     /// told; `None` before `READY`.
     pub fn real_premium(&self) -> Option<i64> {
         self.lock().premium
+    }
+
+    /// Says that rows in this process now draw the emoji and stickers: from then on
+    /// [`View::hide_embeds`] hides what would show them twice.
+    pub fn show_images(&self) {
+        self.1.store(true, Ordering::Relaxed);
+    }
+
+    pub fn images_shown(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    /// Takes the embeds and attachments of a message's [`Transformed::hidden`] links out of it,
+    /// once [`View::show_images`] was said; whether it changed. Run after observing the message
+    /// (an embed update without text uses what its creation was seen to hold).
+    pub fn hide_embeds(&self, message: &mut Val) -> bool {
+        if !self.images_shown() {
+            return false;
+        }
+        let Some(id) = message.id_at(&["id"]) else {
+            return false;
+        };
+        let hidden = match self.lock().messages.get(&id) {
+            Some(found) if !found.hidden.is_empty() => found.hidden.clone(),
+            _ => return false,
+        };
+        let mut changed = false;
+        for key in ["embeds", "attachments"] {
+            if let Some(list) = message.get_mut(key).and_then(Val::as_list_mut) {
+                let before = list.len();
+                list.retain(|item| {
+                    let url = item.str_at(&["url"]);
+                    !url.is_some_and(|url| hidden.iter().any(|h| h == url))
+                });
+                changed |= list.len() != before;
+            }
+        }
+        changed
     }
 
     /// What to draw in message `id` instead of its links; `None` for a message without any.
