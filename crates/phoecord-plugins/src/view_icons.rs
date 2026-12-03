@@ -18,11 +18,19 @@
 //! Settings (`[plugins.view_icons]`): `format` (`webp`, `png`, `jpg`; still pictures only,
 //! animated ones are always animated WebP), `imgSize` (`128` to `4096`, default `1024`).
 //!
-//! Not ported: the clicks on avatars and banners, the menu entries and the image window (drawing).
+//! Menu entries (task 2.4.11): "View Avatar", "View Server Avatar" and "View Banner" in a user's
+//! menu, "View Icon" and "View Banner" in a server's. A click opens the picture at full size
+//! through the opener a UI in the same process registers ([`set_opener`]: the browser, as the
+//! profile's buttons do); with none, or when the opener refuses, the link is shown as a
+//! notification. A picture nothing was heard about yet gives a notification saying so.
+//!
+//! Not ported: the clicks on avatars and banners and the image window (task 2.4.10).
 
 use crate::state::{Bounded, Members, dispatch_data, is_one_of, patch_text};
 use phoecord_core::route::query_pairs;
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 const PLUGIN_ID: &str = "view_icons";
@@ -55,6 +63,23 @@ const USERS: usize = 20_000;
 const SERVERS: usize = 1_000;
 const GROUPS: usize = 1_000;
 const GROUP_DM: i64 = 3;
+
+const MENU_AVATAR: &str = "view_avatar";
+const MENU_SERVER_AVATAR: &str = "view_server_avatar";
+const MENU_BANNER: &str = "view_banner";
+const MENU_ICON: &str = "view_icon";
+const MENU_SERVER_BANNER: &str = "view_server_banner";
+
+/// Opens a link outside the client (the browser); `false` when it was not opened.
+pub type Opener = fn(&str) -> bool;
+
+static OPENER: OnceLock<Opener> = OnceLock::new();
+
+/// How a UI in the same process opens the pictures the menu entries ask for. The first one set
+/// stays.
+pub fn set_opener(open: Opener) {
+    let _ = OPENER.set(open);
+}
 
 /// The format of a still picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -508,6 +533,21 @@ pub fn shared_icons() -> Arc<Icons> {
     SHARED.get_or_init(Arc::default).clone()
 }
 
+/// Opens a menu entry's picture at full size, or says why not.
+fn show(host: &mut dyn Host, picture: Option<Picture>) {
+    match picture {
+        Some(p) => {
+            if !OPENER.get().is_some_and(|open| open(&p.original)) {
+                host.notify("ViewIcons", &p.original);
+            }
+        }
+        None => {
+            let body = host.t("notice-not-known", &[]);
+            host.notify("ViewIcons", &body);
+        }
+    }
+}
+
 /// `GET /users/{id}/profile`.
 fn is_profile(method: &str, route: &str) -> bool {
     method == "GET"
@@ -538,7 +578,49 @@ impl ViewIcons {
         );
         m.authors = vec!["Cheterin Group".into()];
         m.vencord = Some("ViewIcons".into());
+        m.menu = vec![
+            MenuEntry::new(MENU_AVATAR, "menu-view-avatar").in_menu(MenuKind::User),
+            MenuEntry::new(MENU_SERVER_AVATAR, "menu-view-server-avatar").in_menu(MenuKind::User),
+            MenuEntry::new(MENU_BANNER, "menu-view-banner").in_menu(MenuKind::User),
+            MenuEntry::new(MENU_ICON, "menu-view-icon").in_menu(MenuKind::Server),
+            MenuEntry::new(MENU_SERVER_BANNER, "menu-view-banner").in_menu(MenuKind::Server),
+        ];
         ViewIcons { manifest: m, model }
+    }
+
+    /// The picture a menu entry asks for, from what was heard so far.
+    fn menu_picture(&self, event: &UiEvent<'_>) -> Option<Option<Picture>> {
+        let (entries, kind) = match *event {
+            UiEvent::UserMenuAction {
+                entry,
+                user_id,
+                guild_id,
+                ..
+            } => {
+                let kind = match entry {
+                    MENU_AVATAR => Kind::Avatar,
+                    MENU_SERVER_AVATAR => Kind::ServerAvatar,
+                    MENU_BANNER => Kind::Banner,
+                    _ => return None,
+                };
+                (self.model.user(user_id, guild_id), kind)
+            }
+            UiEvent::ServerMenuAction { entry, guild_id } => {
+                let kind = match entry {
+                    MENU_ICON => Kind::ServerIcon,
+                    MENU_SERVER_BANNER => Kind::ServerBanner,
+                    _ => return None,
+                };
+                (self.model.server(guild_id), kind)
+            }
+            _ => return None,
+        };
+        Some(
+            entries
+                .into_iter()
+                .find(|e| e.kind == kind)
+                .map(|e| e.picture),
+        )
     }
 }
 
@@ -557,6 +639,7 @@ impl Plugin for ViewIcons {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),
             EventKind::RestResponse { method, route } => is_profile(method, route),
+            EventKind::Ui { name } => matches!(*name, "user_menu_action" | "server_menu_action"),
             _ => false,
         }
     }
@@ -587,6 +670,11 @@ impl Plugin for ViewIcons {
                 let mut state = self.model.lock();
                 state.options = options;
                 state.profile(body, guild);
+            }
+            Event::Ui(ui) => {
+                if let Some(picture) = self.menu_picture(&ui) {
+                    show(host, picture);
+                }
             }
             _ => {}
         }
@@ -957,5 +1045,119 @@ mod tests {
             urls(&model.user(2, None)),
             [(Kind::Avatar, "/avatars/2/av.png?size=1024".into())]
         );
+    }
+
+    static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// The browser of the tests: refuses a link with `refused` in it.
+    fn opener(url: &str) -> bool {
+        OPENED.lock().unwrap().push(url.into());
+        !url.contains("refused")
+    }
+
+    fn click(model: &Arc<Icons>, event: UiEvent<'_>) -> crate::testutil::Rec {
+        set_opener(opener);
+        let plugin = ViewIcons::with_model(model.clone());
+        assert!(plugin.wants(&EventKind::Ui { name: event.name() }));
+        let mut h = crate::testutil::Rec::default();
+        assert_eq!(plugin.on_event(&mut h, Event::Ui(event)), Verdict::Pass);
+        h
+    }
+
+    #[test]
+    fn the_menu_entries_go_in_the_user_and_server_menus() {
+        let plugin = ViewIcons::new();
+        let menus: Vec<(&str, MenuKind)> = plugin
+            .manifest()
+            .menu
+            .iter()
+            .map(|e| (e.id.as_str(), e.menu))
+            .collect();
+        assert_eq!(
+            menus,
+            [
+                (MENU_AVATAR, MenuKind::User),
+                (MENU_SERVER_AVATAR, MenuKind::User),
+                (MENU_BANNER, MenuKind::User),
+                (MENU_ICON, MenuKind::Server),
+                (MENU_SERVER_BANNER, MenuKind::Server),
+            ]
+        );
+        assert!(!plugin.wants(&EventKind::Ui {
+            name: "menu_action"
+        }));
+    }
+
+    #[test]
+    fn a_menu_entry_opens_the_picture_at_full_size() {
+        let (model, chain, mut h) = setup();
+        feed(
+            &chain,
+            &mut h,
+            "GUILD_CREATE",
+            r#"{"id":"10","icon":"ico","banner":"ban",
+            "members":[{"user":{"id":"2","avatar":"av"},"avatar":"srv"}]}"#,
+        );
+        let user = |entry| UiEvent::UserMenuAction {
+            entry,
+            user_id: 2,
+            guild_id: Some(10),
+            channel_id: None,
+        };
+        let h = click(&model, user(MENU_AVATAR));
+        let h2 = click(&model, user(MENU_SERVER_AVATAR));
+        let h3 = click(
+            &model,
+            UiEvent::ServerMenuAction {
+                entry: MENU_ICON,
+                guild_id: 10,
+            },
+        );
+        assert!(h.notes.is_empty() && h2.notes.is_empty() && h3.notes.is_empty());
+        let opened = OPENED.lock().unwrap();
+        for path in [
+            "/avatars/2/av.webp?size=4096",
+            "/guilds/10/users/2/avatars/srv.webp?size=4096",
+            "/icons/10/ico.webp?size=4096",
+        ] {
+            assert!(
+                opened
+                    .iter()
+                    .any(|u| u.starts_with(&format!("{CDN}{path}"))),
+                "{path} in {opened:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_not_seen_or_not_opened_is_told_in_a_notification() {
+        let (model, chain, mut h) = setup();
+        feed(
+            &chain,
+            &mut h,
+            "USER_UPDATE",
+            r#"{"id":"3","avatar":"refused"}"#,
+        );
+        let user = |entry, user_id| UiEvent::UserMenuAction {
+            entry,
+            user_id,
+            guild_id: None,
+            channel_id: None,
+        };
+        // Nothing heard of their banner.
+        let h = click(&model, user(MENU_BANNER, 3));
+        assert_eq!(h.notes.len(), 1);
+        assert!(h.notes[0].1.contains("not been seen"), "{:?}", h.notes);
+        // The browser refused: the link is shown instead.
+        let h = click(&model, user(MENU_AVATAR, 3));
+        assert_eq!(h.notes.len(), 1);
+        assert!(
+            h.notes[0]
+                .1
+                .starts_with(&format!("{CDN}/avatars/3/refused"))
+        );
+        // Another plugin's entry is not this one's.
+        let h = click(&model, user("copy_id", 3));
+        assert!(h.notes.is_empty());
     }
 }

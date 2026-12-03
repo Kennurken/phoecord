@@ -474,7 +474,12 @@ fn install_context_menus(
         let names: Vec<&str> = targets.iter().map(|t| t.kind.name()).collect();
         let names = names.join(", ");
         let sink: std::sync::Arc<dyn MenuSink> = match crate::start::running() {
-            Some(t) => std::sync::Arc::new(InProcessMenu(t)),
+            Some(t) => {
+                // ViewIcons' menu entries open their picture in the browser, as the profile's
+                // buttons do; through the proxy they show the link as a notification instead.
+                phoecord_plugins::view_icons::set_opener(crate::hooks::profile::open_url);
+                std::sync::Arc::new(InProcessMenu(t))
+            }
             None => match pipe::current_pipe_name() {
                 Ok(name) => std::sync::Arc::new(IpcMenu(name)),
                 Err(e) => {
