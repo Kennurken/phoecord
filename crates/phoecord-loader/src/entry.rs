@@ -1672,8 +1672,17 @@ fn overlay_surface(
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     // SAFETY: the builders are the client's own, and the client is only given to the
     // view-render wrap, on the root view's render.
-    let client =
+    let mut client =
         unsafe { overlay::WrapClient::new(builders, crate::hooks::detour::ProcessMemory, out) };
+    if let Ok(found) = scan.frame_requests() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        client = unsafe {
+            client.with_frames(crate::hooks::frames::Frames::at(
+                base + found.rva as usize,
+                base + found.target.notify_rva as usize,
+            ))
+        };
+    }
     overlay::add(
         hooks,
         overlay::shared(),

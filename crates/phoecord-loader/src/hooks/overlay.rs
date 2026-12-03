@@ -12,9 +12,14 @@
 //! **TODO(2.3.21):** the "features off" notice has no source: [`Overlay::set_features_off`] has no
 //! caller, because the degradation plan reports every UI feature as off. Also open: styles and
 //! placing (the text is laid out however the client lays out unstyled children), a dismiss button
-//! that calls [`Overlay::dismiss`] (so its label is not written), and how to ask for another
-//! render: a toast shows at the root view's next render and leaves at the first one after its
-//! time. Not run on Phoenix (2.5.1).
+//! that calls [`Overlay::dismiss`] (so its label is not written). A toast shows at the root
+//! view's next render; while one is on screen the client is asked for a frame after each draw
+//! ([`WrapClient::with_frames`]), so it leaves on time.
+//!
+//! **Run on Phoenix 0.1.0.2208** (ken's sandbox): the root view's output starts with no element,
+//! so the cards are appended to its content element at [`APP_CONTENT`]; before that every toast
+//! was refused (`NotAnElement`). The cards are plain text under the window's content, which they
+//! push up while they show.
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
@@ -56,6 +61,11 @@ pub fn notifier(
     }
 }
 
+/// Where `DiscordApp`'s render puts the window's content element in its output: one
+/// `AnyElement` of four words (ken's live run, 0.1.0.2208). The start of the output is not an
+/// element: appending there was refused as `NotAnElement`, and no toast was ever shown.
+pub const APP_CONTENT: usize = 0x40;
+
 /// The [`ViewHook`] of [`View::App`].
 pub struct OverlayHook<C> {
     overlay: Arc<Mutex<Overlay>>,
@@ -96,6 +106,9 @@ pub struct WrapClient<M> {
     memory: M,
     log: LogFn,
     refused: AtomicBool,
+    /// The client's next-frame list (2.4.9), when located: how a toast leaves on time.
+    frames: Option<crate::hooks::frames::Frames>,
+    frames_refused: AtomicBool,
 }
 
 impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
@@ -108,14 +121,29 @@ impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
             memory,
             log,
             refused: AtomicBool::new(false),
+            frames: None,
+            frames_refused: AtomicBool::new(false),
         }
+    }
+
+    /// Asks for a frame after each draw while a toast is on screen, so it leaves when its time
+    /// is up even if nothing else redraws the window.
+    ///
+    /// # Safety
+    /// `frames` are the running client's own.
+    pub unsafe fn with_frames(mut self, frames: crate::hooks::frames::Frames) -> WrapClient<M> {
+        self.frames = Some(frames);
+        self
     }
 }
 
 impl<M: Memory + Send + Sync + 'static> OverlayClient for WrapClient<M> {
     fn draw(&self, call: &RenderCall, view: &OverlayView) {
         // SAFETY: the contract of `new`: `call` is the root view's render that just returned.
-        let wrapped = unsafe { self.builders.append(&self.memory, call.out, &lines(view)) };
+        let wrapped = unsafe {
+            self.builders
+                .append(&self.memory, call.out + APP_CONTENT, &lines(view))
+        };
         if let Err(e) = wrapped
             && !self.refused.swap(true, Ordering::Relaxed)
         {
@@ -123,8 +151,20 @@ impl<M: Memory + Send + Sync + 'static> OverlayClient for WrapClient<M> {
         }
     }
 
-    fn render_at(&self, _: &RenderCall, _: Instant) {
-        // TODO(2.3.21): how to ask the client for another render is not known.
+    fn render_at(&self, call: &RenderCall, _: Instant) {
+        let Some(frames) = &self.frames else {
+            return;
+        };
+        // SAFETY: the contract of `new` and `with_frames`: `call` is the root view's render that
+        // just returned, on the client's UI thread, and the frames are the client's own.
+        let asked = unsafe { frames.request(&self.memory, call.window, call.cx) };
+        if let Err(e) = asked
+            && !self.frames_refused.swap(true, Ordering::Relaxed)
+        {
+            (self.log)(&format!(
+                "overlay: no frame asked for, a toast waits for a redraw ({e:?})"
+            ));
+        }
     }
 }
 
@@ -257,9 +297,11 @@ mod tests {
     }
 
     /// A render of the root view that left `out`.
-    fn call_on(out: &mut [u64; 4]) -> RenderCall {
+    /// A render whose content element (at [`APP_CONTENT`] of its output) is `element`; the
+    /// words before it are never read.
+    fn call_on(element: &mut [u64; 4]) -> RenderCall {
         RenderCall {
-            out: std::ptr::from_mut(out) as usize,
+            out: std::ptr::from_mut(element) as usize - APP_CONTENT,
             ..call()
         }
     }
@@ -312,11 +354,11 @@ mod tests {
             body,
             text_element(intern("Claim it in the quest tab").unwrap())
         );
-        // The new root is written back into `out`.
+        // The new root is written back where the content element was.
         let Some(Call::IntoAny { out: last, .. }) = calls.last() else {
             panic!("{calls:?}");
         };
-        assert_eq!(*last, call.out);
+        assert_eq!(*last, call.out + APP_CONTENT);
         assert!(
             calls.iter().any(
                 |c| matches!(c, Call::Div { out, .. } if pushes_into(&calls, *out + CHILDREN))
