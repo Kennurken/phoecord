@@ -154,7 +154,7 @@ List `"ui:user_menu_action"` (and so on) in `events`. Rust: `Event::Ui(UiEvent::
 
 ### `modal_field`, `modal_action`, `modal_closed`
 
-What the user did with a modal your plugin opened with `Host::open_modal` (task 2.3.12). A modal is `Modal::new(id, title)` with `.text(…)`, `.field(id, label)` and `.button(ModalButton::new(id, label))` (a button closes the modal unless it is `.keep_open()`); the user closes it with Escape, a click outside it or a button. Delivered only to the plugin that opened it, ids and texts as strings:
+What the user did with a modal your plugin opened with `Host::open_modal` (task 2.3.12). A modal is `Modal::new(id, title)` with `.text(…)`, `.field(id, label)`, `.image(url, width, height)` (task 2.4.10: an `https` picture, 1 to 2048 pixels a side, drawn with the client's image element; its link as text where that is not located) and `.button(ModalButton::new(id, label))` (a button closes the modal unless it is `.keep_open()`); the user closes it with Escape, a click outside it or a button. Delivered only to the plugin that opened it, ids and texts as strings:
 
 - `modal_field`: `{"modal", "field", "value"}`, once for each field that is not empty, just before the `modal_action` or `modal_closed` it belongs to;
 - `modal_action`: `{"modal", "action"}`, a button's id;
