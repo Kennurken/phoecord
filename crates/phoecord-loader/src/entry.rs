@@ -2032,6 +2032,104 @@ fn member_row_surface(
     }
 }
 
+/// Translate's chat bar button (2.4.11): registered only when `translate` is on at start and the
+/// element functions (with their layout, to pin and colour) and the click functions are found.
+#[cfg(target_arch = "x86_64")]
+fn chat_bar_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::chat_bar;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("translate") {
+        return;
+    }
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("chat bar: off ({e})")),
+    };
+    let text = match scan.element_text() {
+        Ok(text) => text,
+        Err(e) => return log.log(&format!("chat bar: off ({e})")),
+    };
+    let styling = match scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)))
+    {
+        Ok((styling, _)) => styling,
+        Err(e) => return log.log(&format!("chat bar: off, no style ({e})")),
+    };
+    let clicks = match scan.element_clicks() {
+        Ok(clicks) => clicks,
+        Err(e) => return log.log(&format!("chat bar: off, no clicks ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let translations = phoecord_plugins::translate::shared_translations();
+    let shown = translations.clone();
+    let bar = chat_bar::ChatBar::new(
+        move || translations.auto_translate(),
+        move |on| {
+            shown.expect_auto_translate(on);
+            // The plugin keeps the switch in its kv store: never on the UI thread.
+            std::thread::spawn(|| {
+                if let Some(transport) = crate::start::running() {
+                    let click = phoecord_transport::menu::MenuClick::Channel {
+                        channel_id: 0,
+                        guild_id: None,
+                    };
+                    if let Err(e) = transport.menu_action(
+                        "translate",
+                        phoecord_plugins::translate::MENU_AUTO_TRANSLATE,
+                        click,
+                    ) {
+                        Logger::from_env().log(&format!("chat bar: auto-translate: {e}"));
+                    }
+                }
+            });
+        },
+    );
+    if !bar.route() {
+        return log.log("chat bar: off, clicks not routed");
+    }
+    let lang = crate::ui::settings::language(&config);
+    let label = phoecord_i18n::Localizer::new(&lang).t("phoenix-translate-button");
+    log.log("chat bar: translate button on");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on `ComposerView`'s
+    // render only.
+    unsafe {
+        chat_bar::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            bar,
+            label,
+        );
+    }
+}
+
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
 /// `collapseDeleted` (Vencord's names and defaults), and the "Translate" button while Translate
 /// is on.
@@ -2344,6 +2442,7 @@ fn install_view_wraps(
         modal_surface(&mut hooks, &scan, base, log);
         message_row_surface(&mut hooks, &scan, base, log);
         member_row_surface(&mut hooks, &scan, base, log);
+        chat_bar_surface(&mut hooks, &scan, base, log);
         account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         if hooks.is_empty() {

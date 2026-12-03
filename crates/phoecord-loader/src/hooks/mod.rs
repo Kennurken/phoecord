@@ -25,6 +25,9 @@ pub mod attachment_size;
 pub mod behaviour;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
+/// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
+#[cfg(feature = "dll")]
+pub mod chat_bar;
 /// A click on a `div` of PhoeCord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;

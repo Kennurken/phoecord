@@ -33,8 +33,10 @@
 //! the chat; otherwise its answer is shown as a message only you see.
 //!
 //! A button translates a message by delivering this plugin's `translate` menu action for it
-//! (`UiEvent::MenuAction`). Not ported: that hover button, the chat bar button and its window,
-//! translating only the selected text, and drawing "Dismiss".
+//! (`UiEvent::MenuAction`). The chat bar button (2.4.11) shows [`Translations::auto_translate`]
+//! and flips it by delivering the channel menu's `auto_translate`
+//! (`UiEvent::ChannelMenuAction`), as a right click on Vencord's button does. Not ported: the
+//! chat bar button's window (2.4.10) and translating only the selected text.
 
 use crate::commands::{
     Invocation, Kept, Subcommand, invocation, is_interaction, kept_answer, local_message,
@@ -44,7 +46,9 @@ use crate::music_rich_presence::encode_component;
 use crate::state::{Bounded, dispatch_data};
 use phoecord_core::plugin::HostResponse;
 use phoecord_core::route::message_route_channel;
-use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, Plugin, UiEvent, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -54,6 +58,9 @@ const HOST: &str = "translate-pa.googleapis.com";
 const GOOGLE_KEY: &str = "AIzaSyDLEeFI5OtFBwYBIoK_jj5m32rZK5CkCXA";
 const KV_AUTO: &str = "autoTranslate";
 const MENU_TRANSLATE: &str = "translate";
+/// The channel menu's "Auto-translate my messages", which flips `autoTranslate` (as
+/// `/phoecord autotranslate` does); the chat bar button (2.4.11) delivers it too.
+pub const MENU_AUTO_TRANSLATE: &str = "auto_translate";
 const MESSAGES: usize = 2_000;
 /// Auto-translated sends whose message id has not come back yet.
 const PENDING: usize = 64;
@@ -109,6 +116,8 @@ pub struct Translations {
     messages: Mutex<Messages>,
     /// A UI in this process shows them under the messages.
     in_rows: AtomicBool,
+    /// Whether `autoTranslate` is on, as the plugin last saw it (for the chat bar button).
+    auto: AtomicBool,
 }
 
 impl Default for Translations {
@@ -120,6 +129,7 @@ impl Default for Translations {
                 channels: Bounded::new(CHANNELS),
             }),
             in_rows: AtomicBool::new(false),
+            auto: AtomicBool::new(false),
         }
     }
 }
@@ -165,6 +175,17 @@ impl Translations {
 
     fn in_rows(&self) -> bool {
         self.in_rows.load(Ordering::Acquire)
+    }
+
+    /// Whether `autoTranslate` is on, as the plugin last saw it: what the chat bar button
+    /// (2.4.11) shows. `false` until the plugin has seen an event.
+    pub fn auto_translate(&self) -> bool {
+        self.auto.load(Ordering::Acquire)
+    }
+
+    /// What a click on the chat bar button shows until the plugin has handled it.
+    pub fn expect_auto_translate(&self, on: bool) {
+        self.auto.store(on, Ordering::Release);
     }
 
     fn set(&self, message: u64, about: Option<&str>, shown: MessageTranslation) {
@@ -243,7 +264,11 @@ impl Translate {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("Translate".into());
                 m.fetch = vec![HOST.into()];
-                m.menu = vec![MenuEntry::new(MENU_TRANSLATE, "menu-translate")];
+                m.menu = vec![
+                    MenuEntry::new(MENU_TRANSLATE, "menu-translate"),
+                    MenuEntry::new(MENU_AUTO_TRANSLATE, "menu-auto-translate")
+                        .in_menu(MenuKind::Channel),
+                ];
                 m
             },
             kept: Kept::default(),
@@ -406,10 +431,17 @@ fn is_send(method: &str, route: &str) -> bool {
 }
 
 impl Translate {
+    /// Flips `autoTranslate` (kept in the kv store) and tells a UI; the new value.
+    fn flip_auto(&self, host: &mut dyn Host) -> bool {
+        let on = !auto_on(host);
+        host.kv_set(KV_AUTO, Val::Bool(on));
+        self.translations.expect_auto_translate(on);
+        on
+    }
+
     fn run(&self, host: &mut dyn Host, inv: &Invocation) -> String {
         if inv.sub == "autotranslate" {
-            let on = !auto_on(host);
-            host.kv_set(KV_AUTO, Val::Bool(on));
+            let on = self.flip_auto(host);
             return host.t(
                 if on {
                     "translate-auto-on"
@@ -584,7 +616,7 @@ impl Plugin for Translate {
             EventKind::Dispatch { name } => {
                 matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
             }
-            EventKind::Ui { name } => *name == "menu_action",
+            EventKind::Ui { name } => matches!(*name, "menu_action" | "channel_menu_action"),
             _ => false,
         }
     }
@@ -595,12 +627,20 @@ impl Plugin for Translate {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        // The chat bar button shows what the plugin last saw (a settings change included).
+        self.translations.expect_auto_translate(auto_on(host));
         match event {
             Event::Ui(UiEvent::MenuAction {
                 entry: MENU_TRANSLATE,
                 channel_id,
                 message_id,
             }) => self.clicked(host, channel_id, message_id),
+            Event::Ui(UiEvent::ChannelMenuAction {
+                entry: MENU_AUTO_TRANSLATE,
+                ..
+            }) => {
+                self.flip_auto(host);
+            }
             Event::Dispatch { name, payload, .. } => match name {
                 "MESSAGE_CREATE" => {
                     self.translations.seen(dispatch_data(payload));
@@ -976,6 +1016,51 @@ mod tests {
             extra: &mut Vec::new(),
         };
         assert_eq!(p.on_event(h, event), Verdict::Pass);
+    }
+
+    #[test]
+    fn the_channel_menu_entry_flips_auto_translate_and_the_model_shows_it() {
+        let (model, p) = with_model();
+        let mut h = Rec::default();
+        assert!(
+            p.manifest()
+                .menu
+                .iter()
+                .any(|e| e.id == MENU_AUTO_TRANSLATE && e.menu == MenuKind::Channel)
+        );
+        assert!(p.wants(&EventKind::Ui {
+            name: "channel_menu_action"
+        }));
+        let flip = |p: &Translate, h: &mut Rec| {
+            let event = UiEvent::ChannelMenuAction {
+                entry: MENU_AUTO_TRANSLATE,
+                channel_id: 8,
+                guild_id: None,
+            };
+            assert_eq!(p.on_event(h, Event::Ui(event)), Verdict::Pass);
+        };
+        assert!(!model.auto_translate());
+        flip(&p, &mut h);
+        assert!(model.auto_translate());
+        assert_eq!(h.kv_get(KV_AUTO).and_then(|v| v.as_bool()), Some(true));
+        // The command and the button share the one switch.
+        assert!(run(&p, &mut h, "autotranslate", &[]).contains("off"));
+        assert!(!model.auto_translate());
+        flip(&p, &mut h);
+        assert!(model.auto_translate());
+    }
+
+    #[test]
+    fn the_model_follows_the_setting_on_any_event() {
+        let (model, p) = with_model();
+        let mut h = Rec::default().with(KV_AUTO, Val::Bool(true));
+        gateway(
+            &p,
+            &mut h,
+            "MESSAGE_CREATE",
+            r#"{"id":"11","channel_id":"8"}"#,
+        );
+        assert!(model.auto_translate());
     }
 
     #[test]
