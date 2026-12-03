@@ -587,7 +587,7 @@ Split from 2.4.10 (ruling, 2026-12-03): the items of 2.4.9's first list that nee
 - MessageLogger's client patches: replies, edit-last and `+:emoji:` skip deleted messages; a deleted message's actions are hidden (Vencord `src/plugins/messageLogger/`).
 - Translate's chat bar button (the window stays in 2.4.10).
 - ViewIcons' menu entries (on 2.3.11's context menus), opening the link as the profile buttons do.
-- FakeNitro's hidden embeds of fake emoji and stickers, and its notice.
+- FakeNitro's notice (its hidden embeds moved to 2.4.10, ruling [recon #7](https://github.com/Nanda070/phoecord-recon/issues/7), 2026-12-03).
 - Each part follows `docs/PORTING_PLUGINS.md` with Vencord attribution; typed locators with the panic guard, a miss turns off only that part.
 
 **Done when:** each part above is drawn or applied by the loader on Phoenix 0.1.0.2208 (unit-tested, hooks wired). The live run is 2.5.1.
