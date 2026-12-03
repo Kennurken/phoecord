@@ -10,12 +10,19 @@
 //! translation under the message with "Dismiss", and a "Translate" button on hover. Motion: what
 //! appears fades in and slides up into place, a pill pops in, the overlay's tint eases in, and
 //! "Translating…" pulses until the answer is drawn.
+//!
+//! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
+//! ([`phoecord_plugins::fake_nitro_view`]) gets a line under it naming them, with Vencord's notice
+//! ("renders like a real emoji only for you") at its end, shown while the row is hovered. Vencord puts that
+//! notice in the emoji's popout; the images themselves are task 2.4.10.
 
 use super::actions::Actions;
 use super::kit::{Axis, Hover, Node, Press, Size, Surface, Tone};
+use super::labels::{FAKE_EMOJI_NOTICE, FAKE_STICKER_NOTICE};
 use super::motion::{Ease, Key, Motions, POP, TINT, mix};
 use super::translation;
 use phoecord_i18n::{Args, Localizer};
+use phoecord_plugins::fake_nitro_view::Transformed;
 use phoecord_plugins::message_logger::Mark;
 use phoecord_plugins::translate::MessageTranslation;
 use std::collections::HashSet;
@@ -127,6 +134,8 @@ pub struct Row<'a> {
     pub translation: Option<&'a MessageTranslation>,
     /// Its channel, for the "Translate" button; `None` hides it.
     pub channel: Option<u64>,
+    /// Its links FakeNitro draws as emoji or stickers.
+    pub fake: Option<&'a Transformed>,
 }
 
 /// What a plan is made with, for one draw.
@@ -159,6 +168,8 @@ pub struct RowPlan {
     pub below: Vec<Node>,
     /// Shown over the row's top right while it is hovered.
     pub pinned: Option<Node>,
+    /// Something below is shown only while the row is hovered: the row is the hover group.
+    pub reveals: bool,
 }
 
 impl RowPlan {
@@ -166,6 +177,9 @@ impl RowPlan {
         self.around.is_none() && !self.hide && self.below.is_empty() && self.pinned.is_none()
     }
 }
+
+/// The most names listed on FakeNitro's line; the rest are counted.
+const FAKE_NAMES: usize = 6;
 
 /// How long one pulse of "Translating…" takes.
 const PULSE: Duration = Duration::from_millis(1200);
@@ -212,6 +226,12 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
     if let Some(mark) = row.mark {
         logged(row.id, mark, s, state, ctx, &mut out);
     }
+    if let Some(fake) = row.fake.filter(|f| !f.is_empty())
+        && !out.hide
+    {
+        out.below.push(fake_nitro(row.id, fake, ctx));
+        out.reveals = true;
+    }
     match row.translation {
         Some(shown) => out.below.push(translated(row.id, shown, ctx)),
         None => {
@@ -234,6 +254,44 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
         }
     }
     out
+}
+
+/// FakeNitro's line: a pill, the names, and the notice while the row is hovered.
+fn fake_nitro(id: u64, fake: &Transformed, ctx: &mut Ctx<'_>) -> Node {
+    let names: Vec<String> = fake
+        .emojis
+        .iter()
+        .map(|e| format!(":{}:", e.name))
+        .chain(fake.stickers.iter().map(|s| s.name.clone()))
+        .collect();
+    let mut listed = names
+        .iter()
+        .take(FAKE_NAMES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if names.len() > FAKE_NAMES {
+        listed.push_str(&format!(" +{}", names.len() - FAKE_NAMES));
+    }
+    let notice = if fake.emojis.is_empty() {
+        FAKE_STICKER_NOTICE
+    } else {
+        FAKE_EMOJI_NOTICE
+    };
+    let pill = ctx.pop(
+        Node::pill("✨ FakeNitro", Tone::Accent),
+        Key::new("fn-pill", id, 0),
+    );
+    // On the same line: a hidden box keeps its room, and a line of its own would stay blank.
+    let notice = Node::text(ctx.t(notice), Tone::Muted, Size::Caption).hover(Hover::Reveal {
+        group: ROW_GROUP,
+        until: 0.0,
+    });
+    Node::row(
+        6.0,
+        vec![pill, Node::text(listed, Tone::Muted, Size::Small), notice],
+    )
+    .wrap_children()
 }
 
 fn logged(
@@ -492,7 +550,119 @@ mod tests {
             mark,
             translation: tr,
             channel: None,
+            fake: None,
         }
+    }
+
+    fn fake(emojis: &[&str], stickers: &[&str]) -> Transformed {
+        use phoecord_plugins::fake_nitro_view::{FakeEmoji, FakeSticker};
+        Transformed {
+            emojis: emojis
+                .iter()
+                .enumerate()
+                .map(|(i, name)| FakeEmoji {
+                    range: 0..1,
+                    id: i as u64 + 1,
+                    name: name.to_string(),
+                    animated: false,
+                })
+                .collect(),
+            stickers: stickers
+                .iter()
+                .enumerate()
+                .map(|(i, name)| FakeSticker {
+                    range: None,
+                    id: i as u64 + 100,
+                    name: name.to_string(),
+                    gif: false,
+                })
+                .collect(),
+            hidden: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fake_nitro_names_its_emoji_and_reveals_the_notice_on_hover() {
+        let mut f = Fixture::new(true);
+        let fake = fake(&["wave", "cat"], &[]);
+        let r = Row {
+            fake: Some(&fake),
+            ..row(None, None)
+        };
+        let out = f.plan(&r, &RowSettings::default(), &RowState::default());
+        assert!(out.reveals);
+        let texts = out.below[0].texts();
+        assert!(texts.contains(&"✨ FakeNitro"), "{texts:?}");
+        assert!(texts.contains(&":wave: :cat:"), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("FakeNitro emoji")),
+            "{texts:?}"
+        );
+        let line = out.below[0].boxed().expect("one line");
+        let notice = line.children.last().and_then(Node::boxed).unwrap();
+        assert!(matches!(
+            notice.hover,
+            Hover::Reveal {
+                group: ROW_GROUP,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn fake_nitro_stickers_get_their_notice_and_long_lists_are_counted() {
+        let mut f = Fixture::new(false);
+        let stickers = fake(&[], &["Wumpus"]);
+        let r = Row {
+            fake: Some(&stickers),
+            ..row(None, None)
+        };
+        let out = f.plan(&r, &RowSettings::default(), &RowState::default());
+        assert!(
+            out.below[0]
+                .texts()
+                .iter()
+                .any(|t| t.contains("FakeNitro sticker"))
+        );
+        let many = fake(&["a", "b", "c", "d", "e", "f", "g", "h"], &[]);
+        let r = Row {
+            fake: Some(&many),
+            ..row(None, None)
+        };
+        let out = f.plan(&r, &RowSettings::default(), &RowState::default());
+        assert!(out.below[0].texts().contains(&":a: :b: :c: :d: :e: :f: +2"));
+        // Nothing to name, nothing drawn.
+        let none = fake(&[], &[]);
+        let r = Row {
+            fake: Some(&none),
+            ..row(None, None)
+        };
+        assert!(
+            f.plan(&r, &RowSettings::default(), &RowState::default())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_folded_deleted_message_shows_no_fake_nitro_line() {
+        let mut f = Fixture::new(false);
+        let mark = deleted();
+        let fake = fake(&["wave"], &[]);
+        let r = Row {
+            fake: Some(&fake),
+            ..row(Some(&mark), None)
+        };
+        let s = RowSettings {
+            collapse_deleted: true,
+            ..RowSettings::default()
+        };
+        let out = f.plan(&r, &s, &RowState::default());
+        assert!(out.hide && !out.reveals);
+        assert!(
+            out.below
+                .iter()
+                .all(|n| !n.texts().contains(&"✨ FakeNitro"))
+        );
     }
 
     fn deleted() -> Mark {

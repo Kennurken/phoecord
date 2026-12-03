@@ -26,6 +26,7 @@ use crate::ui::clock;
 use crate::ui::motion::Motions;
 use crate::ui::row_ui::{self, Ctx, ROW_GROUP, Row, RowAction, RowSettings, RowState};
 use phoecord_i18n::Localizer;
+use phoecord_plugins::fake_nitro_view::Transformed;
 use phoecord_plugins::message_logger::Mark;
 use phoecord_plugins::translate::MessageTranslation;
 use std::collections::{HashMap, VecDeque};
@@ -49,6 +50,10 @@ pub trait RowSource: Send + Sync + 'static {
     fn mark(&self, id: u64) -> Option<Mark>;
     fn translation(&self, id: u64) -> Option<MessageTranslation>;
     fn channel(&self, id: u64) -> Option<u64>;
+    /// Its links FakeNitro draws as emoji or stickers.
+    fn fake_nitro(&self, _id: u64) -> Option<Transformed> {
+        None
+    }
 }
 
 /// The built-in plugins of this process.
@@ -65,6 +70,10 @@ impl RowSource for Plugins {
 
     fn channel(&self, id: u64) -> Option<u64> {
         phoecord_plugins::translate::shared_translations().channel_of(id)
+    }
+
+    fn fake_nitro(&self, id: u64) -> Option<Transformed> {
+        phoecord_plugins::fake_nitro_view::shared_view().message(id)
     }
 }
 
@@ -173,6 +182,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         };
         let mark = self.source.mark(id);
         let translation = self.source.translation(id);
+        let fake = self.source.fake_nitro(id);
         let channel = self
             .source
             .channel(id)
@@ -203,6 +213,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
                 mark: mark.as_ref(),
                 translation: translation.as_ref(),
                 channel,
+                fake: fake.as_ref(),
             };
             let plan = row_ui::plan(&row, &self.settings, state, &mut ctx);
             (plan, motions.moving(now))
@@ -228,7 +239,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let composed = Composed {
             around: plan.around.map(around_style),
             hide: plan.hide,
-            group: (!pinned.is_empty()).then_some(ROW_GROUP),
+            group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
             below: &below,
             pinned: (!pinned.is_empty()).then_some((&pinned[..], BUTTON_AT)),
         };
