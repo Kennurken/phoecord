@@ -356,7 +356,16 @@ impl Outgoing {
 
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
 
-/// Says whether a modal can be drawn in this process (the hook on the layer host is installed).
+/// A plugin opened or closed a modal since the root view last drew: it has to draw again. A
+/// plugin does that on its own thread, which cannot mark the client's view dirty (2.4.10).
+static REDRAW: AtomicBool = AtomicBool::new(false);
+
+/// Whether the root view has to draw again for a plugin's modal; asking clears it.
+pub fn take_redraw() -> bool {
+    REDRAW.swap(false, Ordering::Relaxed)
+}
+
+/// Says whether a modal can be drawn in this process (the hook on the root view is installed).
 /// Until it is, [`SharedSink`] refuses, so a plugin is told instead of waiting for a modal that
 /// never shows.
 pub fn set_available(on: bool) {
@@ -369,13 +378,17 @@ pub struct SharedSink;
 impl ModalSink for SharedSink {
     fn open(&self, plugin: &str, modal: Modal) -> Result<(), String> {
         if !AVAILABLE.load(Ordering::Relaxed) {
-            return Err("modals are off in this client (the layer host is not hooked)".into());
+            return Err("modals are off in this client (the root view is not hooked)".into());
         }
-        with_shared(|m| m.open(plugin, modal))
+        with_shared(|m| m.open(plugin, modal))?;
+        REDRAW.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     fn close(&self, plugin: &str, id: &str) {
-        with_shared(|m| m.close(plugin, id));
+        if with_shared(|m| m.close(plugin, id)) {
+            REDRAW.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -541,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sink_refuses_until_the_layer_host_is_hooked() {
+    fn the_sink_refuses_until_the_root_view_is_hooked() {
         // The only test that touches the flag and the shared set.
         set_available(false);
         let refused = SharedSink.open("sink-test", form("a"));

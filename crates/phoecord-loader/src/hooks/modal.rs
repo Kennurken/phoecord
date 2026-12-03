@@ -1,8 +1,8 @@
 //! The modals plugins open (task 2.3.12), drawn over the client's layer stack.
 //!
-//! **Where.** `nav::overlays::LayerHost` is the view that draws the window's layers (modals with
-//! their scrim, settings, overlays: [`View::LayerHost`]). After its render the open modal is
-//! covered over the whole element ([`Builders::cover`]): a scrim that dims the window and takes
+//! **Where.** On the window's root view, `DiscordApp` ([`View::App`]): its render returns the
+//! window's content element at [`APP_CONTENT`] of its output, and after the render the open modal
+//! is covered over that element ([`Builders::cover`]): a scrim that dims the window and takes
 //! the click outside, and the panel on it, whose own hits do not reach the scrim (a click in the
 //! panel is not outside). The client's own layer stack ([`mana_gpui::components::layers::Layers`]
 //! in the private recon notes) is not used: pushing a layer needs its spec and a body view of
@@ -10,7 +10,7 @@
 //! its layers, and the client does not know it is there.
 //!
 //! **Escape.** The client's key dispatch is not reached either; [`ModalClient::escape_pressed`]
-//! reads the key's state once per render of the layer host, and a press while a modal is open
+//! reads the key's state once per render of the root view, and a press while a modal is open
 //! closes the top one. While one is open the host is asked for another frame after each draw
 //! ([`ModalClient::keep_drawing`]), so the key is seen without any other input.
 //!
@@ -20,9 +20,17 @@
 //! **What the plugin hears** leaves through [`Deliver`], off the UI thread (a plugin's handler
 //! may take its time and may open another modal).
 //!
-//! **Not run on Phoenix** (2.5.1): that the layer host's render returns an element of four words
-//! (checked here, a refusal is logged once), that the cover paints over the client's own
-//! layers, that the panel's hits do not reach the scrim, and that Escape is seen.
+//! **Run on Phoenix 0.1.0.2208** (2.4.10, ken's sandbox): the first plan, a hook on
+//! `nav::overlays::LayerHost`'s render, never ran there (the client did not call that render
+//! once in minutes, its own dialogs open or not), so no modal was ever drawn. On the root view a
+//! modal shows, its buttons, Escape and a click outside close it, and its pictures load. Known
+//! limits: the content under the scrim is laid out a little shorter while a modal is open (it is
+//! put in a new parent), and a panel taller than the window is cut off (no scrolling).
+//!
+//! **Redraw.** A plugin opens a modal on its own thread, where the client cannot be told to draw
+//! again; the opening only raises a flag ([`crate::ui::modal::take_redraw`]). A click on the UI
+//! thread that may lead to one ([`watch`]) asks for the next frames, and [`redraw_if_wanted`]
+//! marks the root view dirty once the flag is up.
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
@@ -43,11 +51,11 @@ pub const KEYS: usize = crate::hooks::click::ROUTED_KEYS + (2 << 20);
 /// Where what a modal says goes: to the plugin that opened it, off the UI thread.
 pub type Deliver = Arc<dyn Fn(Vec<Outgoing>) + Send + Sync>;
 
-/// What the hook asks of the running client, on its UI thread during the layer host's render.
+/// What the hook asks of the running client, on its UI thread during the root view's render.
 pub trait ModalClient: Send + Sync + 'static {
     /// Whether Escape is down now, and the window is the one the user is in.
     fn escape_pressed(&self) -> bool;
-    /// Covers the layer host's element with `view`. `typed` is told each field's text when it
+    /// Covers the root view's element with `view`. `typed` is told each field's text when it
     /// changed. `Err` says why nothing was drawn.
     fn draw(
         &self,
@@ -55,10 +63,15 @@ pub trait ModalClient: Send + Sync + 'static {
         view: &ModalView,
         typed: &mut Vec<(String, String)>,
     ) -> Result<(), String>;
-    /// Asks for the layer host to be rendered again after this frame.
+    /// Asks for the root view to be rendered again after this frame.
     fn keep_drawing(&self, call: &RenderCall);
     /// Asks the same from outside a render (after a click): `app` is the client's `&mut App`.
     fn redraw(&self, app: usize);
+    /// The entity id of the view whose render `call` is; `None` when unreadable.
+    fn entity(&self, call: &RenderCall) -> Option<u64> {
+        let _ = call;
+        None
+    }
 }
 
 /// The [`ViewHook`] of [`View::LayerHost`].
@@ -112,6 +125,9 @@ impl<C: ModalClient> Surface<C> {
         if changed {
             self.client.redraw(app);
         }
+        // A button's plugin may open another modal on its own thread.
+        // SAFETY: a click runs on the client's UI thread, outside a draw.
+        unsafe { watch(0) };
     }
 }
 
@@ -138,6 +154,10 @@ impl<C: ModalClient> ViewHook for ModalHook<C> {
     }
 
     fn after(&self, call: &RenderCall) {
+        LAYER_WINDOW.store(call.window, Ordering::Relaxed);
+        if let Some(entity) = self.surface.client.entity(call) {
+            LAYER_ENTITY.store(entity, Ordering::Relaxed);
+        }
         let (view, said) = {
             let mut modals = self.surface.modals();
             (modals.top(), modals.take_outgoing())
@@ -152,7 +172,7 @@ impl<C: ModalClient> ViewHook for ModalHook<C> {
         if let Err(e) = self.surface.client.draw(call, &view, &mut typed)
             && !self.refused.swap(true, Ordering::Relaxed)
         {
-            (self.log)(&format!("modal: the layer host is left as it is ({e})"));
+            (self.log)(&format!("modal: the root view is left as it is ({e})"));
         }
         if !typed.is_empty() {
             let mut modals = self.surface.modals();
@@ -164,9 +184,53 @@ impl<C: ModalClient> ViewHook for ModalHook<C> {
     }
 }
 
-/// Registers the hook for every render of the layer host.
+/// The root view's window and entity id, from its last render: what a plugin's modal wakes.
+static LAYER_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LAYER_ENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many frames a click waits for a plugin to open or close a modal on its own thread: two
+/// seconds at 60 frames a second.
+const WATCH_FRAMES: u64 = 120;
+
+/// For [`crate::hooks::frames::set_poller`]: marks the root view dirty once a plugin opened or
+/// closed a modal ([`crate::ui::modal::take_redraw`]); `true` then.
+pub fn redraw_if_wanted(app: usize) -> bool {
+    if !crate::ui::modal::take_redraw() {
+        return false;
+    }
+    let entity = LAYER_ENTITY.load(Ordering::Relaxed);
+    if entity != 0 {
+        // SAFETY: the poll runs on the client's UI thread after its draw, with its own app; the
+        // id is the one the root view's render was given.
+        unsafe { crate::hooks::frames::notify(app, entity) };
+    }
+    true
+}
+
+/// After a click on the UI thread whose plugin may open or close a modal on its own thread:
+/// watches the next frames of `window` (the root view's when `0`) for it (2.4.10).
+///
+/// # Safety
+/// On the client's UI thread, outside a draw; `window` is the client's own or `0`.
+pub unsafe fn watch(window: usize) {
+    let window = match window {
+        0 => LAYER_WINDOW.load(Ordering::Relaxed),
+        w => w,
+    };
+    if window != 0 {
+        // SAFETY: the caller's contract.
+        unsafe { crate::hooks::frames::poll(window, WATCH_FRAMES) };
+    }
+}
+
+/// Where `DiscordApp`'s render puts the window's content element in its output: one
+/// `AnyElement` of four words (ken's live run, 0.1.0.2208; the start of the output is not an
+/// element). [`Builders::cover`] checks its shape and refuses anything else.
+pub const APP_CONTENT: usize = 0x40;
+
+/// Registers the hook for every render of the root view.
 pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogFn) {
-    hooks.add(View::LayerHost, ModalHook::new(surface, log));
+    hooks.add(View::App, ModalHook::new(surface, log));
 }
 
 const PANEL_WIDTH: f32 = 440.0;
@@ -415,7 +479,7 @@ unsafe fn field(
     unsafe { block(builders, column(6.0), None, &children) }
 }
 
-/// The running client: its builders cover the layer host's element with the modal.
+/// The running client: its builders cover the root view's element with the modal.
 pub struct WrapClient<M, R> {
     builders: Builders,
     memory: M,
@@ -426,13 +490,13 @@ pub struct WrapClient<M, R> {
 
 /// How a frame is asked for (`hooks::frames` once the client's functions for it are located).
 pub trait Redraw: Send + Sync + 'static {
-    /// The layer host whose render `call` is, again after this frame.
+    /// The root view whose render `call` is, again after this frame.
     fn next_frame(&self, call: &RenderCall);
     /// Marks the view last drawn dirty from a click: `app` is the client's `&mut App`.
     fn notify(&self, app: usize);
 }
 
-/// No way to ask for a frame: a modal is drawn on whatever renders the layer host, and Escape is
+/// No way to ask for a frame: a modal is drawn on whatever renders the root view, and Escape is
 /// seen at the next one.
 pub struct NoFrames;
 
@@ -444,7 +508,7 @@ impl Redraw for NoFrames {
 impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
     /// # Safety
     /// `builders` are the running client's, and every [`RenderCall`] this client is given comes
-    /// from the view-render wrap, after the layer host's render, on the client's UI thread.
+    /// from the view-render wrap, after the root view's render, on the client's UI thread.
     pub unsafe fn new(
         builders: Builders,
         memory: M,
@@ -486,11 +550,14 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> ModalClient for WrapClient<M,
             fields: &mut fields,
             typed,
         });
-        // SAFETY: the contract of `new`: `call` is the layer host's render that just returned.
+        // SAFETY: the contract of `new`: `call` is the root view's render that just returned.
         let cover = unsafe { scrim(&self.builders, &self.memory, view, inputs) }
             .ok_or("the modal could not be built")?;
         // SAFETY: as above; the cover is used here only.
-        match unsafe { self.builders.cover(&self.memory, call.out, &[cover]) } {
+        match unsafe {
+            self.builders
+                .cover(&self.memory, call.out + APP_CONTENT, &[cover])
+        } {
             Ok(true) => Ok(()),
             Ok(false) => Err("no style functions, or an unexpected fresh div".into()),
             Err(e) => Err(format!("{e:?}")),
@@ -504,13 +571,17 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> ModalClient for WrapClient<M,
     fn redraw(&self, app: usize) {
         self.redraw.notify(app);
     }
+
+    fn entity(&self, call: &RenderCall) -> Option<u64> {
+        crate::hooks::frames::entity_of(&self.memory, call.cx)
+    }
 }
 
 /// Asks for frames through the client's own next-frame list ([`crate::hooks::frames`]).
 pub struct FrameRedraw<M> {
     frames: crate::hooks::frames::Frames,
     memory: M,
-    /// The layer host's entity id, from its last render (0 before the first).
+    /// The root view's entity id, from its last render (0 before the first).
     entity: std::sync::atomic::AtomicU64,
 }
 
@@ -529,7 +600,7 @@ impl<M: Memory + Send + Sync + 'static> Redraw for FrameRedraw<M> {
         if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
             self.entity.store(entity, Ordering::Relaxed);
         }
-        // SAFETY: `call` is the layer host's render that has just returned, on the client's UI
+        // SAFETY: `call` is the root view's render that has just returned, on the client's UI
         // thread, and the frames are the client's own (`entry::modal_surface`).
         let _ = unsafe { self.frames.request(&self.memory, call.window, call.cx) };
     }
@@ -641,7 +712,7 @@ mod tests {
 
     fn call() -> RenderCall {
         RenderCall {
-            view: View::LayerHost,
+            view: View::App,
             out: 0x1000,
             state: 0x2000,
             window: 0x3000,
