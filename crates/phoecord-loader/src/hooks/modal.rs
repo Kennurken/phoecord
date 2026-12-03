@@ -234,6 +234,12 @@ pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogF
 }
 
 const PANEL_WIDTH: f32 = 440.0;
+const PANEL_GAP: f32 = 14.0;
+/// The most of the window's height a panel takes; a longer body scrolls (2.4.10).
+const PANEL_MAX_HEIGHT: f32 = 0.9;
+const _: () = assert!(PANEL_MAX_HEIGHT > 0.0 && PANEL_MAX_HEIGHT < 1.0);
+/// The element id the scrolling body keeps its offset under.
+const BODY_ID: &str = "phoecord-modal-body";
 /// The widest a panel gets for a picture (2.4.10).
 const PANEL_MAX_WIDTH: f32 = 1000.0;
 /// The panel's padding on each side.
@@ -251,6 +257,18 @@ fn column(gap: f32) -> Style {
         flex: Some(Direction::Column),
         gap: Some(gap),
         ..Style::default()
+    }
+}
+
+/// The panel's items between the title and the buttons: allowed to shrink below their own
+/// height (a flex item's least height is its content's unless set to 0) and to scroll what is
+/// left over.
+fn body_style() -> Style {
+    Style {
+        min_height: Some(Length::Px(0.0)),
+        shrink: Some(1.0),
+        scroll_y: true,
+        ..column(PANEL_GAP)
     }
 }
 
@@ -300,6 +318,7 @@ pub unsafe fn scrim(
     let mut parts: Vec<Child> = Vec::new();
     // SAFETY (every call below): forwarded from the caller's contract.
     parts.extend(unsafe { text(builders, &view.title, text_style(20.0, PANEL_TEXT)) });
+    let mut body: Vec<Child> = Vec::new();
     for DrawnItem {
         item,
         typed,
@@ -318,7 +337,18 @@ pub unsafe fn scrim(
             },
             _ => None,
         };
-        parts.extend(part);
+        body.extend(part);
+    }
+    // The body scrolls when the panel would be taller than the window: the title and the
+    // buttons stay in sight.
+    if !body.is_empty() {
+        let block = Block {
+            style: body_style(),
+            children: &body,
+            id: Some(BODY_ID),
+            ..Block::default()
+        };
+        parts.extend(unsafe { builders.block(&block) }.ok().map(|b| b.element));
     }
     let mut buttons = Vec::new();
     for (n, button) in view.buttons.iter().enumerate() {
@@ -359,7 +389,8 @@ pub unsafe fn scrim(
         radius: Some(8.0),
         text_color: Some(Hsla::rgb(PANEL_TEXT, 1.0)),
         blocks_hits: true,
-        ..column(14.0)
+        max_height: Some(Length::Fraction(PANEL_MAX_HEIGHT)),
+        ..column(PANEL_GAP)
     };
     // SAFETY: forwarded from the caller's contract.
     let panel = unsafe { block(builders, panel, None, &parts) }?;
@@ -893,6 +924,20 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["Avatar", "https://cdn.discordapp.com/a.png"]);
+    }
+
+    #[test]
+    fn only_the_body_scrolls_and_the_panel_is_capped_below_the_window() {
+        let body = body_style();
+        assert!(body.scroll_y);
+        assert_eq!(
+            (body.min_height, body.shrink),
+            (Some(Length::Px(0.0)), Some(1.0))
+        );
+        assert!(
+            !column(PANEL_GAP).scroll_y,
+            "the panel itself does not scroll"
+        );
     }
 
     #[test]

@@ -231,6 +231,29 @@ impl Clicks {
         }
         true
     }
+
+    /// Gives the `Div` the element id `id` and no listener (2.4.10: a scrolling block keeps its
+    /// offset under it). `false`, with nothing written, when it already has an id.
+    ///
+    /// # Safety
+    /// As [`Clicks::attach`].
+    pub unsafe fn name(&self, div: usize, id: &'static str) -> bool {
+        // SAFETY: the caller's contract; the id is inside the interactivity, and an unset id
+        // owns nothing.
+        unsafe {
+            let element_id = ((self.interactivity)(div) as *mut u8).add(ELEMENT_ID);
+            if element_id.read() != NO_ID {
+                return false;
+            }
+            element_id.write_bytes(0, ID_LEN);
+            element_id.write(NAME);
+            element_id
+                .add(8)
+                .cast::<SharedString>()
+                .write(SharedString::of(id));
+        }
+        true
+    }
 }
 
 #[cfg(test)]
@@ -334,6 +357,20 @@ mod tests {
             stand_in::click(words);
         }
         assert_eq!(*CLICKED.lock().unwrap(), [7001, 7002, 7001]);
+    }
+
+    #[test]
+    fn a_name_alone_adds_no_listener_and_keeps_an_id_already_there() {
+        let mut data = fresh();
+        let div = data.0.as_mut_ptr() as usize;
+        // SAFETY: stand-in functions over a stand-in interactivity.
+        assert!(unsafe { CLICKS.name(div, "body") });
+        assert_eq!(name(&data), (NAME, 0x18, "body".to_string()));
+        assert_eq!(list(&data), [0, NOTHING, 0], "no listener");
+        let before = data.0;
+        // SAFETY: as above.
+        assert!(!unsafe { CLICKS.name(div, "other") });
+        assert!(data.0 == before, "the first id stays");
     }
 
     #[test]

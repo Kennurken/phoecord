@@ -149,6 +149,10 @@ pub struct Block<'a> {
     pub children: &'a [Child],
     /// How it takes part in a group hover (2.4.9).
     pub hover: Hover,
+    /// An element id without a click (2.4.10): what a scrolling block ([`Style::scroll_y`])
+    /// keeps its offset under between frames. Unique among the blocks drawn at once; a click's
+    /// id wins when both are given. Needs [`Builders::with_clicks`].
+    pub id: Option<&'static str>,
 }
 
 /// A [`Block`] and the pointer: GPUI's group hover, which changes how a `Div` is painted (not
@@ -1193,6 +1197,9 @@ impl Builders {
             let clickable = click.is_some_and(|(click, clicks)| {
                 clicks.attach(address(&mut div), click.id, click.key)
             });
+            if !clickable && let (Some(id), Some(clicks)) = (block.id, self.clicks) {
+                clicks.name(address(&mut div), id);
+            }
             let hovers = match (block.hover, self.styling) {
                 (Hover::None, _) | (_, None) => false,
                 (Hover::Group(name), Some(styling)) => styling.name_group(address(&mut div), name),
