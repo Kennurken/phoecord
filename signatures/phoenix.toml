@@ -129,6 +129,11 @@ volume_stream_slider_keys = { aob = "0F 28 F0 45 84 FF 74 ?? F3 0F 58 35 ?? ?? ?
 # NoUnblockToJump's check (2.3.20), checked with `phoecord check` on 0.1.0.2208.
 jump_rejection            = { aob = "55 41 57 41 56 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 4C 89 C7 48 89 D3 48 89 CE 48 89 D1 4C 89 C2 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 48 8B 87 ?? ?? ?? ?? 48 8B 48 40 F0 48 FF 01" }
 
+# MessageLogger's edit-last patch (2.4.11): the predicate the "last editable message of a
+# channel" scan calls on each message, newest first (ken's static RE, 2026-12-03), checked with
+# `phoecord check` on 0.1.0.2208.
+last_editable_pick        = { aob = "56 48 83 EC 20 80 7A 08 00 74 04 31 C0 EB 22 48 8B 01 48 8B 32 48 83 C6 10 48 8B 00 48 8B 10 48 89 F1 E8 ?? ?? ?? ?? 89 C1 31 C0 84 C9 48 0F 45 C6 48 83 C4 20 5E C3" }
+
 # ShowAllMessageButtons's modifier-state writer (2.3.20): on a key event, reads ctrl/alt/shift/win
 # with `GetKeyState` and keeps them in the platform window's last-reported cache (`+0xe6f..+0xe72`);
 # found live (int3 attach plus a hardware read-watchpoint on the shift byte) and checked with

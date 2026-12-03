@@ -219,6 +219,12 @@ impl Marks {
         self.lock().items.get(&id).cloned()
     }
 
+    /// Whether `id` is a message kept after its deletion: the client's own logic must not pick
+    /// it (edit-last, task 2.4.11).
+    pub fn is_deleted(&self, id: u64) -> bool {
+        self.lock().items.get(&id).is_some_and(|mark| mark.deleted)
+    }
+
     /// The marked messages of a channel, in no particular order.
     pub fn in_channel(&self, channel: u64) -> Vec<u64> {
         self.lock()

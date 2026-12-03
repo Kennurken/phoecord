@@ -30,6 +30,7 @@ pub mod click;
 pub mod client_state;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod context_menu;
+pub mod deleted_messages;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod detour;
 #[cfg(all(windows, target_arch = "x86_64"))]

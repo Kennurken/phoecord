@@ -27,6 +27,7 @@
 //! | `link_suspicious_download` | entry of the suspicious-download detector the classifier calls (inline hook) | AlwaysTrust |
 //! | `jump_rejection` | entry of the check that refuses jumping to a blocked, ignored or likely spamming author's message (inline hook) | NoUnblockToJump (2.3.20) |
 //! | `modifier_update` | entry of the per-event keyboard/modifier-state writer: `GetKeyState(VK_SHIFT)` (among the other modifiers) into the window input state, read generically by GPUI's own hover/conditional-style machinery, not by one message-row function (inline hook, calls through to the original; live probe, `re-2-3-20-shift-probe-2026-12-01.md`) | ShowAllMessageButtons (2.3.20) |
+//! | `last_editable_pick` | entry of the predicate the "last editable message of a channel" scan (the Up arrow's `chat::EditLastMessage`) calls on each message, newest first (inline hook) | MessageLogger's edit-last patch (2.4.11) |
 //! | `<view>_render` ([`View`]) | entry of a view's `Render::render` (no hook yet) | UI surfaces 2.3.4, 2.3.14, 2.3.15, 2.3.17–2.3.19, 2.3.21, 2.3.23 |
 //! | `volume_*` ([`VolumeSite`]) | the instructions that use the 200 % volume ceiling: clamps and sliders, [`VolumeSite::offset`] bytes into the match, the menu slider's [`VolumeSite::in_callee`] bytes into the function called there (operand patch) | VolumeBooster (2.3.16) |
 //! | `picture_url_*`, `picture_size_*`, `picture_attachment_url` ([`PictureUrl`]) | entry of a media library function that builds or sizes a picture URL (the user banner and decoration ones are hooked, `cdn`; the attachment one, `attachment_size`) | CDN pictures (2.3.8, 2.3.9) |
@@ -72,6 +73,7 @@ pub const LINK_PROTOCOL_TRUSTED: &str = "link_protocol_trusted";
 pub const LINK_SUSPICIOUS_DOWNLOAD: &str = "link_suspicious_download";
 pub const JUMP_REJECTION: &str = "jump_rejection";
 pub const MODIFIER_UPDATE: &str = "modifier_update";
+pub const LAST_EDITABLE_PICK: &str = "last_editable_pick";
 pub const ELEMENT_DIV: &str = "element_div";
 pub const ELEMENT_PUSH_CHILD: &str = "element_push_child";
 pub const ELEMENT_INTO_ANY: &str = "element_into_any";
@@ -188,6 +190,10 @@ pub struct JumpRejection;
 /// shift `+0xe71`, win `+0xe72`; live probe, `re-2-3-20-shift-probe-2026-12-01.md`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModifierUpdate;
+/// The predicate the "last editable message of a channel" scan calls on each message: the
+/// message when it is the user's and editable, else null (2.4.11).
+#[derive(Debug, PartialEq, Eq)]
+pub struct LastEditablePick;
 /// A function of the client's media library that builds a picture's URL (2.3.8, 2.3.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureUrl {
@@ -682,6 +688,13 @@ impl Scan<'_> {
         Ok(Found {
             rva: self.rva(MODIFIER_UPDATE)?,
             target: ModifierUpdate,
+        })
+    }
+
+    pub fn last_editable_pick(&self) -> Result<Found<LastEditablePick>, LocatorError> {
+        Ok(Found {
+            rva: self.rva(LAST_EDITABLE_PICK)?,
+            target: LastEditablePick,
         })
     }
 
