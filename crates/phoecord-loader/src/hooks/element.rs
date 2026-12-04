@@ -1780,6 +1780,7 @@ mod tests {
             top: 88.0,
             right: 24.0,
             from_bottom: true,
+            from_left: false,
         };
         stand_in::take();
         stand_in::take_looks();
@@ -1816,6 +1817,7 @@ mod tests {
             top: 8.0,
             right: 8.0,
             from_bottom: false,
+            from_left: false,
         };
         stand_in::take_looks();
         // SAFETY: as above.

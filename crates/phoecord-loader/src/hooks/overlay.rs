@@ -209,6 +209,7 @@ const CORNER: Placement = Placement {
     top: 88.0,
     right: 24.0,
     from_bottom: true,
+    from_left: false,
 };
 const CARD_WIDTH: f32 = 320.0;
 const CARD_BACKGROUND: u32 = 0x2B2D31;
