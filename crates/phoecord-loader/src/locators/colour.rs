@@ -19,7 +19,8 @@
 //! hooked. The helpers are not compared: on `0.1.0.2208` each copy calls a different one. More
 //! than [`MAX_COPIES`] matches is `Ambiguous`.
 //!
-//! Checked against Phoenix `0.1.0.2208` only (static; the detour has not run live yet).
+//! Checked against Phoenix `0.1.0.2208` only: `phoecord check` finds the 3 copies, and the main one
+//! was remapped live (3.1.4). The layout test reads the helpers' first bytes as read in that probe.
 
 use super::{Found, Image, LocatorError};
 use crate::aob::Pattern;
@@ -35,6 +36,57 @@ const HELPER_CALL: usize = 39;
 /// Most copies the locator accepts (3 on `0.1.0.2208`).
 pub const MAX_COPIES: usize = 8;
 
+/// How a copy reads its `u32` colour, told by its helper's code ([`layout_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// `0xRRGGBBAA`: the helper byte-swaps the value and unpacks it whole (the main copy).
+    Rgba,
+    /// `0x00RRGGBB`, alpha fixed at 1: the helper byte-swaps the value and takes the colour from
+    /// its low three bytes; the top byte is ignored.
+    Rgb24,
+    /// `0xAABBGGRR`: the helper converts the lowest byte first, no byte swap.
+    Abgr,
+}
+
+impl Layout {
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Rgba => "rgba",
+            Layout::Rgb24 => "rgb",
+            Layout::Abgr => "abgr",
+        }
+    }
+}
+
+/// How many bytes of a helper [`layout_of`] reads.
+const HELPER_WINDOW: usize = 64;
+
+/// Tells a helper's layout from its first bytes (read live on 0.1.0.2208, 3.1.4 probe):
+/// `bswap edx` (`0F CA`) then `movd xmm, edx` (`66 0F 6E /r`, register form on `edx`) is
+/// [`Layout::Rgba`]; `bswap edx` then `movzx esi, dh` (`0F B6 F6`) is [`Layout::Rgb24`]; no
+/// `bswap edx` and a `cvtsi2ss` (`F3 0F 2A`) is [`Layout::Abgr`]. Anything else is `None`: that
+/// copy is not hooked, since a colour read in an unknown layout cannot be remapped safely.
+pub fn layout_of(code: &[u8]) -> Option<Layout> {
+    let code = &code[..code.len().min(HELPER_WINDOW)];
+    let find = |needle: &[u8]| code.windows(needle.len()).position(|w| w == needle);
+    let movd_from_edx = code
+        .windows(4)
+        .position(|w| w[..3] == [0x66, 0x0F, 0x6E] && w[3] & 0xC7 == 0xC2);
+    match find(&[0x0F, 0xCA]) {
+        Some(swap) => {
+            let after = |at: Option<usize>| at.is_some_and(|at| at > swap);
+            if after(movd_from_edx) {
+                Some(Layout::Rgba)
+            } else if after(find(&[0x0F, 0xB6, 0xF6])) {
+                Some(Layout::Rgb24)
+            } else {
+                None
+            }
+        }
+        None => find(&[0xF3, 0x0F, 0x2A]).map(|_| Layout::Abgr),
+    }
+}
+
 /// The colour builder's copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColourBuilders {
@@ -42,6 +94,8 @@ pub struct ColourBuilders {
     pub rvas: Vec<u32>,
     /// RVA of the RGBA → float helper each copy calls, in the order of `rvas`.
     pub helper_rvas: Vec<u32>,
+    /// Each copy's layout, in the order of `rvas`; `None`: not told, not hooked.
+    pub layouts: Vec<Option<Layout>>,
 }
 
 /// Locates every copy of the colour builder.
@@ -51,6 +105,7 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
     let text = image.text.bytes;
     let mut rvas = Vec::new();
     let mut helper_rvas = Vec::new();
+    let mut layouts = Vec::new();
     for off in pattern.find_all(text) {
         let rva = image.text.rva + off as u32;
         if image.functions.binary_search_by_key(&rva, |f| f.0).is_err() {
@@ -71,6 +126,8 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
         }
         rvas.push(rva);
         helper_rvas.push(helper as u32);
+        let start = (helper - image.text.rva as i64) as usize;
+        layouts.push(layout_of(&text[start..]));
     }
     if rvas.is_empty() {
         return Err(LocatorError::Missing { what: WHAT.into() });
@@ -81,13 +138,31 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
             count: rvas.len(),
         });
     }
+    if layouts.iter().all(Option::is_none) {
+        return Err(LocatorError::Bad {
+            what: WHAT.into(),
+            why: "no copy's colour layout could be told from its helper".into(),
+        });
+    }
+    let named: Vec<&str> = layouts
+        .iter()
+        .map(|l| l.map_or("unknown, not hooked", Layout::name))
+        .collect();
     let how = format!(
         "masked AOB on the builder's prologue, {} cop{} each starting a function and calling a \
-         helper in .text (phoecord-recon, 2026-12-04)",
+         helper in .text, layouts by the helpers' code: {} (phoecord-recon, 2026-12-04)",
         rvas.len(),
-        if rvas.len() == 1 { "y" } else { "ies" }
+        if rvas.len() == 1 { "y" } else { "ies" },
+        named.join(", ")
     );
-    Ok(Found::new(ColourBuilders { rvas, helper_rvas }, how))
+    Ok(Found::new(
+        ColourBuilders {
+            rvas,
+            helper_rvas,
+            layouts,
+        },
+        how,
+    ))
 }
 
 #[cfg(test)]
@@ -122,9 +197,31 @@ mod tests {
     }
 
     fn image(copies: &[(usize, u32)], functions: &[usize]) -> Image<'static> {
+        image_with(copies, functions, &[])
+    }
+
+    /// Stand-in helper code of each layout, as [`layout_of`] tells it.
+    const RGBA_HELPER: &[u8] = &[0x0F, 0xCA, 0x66, 0x0F, 0x6E, 0xC2];
+    const RGB_HELPER: &[u8] = &[0x0F, 0xCA, 0x0F, 0xB6, 0xF6, 0xC1, 0xEA, 0x18];
+    const ABGR_HELPER: &[u8] = &[0x0F, 0xB6, 0xC2, 0xF3, 0x0F, 0x2A, 0xC0];
+
+    /// As `image`; every helper in `.text` gets [`RGBA_HELPER`] unless `helpers` gives its code.
+    fn image_with(
+        copies: &[(usize, u32)],
+        functions: &[usize],
+        helpers: &[(u32, &[u8])],
+    ) -> Image<'static> {
         let mut text = vec![0xCCu8; 0x1000];
         for &(at, helper) in copies {
             put(&mut text, at, helper);
+            if (TEXT_RVA..TEXT_RVA + 0x1000 - 16).contains(&helper) {
+                let code = helpers
+                    .iter()
+                    .find(|(h, _)| *h == helper)
+                    .map_or(RGBA_HELPER, |(_, c)| *c);
+                let off = (helper - TEXT_RVA) as usize;
+                text[off..off + code.len()].copy_from_slice(code);
+            }
         }
         Image {
             text: Region {
@@ -150,6 +247,60 @@ mod tests {
         let found = find(&img).unwrap().value;
         assert_eq!(found.rvas, at.map(|a| TEXT_RVA + a as u32).to_vec());
         assert_eq!(found.helper_rvas, vec![HELPER; 3]);
+        assert_eq!(found.layouts, vec![Some(Layout::Rgba); 3]);
+    }
+
+    #[test]
+    fn layouts_are_told_from_the_helpers_code() {
+        assert_eq!(layout_of(RGBA_HELPER), Some(Layout::Rgba));
+        assert_eq!(layout_of(RGB_HELPER), Some(Layout::Rgb24));
+        assert_eq!(layout_of(ABGR_HELPER), Some(Layout::Abgr));
+        assert_eq!(
+            layout_of(&[0x0F, 0xCA, 0x90, 0x90]),
+            None,
+            "a swap, then neither"
+        );
+        assert_eq!(
+            layout_of(&[0x66, 0x0F, 0x6E, 0xC2, 0x0F, 0xCA]),
+            None,
+            "movd before the swap"
+        );
+        assert_eq!(layout_of(&[0xCC; 80]), None);
+        let mut far = vec![0x90; HELPER_WINDOW];
+        far.extend_from_slice(ABGR_HELPER);
+        assert_eq!(layout_of(&far), None, "only the first bytes count");
+    }
+
+    #[test]
+    fn three_copies_in_three_layouts_like_on_the_real_build() {
+        let (h1, h2, h3) = (0x1C00, 0x1D00, 0x1E00);
+        let img = image_with(
+            &[(0x100, h1), (0x400, h2), (0x700, h3)],
+            &[0x100, 0x400, 0x700],
+            &[(h1, RGB_HELPER), (h2, RGBA_HELPER), (h3, ABGR_HELPER)],
+        );
+        let found = find(&img).unwrap();
+        assert_eq!(
+            found.value.layouts,
+            [Some(Layout::Rgb24), Some(Layout::Rgba), Some(Layout::Abgr)]
+        );
+        assert!(found.how.contains("rgb, rgba, abgr"), "{}", found.how);
+    }
+
+    #[test]
+    fn an_unknown_layout_is_kept_unhooked_and_none_known_is_refused() {
+        let (h1, h2) = (0x1C00, 0x1D00);
+        let one = image_with(
+            &[(0x100, h1), (0x400, h2)],
+            &[0x100, 0x400],
+            &[(h2, &[0x90, 0x90])],
+        );
+        assert_eq!(
+            find(&one).unwrap().value.layouts,
+            [Some(Layout::Rgba), None]
+        );
+        let none = image_with(&[(0x100, h1)], &[0x100], &[(h1, &[0x90, 0x90])]);
+        assert!(matches!(find(&none), Err(LocatorError::Bad { .. })));
     }
 
     #[test]
