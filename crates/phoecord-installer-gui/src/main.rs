@@ -14,6 +14,7 @@ mod motion;
 mod onboarding;
 mod packages;
 mod pds;
+mod sound;
 mod splash;
 mod tabs;
 mod terms;

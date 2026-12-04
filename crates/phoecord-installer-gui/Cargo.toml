@@ -35,6 +35,9 @@ image = { workspace = true, features = ["webp", "bmp"] }
 serde.workspace = true
 # float_roundtrip: exact float parsing, so a .pds.json number reads as PDSTheme (Python) reads it.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+# PDSTheme's UI sounds in the themes tab (pds/sound.py plays them with QtMultimedia): output and
+# WAV decoding only, no recording and no other formats.
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
 
 [dev-dependencies]
@@ -104,8 +107,9 @@ application-folder-position = { x = 460, y = 190 }
 package-name = "phoecord"
 section = "net"
 # certutil trusts the CA in the NSS stores Discord reads; libGL and xkbcommon are loaded by the
-# window at run time, so dpkg cannot see them. cargo-packager writes only `Depends`.
-depends = ["libnss3-tools", "libgl1", "libxkbcommon0"]
+# window at run time, so dpkg cannot see them. cargo-packager writes only `Depends`. libasound2
+# (the UI sounds) is linked; Ubuntu 24.04 names it libasound2t64.
+depends = ["libnss3-tools", "libgl1", "libxkbcommon0", "libasound2t64 | libasound2"]
 # The same menu entry as the .rpm (one file for both: Russian comment, StartupWMClass, no stray space).
 desktop-template = "assets/linux/phoecord-installer.desktop"
 

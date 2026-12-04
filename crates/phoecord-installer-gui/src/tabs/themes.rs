@@ -11,6 +11,7 @@
 use crate::app::{App, Dialog, button_row};
 use crate::pds::model::{self, FONT_FAMILIES, Project, Settings};
 use crate::pds::{cssgen, presets};
+use crate::sound::Sfx;
 use crate::tabs::theme_preview::{self, Picture, Words};
 use crate::text::Tr;
 use crate::theme::{self, color};
@@ -91,6 +92,8 @@ pub struct State {
     /// Colour fields being typed into, by key.
     hex: HashMap<&'static str, String>,
     pic: Option<Pic>,
+    /// The tab was shown in this run (PDSTheme plays its start sound once).
+    greeted: bool,
 }
 
 impl State {
@@ -104,6 +107,7 @@ impl State {
             section: 0,
             hex: HashMap::new(),
             pic: None,
+            greeted: false,
         }
     }
 
@@ -218,6 +222,11 @@ impl App {
     /// the preview on the right, or above the editors in a narrow window.
     pub(crate) fn themes_tab(&mut self, ui: &mut egui::Ui, area: Rect) {
         let ctx = ui.ctx().clone();
+        if !self.themes.greeted {
+            // PDSTheme's splash plays `startup` as the editor opens.
+            self.themes.greeted = true;
+            self.sounds.play(Sfx::Startup);
+        }
         let side = if area.width() < 900.0 {
             theme::S5
         } else {
@@ -311,6 +320,8 @@ impl App {
                     pad,
                 ) {
                     self.themes.section = i;
+                    // PDSTheme's `NavItem`.
+                    self.sounds.play(Sfx::Nav);
                 }
             });
         top.add_space(theme::S4);
@@ -387,14 +398,20 @@ impl App {
             Action::Surprise => {
                 presets::randomize(&mut self.themes.project.settings, &mut presets::clock_rng());
                 self.themes.hex.clear();
+                // PDSTheme's `randomizeTheme`.
+                self.sounds.play(Sfx::Magic);
             }
             Action::Reset => self.open_dialog(Dialog::ResetTheme),
             Action::Copy => {
                 ctx.copy_text(cssgen::build_css(self.themes.s()));
+                self.sounds.play(Sfx::Success);
                 let t = self.tr.t("gui-theme-copied");
                 self.toast(ctx, t, Tone::Ok);
             }
             Action::Export => {
+                // PDSTheme: `click` for the export button, then `success` or `error` for the
+                // saved file.
+                self.sounds.play(Sfx::Click);
                 let Some(mut path) = rfd::FileDialog::new()
                     .set_title(self.tr.t("gui-theme-export"))
                     .set_file_name(model::suggested_css_name(self.themes.s()))
@@ -407,6 +424,11 @@ impl App {
                     path.as_mut_os_string().push(".css");
                 }
                 let res = std::fs::write(&path, cssgen::build_css(self.themes.s()));
+                self.sounds.play(if res.is_ok() {
+                    Sfx::Success
+                } else {
+                    Sfx::Error
+                });
                 self.theme_saved(ctx, res, "gui-theme-exported");
             }
             Action::Save => {
@@ -505,6 +527,7 @@ impl App {
                 // does not know stay.
                 self.themes.project.settings = Settings::default();
                 self.themes.hex.clear();
+                self.sounds.play(Sfx::Success);
                 let t = self.tr.t("gui-theme-reset-done");
                 let ctx = ui.ctx().clone();
                 self.toast(&ctx, t, Tone::Neutral);
@@ -1309,7 +1332,9 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pds").join(name)
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/pds")
+            .join(name)
     }
 
     #[test]

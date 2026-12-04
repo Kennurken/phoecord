@@ -56,6 +56,9 @@ jobs:
           # The WASM runtime tests build a guest component for this target.
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers (the setup's UI sounds, rodio / cpal)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: cargo check
         run: cargo check --workspace --all-targets
       - name: cargo clippy
@@ -103,4 +106,7 @@ jobs:
         with:
           toolchain: "1.88"
       - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers (the setup's UI sounds, rodio / cpal)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: cargo check --workspace

@@ -144,6 +144,8 @@ pub struct App {
     pub upstream: String,
     pub upstream_msg: Option<(Tone, String)>,
     pub reduce_motion: bool,
+    /// PDSTheme's UI sounds, played by the themes tab (`crate::sound`).
+    pub sounds: crate::sound::Sounds,
     /// The themes tab (`tabs/themes.rs`).
     pub themes: crate::tabs::themes::State,
     /// PhoeCord's own updates: the latest note and the last error (`crate::update`).
@@ -158,6 +160,8 @@ pub struct App {
 }
 
 const REDUCE_KEY: &str = "reduce_motion";
+/// The sounds switch; on unless it was turned off (PDSTheme's `sound` setting, default true).
+const SOUNDS_KEY: &str = "ui_sounds";
 
 impl App {
     pub fn new(
@@ -171,6 +175,10 @@ impl App {
             .and_then(|s| s.get_string(REDUCE_KEY))
             .is_some_and(|v| v == "true");
         motion::set_reduced(&cc.egui_ctx, reduce_motion);
+        let sounds_on = cc
+            .storage
+            .and_then(|s| s.get_string(SOUNDS_KEY))
+            .is_none_or(|v| v != "false");
         let paths = mode.paths();
         let config = Config::load(&paths.config).unwrap_or_default();
         let tr = Tr::new(config.language.as_deref());
@@ -224,6 +232,7 @@ impl App {
             leaving: HashSet::new(),
             upstream_msg: None,
             reduce_motion,
+            sounds: crate::sound::Sounds::new(sounds_on),
             themes: crate::tabs::themes::State::load(
                 cc.storage
                     .and_then(|s| s.get_string(crate::tabs::themes::STORE_KEY)),
@@ -943,6 +952,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(REDUCE_KEY, self.reduce_motion.to_string());
+        storage.set_string(SOUNDS_KEY, self.sounds.enabled().to_string());
         storage.set_string(
             crate::tabs::themes::STORE_KEY,
             self.themes.project.to_json(),

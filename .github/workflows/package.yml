@@ -56,6 +56,10 @@ jobs:
       - name: Install cargo-packager
         shell: bash
         run: cargo install cargo-packager --locked --version "$PACKAGER_VERSION"
+      - name: ALSA headers (the setup's UI sounds, rodio / cpal)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Install cargo-generate-rpm
         if: runner.os == 'Linux'
         shell: bash

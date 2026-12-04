@@ -2,6 +2,7 @@
 
 use crate::app::{App, button_row};
 use crate::motion;
+use crate::sound::Sfx;
 use crate::text::Tr;
 use crate::theme::{self, color};
 use crate::widgets::{self, Button, Kind, Tone};
@@ -86,6 +87,29 @@ impl App {
                 if widgets::switch(ui, app.reduce_motion, &label).clicked() {
                     app.reduce_motion = !app.reduce_motion;
                     motion::set_reduced(ui.ctx(), app.reduce_motion);
+                }
+                ui.add_space(theme::S2);
+                widgets::body(ui, label);
+            });
+        });
+
+        // PDSTheme's UI sounds in the themes tab (3.1.2).
+        let t = self.tr.t("gui-settings-sounds");
+        let h = self.tr.t("gui-settings-sounds-hint");
+        self.setting(ui, &t, &h, |app, ui| {
+            ui.horizontal(|ui| {
+                let label = app.tr.t("gui-settings-sounds-switch");
+                let on = app.sounds.enabled();
+                if widgets::switch(ui, on, &label).clicked() {
+                    // PDSTheme: the "on" sound after turning them on, the "off" one before
+                    // turning them off.
+                    if on {
+                        app.sounds.play(Sfx::ToggleOff);
+                        app.sounds.set_enabled(false);
+                    } else {
+                        app.sounds.set_enabled(true);
+                        app.sounds.play(Sfx::ToggleOn);
+                    }
                 }
                 ui.add_space(theme::S2);
                 widgets::body(ui, label);
