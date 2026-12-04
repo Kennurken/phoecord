@@ -25,6 +25,7 @@ background-brand = "#8c9eff"
 ```
 
 - `name`: shown in the themes picker. Without it, the file name is used.
+- `[remap]` and `[background]`: see below (task 3.1.4).
 - `[colors]`: Phoenix palette token → colour. The keys are Phoenix's own 749 design-token names
   (`background-brand`, `text-default`, `border-subtle`, …; the full list is
   [`tokens_data.txt`](../../crates/phoecord-loader/src/theme/tokens_data.txt)). A key that is not
@@ -49,6 +50,42 @@ from Discord's own `--background-base-*` variables, not yet checked on a running
 | `text-link` | Links |
 | `background-brand` | Buttons and accents |
 | `status-online`, `status-warning`, `status-danger` | Status colours |
+
+## Colours outside the palette
+
+`[remap]` draws one colour as another wherever the client builds it: colours written in the
+client's own code that no token holds, and palette colours alike (task 3.1.4).
+
+```toml
+[remap]
+"#1a1a1e" = "#101014"        # this colour at any alpha; its alpha is kept
+"#5865f266" = "#ff007766"    # exactly this colour, alpha included
+"#2b2c31" = "#20202880"      # this colour at any alpha, drawn at alpha 0x80
+```
+
+- Keys and values are hex only: `#rgb`, `#rrggbb` (any alpha matches, and a value of this form
+  keeps it), `#rgba`, `#rrggbbaa` (exact). An exact key wins over a key without alpha.
+- A remap of a value the palette also holds changes that token too.
+- At most 256 entries; a bad entry is skipped and reported as `remap.<key>`.
+- Applies from the client's start and on every edit of the file.
+
+## Background picture
+
+```toml
+[background]
+image = "midnight.png"   # next to theme.toml, or an absolute path
+```
+
+The loader serves the picture on `127.0.0.1` and draws it behind the whole client (task 3.1.4).
+The client's surfaces are opaque, so the picture shows only where the theme makes their
+background tokens translucent (for example `background-base-low = "#10101480"`).
+
+- png, jpg, webp or gif, at most 32 MB.
+- Drawn as it is: Phoenix cannot blur (the window is drawn opaque, see
+  `docs/phase-3/ai/ledger.md`), so a blurred or dimmed background is a picture that is already
+  blurred or dimmed. The setup's "Save to PhoeCord" will write one so (3.1.4, after 3.1.3).
+- Not checked on a running client yet: whether the client loads the picture from the loopback
+  address is 3.1.4's first live probe.
 
 ## Built-in themes
 
