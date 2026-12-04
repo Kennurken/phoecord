@@ -2713,7 +2713,7 @@ fn install_colour_remap(
     let targets: Vec<usize> = found.rvas.iter().map(|&rva| base + rva as usize).collect();
     let installed = match crate::hook::global().lock() {
         // SAFETY: every target is a match of the builder's locator in this image (each starts a
-        // function and calls the same helper).
+        // function and calls a helper in .text).
         Ok(mut set) => unsafe { prepare(&mut set, &targets) }.and_then(|()| set.install_all()),
         Err(_) => {
             log.log(&format!("{ID}: off (hook set poisoned)"));
