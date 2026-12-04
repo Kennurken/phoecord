@@ -87,7 +87,9 @@ translucent. On 0.1.0.2208 two colours cover the whole window, and both have to 
 "#1a1a1e" = "#00000000"   # the main panel: friends list, header
 ```
 
-(Or with alpha, e.g. `"#1a1a1e" = "#1a1a1e99"`, to tint the picture.) Translucent `[colors]`
+(Or with alpha, e.g. `"#1a1a1e" = "#1a1a1e99"`, to tint the picture.) With `#121214` fully
+transparent the title bar area shows the system's own title bar (light on a light Windows
+theme); a little alpha keeps it dark. Translucent `[colors]`
 tokens would do it too, but on 0.1.0.2208 `[colors]` applies only after the client's own theme
 changes once (an open issue of 2.3.1); `[remap]` applies from the start.
 
