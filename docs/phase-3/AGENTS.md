@@ -10,8 +10,8 @@ At the start of every new session, before reading code or changing anything, ask
 
 | Developer | Who | Area | Tasks |
 |:---|:---|:---|:---|
-| **Nanda** | owner: decisions, review and merging; everything in 3.1 except the UI, the RE and 3.1.3 (rulings, 2026-12-04) | theme core in Rust, credits and licences | 3.1.1, 3.1.5 |
-| **ken** | the UI and the RE, and 3.1.3 (rulings, 2026-12-04); his own RE in his own Ghidra | the setup's themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping; Phoenix RE for what has no token | 3.1.2, 3.1.3, 3.1.4 |
+| **Nanda** | owner: decisions, review and merging; everything in 3.1 except the UI, the RE, 3.1.1 and 3.1.3 (rulings, 2026-12-04) | credits and licences | 3.1.5 |
+| **ken** | the UI and the RE, and 3.1.1 and 3.1.3 (rulings, 2026-12-04); his own RE in his own Ghidra | the theme core in Rust; the setup's themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping; Phoenix RE for what has no token | 3.1.1, 3.1.2, 3.1.3, 3.1.4 |
 | **Contributor** | anyone, through a PR that Nanda merges | no task assigned; ask Nanda before taking one | — |
 
 If unsure, stop and ask the human to check `docs/phase-3/README.md`.
