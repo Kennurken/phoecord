@@ -98,3 +98,23 @@ The variables it knows, by token:
 | `status-danger` | `--status-danger`, `--red-400` |
 
 When several of them are in one file, the last one wins, as in CSS.
+
+## From the setup's themes tab
+
+The setup's Themes tab (PDSTheme's editor, Phase 3) builds a theme with six editors and a live
+preview. **Save to PhoeCord** writes it as a PhoeCord theme:
+
+- `<data>/themes/<name>.toml` for Phoenix, listed by the themes picker and, unless switched off,
+  made the active theme (`theme.toml`). Saving again after an edit replaces the same file; a
+  built-in theme is never replaced (the name gets `-2`).
+- `<data>/themes/<name>.css` next to it, the full stylesheet for Electron clients, and a copy in
+  each Vencord or Vesktop themes folder found on the computer (a switch per folder). Enable it
+  there in Settings → Themes.
+
+Phoenix has no CSS, so only colours carry over. Each surface is the theme's surface colour laid
+over the window's background at the theme's surface opacity; the accent, text and muted colours
+go to the tokens that carry them (`background-brand`, `text-link`, `mention-foreground`,
+`text-default`, `text-muted`, inputs, borders, scrollbars, about 60 tokens). The tab lists what
+stays Electron only: fonts and sizes, a gradient (Phoenix gets the colour halfway between), the
+background picture, see-through surfaces, corner radius and the button, avatar and message
+styles, glass, motion, custom CSS.
