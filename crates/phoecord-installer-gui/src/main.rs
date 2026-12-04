@@ -13,6 +13,7 @@ mod backend;
 mod motion;
 mod onboarding;
 mod packages;
+mod pds;
 mod splash;
 mod tabs;
 mod terms;
