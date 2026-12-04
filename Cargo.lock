@@ -3456,6 +3456,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui-phosphor",
+ "fastrand",
  "phoecord-catalog",
  "phoecord-core",
  "phoecord-i18n",
@@ -3465,6 +3466,7 @@ dependencies = [
  "phoecord-proxy",
  "rfd",
  "serde",
+ "serde_json",
  "tempfile",
  "winresource",
 ]

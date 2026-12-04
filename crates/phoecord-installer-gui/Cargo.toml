@@ -28,7 +28,10 @@ anyhow.workspace = true
 dirs.workspace = true
 eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui-phosphor = "0.11"
+fastrand = "2"
 serde.workspace = true
+# float_roundtrip: exact float parsing, so a .pds.json number reads as PDSTheme (Python) reads it.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
 
 [dev-dependencies]
