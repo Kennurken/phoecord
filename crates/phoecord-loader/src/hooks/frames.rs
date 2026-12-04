@@ -68,6 +68,7 @@ static VTABLE: VTable = VTable {
 static NOTIFY: std::sync::OnceLock<Notify> = std::sync::OnceLock::new();
 
 /// The same box with [`on_poll`] as its `call_once` (2.4.10): a frame-by-frame poll.
+#[cfg(all(windows, target_arch = "x86_64"))]
 static POLL_VTABLE: VTable = VTable {
     drop_in_place: AtomicUsize::new(0),
     size: CLOSURE_SIZE,
@@ -76,6 +77,7 @@ static POLL_VTABLE: VTable = VTable {
 };
 
 /// What [`poll`] asks each frame, and the frames it asks with.
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 struct Poller {
     frames: Frames,
     /// Told the client's `&mut App` outside a draw; `true` when the poll is over.
@@ -95,8 +97,9 @@ unsafe extern "C-unwind" fn on_next_frame(data: usize, _window: usize, app: usiz
     }
 }
 
-/// The poll's callback: asks [`Poller::done`], and for one more frame while it says no and frames
+/// The poll's callback (Windows x64 only, where the process memory reader is): asks [`Poller::done`], and for one more frame while it says no and frames
 /// are left (the box's word).
+#[cfg(all(windows, target_arch = "x86_64"))]
 unsafe extern "C-unwind" fn on_poll(data: usize, window: usize, app: usize) {
     // SAFETY: as `on_next_frame`: the box `Frames::push` gave the client, its first word ours.
     let left = unsafe { (data as *const u64).read() };
@@ -131,16 +134,25 @@ pub unsafe fn poll(window: usize, frames: u64) -> bool {
     let Some(poller) = POLLER.get() else {
         return false;
     };
-    // SAFETY: the caller's contract.
-    unsafe {
-        poller.frames.push(
-            &crate::hooks::detour::ProcessMemory,
-            window,
-            frames.max(1),
-            &POLL_VTABLE,
-        )
+    // The process memory reader exists on Windows x64 only, where the client runs.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        // SAFETY: the caller's contract.
+        unsafe {
+            poller.frames.push(
+                &crate::hooks::detour::ProcessMemory,
+                window,
+                frames.max(1),
+                &POLL_VTABLE,
+            )
+        }
+        .is_ok()
     }
-    .is_ok()
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (poller, window, frames);
+        false
+    }
 }
 
 /// Marks the views of `entity` dirty now, outside a draw (a click): the window draws again and
