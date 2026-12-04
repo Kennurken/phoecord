@@ -67,7 +67,7 @@ client's own code that no token holds, and palette colours alike (task 3.1.4).
   keeps it), `#rgba`, `#rrggbbaa` (exact). An exact key wins over a key without alpha.
 - A remap of a value the palette also holds changes that token too.
 - At most 256 entries; a bad entry is skipped and reported as `remap.<key>`.
-- Applies from the client's start and on every edit of the file.
+- Applies from the client's start and on every edit of the file (checked live on 0.1.0.2208).
 
 ## Background picture
 
@@ -76,16 +76,29 @@ client's own code that no token holds, and palette colours alike (task 3.1.4).
 image = "midnight.png"   # next to theme.toml, or an absolute path
 ```
 
-The loader serves the picture on `127.0.0.1` and draws it behind the whole client (task 3.1.4).
-The client's surfaces are opaque, so the picture shows only where the theme makes their
-background tokens translucent (for example `background-base-low = "#10101480"`).
+The loader serves the picture on `127.0.0.1` and draws it behind the whole client (task 3.1.4),
+title bar included, with its aspect kept and centred (it is not cropped to fill the window).
+The client's surfaces are opaque, so the picture shows only where the theme makes them
+translucent. On 0.1.0.2208 two colours cover the whole window, and both have to go:
+
+```toml
+[remap]
+"#121214" = "#00000000"   # the base under the window: server list, channel list, main panel
+"#1a1a1e" = "#00000000"   # the main panel: friends list, header
+```
+
+(Or with alpha, e.g. `"#1a1a1e" = "#1a1a1e99"`, to tint the picture.) Translucent `[colors]`
+tokens would do it too, but on 0.1.0.2208 `[colors]` applies only after the client's own theme
+changes once (an open issue of 2.3.1); `[remap]` applies from the start.
 
 - png, jpg, webp or gif, at most 32 MB.
 - Drawn as it is: Phoenix cannot blur (the window is drawn opaque, see
   `docs/phase-3/ai/ledger.md`), so a blurred or dimmed background is a picture that is already
   blurred or dimmed. The setup's "Save to PhoeCord" will write one so (3.1.4, after 3.1.3).
-- Not checked on a running client yet: whether the client loads the picture from the loopback
-  address is 3.1.4's first live probe.
+- Checked live on 0.1.0.2208: the picture loads from the loopback address and shows behind the
+  client with the two remaps above.
+- A new picture (an edit of `theme.toml`) shows at the next redraw of the whole window, for
+  example a resize; until then the old one stays.
 
 ## Built-in themes
 
