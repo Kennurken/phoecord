@@ -106,6 +106,25 @@ impl Images {
         if !takes(url) {
             return None;
         }
+        // SAFETY: forwarded.
+        unsafe { self.build(url, size) }
+    }
+
+    /// The theme's background picture (3.1.4), from the loader's own loopback server
+    /// ([`crate::theme::serve`]); `None` for any other URL. Kept apart from [`Images::image`],
+    /// which plugins reach: they get `https` only, never a local address.
+    ///
+    /// # Safety
+    /// As [`Images::image`].
+    pub unsafe fn served_image(&self, url: &str, size: Size) -> Option<Image> {
+        if !crate::theme::serve::is_served_url(url) {
+            return None;
+        }
+        // SAFETY: forwarded.
+        unsafe { self.build(url, size) }
+    }
+
+    unsafe fn build(&self, url: &str, size: Size) -> Option<Image> {
         let (width, height) = match size {
             Size::Fill => ((RELATIVE, 1.0), (RELATIVE, 1.0)),
             Size::Pixels { width, height } => {

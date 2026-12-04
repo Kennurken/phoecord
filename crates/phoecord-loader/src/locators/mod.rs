@@ -36,6 +36,7 @@
 
 pub mod allocator;
 pub mod anyview;
+pub mod colour;
 pub mod discord_app;
 pub mod gateway;
 pub mod http_transport;
