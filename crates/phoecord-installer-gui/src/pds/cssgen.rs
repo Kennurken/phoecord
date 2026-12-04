@@ -192,6 +192,7 @@ pub struct Derived {
 }
 
 impl Derived {
+    #[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
     /// Every surface under PDSTheme's name for it, in its order.
     pub fn entries(&self) -> [(&'static str, &Shade); 19] {
         [
@@ -256,6 +257,7 @@ pub fn css_color(item: &Shade) -> String {
     rgba(&item.hex, item.alpha)
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
 /// Qt's `#AARRGGBB` spelling of a shade (PDSTheme's preview format).
 pub fn qt_color(item: &Shade) -> String {
     let (r, g, b) = hex_to_rgb(&item.hex);

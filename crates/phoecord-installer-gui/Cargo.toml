@@ -29,6 +29,8 @@ dirs.workspace = true
 eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui-phosphor = "0.11"
 fastrand = "2"
+# The themes tab decodes the background picture for its preview.
+image.workspace = true
 serde.workspace = true
 # float_roundtrip: exact float parsing, so a .pds.json number reads as PDSTheme (Python) reads it.
 serde_json = { workspace = true, features = ["float_roundtrip"] }

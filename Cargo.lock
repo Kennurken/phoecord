@@ -3457,6 +3457,7 @@ dependencies = [
  "eframe",
  "egui-phosphor",
  "fastrand",
+ "image",
  "phoecord-catalog",
  "phoecord-core",
  "phoecord-i18n",

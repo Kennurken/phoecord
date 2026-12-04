@@ -67,6 +67,7 @@ pub const PRESETS: [Preset; 8] = [
     Preset { key: "amber", accent: "#fbbf24", bg_primary: "#211a0e", bg_secondary: "#17120a", bg_tertiary: "#100c07", text_color: "#f7eedb", muted_color: "#b4a385", bg_type: "gradient", bg_color: "#100c07", grad_color1: "#3a2a0c", grad_color2: "#100c07", radius: 12, button_style: "outline", avatar_shape: "squircle", message_style: "bubble" },
 ];
 
+#[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
 /// The preset with this key.
 pub fn preset(key: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.key == key)

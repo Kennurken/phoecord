@@ -22,12 +22,19 @@ use std::sync::mpsc::Receiver;
 pub enum Tab {
     Install,
     Plugins,
+    Themes,
     Settings,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Install, Tab::Plugins, Tab::Settings, Tab::About];
+    pub const ALL: [Tab; 5] = [
+        Tab::Install,
+        Tab::Plugins,
+        Tab::Themes,
+        Tab::Settings,
+        Tab::About,
+    ];
     fn index(self) -> usize {
         Tab::ALL.iter().position(|t| *t == self).unwrap()
     }
@@ -35,6 +42,7 @@ impl Tab {
         match self {
             Tab::Install => "gui-tab-install",
             Tab::Plugins => "gui-tab-plugins",
+            Tab::Themes => "gui-tab-themes",
             Tab::Settings => "gui-tab-settings",
             Tab::About => "gui-tab-about",
         }
@@ -90,6 +98,8 @@ pub enum Dialog {
     Uninstall,
     /// "Open Discord" failed: what `phoecord launch` said.
     StartFailed(Box<crate::backend::LaunchFailure>),
+    /// Reset the theme project to PDSTheme's defaults.
+    ResetTheme,
 }
 
 pub struct Toast {
@@ -134,6 +144,8 @@ pub struct App {
     pub upstream: String,
     pub upstream_msg: Option<(Tone, String)>,
     pub reduce_motion: bool,
+    /// The themes tab (`tabs/themes.rs`).
+    pub themes: crate::tabs::themes::State,
     /// PhoeCord's own updates: the latest note and the last error (`crate::update`).
     pub update_note: Option<crate::update::Note>,
     pub update_error: Option<String>,
@@ -212,6 +224,10 @@ impl App {
             leaving: HashSet::new(),
             upstream_msg: None,
             reduce_motion,
+            themes: crate::tabs::themes::State::load(
+                cc.storage
+                    .and_then(|s| s.get_string(crate::tabs::themes::STORE_KEY)),
+            ),
             update_note: None,
             update_error: None,
             dialog: None,
@@ -649,6 +665,12 @@ impl App {
         );
         child.set_clip_rect(area);
         child.set_opacity(t);
+        if self.tab == Tab::Themes {
+            // Editors and preview side by side, each with its own scrolling.
+            let a = area.translate(vec2(dx, 0.0));
+            self.themes_tab(&mut child, a);
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt(("tab-scroll", self.tab.index()))
             .auto_shrink([false, false])
@@ -667,6 +689,7 @@ impl App {
                             Tab::Plugins => self.plugins_tab(ui),
                             Tab::Settings => self.settings_tab(ui),
                             Tab::About => self.about_tab(ui),
+                            Tab::Themes => {}
                         }
                     });
                 });
@@ -920,6 +943,10 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(REDUCE_KEY, self.reduce_motion.to_string());
+        storage.set_string(
+            crate::tabs::themes::STORE_KEY,
+            self.themes.project.to_json(),
+        );
     }
 
     /// Scroll positions and the like start fresh on every start.

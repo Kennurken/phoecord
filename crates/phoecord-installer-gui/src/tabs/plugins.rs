@@ -502,6 +502,7 @@ impl App {
                     _ => true,
                 }
             }
+            Dialog::ResetTheme => self.reset_theme_dialog(ui),
             Dialog::StartFailed(f) => {
                 widgets::title(ui, self.tr.t("gui-start-failed-title"));
                 ui.add_space(theme::S2);

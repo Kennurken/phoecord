@@ -433,11 +433,13 @@ impl Project {
         String::from_utf8(out).expect("serde_json writes UTF-8")
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
     /// The fields of the file this version does not know, for showing or testing.
     pub fn unknown_settings(&self) -> &Map<String, Value> {
         &self.extra_settings
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
     pub fn unknown_top(&self) -> &Map<String, Value> {
         &self.extra_top
     }
