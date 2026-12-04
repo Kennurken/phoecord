@@ -10,7 +10,7 @@
 
 use crate::app::{App, Dialog, button_row};
 use crate::pds::model::{self, FONT_FAMILIES, Project, Settings};
-use crate::pds::{cssgen, presets};
+use crate::pds::{cssgen, phoecord, presets};
 use crate::sound::Sfx;
 use crate::tabs::theme_preview::{self, Picture, Words};
 use crate::text::Tr;
@@ -20,7 +20,7 @@ use eframe::egui::{self, Id, Rect, Sense, StrokeKind, TextureHandle, pos2, vec2}
 use egui_phosphor::regular as icon;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where the project is kept between starts (eframe storage).
 pub const STORE_KEY: &str = "theme_project";
@@ -206,6 +206,24 @@ impl State {
     }
 }
 
+/// A Vencord or Vesktop themes folder the CSS can be copied into.
+pub struct Target {
+    pub name: String,
+    pub dir: PathBuf,
+    pub on: bool,
+}
+
+/// The "save as a PhoeCord theme" dialog.
+pub struct SaveTheme {
+    /// The theme's file name in PhoeCord's themes folder, without `.toml`.
+    id: String,
+    /// A theme with that id was saved before and is replaced.
+    replaces: bool,
+    targets: Vec<Target>,
+    /// Make it Phoenix's active theme (`theme.toml`).
+    use_now: bool,
+}
+
 /// What an editor asks the window to do.
 enum Action {
     Open,
@@ -215,6 +233,7 @@ enum Action {
     Copy,
     Surprise,
     PickImage,
+    SaveToPhoeCord,
 }
 
 impl App {
@@ -261,50 +280,68 @@ impl App {
                 }
             });
         };
-        if inner.width() >= 820.0 {
+        let save = self.tr.t("gui-theme-save");
+        let mut header_buttons = |ui: &mut egui::Ui| {
+            // Right to left: the main action at the far right.
+            if Button::new(&save, Kind::Primary)
+                .icon(icon::FLOPPY_DISK)
+                .show(ui)
+                .on_hover_text(self.tr.t("gui-theme-save-tip"))
+                .clicked()
+            {
+                action = Some(Action::SaveToPhoeCord);
+            }
+            if Button::new(&export, Kind::Secondary)
+                .icon(icon::EXPORT)
+                .show(ui)
+                .clicked()
+            {
+                action = Some(Action::Export);
+            }
+            if widgets::icon_button(ui, icon::COPY, &copy, false).clicked() {
+                action = Some(Action::Copy);
+            }
+            if widgets::icon_button(ui, icon::SHUFFLE, &surprise, false).clicked() {
+                action = Some(Action::Surprise);
+            }
+        };
+        if inner.width() >= 760.0 {
             top.horizontal(|ui| {
                 title(ui, &self.tr);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if Button::new(&export, Kind::Primary)
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    &mut header_buttons,
+                );
+            });
+        } else {
+            title(&mut top, &self.tr);
+            top.add_space(theme::S3);
+            top.with_layout(
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    // Left to right here: the same order, read from the left.
+                    if Button::new(&save, Kind::Primary)
+                        .icon(icon::FLOPPY_DISK)
+                        .show(ui)
+                        .clicked()
+                    {
+                        action = Some(Action::SaveToPhoeCord);
+                    }
+                    if Button::new(&export, Kind::Secondary)
                         .icon(icon::EXPORT)
                         .show(ui)
                         .clicked()
                     {
                         action = Some(Action::Export);
                     }
-                    if Button::new(&copy, Kind::Secondary)
-                        .icon(icon::COPY)
-                        .show(ui)
-                        .clicked()
-                    {
+                    if widgets::icon_button(ui, icon::COPY, &copy, false).clicked() {
                         action = Some(Action::Copy);
                     }
-                    if Button::new(&surprise, Kind::Secondary)
-                        .icon(icon::SHUFFLE)
-                        .show(ui)
-                        .on_hover_text(self.tr.t("gui-theme-surprise-tip"))
-                        .clicked()
-                    {
+                    if widgets::icon_button(ui, icon::SHUFFLE, &surprise, false).clicked() {
                         action = Some(Action::Surprise);
                     }
-                });
-            });
-        } else {
-            title(&mut top, &self.tr);
-            top.add_space(theme::S3);
-            match button_row(
-                &mut top,
-                vec![
-                    Button::new(&export, Kind::Primary).icon(icon::EXPORT),
-                    Button::new(&copy, Kind::Secondary).icon(icon::COPY),
-                    Button::new(&surprise, Kind::Secondary).icon(icon::SHUFFLE),
-                ],
-            ) {
-                Some(0) => action = Some(Action::Export),
-                Some(1) => action = Some(Action::Copy),
-                Some(2) => action = Some(Action::Surprise),
-                _ => {}
-            }
+                },
+            );
         }
         top.add_space(theme::S4);
         let labels: Vec<String> = SECTIONS.iter().map(|k| self.tr.t(k)).collect();
@@ -395,6 +432,10 @@ impl App {
 
     fn theme_action(&mut self, ctx: &egui::Context, a: Action) {
         match a {
+            Action::SaveToPhoeCord => {
+                let d = self.save_theme_state();
+                self.open_dialog(Dialog::SaveTheme(Box::new(d)));
+            }
             Action::Surprise => {
                 presets::randomize(&mut self.themes.project.settings, &mut presets::clock_rng());
                 self.themes.hex.clear();
@@ -507,6 +548,149 @@ impl App {
         }
     }
 
+    /// PhoeCord's themes folder, `<data>/themes` (the one the Phoenix themes picker lists).
+    fn themes_dir(&self) -> PathBuf {
+        self.backend.mode.paths().data.join("themes")
+    }
+
+    /// The Vencord and Vesktop installs on this machine whose themes folder can take the CSS:
+    /// their own folders under the user's config folder (inside the sandbox on a dry run).
+    fn css_targets(&self) -> Vec<Target> {
+        let (config, home) = match &self.backend.mode.sandbox {
+            Some(s) => (Some(s.join("config")), Some(s.join("home"))),
+            None => (dirs::config_dir(), dirs::home_dir()),
+        };
+        let mut apps: Vec<(&str, PathBuf)> = Vec::new();
+        if let Some(c) = &config {
+            apps.push(("Vencord", c.join("Vencord")));
+            apps.push(("Vesktop", c.join("vesktop")));
+        }
+        if cfg!(target_os = "linux")
+            && let Some(h) = &home
+        {
+            apps.push((
+                "Vesktop (Flatpak)",
+                h.join(".var/app/dev.vencord.Vesktop/config/vesktop"),
+            ));
+        }
+        apps.into_iter()
+            .filter(|(_, dir)| dir.is_dir())
+            .map(|(name, dir)| Target {
+                name: name.to_string(),
+                dir: dir.join("themes"),
+                on: true,
+            })
+            .collect()
+    }
+
+    fn save_theme_state(&self) -> SaveTheme {
+        let name = phoecord::theme_name(self.themes.s());
+        let id = phoecord_loader::ui::themes::id_for(&name);
+        SaveTheme {
+            replaces: self.themes_dir().join(format!("{id}.toml")).exists(),
+            id,
+            targets: self.css_targets(),
+            use_now: true,
+        }
+    }
+
+    /// "Save as a PhoeCord theme"; false when it should close.
+    pub(crate) fn save_theme_dialog(&mut self, ui: &mut egui::Ui, d: &mut SaveTheme) -> bool {
+        widgets::title(ui, self.tr.t("gui-theme-save-title"));
+        ui.add_space(theme::S2);
+        widgets::muted(ui, self.tr.f("gui-theme-save-body", &[("id", &d.id)]));
+        if d.replaces {
+            ui.add_space(theme::S1);
+            widgets::caption(ui, self.tr.t("gui-theme-save-replaces"));
+        }
+        ui.add_space(theme::S4);
+        let use_now = self.tr.t("gui-theme-save-use-now");
+        ui.horizontal(|ui| {
+            if widgets::switch(ui, d.use_now, &use_now).clicked() {
+                d.use_now = !d.use_now;
+            }
+            ui.add_space(theme::S2);
+            widgets::text(ui, &use_now, theme::medium(theme::T_BODY), color::TEXT);
+        });
+        ui.add_space(theme::S3);
+        if d.targets.is_empty() {
+            widgets::caption(ui, self.tr.t("gui-theme-save-no-vencord"));
+        } else {
+            label(ui, &self.tr.t("gui-theme-save-copy-to"));
+            ui.add_space(theme::S1);
+            for t in &mut d.targets {
+                ui.horizontal(|ui| {
+                    if widgets::switch(ui, t.on, &t.name).clicked() {
+                        t.on = !t.on;
+                    }
+                    ui.add_space(theme::S2);
+                    ui.vertical(|ui| {
+                        widgets::text(ui, &t.name, theme::medium(theme::T_BODY), color::TEXT);
+                        widgets::caption(ui, t.dir.display().to_string());
+                    });
+                });
+                ui.add_space(theme::S1);
+            }
+        }
+        let gaps = phoecord::electron_only(self.themes.s());
+        if !gaps.is_empty() {
+            ui.add_space(theme::S3);
+            label(ui, &self.tr.t("gui-theme-gaps"));
+            ui.add_space(theme::S1);
+            for g in gaps {
+                widgets::caption(ui, format!("• {}", self.tr.t(g.key())));
+            }
+        }
+        ui.add_space(theme::S5);
+        let save = self.tr.t("gui-theme-save-confirm");
+        let cancel = self.tr.t("gui-cancel");
+        match button_row(
+            ui,
+            vec![
+                Button::new(&save, Kind::Primary).icon(icon::FLOPPY_DISK),
+                Button::new(&cancel, Kind::Ghost),
+            ],
+        ) {
+            Some(0) => {
+                let ctx = ui.ctx().clone();
+                match self.save_theme(d) {
+                    Ok(id) => {
+                        let copies = d.targets.iter().filter(|t| t.on).count().to_string();
+                        let t = self
+                            .tr
+                            .f("gui-theme-saved", &[("id", &id), ("copies", &copies)]);
+                        self.toast(&ctx, t, Tone::Ok);
+                    }
+                    Err(e) => {
+                        let t = self.tr.f("gui-theme-save-failed", &[("error", &e)]);
+                        self.toast(&ctx, t, Tone::Danger);
+                    }
+                }
+                false
+            }
+            Some(1) => false,
+            _ => true,
+        }
+    }
+
+    fn save_theme(&self, d: &SaveTheme) -> Result<String, String> {
+        let active = d
+            .use_now
+            .then(|| phoecord_loader::theme::user_theme_path(&self.backend.mode.paths().config));
+        let dirs: Vec<&Path> = d
+            .targets
+            .iter()
+            .filter(|t| t.on)
+            .map(|t| t.dir.as_path())
+            .collect();
+        write_theme(
+            self.themes.s(),
+            &self.themes_dir(),
+            &dirs,
+            active.as_deref(),
+        )
+    }
+
     /// The "reset the theme" confirmation; false when it should close.
     pub(crate) fn reset_theme_dialog(&mut self, ui: &mut egui::Ui) -> bool {
         widgets::title(ui, self.tr.t("gui-theme-reset-title"));
@@ -537,6 +721,34 @@ impl App {
             _ => true,
         }
     }
+}
+
+/// Write `s` as a PhoeCord theme: `<id>.toml` and `<id>.css` in the themes folder `dir`, the CSS
+/// into each of `css_dirs` (Vencord / Vesktop), and the theme made Phoenix's active one at
+/// `active` (`theme.toml`) when given. Returns the id.
+fn write_theme(
+    s: &Settings,
+    dir: &Path,
+    css_dirs: &[&Path],
+    active: Option<&Path>,
+) -> Result<String, String> {
+    use phoecord_loader::ui::themes;
+    // A first save creates the folder: put the shipped themes in it first, or the loader, which
+    // seeds only a missing folder, would never add them.
+    themes::seed(dir).map_err(|e| e.to_string())?;
+    let id = themes::save(dir, &phoecord::theme_name(s), &phoecord::phoenix_toml(s))
+        .map_err(|e| e.to_string())?;
+    let css = cssgen::build_css(s);
+    std::fs::write(dir.join(format!("{id}.css")), &css).map_err(|e| e.to_string())?;
+    for d in css_dirs {
+        std::fs::create_dir_all(d)
+            .and_then(|()| std::fs::write(d.join(format!("{id}.css")), &css))
+            .map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    if let Some(active) = active {
+        themes::select(dir, &id, active).map_err(|e| e.to_string())?;
+    }
+    Ok(id)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -813,6 +1025,24 @@ fn general(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
                 Some(1) => action = Some(Action::Save),
                 Some(2) => action = Some(Action::Reset),
                 _ => {}
+            }
+        },
+    );
+    group(
+        ui,
+        false,
+        &tr.t("gui-theme-phoenix"),
+        &tr.t("gui-theme-phoenix-hint"),
+        |ui| {
+            label(ui, &tr.t("gui-theme-gaps"));
+            ui.add_space(theme::S1);
+            for g in phoecord::electron_only(st.s()) {
+                widgets::text(
+                    ui,
+                    format!("•  {}", tr.t(g.key())),
+                    theme::regular(theme::T_BODY),
+                    color::TEXT,
+                );
             }
         },
     );
@@ -1390,6 +1620,45 @@ mod tests {
         assert_eq!(st.s().button_style, "filled");
         st.set("letterSpacing", 0.30000000000000004);
         assert_eq!(st.s().letter_spacing, 0.30000000000000004);
+    }
+
+    #[test]
+    fn a_saved_theme_lands_where_phoenix_and_vencord_read_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("data/themes");
+        let vencord = tmp.path().join("Vencord/themes");
+        let active = tmp.path().join("config/theme.toml");
+        std::fs::create_dir_all(active.parent().unwrap()).unwrap();
+        let mut s = Settings::default();
+        presets::PRESETS[1].apply(&mut s);
+        s.theme_name = "Ember Night".into();
+        let id = write_theme(&s, &dir, &[vencord.as_path()], Some(&active)).unwrap();
+        assert_eq!(id, "ember-night");
+        // The shipped themes were put in first.
+        assert!(dir.join("default.toml").exists());
+        let css = cssgen::build_css(&s);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("ember-night.css")).unwrap(),
+            css
+        );
+        assert_eq!(
+            std::fs::read_to_string(vencord.join("ember-night.css")).unwrap(),
+            css
+        );
+        // Phoenix's active file is the saved theme, and the theme engine reads it cleanly.
+        let saved = std::fs::read_to_string(dir.join("ember-night.toml")).unwrap();
+        assert_eq!(std::fs::read_to_string(&active).unwrap(), saved);
+        let (theme, problems) = phoecord_loader::theme::Theme::from_toml(&saved, "x").unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.name, "Ember Night");
+        // Saving again after an edit replaces the same files.
+        s.accent = "#ffffff".into();
+        assert_eq!(write_theme(&s, &dir, &[], None).unwrap(), "ember-night");
+        assert!(
+            std::fs::read_to_string(dir.join("ember-night.toml"))
+                .unwrap()
+                .contains("\"#ffffff\"")
+        );
     }
 
     #[test]

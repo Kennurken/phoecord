@@ -100,6 +100,8 @@ pub enum Dialog {
     StartFailed(Box<crate::backend::LaunchFailure>),
     /// Reset the theme project to PDSTheme's defaults.
     ResetTheme,
+    /// Save the theme project as a PhoeCord theme (3.1.3).
+    SaveTheme(Box<crate::tabs::themes::SaveTheme>),
 }
 
 pub struct Toast {

@@ -222,6 +222,29 @@ pub(crate) fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, The
     Ok(id)
 }
 
+/// The id [`save`] gives a theme named `name`: its [`slug`], with `-2`, `-3`, … when that is a
+/// shipped theme's id.
+pub fn id_for(name: &str) -> String {
+    let base = slug(name);
+    let mut id = base.clone();
+    let mut n = 2;
+    while SHIPPED.iter().any(|(s, _)| *s == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+/// `text` as the theme [`id_for`]`(name)` in `dir`, replacing that file when it is there: the
+/// setup's themes tab saves the same theme again after each edit (3.1.3). A shipped theme is
+/// never replaced. Returns the id.
+pub fn save(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
+    std::fs::create_dir_all(dir)?;
+    let id = id_for(name);
+    std::fs::write(dir.join(format!("{id}.toml")), text)?;
+    Ok(id)
+}
+
 /// Writes `text` to a new file at `path`; `false`, and nothing written, when it exists.
 fn create(path: &Path, text: &str) -> std::io::Result<bool> {
     match std::fs::OpenOptions::new()
@@ -470,6 +493,21 @@ mod tests {
             "an edited theme is kept"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_replaces_its_own_file_but_never_a_shipped_theme() {
+        let dir = temp_dir("save");
+        assert_eq!(save(&dir, "My Theme", "a").unwrap(), "my-theme");
+        assert_eq!(save(&dir, "My Theme", "b").unwrap(), "my-theme");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("my-theme.toml")).unwrap(),
+            "b"
+        );
+        assert_eq!(id_for("Light"), "light-2");
+        assert_eq!(save(&dir, "Light", "c").unwrap(), "light-2");
+        assert!(!dir.join("light.toml").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
