@@ -108,6 +108,15 @@ pub fn locate_all(exe: &[u8]) -> Vec<LocatorEntry> {
                 how: f.how,
             })
         }),
+        run("colour_builder", &|img| {
+            const COPIES: [&str; locators::colour::MAX_COPIES] = [
+                "copy 1", "copy 2", "copy 3", "copy 4", "copy 5", "copy 6", "copy 7", "copy 8",
+            ];
+            locators::colour::find(img).map(|f| Located {
+                rvas: COPIES.iter().copied().zip(f.value.rvas).collect(),
+                how: f.how,
+            })
+        }),
     ]
 }
 
@@ -396,7 +405,8 @@ only = { aob = \"55 8B EC\" }",
                 "http_send",
                 "allocator",
                 "settings_page",
-                "gateway_registry"
+                "gateway_registry",
+                "colour_builder"
             ]
         );
         assert!(!r.locators_passed(), "made-up code has none of the targets");

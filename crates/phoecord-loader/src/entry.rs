@@ -1641,6 +1641,102 @@ fn profile_kit(
     })
 }
 
+/// Whether the background surface (3.1.4) is registered: the theme's `[background]` is then
+/// served and drawn.
+static BACKGROUND_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The theme's background picture (3.1.4): registered when the element, style and image builders
+/// are all found. What it draws is set by [`apply_background`].
+#[cfg(target_arch = "x86_64")]
+fn background_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{background, element};
+    let abs = |rva: u32| base + rva as usize;
+    let found = (|| {
+        let builders = scan.element_builders().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        let images = located_images(scan, base)?;
+        Ok::<_, String>((builders, styling, images))
+    })();
+    let (found, styling, images) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!("background: off ({e})"));
+            return;
+        }
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            abs(found.rva),
+            abs(found.target.push_child_rva),
+            abs(found.target.into_any_rva),
+        )
+        .with_styling(element::Styling::at(
+            abs(styling.rva),
+            abs(styling.target.interactivity_rva),
+            abs(styling.target.default_style_rva),
+            abs(styling.target.alloc_rva),
+        ))
+        .with_layout()
+        .with_images(images)
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    // SAFETY: the builders are the client's own, with styling, layout and images, and the client
+    // is only given to the view-render wrap, on the root view's render.
+    let client = unsafe {
+        background::WrapClient::new(builders, crate::hooks::detour::ProcessMemory, hook_log)
+    };
+    background::add(hooks, client);
+    BACKGROUND_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Serves and draws `theme`'s `[background]` picture, or stops drawing one (3.1.4). Does nothing
+/// while the background surface is not registered. The loopback server starts on the first
+/// picture.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
+    use crate::theme::serve::PictureServer;
+    static SERVER: std::sync::OnceLock<Option<PictureServer>> = std::sync::OnceLock::new();
+    if !BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(background) = &theme.background else {
+        if let Some(Some(server)) = SERVER.get() {
+            let _ = server.set(None);
+        }
+        crate::hooks::background::set_url(None);
+        return;
+    };
+    let server = SERVER.get_or_init(|| match PictureServer::start() {
+        Ok(server) => Some(server),
+        Err(e) => {
+            log.log(&format!("background: off (no loopback server: {e})"));
+            None
+        }
+    });
+    let Some(server) = server else {
+        return;
+    };
+    match server.set(Some(&background.image)) {
+        Ok(url) => {
+            crate::hooks::background::set_url(url.as_deref());
+            log.log(&format!("background: {}", background.image.display()));
+        }
+        Err(e) => {
+            crate::hooks::background::set_url(None);
+            log.log(&format!("background: not drawn ({e})"));
+        }
+    }
+}
+
 /// The overlay (2.3.21): registered when the functions it wraps with are found. Its language is
 /// read once; a missing or unreadable config leaves the system's, else English.
 #[cfg(target_arch = "x86_64")]
@@ -2482,7 +2578,7 @@ fn row_ui_surface(
 fn install_theme(log: &Logger) -> bool {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::theme::{ID, prepare};
+        use crate::hooks::theme::ID;
         use phoecord_transport::config::Paths;
         let paths = Paths::resolve();
         // The release has no `themes/` folder: the loader writes its own copies on a first run
@@ -2529,45 +2625,25 @@ fn install_theme(log: &Logger) -> bool {
         }
         // SAFETY: as above; the image is only read.
         let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, len) };
-        let located = crate::pe::Pe::parse_mapped(bytes)
+        let image = match crate::pe::Pe::parse_mapped(bytes)
             .map_err(|e| e.to_string())
             .and_then(|pe| {
                 crate::locators::Image::from_pe(&pe).ok_or_else(|| "no .text section".to_string())
-            })
-            .and_then(|image| {
-                crate::locators::theme::find(&image)
-                    .map(|f| f.value.accessor_rva)
-                    .map_err(|e| e.to_string())
-            });
-        let rva = match located {
-            Ok(rva) => rva,
+            }) {
+            Ok(image) => image,
             Err(e) => {
                 log.log(&format!("{ID}: off ({e})"));
                 return false;
             }
         };
-        let hook_log: crate::hooks::guard::LogFn =
-            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
-        let installed = match crate::hook::global().lock() {
-            // SAFETY: the target is the unique match of the accessor's locator in this image.
-            Ok(mut set) => unsafe { prepare(&mut set, base + rva as usize, &theme, hook_log) }
-                .and_then(|()| set.install_all()),
-            Err(_) => {
-                log.log(&format!("{ID}: off (hook set poisoned)"));
-                return false;
-            }
-        };
-        match installed {
-            Ok(()) => {
-                log.log(&format!("{ID}: \"{}\" on the palette accessor", theme.name));
-                watch_theme(path);
-                true
-            }
-            Err(e) => {
-                log.log(&format!("{ID}: not installed ({e})"));
-                false
-            }
+        let palette = install_palette(log, &image, base, &theme);
+        let remap = install_colour_remap(log, &image, base, &theme);
+        apply_background(&theme, log);
+        let background = BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed);
+        if palette || remap || background {
+            watch_theme(path);
         }
+        palette || remap
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
@@ -2576,12 +2652,99 @@ fn install_theme(log: &Logger) -> bool {
     }
 }
 
+/// The palette hook of [`install_theme`] (2.3.1): a detour on `App::global::<ManaTheme>()`.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn install_palette(
+    log: &Logger,
+    image: &crate::locators::Image<'_>,
+    base: usize,
+    theme: &crate::theme::Theme,
+) -> bool {
+    use crate::hooks::theme::{ID, prepare};
+    let rva = match crate::locators::theme::find(image) {
+        Ok(f) => f.value.accessor_rva,
+        Err(e) => {
+            log.log(&format!("{ID}: off ({e})"));
+            return false;
+        }
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let installed = match crate::hook::global().lock() {
+        // SAFETY: the target is the unique match of the accessor's locator in this image.
+        Ok(mut set) => unsafe { prepare(&mut set, base + rva as usize, theme, hook_log) }
+            .and_then(|()| set.install_all()),
+        Err(_) => {
+            log.log(&format!("{ID}: off (hook set poisoned)"));
+            return false;
+        }
+    };
+    match installed {
+        Ok(()) => {
+            log.log(&format!("{ID}: \"{}\" on the palette accessor", theme.name));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("{ID}: not installed ({e})"));
+            false
+        }
+    }
+}
+
+/// The `[remap]` hook of [`install_theme`] (3.1.4): a detour on every copy of the client's colour
+/// builder. Goes on with an empty table too (one atomic load per colour), so a `[remap]` added
+/// later applies live. A locator miss or a refused target turns off only this hook.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn install_colour_remap(
+    log: &Logger,
+    image: &crate::locators::Image<'_>,
+    base: usize,
+    theme: &crate::theme::Theme,
+) -> bool {
+    use crate::hooks::colour_remap::{ID, prepare, set_remap};
+    let found = match crate::locators::colour::find(image) {
+        Ok(f) => f.value,
+        Err(e) => {
+            log.log(&format!("{ID}: off ({e})"));
+            return false;
+        }
+    };
+    set_remap(&theme.remap);
+    let targets: Vec<usize> = found.rvas.iter().map(|&rva| base + rva as usize).collect();
+    let installed = match crate::hook::global().lock() {
+        // SAFETY: every target is a match of the builder's locator in this image (each starts a
+        // function and calls the same helper).
+        Ok(mut set) => unsafe { prepare(&mut set, &targets) }.and_then(|()| set.install_all()),
+        Err(_) => {
+            log.log(&format!("{ID}: off (hook set poisoned)"));
+            return false;
+        }
+    };
+    match installed {
+        Ok(()) => {
+            log.log(&format!(
+                "{ID}: on {} cop{} of the colour builder, {} entr{}",
+                targets.len(),
+                if targets.len() == 1 { "y" } else { "ies" },
+                theme.remap.len(),
+                if theme.remap.len() == 1 { "y" } else { "ies" }
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("{ID}: not installed ({e})"));
+            false
+        }
+    }
+}
+
 /// The live reload of `theme.toml` (2.3.1): a thread of our own polls the file and hands every
 /// change to the theme hook, which applies it on the accessor's next call.
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn watch_theme(path: std::path::PathBuf) {
+    use crate::hooks::colour_remap::set_remap;
     use crate::hooks::theme::{ID, set_theme};
-    use crate::theme::{Change, POLL_INTERVAL, Theme, ThemeWatcher};
+    use crate::theme::{Change, POLL_INTERVAL, Remap, Theme, ThemeWatcher};
     let mut watcher = ThemeWatcher::new(&path);
     // The file as `install_theme` just loaded it: only later changes count.
     let _ = watcher.poll();
@@ -2603,10 +2766,13 @@ fn watch_theme(path: std::path::PathBuf) {
                             ));
                         }
                         set_theme(&theme);
+                        set_remap(&theme.remap);
+                        apply_background(&theme, &log);
                         log.log(&format!(
-                            "{ID}: \"{}\" loaded ({} colours)",
+                            "{ID}: \"{}\" loaded ({} colours, {} remapped)",
                             theme.name,
-                            theme.colors.len()
+                            theme.colors.len(),
+                            theme.remap.len()
                         ));
                     }
                     Some(Change::Loaded(Err(e))) => {
@@ -2617,6 +2783,8 @@ fn watch_theme(path: std::path::PathBuf) {
                     }
                     Some(Change::Removed) => {
                         set_theme(&Theme::default());
+                        set_remap(&Remap::default());
+                        apply_background(&Theme::default(), &log);
                         log.log(&format!(
                             "{ID}: {} removed: the client's own colours",
                             path.display()
@@ -2653,6 +2821,8 @@ fn install_view_wraps(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let mut hooks = view_surfaces();
         profile_surface(&mut hooks, &scan, base, log);
+        // Before the overlay and the modals: the picture is the innermost layer.
+        background_surface(&mut hooks, &scan, base, log);
         overlay_surface(&mut hooks, &scan, base, log);
         modal_surface(&mut hooks, &scan, base, log);
         message_row_surface(&mut hooks, &scan, base, log);

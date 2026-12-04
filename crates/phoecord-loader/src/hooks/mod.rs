@@ -22,6 +22,8 @@ pub mod abi;
 pub mod account;
 /// FixImagesQuality's default mode on Phoenix (task 2.3.9).
 pub mod attachment_size;
+/// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
+pub mod background;
 pub mod behaviour;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
@@ -31,6 +33,8 @@ pub mod chat_bar;
 /// A click on a `div` of PhoeCord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
+/// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
+pub mod colour_remap;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod context_menu;
 pub mod deleted_messages;

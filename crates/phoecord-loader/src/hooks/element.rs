@@ -1090,6 +1090,35 @@ impl Builders {
         out: usize,
         children: &[Child],
     ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.layer(mem, out, children, false) }
+    }
+
+    /// Puts `children` behind the whole of the element at `out` (3.1.4, a theme's background
+    /// picture behind `DiscordApp`'s content): as [`Builders::cover`], but the pinned `div` is the
+    /// root's first child, so it is painted first and the element over it. It takes no room in
+    /// the column. The element shows the children only where it is itself translucent.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn underlay(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.layer(mem, out, children, true) }
+    }
+
+    /// [`Builders::cover`] or, `behind`, [`Builders::underlay`].
+    unsafe fn layer(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        behind: bool,
+    ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
         };
@@ -1141,8 +1170,13 @@ impl Builders {
             let mut element = AnySlot([0; 4]);
             (self.into_any)(address(&mut element), address(&mut holder));
             let list = address(&mut root) + CHILDREN;
-            (self.push_child)(list, address(&mut original));
-            (self.push_child)(list, address(&mut element));
+            if behind {
+                (self.push_child)(list, address(&mut element));
+                (self.push_child)(list, address(&mut original));
+            } else {
+                (self.push_child)(list, address(&mut original));
+                (self.push_child)(list, address(&mut element));
+            }
             (self.into_any)(out, address(&mut root));
         }
         Ok(true)
@@ -1807,6 +1841,45 @@ mod tests {
             panic!("the client's element is moved into the root: {calls:?}");
         };
         assert_eq!(*child, ORIGINAL);
+        assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn an_underlay_pushes_the_pinned_div_before_the_element() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv]) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        assert!(
+            looks.iter().any(|l| l.layout.position == ABSOLUTE
+                && (l.layout.width.0, l.layout.height.0) == (RELATIVE, RELATIVE)),
+            "a div as large as the parent is pinned"
+        );
+        let calls = stand_in::take();
+        let last = calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Push { children, child } => Some((*children, *child)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let root_list = last.last().unwrap().0;
+        let into_root: Vec<_> = last.iter().filter(|(l, _)| *l == root_list).collect();
+        assert_eq!(
+            into_root.len(),
+            2,
+            "the root holds the pinned div and the element"
+        );
+        assert_ne!(into_root[0].1, ORIGINAL, "the pinned div is painted first");
+        assert_eq!(into_root[1].1, ORIGINAL, "the element is painted over it");
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
     }
 
