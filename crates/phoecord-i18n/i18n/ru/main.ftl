@@ -1089,6 +1089,7 @@ gui-theme-bg-filter = Картинки
 gui-theme-bg-remove = Убрать
 gui-theme-bg-none = Картинка не выбрана
 gui-theme-bg-missing = Файл не найден
+gui-theme-bg-unreadable = Не удалось прочитать картинку
 gui-theme-bg-blur = Размытие
 gui-theme-bg-brightness = Яркость
 gui-theme-bg-fit = Вписать

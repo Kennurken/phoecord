@@ -1082,6 +1082,7 @@ gui-theme-bg-filter = Images
 gui-theme-bg-remove = Remove
 gui-theme-bg-none = No image selected
 gui-theme-bg-missing = File not found
+gui-theme-bg-unreadable = Cannot read this picture
 gui-theme-bg-blur = Blur
 gui-theme-bg-brightness = Brightness
 gui-theme-bg-fit = Fit

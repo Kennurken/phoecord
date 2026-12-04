@@ -51,16 +51,36 @@ const WEIGHTS: [(i64, &str); 5] = [
 /// Longest side of the decoded background picture kept for the preview.
 const PICTURE_MAX: u32 = 960;
 
-/// A picture being decoded on a worker thread: `None` until it is done, then the picture or
-/// `None` when the file could not be read or decoded.
-type Decoding = std::sync::Arc<std::sync::Mutex<Option<Option<image::RgbaImage>>>>;
+/// Why the background picture is not shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PicFault {
+    /// No file at the path.
+    Missing,
+    /// The file is there but is not a picture the setup can read.
+    Undecodable,
+}
+
+/// A picture being decoded on a worker thread: `None` until it is done.
+type Decoding = std::sync::Arc<std::sync::Mutex<Option<Result<image::RgbaImage, PicFault>>>>;
+
+/// Read and decode the background picture, scaled down for the preview.
+fn decode_picture(path: &Path) -> Result<image::RgbaImage, PicFault> {
+    let reader = image::ImageReader::open(path).map_err(|_| PicFault::Missing)?;
+    reader
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.decode().ok())
+        .map(|img| img.thumbnail(PICTURE_MAX, PICTURE_MAX).to_rgba8())
+        .ok_or(PicFault::Undecodable)
+}
 
 /// The background picture as the preview needs it.
 struct Pic {
     path: String,
     decoding: Decoding,
-    /// `None` when the file could not be read or decoded.
+    /// `None` while decoding or when the file could not be read or decoded.
     base: Option<image::RgbaImage>,
+    fault: Option<PicFault>,
     back: Option<(i64, TextureHandle)>,
     glass: Option<(i64, TextureHandle)>,
 }
@@ -107,11 +127,7 @@ impl State {
             let decoding: Decoding = Default::default();
             let (slot, path, ctx2) = (decoding.clone(), s.bg_image.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let img = image::ImageReader::open(&path)
-                    .ok()
-                    .and_then(|r| r.with_guessed_format().ok())
-                    .and_then(|r| r.decode().ok())
-                    .map(|img| img.thumbnail(PICTURE_MAX, PICTURE_MAX).to_rgba8());
+                let img = decode_picture(Path::new(&path));
                 if let Ok(mut g) = slot.lock() {
                     *g = Some(img);
                 }
@@ -121,16 +137,20 @@ impl State {
                 path: s.bg_image.clone(),
                 decoding,
                 base: None,
+                fault: None,
                 back: None,
                 glass: None,
             });
         }
         let pic = self.pic.as_mut()?;
         if pic.base.is_none()
+            && pic.fault.is_none()
             && let Some(done) = pic.decoding.lock().ok().and_then(|mut g| g.take())
         {
-            pic.base = done;
-            pic.decoding = std::sync::Arc::new(std::sync::Mutex::new(Some(None)));
+            match done {
+                Ok(img) => pic.base = Some(img),
+                Err(f) => pic.fault = Some(f),
+            }
         }
         let base = pic.base.as_ref()?;
         let texture = |blur: i64, name: &str| -> TextureHandle {
@@ -166,15 +186,19 @@ impl State {
     }
 
     /// The picture is set but could not be read.
-    fn picture_broken(&self) -> bool {
+    /// Why the chosen picture is not shown, if it is not.
+    fn picture_fault(&self) -> Option<PicFault> {
         let s = self.s();
-        !s.bg_image.is_empty()
-            && (!Path::new(&s.bg_image).is_file()
-                || self.pic.as_ref().is_some_and(|p| {
-                    p.path == s.bg_image
-                        && p.base.is_none()
-                        && p.decoding.lock().is_ok_and(|g| g.is_some())
-                }))
+        if s.bg_image.is_empty() {
+            return None;
+        }
+        if !Path::new(&s.bg_image).is_file() {
+            return Some(PicFault::Missing);
+        }
+        self.pic
+            .as_ref()
+            .filter(|p| p.path == s.bg_image)
+            .and_then(|p| p.fault)
     }
 }
 
@@ -1033,13 +1057,12 @@ fn background(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
                         .unwrap_or(path.clone())
                 };
                 widgets::text(ui, name, theme::medium(theme::T_BODY), color::TEXT);
-                if st.picture_broken() {
-                    widgets::pill(
-                        ui,
-                        Id::new("theme-bg-broken"),
-                        &tr.t("gui-theme-bg-missing"),
-                        Tone::Warn,
-                    );
+                if let Some(fault) = st.picture_fault() {
+                    let key = match fault {
+                        PicFault::Missing => "gui-theme-bg-missing",
+                        PicFault::Undecodable => "gui-theme-bg-unreadable",
+                    };
+                    widgets::pill(ui, Id::new("theme-bg-broken"), &tr.t(key), Tone::Warn);
                 }
                 ui.add_space(theme::S2);
                 let pick = tr.t("gui-theme-bg-pick");
@@ -1285,6 +1308,33 @@ fn effects(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
 mod tests {
     use super::*;
 
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pds").join(name)
+    }
+
+    #[test]
+    fn every_picture_the_picker_offers_decodes() {
+        // bg.webp (cwebp, lossless) and bg.bmp (sips) are bg.png written by other tools.
+        let png = decode_picture(&fixture("bg.png")).unwrap();
+        for name in ["bg.webp", "bg.bmp"] {
+            let img = decode_picture(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(img.dimensions(), png.dimensions(), "{name}");
+            assert_eq!(img.as_raw(), png.as_raw(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_missing_file_and_a_broken_one_are_told_apart() {
+        assert_eq!(
+            decode_picture(&fixture("no-such.png")).unwrap_err(),
+            PicFault::Missing
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.webp");
+        std::fs::write(&bad, b"RIFF\0\0\0\0WEBPnot a picture").unwrap();
+        assert_eq!(decode_picture(&bad).unwrap_err(), PicFault::Undecodable);
+    }
+
     #[test]
     fn a_first_start_holds_pdstheme_defaults() {
         assert_eq!(State::load(None).project.settings, Settings::default());
@@ -1321,8 +1371,8 @@ mod tests {
     fn a_missing_picture_is_reported() {
         let mut st = State::load(None);
         st.set("bgImage", "/no/such/picture.png");
-        assert!(st.picture_broken());
+        assert_eq!(st.picture_fault(), Some(PicFault::Missing));
         st.set("bgImage", "");
-        assert!(!st.picture_broken());
+        assert_eq!(st.picture_fault(), None);
     }
 }
