@@ -6,7 +6,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 ## Status
 
-04.12.2026. Phase 3 starts after the v1.0 release (Phase 2). **Done:** none. **Open:** 3.1.1–3.1.5.
+04.12.2026. Phase 3 starts after the v1.0 release (Phase 2). **Done:** none. **In review:** 3.1.1. **Open:** 3.1.2–3.1.5.
 
 ## What we get
 
@@ -16,7 +16,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 ## Decisions
 
 - PDSTheme ([github.com/PrikolProvider/PDSTheme](https://github.com/PrikolProvider/PDSTheme), MIT) goes into the setup after the release, credited in the program and on the site (ruling, 2026-11-28, Phase 2 ledger).
-- It is Phase 3, task 3.1; ken owns the UI and the RE, Nanda everything else (ruling, 2026-12-04); 3.1.3 moved to ken (ruling, 2026-12-04).
+- It is Phase 3, task 3.1; ken owns the UI and the RE, Nanda everything else (ruling, 2026-12-04); 3.1.3 moved to ken (ruling, 2026-12-04); 3.1.1 moved to ken (ruling, 2026-12-04).
 - It is a port to Rust and egui, not a bundled Python + Qt app.
 - Phoenix has no CSS: a theme's values map onto the 2.3.1 token palette; what has no token (blur, background image, custom CSS) is Electron only until 3.1.4 lets Phoenix draw it.
 
@@ -33,8 +33,8 @@ Decisions from Phases 1 and 2 carry forward (GPL-3.0-or-later; every developer d
 
 | | Nanda | ken |
 |:---|:---|:---|
-| Area | the theme core in Rust, credits and licences | the UI and the RE: the themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping (3.1.3, ruling 2026-12-04); his own RE in his own Ghidra |
-| Tasks | 3.1.1, 3.1.5 | 3.1.2, 3.1.3, 3.1.4 |
+| Area | credits and licences | the theme core in Rust (3.1.1, ruling 2026-12-04); the UI and the RE: the themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping (3.1.3, ruling 2026-12-04); his own RE in his own Ghidra |
+| Tasks | 3.1.5 | 3.1.1, 3.1.2, 3.1.3, 3.1.4 |
 
 **A PR delivers a whole task**: one PR per task that meets the task's "done when". Nanda merges with **Rebase and merge** after green CI; every PR keeps all its commits.
 
@@ -46,7 +46,7 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 
 | Task | What | Who | Status |
 |:--|:--|:--|:--|
-| **3.1.1** | Theme core in Rust: PDSTheme's CSS generator (`pds/cssgen.py`), the 8 presets, the palette randomizer, `.pds.json` projects read and written, the background image embedded in the CSS | Nanda | ⏳ |
+| **3.1.1** | Theme core in Rust: PDSTheme's CSS generator (`pds/cssgen.py`), the 8 presets, the palette randomizer, `.pds.json` projects read and written, the background image embedded in the CSS | ken | 🚧 code done, PR open: `crates/phoecord-installer-gui/src/pds/`; the CSS of the 8 presets and 6 `.pds.json` fixtures matches PDSTheme's byte for byte (expected files written by PDSTheme's own Python, `scripts/pds_fixtures.py`); files PDSTheme saved open, save back unchanged and give the same CSS; unknown fields kept |
 | **3.1.2** | The setup's themes tab: the six editors (general, typography, colours, background, shapes, effects), the live Discord preview, presets and randomizer buttons, open and save `.pds.json`, custom CSS on top, CSS export | ken | ⏳ |
 | **3.1.3** | Saving as a PhoeCord theme: CSS for Electron clients (the `phoecord theme` path), the values mapped onto the 2.3.1 token palette for Phoenix, what has no token reported as Electron only | ken | ⏳ |
 | **3.1.4** | Phoenix RE for what has no token: blur, background image, custom colours outside the palette; hooks or a "cannot" answer per item | ken | ⏳ |

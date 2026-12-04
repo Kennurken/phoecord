@@ -11,13 +11,13 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 |:---|:---|:---|
 | UI: the themes tab, editors, preview | **ken** | `crates/phoecord-installer-gui/src/tabs/` |
 | RE: Phoenix drawing what has no token | **ken** | `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/`, `signatures/` |
-| Theme core | **Nanda** | `crates/phoecord-installer-gui/src/` (theme core module) |
+| Theme core | **ken** | `crates/phoecord-installer-gui/src/pds/` (theme core module) |
 | Saving as a PhoeCord theme, token mapping | **ken** | `crates/phoecord-loader/src/theme/` |
 | Credits and licences | **Nanda** | `NOTICE`, `LICENSES/`, `crates/phoecord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts` |
 
 ## Stage 3.1. PDSTheme in the setup
 
-### 3.1.1. Theme core in Rust (Nanda)
+### 3.1.1. Theme core in Rust (ken)
 
 **Files:** a new theme core module in `crates/phoecord-installer-gui/src/` (a crate of its own if the CLI needs it)
 
