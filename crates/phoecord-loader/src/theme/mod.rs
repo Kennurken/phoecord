@@ -32,9 +32,12 @@
 
 pub mod import;
 mod parse;
+pub mod remap;
+pub mod serve;
 pub mod tokens;
 
 pub use parse::{ColorError, parse_color};
+pub use remap::Remap;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -76,6 +79,68 @@ pub struct Theme {
     pub name: String,
     /// Phoenix palette token name → colour, sorted by name.
     pub colors: BTreeMap<String, Hsla>,
+    /// `[remap]`: colours outside the palette, hex → hex (3.1.4, [`remap`]).
+    pub remap: Remap,
+    /// `[background]`: a picture drawn behind the client (3.1.4).
+    pub background: Option<Background>,
+}
+
+/// `[background]` of `theme.toml`:
+///
+/// ```toml
+/// [background]
+/// image = "midnight.png"   # next to theme.toml, or an absolute path
+/// ```
+///
+/// The picture is drawn as it is: the setup's "Save to PhoeCord" bakes the theme's blur and
+/// brightness into it, since Phoenix cannot blur (docs/phase-3/ai/ledger.md, 3.1.4). The client's
+/// surfaces cover it unless the theme makes their background tokens translucent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Background {
+    /// The picture, resolved against the theme file's folder.
+    pub image: PathBuf,
+}
+
+/// Picture formats the background accepts (what the client's image element decodes).
+pub const BACKGROUND_FORMATS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+
+impl Background {
+    fn from_table(
+        table: &toml::Table,
+        base: Option<&Path>,
+        problems: &mut Vec<Problem>,
+    ) -> Option<Background> {
+        let mut problem = |key: &str, reason: &str| {
+            problems.push(Problem {
+                key: format!("background.{key}"),
+                reason: reason.into(),
+            })
+        };
+        for key in table.keys().filter(|k| *k != "image") {
+            problem(key, "unknown key (only `image`)");
+        }
+        let image = match table.get("image") {
+            None => return None,
+            Some(toml::Value::String(s)) if !s.trim().is_empty() => PathBuf::from(s.trim()),
+            Some(_) => {
+                problem("image", "a file name, e.g. \"background.png\"");
+                return None;
+            }
+        };
+        let known = image
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| BACKGROUND_FORMATS.contains(&e.to_ascii_lowercase().as_str()));
+        if !known {
+            problem("image", "not a picture (png, jpg, webp or gif)");
+            return None;
+        }
+        let image = match base {
+            Some(dir) if image.is_relative() => dir.join(image),
+            _ => image,
+        };
+        Some(Background { image })
+    }
 }
 
 /// An entry of `theme.toml` that was skipped.
@@ -117,6 +182,16 @@ fn valid_key(key: &str) -> bool {
 impl Theme {
     /// Read a theme from TOML text; `fallback_name` names it when the file has no `name`.
     pub fn from_toml(text: &str, fallback_name: &str) -> Result<(Theme, Vec<Problem>), ThemeError> {
+        Theme::from_toml_at(text, fallback_name, None)
+    }
+
+    /// As [`Theme::from_toml`], with `[background]`'s relative paths resolved against `base`
+    /// (the theme file's folder).
+    pub fn from_toml_at(
+        text: &str,
+        fallback_name: &str,
+        base: Option<&Path>,
+    ) -> Result<(Theme, Vec<Problem>), ThemeError> {
         let table: toml::Table = text
             .parse()
             .map_err(|e: toml::de::Error| ThemeError::Format(e.message().to_string()))?;
@@ -133,10 +208,11 @@ impl Theme {
             None => fallback_name.to_string(),
         };
         for key in table.keys() {
-            if key != "name" && key != "colors" {
+            if !matches!(key.as_str(), "name" | "colors" | "remap" | "background") {
                 problems.push(Problem {
                     key: key.clone(),
-                    reason: "unknown key (only `name` and `[colors]`)".into(),
+                    reason: "unknown key (only `name`, `[colors]`, `[remap]` and `[background]`)"
+                        .into(),
                 });
             }
         }
@@ -175,7 +251,25 @@ impl Theme {
             }
             Some(_) => return Err(ThemeError::Format("`colors` must be a table".into())),
         }
-        Ok((Theme { name, colors }, problems))
+        let remap = match table.get("remap") {
+            None => Remap::default(),
+            Some(toml::Value::Table(t)) => Remap::from_table(t, &mut problems),
+            Some(_) => return Err(ThemeError::Format("`remap` must be a table".into())),
+        };
+        let background = match table.get("background") {
+            None => None,
+            Some(toml::Value::Table(t)) => Background::from_table(t, base, &mut problems),
+            Some(_) => return Err(ThemeError::Format("`background` must be a table".into())),
+        };
+        Ok((
+            Theme {
+                name,
+                colors,
+                remap,
+                background,
+            },
+            problems,
+        ))
     }
 
     /// Read a theme file.
@@ -184,7 +278,7 @@ impl Theme {
         let fallback = path
             .file_stem()
             .map_or_else(|| "theme".into(), |s| s.to_string_lossy().into_owned());
-        Theme::from_toml(&text, &fallback)
+        Theme::from_toml_at(&text, &fallback, path.parent())
     }
 
     /// The theme the hook starts with: the file at `path`, or an empty theme (the client's own
@@ -403,5 +497,52 @@ mod tests {
         assert!(matches!(w.poll(), Some(Change::Removed)));
         assert!(w.poll().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_remap_and_background_and_resolves_the_picture_next_to_the_file() {
+        let base = Path::new("/themes");
+        let (theme, problems) = Theme::from_toml_at(
+            r##"
+            name = "Night"
+            [remap]
+            "#1a1a1e" = "#101014"
+            [background]
+            image = "night.webp"
+            "##,
+            "file",
+            Some(base),
+        )
+        .unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.remap.apply(0x1a1a1eff), 0x101014ff);
+        assert_eq!(
+            theme.background,
+            Some(Background {
+                image: base.join("night.webp")
+            })
+        );
+    }
+
+    #[test]
+    fn a_bad_background_is_reported_and_dropped() {
+        for (text, key) in [
+            ("[background]\nimage = \"notes.txt\"\n", "background.image"),
+            ("[background]\nimage = 3\n", "background.image"),
+            (
+                "[background]\nimage = \"a.png\"\nblur = 4\n",
+                "background.blur",
+            ),
+        ] {
+            let (theme, problems) = Theme::from_toml(text, "t").unwrap();
+            assert_eq!(problems[0].key, key, "{text}");
+            if key == "background.blur" {
+                assert!(theme.background.is_some());
+            } else {
+                assert!(theme.background.is_none());
+            }
+        }
+        assert!(Theme::from_toml("background = 1\n", "t").is_err());
+        assert!(Theme::from_toml("remap = 1\n", "t").is_err());
     }
 }
