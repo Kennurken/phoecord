@@ -6,15 +6,17 @@
 //! sites on `0.1.0.2208`), so a detour at its entry ([`crate::hooks::colour_remap`]) can draw any
 //! colour as another one (`theme.toml`'s `[remap]`).
 //!
-//! The compiler emitted **three identical copies** of it on `0.1.0.2208` (the main one and two
-//! with a handful of callers each; `phoecord-recon`, "3.1.4 prep", 2026-12-04). They differ only
-//! in where they sit, so all of them are hooked: a colour built through a missed copy would keep
-//! its own value. The masked AOB covers the prologue (stack size and save-slot offsets masked)
+//! The compiler emitted **three copies** of it on `0.1.0.2208` (the main one and two with a
+//! handful of callers each; `phoecord-recon`, "3.1.4 prep", 2026-12-04). Their bodies are the
+//! same, but each calls its own RGBA -> float helper (three helpers, different code), so only the
+//! bytes up to that call are shared. All of them are hooked: a colour built through a missed copy
+//! would keep its own value. The masked AOB covers the prologue (stack size and save-slot offsets masked)
 //! up to the call into the RGBA → float helper and the first loads of its result; it matches
 //! exactly those three on that build.
 //!
-//! Every match must also start a function (`.pdata`) and call the **same** helper: two facts on
-//! top of the bytes, so a lookalike elsewhere in the binary is refused rather than hooked. More
+//! Every match must also start a function (`.pdata`) and its helper call must land in `.text`:
+//! two facts on top of the bytes, so a lookalike elsewhere in the binary is refused rather than
+//! hooked. The helpers are not compared: on `0.1.0.2208` each copy calls a different one. More
 //! than [`MAX_COPIES`] matches is `Ambiguous`.
 //!
 //! Checked against Phoenix `0.1.0.2208` only (static; the detour has not run live yet).
@@ -38,8 +40,8 @@ pub const MAX_COPIES: usize = 8;
 pub struct ColourBuilders {
     /// Entry RVAs of every copy, ascending.
     pub rvas: Vec<u32>,
-    /// RVA of the RGBA → float helper they all call.
-    pub helper_rva: u32,
+    /// RVA of the RGBA → float helper each copy calls, in the order of `rvas`.
+    pub helper_rvas: Vec<u32>,
 }
 
 /// Locates every copy of the colour builder.
@@ -48,7 +50,7 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
     let pattern = Pattern::parse(BUILDER_AOB).expect("locator AOB is a fixed, valid pattern");
     let text = image.text.bytes;
     let mut rvas = Vec::new();
-    let mut helper_rva = None;
+    let mut helper_rvas = Vec::new();
     for off in pattern.find_all(text) {
         let rva = image.text.rva + off as u32;
         if image.functions.binary_search_by_key(&rva, |f| f.0).is_err() {
@@ -59,22 +61,20 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
         }
         let at = off + HELPER_CALL;
         let rel = i32::from_le_bytes(text[at + 1..at + 5].try_into().expect("4 bytes"));
-        let helper = (rva as i64 + HELPER_CALL as i64 + 5 + rel as i64) as u32;
-        match helper_rva {
-            None => helper_rva = Some(helper),
-            Some(h) if h == helper => {}
-            Some(h) => {
-                return Err(LocatorError::Bad {
-                    what: WHAT.into(),
-                    why: format!("copies call different helpers ({h:#x}, {helper:#x})"),
-                });
-            }
+        let helper = rva as i64 + HELPER_CALL as i64 + 5 + rel as i64;
+        let text_end = image.text.rva as i64 + text.len() as i64;
+        if helper < image.text.rva as i64 || helper >= text_end {
+            return Err(LocatorError::Bad {
+                what: WHAT.into(),
+                why: format!("the match at {rva:#x} calls {helper:#x}, outside .text"),
+            });
         }
         rvas.push(rva);
+        helper_rvas.push(helper as u32);
     }
-    let Some(helper_rva) = helper_rva else {
+    if rvas.is_empty() {
         return Err(LocatorError::Missing { what: WHAT.into() });
-    };
+    }
     if rvas.len() > MAX_COPIES {
         return Err(LocatorError::Ambiguous {
             what: WHAT.into(),
@@ -82,12 +82,12 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
         });
     }
     let how = format!(
-        "masked AOB on the builder's prologue, {} cop{} each starting a function and calling the \
-         same helper (phoecord-recon, 2026-12-04)",
+        "masked AOB on the builder's prologue, {} cop{} each starting a function and calling a \
+         helper in .text (phoecord-recon, 2026-12-04)",
         rvas.len(),
         if rvas.len() == 1 { "y" } else { "ies" }
     );
-    Ok(Found::new(ColourBuilders { rvas, helper_rva }, how))
+    Ok(Found::new(ColourBuilders { rvas, helper_rvas }, how))
 }
 
 #[cfg(test)]
@@ -149,7 +149,7 @@ mod tests {
         let img = image(&at.map(|a| (a, HELPER)), &at);
         let found = find(&img).unwrap().value;
         assert_eq!(found.rvas, at.map(|a| TEXT_RVA + a as u32).to_vec());
-        assert_eq!(found.helper_rva, HELPER);
+        assert_eq!(found.helper_rvas, vec![HELPER; 3]);
     }
 
     #[test]
@@ -165,8 +165,15 @@ mod tests {
     }
 
     #[test]
-    fn copies_calling_different_helpers_are_refused() {
-        let img = image(&[(0x100, HELPER), (0x400, HELPER + 0x10)], &[0x100, 0x400]);
+    fn copies_may_call_different_helpers_like_on_the_real_build() {
+        let img = image(&[(0x100, HELPER), (0x400, HELPER + 0x70)], &[0x100, 0x400]);
+        let found = find(&img).unwrap().value;
+        assert_eq!(found.helper_rvas, vec![HELPER, HELPER + 0x70]);
+    }
+
+    #[test]
+    fn a_helper_call_out_of_text_is_refused() {
+        let img = image(&[(0x100, HELPER), (0x400, 0x9000)], &[0x100, 0x400]);
         assert!(matches!(find(&img), Err(LocatorError::Bad { .. })));
     }
 
