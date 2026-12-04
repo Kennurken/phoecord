@@ -6,7 +6,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 ## Status
 
-04.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 are in progress and ship with v1.0 (ruling, 2026-12-04); 3.1.4 comes after v1.0. **Done:** 3.1.1 (code, #282), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT, in the repository for 3.1.2). **In progress:** 3.1.2, 3.1.3 (ken, for v1.0). **Open:** 3.1.4, 3.2.1–3.2.6 (the `1.x` plugins, after v1.0).
+04.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 are in progress and ship with v1.0 (ruling, 2026-12-04); 3.1.4 comes after v1.0. **Done:** 3.1.1 (code, #282), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT, in the repository for 3.1.2). **In progress:** 3.1.2, 3.1.3 (ken, for v1.0), 3.1.4 (ken: colours outside the palette and the background picture run live on 0.1.0.2208, blur cannot). **Open:** 3.2.1–3.2.6 (the `1.x` plugins, after v1.0).
 
 ## What we get
 
@@ -27,7 +27,7 @@ Decisions from Phases 1 and 2 carry forward (GPL-3.0-or-later; every developer d
 ## Open questions
 
 1. ~~**UI sounds.**~~ Answered 2026-12-04 (ruling): they come under PDSTheme's MIT licence and ship with the themes tab (3.1.5, 3.1.2).
-2. **Phoenix coverage.** Which of blur, background image and custom CSS can Phoenix draw at all? (3.1.4)
+2. **Phoenix coverage.** Which of blur, background image and custom CSS can Phoenix draw at all? (3.1.4: colours outside the palette and the background picture can, run live on 0.1.0.2208; blur cannot, see the ledger)
 
 ## Who does what
 
@@ -49,7 +49,7 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **3.1.1** | Theme core in Rust: PDSTheme's CSS generator (`pds/cssgen.py`), the 8 presets, the palette randomizer, `.pds.json` projects read and written, the background image embedded in the CSS | ken | ✅ merged (PR #282, 04.12.2026): `crates/phoecord-installer-gui/src/pds/`; the CSS of the 8 presets and 6 `.pds.json` fixtures matches PDSTheme's byte for byte (expected files written by PDSTheme's own Python, `scripts/pds_fixtures.py`); files PDSTheme saved open, save back unchanged and give the same CSS; unknown fields kept |
 | **3.1.2** | The setup's themes tab: the six editors (general, typography, colours, background, shapes, effects), the live Discord preview, presets and randomizer buttons, open and save `.pds.json`, custom CSS on top, CSS export | ken | 🚧 code done, PR #283, for v1.0 (ruling 2026-12-04): a Themes tab in the setup (`src/tabs/themes.rs`, `src/tabs/theme_preview.rs`); every PDSTheme editor control has a counterpart, the preview is painted from the theme core's `derive` and follows every change (wallpaper with its blur, brightness and fit, glass, bubbles, button, avatar and scrollbar styles, hover speed and glow); open / save `.pds.json`, export and copy CSS; WebP and BMP wallpapers decode, an unreadable file is told apart from a missing one; PDSTheme's UI sounds on its events and volumes, muted from Settings (`src/sound.rs`); the project is kept between starts; strings in English and Russian |
 | **3.1.3** | Saving as a PhoeCord theme: CSS for Electron clients (the `phoecord theme` path), the values mapped onto the 2.3.1 token palette for Phoenix, what has no token reported as Electron only | ken | 🚧 in progress, for v1.0 (ruling 2026-12-04) |
-| **3.1.4** | Phoenix RE for what has no token: blur, background image, custom colours outside the palette; hooks or a "cannot" answer per item | ken | ⏳ |
+| **3.1.4** | Phoenix RE for what has no token: blur, background image, custom colours outside the palette; hooks or a "cannot" answer per item | ken | 🚧 in progress: colours outside the palette (`[remap]`, a detour on the 3 copies of the colour builder, each in its own colour layout, `locators/colour.rs`) and the background picture (`[background]`, loopback server + image behind `DiscordApp`'s content) run live on 0.1.0.2208 (the picture shows once `#121214` and `#1a1a1e` are remapped to transparent); blur answered "cannot" (ledger); the setup's side (the picture saved with blur and brightness, the Electron-only list) is a follow-up after 3.1.3 |
 | **3.1.5** | Credits and licences: PDSTheme's MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section, a `THANKS` entry on the site (en + ru); the UI sounds' licence settled before any ship | Nanda | ✅ **closed (2026-12-04)**: notice and credits shipped in 0.9.0 (`NOTICE`, `LICENSES/MIT-pdstheme.txt`, the setup's Credits line, the site's thanks, en + ru); the UI sounds come under PDSTheme's MIT licence (its README carves out only the font), copied byte for byte to `crates/phoecord-installer-gui/assets/sounds/pdstheme/` and named in the notice; the themes tab (3.1.2) plays them |
 
 Order: 3.1.1 → 3.1.2 and 3.1.3 (in parallel) → 3.1.5. 3.1.2 and 3.1.3 land before v1.0 (2.4.7 waits on them); 3.1.4 can start any time after v1.0; 3.1.3 lists as Electron only whatever 3.1.4 has not landed.
