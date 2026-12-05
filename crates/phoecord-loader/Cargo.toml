@@ -23,6 +23,8 @@ phoecord-catalog = { path = "../phoecord-catalog", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 memchr = "2"
+# The structural locators (2.4.22): hook targets and layouts found from code flow, per build.
+phoecord-sigs = { path = "../phoecord-sigs" }
 sha2 = "0.11"
 toml = "1.2"
 # The in-process `Network` (`net`): HTTPS for plugins' `rest` and `fetch` inside the client.

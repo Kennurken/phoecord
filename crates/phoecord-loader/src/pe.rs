@@ -23,6 +23,8 @@ pub struct Section {
     pub virtual_size: u32,
     pub raw_offset: u32,
     pub raw_size: u32,
+    /// `IMAGE_SCN_*` flags: executable, readable, writable.
+    pub characteristics: u32,
 }
 
 pub struct Pe<'a> {
@@ -31,6 +33,10 @@ pub struct Pe<'a> {
     /// `(rva, size)` of data directories 0 (export) and 2 (resource).
     export_dir: (u32, u32),
     resource_dir: (u32, u32),
+    /// `(rva, size)` of data directory 3, the exception table (`.pdata` on x64).
+    pub exception_dir: (u32, u32),
+    /// `Machine` from the file header.
+    pub machine: u16,
     /// `data` is a loaded image (sections at their RVAs), not a file (sections at raw offsets).
     mapped: bool,
     /// `ImageBase` from the optional header: the VA a static pointer in `.rdata` (a vtable slot,
@@ -116,6 +122,7 @@ impl<'a> Pe<'a> {
                 virtual_address: u32_at(data, s + 12)?,
                 raw_size: u32_at(data, s + 16)?,
                 raw_offset: u32_at(data, s + 20)?,
+                characteristics: u32_at(data, s + 36)?,
             });
         }
         Ok(Pe {
@@ -123,6 +130,8 @@ impl<'a> Pe<'a> {
             sections,
             export_dir: dir(0)?,
             resource_dir: dir(2)?,
+            exception_dir: dir(3)?,
+            machine: u16_at(data, pe + 4)?,
             mapped,
             image_base,
         })
@@ -144,6 +153,18 @@ impl<'a> Pe<'a> {
         } as usize;
         let len = s.raw_size.min(s.virtual_size) as usize;
         self.data.get(start..start.checked_add(len)?)
+    }
+
+    /// Bytes of section `s` as the module maps them: the whole virtual size of a mapped image,
+    /// the raw bytes (`min(raw, virtual)`) of a file.
+    pub fn section_data(&self, s: &Section) -> Option<&'a [u8]> {
+        let (start, len) = if self.mapped {
+            (s.virtual_address, s.virtual_size)
+        } else {
+            (s.raw_offset, s.raw_size.min(s.virtual_size))
+        };
+        let start = start as usize;
+        self.data.get(start..start.checked_add(len as usize)?)
     }
 
     fn rva_to_offset(&self, rva: u32) -> Option<usize> {

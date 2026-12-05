@@ -306,6 +306,7 @@ mod tests {
             text: &text(),
             text_rva: TEXT_RVA,
             image_len: IMAGE_LEN,
+            structural: None,
         })
     }
 
@@ -411,6 +412,7 @@ mod tests {
             text: &text(),
             text_rva: TEXT_RVA,
             image_len: TEXT_RVA + 0x10,
+            structural: None,
         });
         assert_eq!(
             p.send.unwrap_err(),

@@ -6,7 +6,7 @@
 //! callback on the window's next-frame list that notifies the view once the draw is over. The
 //! client has no free-standing copy of that function, but it has a sibling with the same body
 //! ([`crate::found::FrameRequests`], signature `frame_schedule`): it puts a boxed 16-byte closure
-//! holding a word it is given on the list at [`NEXT_FRAME_CALLBACKS`] of the window and wakes the
+//! holding a word it is given on the window's next-frame list and wakes the
 //! platform. Its closure then looks that word up in a registry of the client's own animations.
 //!
 //! [`Frames::request`] calls it with the rendered view's entity id, then gives the box it just
@@ -26,9 +26,11 @@
 use crate::hooks::abi::Memory;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// In a `Window`: the next-frame callbacks, an `Rc<RefCell<Vec<Box<dyn FnOnce(&mut Window, &mut
-/// App)>>>>`. In its `RcBox`: the borrow flag, then the `Vec` (capacity, pointer, length).
-pub const NEXT_FRAME_CALLBACKS: usize = 0x3070;
+// In a `Window`: the next-frame callbacks, an `Rc<RefCell<Vec<Box<dyn FnOnce(&mut Window, &mut
+// App)>>>>`, at an offset that moves between builds (`0x3070` on 0.1.0.2208, `0x3558` on
+// 0.1.0.2498): `Frames` carries it, read from `frame_schedule`'s own `mov r14, [rsi + disp32]`
+// (`crate::found::FrameRequests::callbacks`), never assumed. In its `RcBox`: the borrow flag,
+// then the `Vec` (capacity, pointer, length).
 const BORROW: usize = 0x10;
 const LIST_PTR: usize = 0x20;
 const LIST_LEN: usize = 0x28;
@@ -181,6 +183,8 @@ pub fn entity_of(mem: &dyn Memory, cx: usize) -> Option<u64> {
 #[derive(Clone, Copy)]
 pub struct Frames {
     schedule: Schedule,
+    /// Offset in a `Window` of its next-frame callbacks.
+    callbacks: usize,
 }
 
 /// Why no frame was asked for.
@@ -196,18 +200,21 @@ pub enum FrameError {
 }
 
 impl Frames {
-    /// The functions at these addresses.
+    /// The functions at these addresses; `callbacks` is the `Window` offset `schedule` reads its
+    /// next-frame list at.
     ///
     /// # Safety
-    /// Each address must be the entry of that client function in this process.
+    /// Each address must be the entry of that client function in this process, and `callbacks`
+    /// the offset read from `schedule`'s own code.
     #[cfg(target_pointer_width = "64")]
-    pub unsafe fn at(schedule: usize, notify: usize) -> Frames {
+    pub unsafe fn at(schedule: usize, notify: usize, callbacks: usize) -> Frames {
         // SAFETY: forwarded from the caller's contract; a function pointer is one address.
         unsafe {
             let notify = std::mem::transmute::<usize, Notify>(notify);
             let _ = NOTIFY.set(notify);
             Frames {
                 schedule: std::mem::transmute::<usize, Schedule>(schedule),
+                callbacks,
             }
         }
     }
@@ -247,7 +254,7 @@ impl Frames {
     ) -> Result<(), FrameError> {
         let entity = word;
         let list = mem
-            .word(window + NEXT_FRAME_CALLBACKS)
+            .word(window + self.callbacks)
             .ok_or(FrameError::Unreadable)?;
         if mem.word(list + BORROW).ok_or(FrameError::Unreadable)? != 0 {
             return Err(FrameError::Busy);
@@ -287,6 +294,9 @@ mod tests {
     use super::*;
     use crate::hooks::abi::Memory;
     use std::sync::Mutex;
+
+    /// The list's offset in the test's window (0.1.0.2498's).
+    const NEXT_FRAME_CALLBACKS: usize = 0x3558;
 
     /// This process's own memory, unchecked: the tests only hand it valid addresses.
     struct Direct;
@@ -357,7 +367,13 @@ mod tests {
 
     fn frames() -> Frames {
         // SAFETY: stand-ins with the client functions' signatures.
-        unsafe { Frames::at(schedule as Schedule as usize, notify as Notify as usize) }
+        unsafe {
+            Frames::at(
+                schedule as Schedule as usize,
+                notify as Notify as usize,
+                NEXT_FRAME_CALLBACKS,
+            )
+        }
     }
 
     #[test]

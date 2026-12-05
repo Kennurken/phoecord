@@ -41,6 +41,7 @@ pub mod log;
 pub mod pe;
 pub mod plan;
 pub mod signatures;
+pub mod structural;
 pub mod theme;
 pub mod ui;
 pub mod version;

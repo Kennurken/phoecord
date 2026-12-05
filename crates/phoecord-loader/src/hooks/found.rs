@@ -194,6 +194,10 @@ pub enum LocatorError {
     NotACall(&'static str, u32),
     /// It resolved, but not to the function another entry of the same thing leads to.
     Disagrees(&'static str, u32),
+    /// The structural locator missed and the signature table has no entry either.
+    Structural(&'static str, String),
+    /// The target was found, but a field offset it holds could not be read from its code.
+    NoOffset(&'static str, u32),
 }
 
 impl fmt::Display for LocatorError {
@@ -203,6 +207,12 @@ impl fmt::Display for LocatorError {
             LocatorError::Unresolved(n, e) => write!(f, "{n}: {e}"),
             LocatorError::OutOfImage(n, rva) => write!(f, "{n}: rva {rva:#x} is outside the image"),
             LocatorError::NotACall(n, rva) => write!(f, "{n}: no call at rva {rva:#x}"),
+            LocatorError::Structural(n, why) => {
+                write!(f, "{n}: {why}; no signature for this build")
+            }
+            LocatorError::NoOffset(n, rva) => {
+                write!(f, "{n}: no field offset read from the code at rva {rva:#x}")
+            }
             LocatorError::Disagrees(n, rva) => {
                 write!(
                     f,
@@ -596,6 +606,9 @@ pub struct ElementClicks {
 pub struct FrameRequests {
     /// `App::notify` of one entity, its id in two halves.
     pub notify_rva: u32,
+    /// Offset in a `Window` of its next-frame callbacks, from the function's own
+    /// `mov r14, [rsi + disp32]` (`0x3070` on 0.1.0.2208, `0x3558` on 0.1.0.2498).
+    pub callbacks: usize,
 }
 
 /// What `crate::hooks::input::Inputs` needs. The `Found` RVA is the constructor of an input
@@ -644,22 +657,40 @@ pub struct MessageMenu {
     pub build_call_rva: u32,
 }
 
-/// What a locator scans: the signatures of the selected build and the client's `.text`.
+/// What a locator scans: the signatures of the selected build and the client's `.text`, and what
+/// the structural locators found on it (2.4.22), which comes first.
 pub struct Scan<'a> {
     pub sigs: &'a [Signature],
     pub text: &'a [u8],
     pub text_rva: u32,
     /// `SizeOfImage`: every result must lie below it.
     pub image_len: u32,
+    /// The structural targets of this build; a name they cover and find is taken from them, a
+    /// miss falls back to the signature table.
+    pub structural: Option<&'a crate::structural::Structural>,
 }
+
+/// `mov r14, [rsi + disp32]`: how `frame_schedule` reads the window's next-frame list.
+const CALLBACKS_LOAD: [u8; 3] = [0x4C, 0x8B, 0xB6];
+/// How far into `frame_schedule` that load is looked for.
+const CALLBACKS_REACH: usize = 0x40;
 
 impl Scan<'_> {
     fn rva(&self, name: &'static str) -> Result<u32, LocatorError> {
-        let sig = self
-            .sigs
-            .iter()
-            .find(|s| s.name == name)
-            .ok_or(LocatorError::Missing(name))?;
+        let structural = match self.structural.and_then(|s| s.rva(name)) {
+            Some(Ok(rva)) if rva >= self.image_len => {
+                return Err(LocatorError::OutOfImage(name, rva));
+            }
+            Some(Ok(rva)) => return Ok(rva),
+            Some(Err(why)) => Some(why),
+            None => None,
+        };
+        let Some(sig) = self.sigs.iter().find(|s| s.name == name) else {
+            return Err(match structural {
+                Some(why) => LocatorError::Structural(name, why),
+                None => LocatorError::Missing(name),
+            });
+        };
         let rva = sig
             .resolve(self.text, self.text_rva)
             .map_err(|e| LocatorError::Unresolved(name, e))?;
@@ -950,14 +981,55 @@ impl Scan<'_> {
         })
     }
 
-    /// Asking the client for one more frame: both functions, or none.
+    /// Asking the client for one more frame: both functions and the window's list offset, or
+    /// none. The offset is read from `frame_schedule`'s own code, never assumed.
     pub fn frame_requests(&self) -> Result<Found<FrameRequests>, LocatorError> {
+        let rva = self.rva(FRAME_SCHEDULE)?;
+        let callbacks = self
+            .callbacks_offset(rva)
+            .ok_or(LocatorError::NoOffset(FRAME_SCHEDULE, rva))?;
         Ok(Found {
-            rva: self.rva(FRAME_SCHEDULE)?,
+            rva,
             target: FrameRequests {
                 notify_rva: self.rva(APP_NOTIFY)?,
+                callbacks,
             },
         })
+    }
+
+    /// The `disp32` of the one `mov r14, [rsi + disp32]` in the first bytes of the function at
+    /// `rva`, when it is a plausible `Window` field (`0x1000..0x100000`).
+    fn callbacks_offset(&self, rva: u32) -> Option<usize> {
+        let at = rva.checked_sub(self.text_rva)? as usize;
+        let head = self.text.get(at..)?;
+        let head = &head[..head.len().min(CALLBACKS_REACH + 7)];
+        let mut hits = head
+            .windows(7)
+            .filter(|w| w[..3] == CALLBACKS_LOAD)
+            .map(|w| u32::from_le_bytes([w[3], w[4], w[5], w[6]]) as usize);
+        let disp = hits.next()?;
+        (hits.next().is_none() && (0x1000..0x10_0000).contains(&disp)).then_some(disp)
+    }
+
+    /// Where `send`'s request keeps its fields and how `poll` answers: decoded from their code
+    /// by the structural locator; else, when `send` came from the signature table, the layout of
+    /// the build that table was written for.
+    pub fn http_layout(&self) -> Result<crate::structural::HttpLayout, String> {
+        match self.structural.map(|s| s.http_layout()) {
+            Some(Ok(layout)) => Ok(layout),
+            found => {
+                let structural = match found {
+                    Some(Err(why)) => why,
+                    _ => "no structural locators".into(),
+                };
+                match self.sigs.iter().find(|s| s.name == HTTP_SEND) {
+                    Some(sig) if sig.resolve(self.text, self.text_rva).is_ok() => {
+                        Ok(crate::structural::HttpLayout::AOB_TABLE)
+                    }
+                    _ => Err(format!("http layout: {structural}")),
+                }
+            }
+        }
     }
 
     /// All of the text field, or none: a state that cannot be read, or text that cannot be
@@ -1048,6 +1120,8 @@ pub struct HookPlan {
     pub inflate: Result<Found<GatewayInflate>, LocatorError>,
     /// Not needed for the transport to run: without it queued payloads are dropped.
     pub frame: Result<Found<GatewayFrame>, LocatorError>,
+    /// Where the request's fields are and how answers come back (2.4.22).
+    pub layout: Result<crate::structural::HttpLayout, String>,
 }
 
 impl HookPlan {
@@ -1062,6 +1136,7 @@ impl HookPlan {
             send_text: scan.gateway_send_text(),
             inflate: scan.gateway_inflate(),
             frame: scan.gateway_frame(),
+            layout: scan.http_layout(),
         }
     }
 
@@ -1072,15 +1147,33 @@ impl HookPlan {
             text: &[],
             text_rva: 0,
             image_len: 0,
+            structural: None,
         })
     }
 
+    /// The request hook: `send` and a layout to read its request with.
     pub fn requests(&self) -> bool {
-        self.send.is_ok()
+        self.send.is_ok() && self.layout.is_ok()
     }
 
+    /// The response hook: the future's vtable and an answer layout the hook can read (the whole
+    /// body in a `Vec`). A streamed answer (0.1.0.2498) is not read in-process: its body is a
+    /// stream consumed after `poll`, so the responses go through the proxy.
     pub fn responses(&self) -> bool {
-        self.poll.is_ok()
+        self.poll.is_ok() && self.response_layout().is_ok()
+    }
+
+    /// Why answers cannot be read in-process, if they cannot.
+    pub fn response_layout(&self) -> Result<(), String> {
+        use crate::structural::Response;
+        match self.layout.as_ref().map(|l| l.response) {
+            Ok(Response::Buffered) => Ok(()),
+            Ok(Response::Streamed { .. }) => {
+                Err("answers are streamed in this build; not read in-process".into())
+            }
+            Ok(Response::Unknown) => Err("the answer layout of this build is not known".into()),
+            Err(why) => Err(why.clone()),
+        }
     }
 
     /// A changed response body is a `Vec<u8>` the client frees: it needs the host's allocator.
@@ -1126,6 +1219,11 @@ impl HookPlan {
             "dropping outgoing frames and IDENTIFY / resume / heartbeat in on_send",
         );
         note(self.frame.as_ref().err(), "delivery of queued payloads");
+        if let Err(why) = &self.layout {
+            out.push(format!("{why}; REST request and response hooks stay off"));
+        } else if let (Ok(_), Err(why)) = (&self.poll, self.response_layout()) {
+            out.push(format!("http_poll: {why}; REST response hook stays off"));
+        }
         out
     }
 }
@@ -1160,6 +1258,7 @@ mod tests {
                 text: &text,
                 text_rva: 0x1000,
                 image_len: 0x10000,
+                structural: None,
             }
             .message_menu()
         };
@@ -1210,6 +1309,7 @@ mod element_tests {
                 text: &text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_builders()
         };
@@ -1251,6 +1351,7 @@ mod element_tests {
                 text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .menu_item_drop(0x1020)
         };
@@ -1296,6 +1397,7 @@ mod element_tests {
             text: &text,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         assert_eq!(
             scan(sigs).element_clicks(),
@@ -1323,6 +1425,7 @@ mod element_tests {
                     text: &text,
                     text_rva: 0x1000,
                     image_len: 0x2000,
+                    structural: None,
                 }
                 .element_clicks()
                 .is_err(),
@@ -1389,6 +1492,7 @@ element_layout = { aob = \"AA 21\" }",
                 text: &text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_image()
         };
@@ -1422,6 +1526,7 @@ element_layout = { aob = \"AA 21\" }",
                 text: &moved,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_image(),
             Err(LocatorError::Disagrees(ELEMENT_IMAGE, 0x1080))
@@ -1435,6 +1540,7 @@ element_layout = { aob = \"AA 21\" }",
                 text: &no_call,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_image(),
             Err(LocatorError::NotACall(ELEMENT_IMAGE, 0x1000 + call as u32))
@@ -1449,7 +1555,10 @@ element_layout = { aob = \"AA 21\" }",
 
     #[test]
     fn frame_requests_need_both_functions() {
-        let text = [0xCCu8, 0xCC, 0xAA, 0x01, 0xCC, 0xCC, 0xAA, 0x02];
+        // `frame_schedule` at 0x1002, its `mov r14, [rsi + 0x3558]`, then `app_notify` at 0x100c.
+        let text = [
+            0xCCu8, 0xCC, 0xAA, 0x01, 0x4C, 0x8B, 0xB6, 0x58, 0x35, 0x00, 0x00, 0xCC, 0xAA, 0x02,
+        ];
         let table = |names: &[&str]| {
             let mut t = "[build.\"1\"]
 "
@@ -1470,12 +1579,16 @@ element_layout = { aob = \"AA 21\" }",
             text: &text,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         assert_eq!(
             scan.frame_requests(),
             Ok(Found {
                 rva: 0x1002,
-                target: FrameRequests { notify_rva: 0x1006 }
+                target: FrameRequests {
+                    notify_rva: 0x100c,
+                    callbacks: 0x3558
+                }
             })
         );
         let one = SignatureSet::parse(&table(&[FRAME_SCHEDULE])).unwrap();
@@ -1485,10 +1598,24 @@ element_layout = { aob = \"AA 21\" }",
             text: &text,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         assert_eq!(
             scan.frame_requests(),
             Err(LocatorError::Missing(APP_NOTIFY))
+        );
+        // Without the list's load the offset is not known: nothing is guessed.
+        let bare = [0xCCu8, 0xCC, 0xAA, 0x01, 0xCC, 0xCC, 0xAA, 0x02];
+        let scan = Scan {
+            sigs: both.select(&version("1")).unwrap().1,
+            text: &bare,
+            text_rva: 0x1000,
+            image_len: 0x2000,
+            structural: None,
+        };
+        assert_eq!(
+            scan.frame_requests(),
+            Err(LocatorError::NoOffset(FRAME_SCHEDULE, 0x1002))
         );
     }
 
@@ -1517,6 +1644,7 @@ element_layout = { aob = \"AA 21\" }",
                 text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_input()
         }
@@ -1553,6 +1681,7 @@ element_layout = { aob = \"AA 21\" }",
             text: &[0xCC, 0xAA, 0x07],
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         assert_eq!(
             scan.element_text(),
@@ -1594,6 +1723,7 @@ element_layout = { aob = \"AA 21\" }",
                 text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .element_styling()
         }
@@ -1689,6 +1819,7 @@ mod sidebar_tests {
                 text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .settings_sidebar()
         }
@@ -1728,6 +1859,7 @@ mod sidebar_tests {
                 text: &text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .settings_title()
         };
@@ -1788,6 +1920,7 @@ mod view_tests {
             text: &text,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         for (i, view) in View::ALL.into_iter().enumerate() {
             let found = scan.view_render(view).unwrap();
@@ -1833,6 +1966,7 @@ mod view_tests {
             text: &code,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         assert_eq!(scan.modifier_update().unwrap().rva, 0x1007);
     }
@@ -1879,6 +2013,7 @@ mod view_tests {
             text: &code,
             text_rva: 0x1000,
             image_len: 0x2000,
+            structural: None,
         };
         let found = scan.view_render(View::LayerHost).unwrap();
         assert_eq!(found.rva, 0x1007);
@@ -1938,6 +2073,7 @@ mod volume_tests {
             text: &[0x11, 0x22],
             text_rva: 0x1000,
             image_len,
+            structural: None,
         };
         let found = scan(0x2000).volume_load(VolumeSite::EngineClamp).unwrap();
         assert_eq!(found.rva, 0x1000 + 17);
@@ -1970,6 +2106,7 @@ mod volume_tests {
                 text,
                 text_rva: 0x1000,
                 image_len: 0x2000,
+                structural: None,
             }
             .volume_load(VolumeSite::MenuSliderMax)
             .map(|found| found.rva)
@@ -2011,6 +2148,7 @@ mod picture_url_tests {
             text: &[],
             text_rva: 0,
             image_len: 0,
+            structural: None,
         };
         assert_eq!(
             scan.picture_url(PictureUrl::Avatar),

@@ -3,6 +3,9 @@
 //! part 2). Read-only; fails (exit code 1) unless every signature resolves and, for a Phoenix exe
 //! (`DiscordPhoenix` in its path), every locator finds its target. `--no-addresses` prints names
 //! and statuses only, for logs that anyone can read (`.github/workflows/signatures.yml`).
+//!
+//! The structural locators (2.4.22) run too: their targets get their own rows, and an AOB entry
+//! they find is marked as found structurally, so a build without a table passes on them.
 
 use crate::tf;
 use anyhow::{Context, Result};
@@ -65,6 +68,7 @@ fn lines(report: &Report, addresses: bool, l10n: &Localizer) -> Vec<String> {
     let Some(table) = &report.table else {
         out.push(l10n.t("cli-check-no-table"));
         out.extend(locator_lines(report, addresses, l10n));
+        out.extend(structural_lines(report, addresses, l10n));
         return out;
     };
     out.push(tf(l10n, "cli-check-table", &[("key", table)]));
@@ -74,9 +78,10 @@ fn lines(report: &Report, addresses: bool, l10n: &Localizer) -> Vec<String> {
         l10n.t("cli-check-head-address"),
     ])
     .chain(report.entries.iter().map(|e| {
-        let (status, address) = match &e.result {
-            Ok(rva) => (l10n.t("cli-check-found"), format!("{rva:#010x}")),
-            Err(why) => (describe(why, l10n), "-".to_string()),
+        let (status, address) = match (&e.result, report.structural_rva(&e.name)) {
+            (Ok(rva), _) => (l10n.t("cli-check-found"), format!("{rva:#010x}")),
+            (Err(_), Some(rva)) => (l10n.t("cli-check-structural-found"), format!("{rva:#010x}")),
+            (Err(why), None) => (describe(why, l10n), "-".to_string()),
         };
         [e.name.clone(), status, address]
     }))
@@ -99,6 +104,36 @@ fn lines(report: &Report, addresses: bool, l10n: &Localizer) -> Vec<String> {
         ],
     ));
     out.extend(locator_lines(report, addresses, l10n));
+    out.extend(structural_lines(report, addresses, l10n));
+    out
+}
+
+/// The structural locators' targets: one row each with its RVAs, or why it missed.
+fn structural_lines(report: &Report, addresses: bool, l10n: &Localizer) -> Vec<String> {
+    let Some(targets) = &report.structural else {
+        return vec![l10n.t("cli-check-structural-none")];
+    };
+    let rows = targets.report();
+    let mut out = vec![l10n.t("cli-check-structural")];
+    let name = rows.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+    for (n, r) in &rows {
+        let detail = match r {
+            Ok(_) if !addresses => l10n.t("cli-check-found"),
+            Err(_) if !addresses => l10n.t("cli-check-missed"),
+            Ok(found) => format!("{}  {found}", l10n.t("cli-check-found")),
+            Err(why) => format!("{}: {why}", l10n.t("cli-check-missed")),
+        };
+        out.push(format!("  {n:<name$}  {detail}"));
+    }
+    let found = rows.iter().filter(|(_, r)| r.is_ok()).count();
+    out.push(tf(
+        l10n,
+        "cli-check-summary",
+        &[
+            ("found", &found.to_string()),
+            ("total", &rows.len().to_string()),
+        ],
+    ));
     out
 }
 
@@ -174,6 +209,7 @@ mod tests {
             entries,
             skipped: Vec::new(),
             locators: Vec::new(),
+            structural: None,
         }
     }
 
@@ -200,8 +236,57 @@ mod tests {
     fn a_missing_table_is_said_and_no_rows_follow() {
         let l10n = Localizer::new("en");
         let out = lines(&report(None, Vec::new()), true, &l10n);
-        assert_eq!(out.last(), Some(&l10n.t("cli-check-no-table")));
-        assert_eq!(out.len(), 2);
+        assert_eq!(out[1], l10n.t("cli-check-no-table"));
+        assert_eq!(out.last(), Some(&l10n.t("cli-check-structural-none")));
+        assert_eq!(out.len(), 3);
+    }
+
+    /// A build without a table passes on the structural targets, and an AOB entry the structural
+    /// locator finds is marked so.
+    #[test]
+    fn structural_targets_get_rows_and_cover_aob_misses() {
+        use phoecord_sigs::targets::{Http, Targets};
+        let targets = Targets {
+            http: Ok(Http {
+                send: 0x41c510,
+                poll_vtable: 0x17a97788,
+                poll: 0x421be0,
+                request: phoecord_sigs::locate::http::RequestLayout {
+                    body: 0x78,
+                    url: 0xb0,
+                    method: 0xf8,
+                    size: 0x168,
+                },
+                response: Err("not decoded".into()),
+            }),
+            allocator: Err("needs the http transport".into()),
+            gateway_frames: Err("x".into()),
+            gateway_send: Ok(0x49e5f0),
+            gateway_send_text: Err("x".into()),
+            frames: Err("x".into()),
+        };
+        let mut r = report(
+            Some("1.0.0.1"),
+            vec![Entry {
+                name: "http_send".into(),
+                result: Err(ResolveError::NotFound),
+            }],
+        );
+        r.structural = Some(targets);
+        let l10n = Localizer::new("en");
+        let text = lines(&r, true, &l10n).join("\n");
+        for part in [
+            l10n.t("cli-check-structural"),
+            l10n.t("cli-check-structural-found"),
+            "0x0041c510".into(),
+            "gateway_send".into(),
+            "0x0049e5f0".into(),
+        ] {
+            assert!(text.contains(&part), "{part} not in {text}");
+        }
+        assert!(r.passed(), "the one AOB miss is found structurally");
+        r.table = None;
+        assert!(!r.passed(), "no table and structural misses");
     }
 
     #[test]

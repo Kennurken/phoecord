@@ -6,30 +6,28 @@
 //! own process ([`super::detour`]), so a wrong offset costs one refused read, not a crash, and the
 //! tests read from plain byte buffers on every OS.
 //!
-//! The layout is the one `send` reads in Phoenix `0.1.0.2208` (private recon notes, 2.1.5 second
-//! pass). Every field is checked before it is trusted; a request that does not look right is
-//! reported as [`AbiError`] and the detour lets it through untouched.
+//! Where the body, URL and method are moves between builds as fields are added to the request, so
+//! it is a runtime [`HttpLayout`] decoded from `send`'s own code by the structural locator (2.4.22),
+//! not a constant. Every field is checked before it is trusted; a request that does not look right
+//! is reported as [`AbiError`] and the detour lets it through untouched.
 //!
-//! | Offset | Field | Status in the recon notes |
-//! |:---|:---|:---|
-//! | `+0x18` | `HeaderMap` entries: `Vec` of `0x68`-byte buckets (capacity, pointer, length) | verified live (2026-11-27, see [`read_headers`]) |
-//! | `+0x60` | body tag: `0` none, `1` `bytes::Bytes`, others not decoded | tags 0 and 1 verified |
-//! | `+0x68` | `bytes::Bytes`: four words, in memory vtable, pointer, length, data | verified, word order checked live (see [`BYTES_PTR`]) |
-//! | `+0x98` | URL `String`: capacity, pointer, length | verified |
-//! | `+0xc0` | `http::Method`, 24 bytes | inferred (see [`decode_method`]) |
+//! | Field | 0.1.0.2208 | 0.1.0.2498 | Notes |
+//! |:---|:---|:---|:---|
+//! | `HeaderMap` entries: `Vec` of `0x68`-byte buckets (capacity, pointer, length) | `+0x18` | `+0x18` | the request starts with its `HeaderMap`; verified live on 2208 (2026-11-27, see [`read_headers`]) |
+//! | body tag: `0` none, `1` `bytes::Bytes`, others not decoded ([`HttpLayout::body`]) | `+0x60` | `+0x78` | tags 0 and 1 verified on 2208 |
+//! | `bytes::Bytes`: four words, in memory vtable, pointer, length, data | tag `+8` | tag `+8` | word order checked live on 2208 (see [`BYTES_PTR`]) |
+//! | URL `String`: capacity, pointer, length ([`HttpLayout::url`]) | `+0x98` | `+0xb0` | verified on 2208 |
+//! | `http::Method`, 24 bytes ([`HttpLayout::method`]) | `+0xc0` | `+0xf8` | inferred (see [`decode_method`]) |
 
+pub use crate::structural::{HttpLayout, Response as ResponseKind};
 use std::fmt;
 use std::ops::Range;
 
-/// Offset of the body tag in the request.
-pub const BODY_TAG: usize = 0x60;
-/// Offset of the `bytes::Bytes` of a tag-1 body.
-pub const BODY_BYTES: usize = 0x68;
-/// Offset of the URL `String` (capacity, pointer, length).
-pub const URL: usize = 0x98;
-/// Offset of the `http::Method`.
-pub const METHOD: usize = 0xc0;
-/// Size of `http::Method` in this build.
+/// Offset of the `bytes::Bytes` of a tag-1 body: right after the body tag.
+pub fn body_bytes(layout: &HttpLayout) -> usize {
+    layout.body + 8
+}
+/// Size of `http::Method` (`http` 1.x).
 pub const METHOD_LEN: usize = 0x18;
 
 /// Word index of the data pointer inside `Bytes`. `bytes` 1.x declares `ptr, len, data, vtable`,
@@ -162,13 +160,18 @@ fn word_at(raw: &[u8], at: usize) -> usize {
     u64::from_le_bytes(b) as usize
 }
 
-/// Method and URL of the request at `req`.
-pub fn read_head(mem: &dyn Memory, req: usize) -> Result<RequestHead, AbiError> {
+/// Method and URL of the request at `req`, laid out as `layout` says.
+pub fn read_head(
+    mem: &dyn Memory,
+    req: usize,
+    layout: &HttpLayout,
+) -> Result<RequestHead, AbiError> {
     let word = |off: usize| {
         let at = req + off;
         mem.word(at).ok_or(AbiError::Unreadable(at))
     };
-    let (cap, ptr, len) = (word(URL)?, word(URL + 8)?, word(URL + 16)?);
+    let url = layout.url;
+    let (cap, ptr, len) = (word(url)?, word(url + 8)?, word(url + 16)?);
     if ptr == 0 || len == 0 || len > cap || len > MAX_URL {
         return Err(AbiError::BadUrl);
     }
@@ -181,8 +184,8 @@ pub fn read_head(mem: &dyn Memory, req: usize) -> Result<RequestHead, AbiError> 
         return Err(AbiError::NotHttp);
     }
     let mut raw = [0u8; METHOD_LEN];
-    if !mem.read(req + METHOD, &mut raw) {
-        return Err(AbiError::Unreadable(req + METHOD));
+    if !mem.read(req + layout.method, &mut raw) {
+        return Err(AbiError::Unreadable(req + layout.method));
     }
     Ok(RequestHead {
         method: decode_method(mem, &raw)?,
@@ -192,14 +195,14 @@ pub fn read_head(mem: &dyn Memory, req: usize) -> Result<RequestHead, AbiError> 
 
 /// The body of the request at `req`. `image` is the client module's address range: the `Bytes`
 /// vtable is a static of the client, so a vtable word outside it means the reading is wrong.
-pub fn read_body(mem: &dyn Memory, req: usize, image: Range<usize>) -> Body {
-    let Some(tag) = mem.word(req + BODY_TAG) else {
+pub fn read_body(mem: &dyn Memory, req: usize, image: Range<usize>, layout: &HttpLayout) -> Body {
+    let Some(tag) = mem.word(req + layout.body) else {
         return Body::Opaque;
     };
     match tag {
         0 => Body::None,
         1 => {
-            let w = |i: usize| mem.word(req + BODY_BYTES + 8 * i);
+            let w = |i: usize| mem.word(req + body_bytes(layout) + 8 * i);
             let (Some(ptr), Some(len), Some(vtable)) =
                 (w(BYTES_PTR), w(BYTES_LEN), w(BYTES_VTABLE))
             else {
@@ -349,9 +352,13 @@ pub fn read_headers(
 }
 
 /// The response side (2.2.2 part 2): what `poll` of the response future writes through its first
-/// argument. Read live on Phoenix `0.1.0.2208` (private recon notes): the first word is `0` for a
-/// ready, successful answer; the status is a `u16`; the body is a `Vec<u8>` the client owns
-/// (capacity, pointer, length), not a `Bytes`.
+/// argument when the build hands answers back whole ([`ResponseKind::Buffered`], decoded per build
+/// by the structural locator: `poll` writes at most `0x80` bytes). Read live on Phoenix
+/// `0.1.0.2208` (private recon notes): the first word is `0` for a ready, successful answer; the
+/// status is a `u16`; the body is a `Vec<u8>` the client owns (capacity, pointer, length), not a
+/// `Bytes`. A build that streams its answers ([`ResponseKind::Streamed`], 0.1.0.2498) writes a
+/// `0x1c8`-byte output whose body is a boxed stream read after `poll`: nothing here reads or
+/// writes it, and its answers pass untouched.
 pub const POLL_READY_OK: usize = 0;
 /// Offset of the body `Vec<u8>` in the `poll` output: capacity, pointer, length.
 pub const RESP_BODY: usize = 0x60;
@@ -368,9 +375,17 @@ pub struct Response {
     pub ptr: usize,
 }
 
-/// The `poll` output at `out`: `None` while the future is pending or failed (left alone), else the
-/// answer. A field that does not look right is an error, and the answer passes untouched.
-pub fn read_response(mem: &dyn Memory, out: usize) -> Option<Result<Response, AbiError>> {
+/// The `poll` output at `out`: `None` while the future is pending or failed, or when the build
+/// does not hand its answers back whole (left alone), else the answer. A field that does not look
+/// right is an error, and the answer passes untouched.
+pub fn read_response(
+    mem: &dyn Memory,
+    out: usize,
+    layout: &HttpLayout,
+) -> Option<Result<Response, AbiError>> {
+    if layout.response != ResponseKind::Buffered {
+        return None;
+    }
     if mem.word(out)? != POLL_READY_OK {
         return None;
     }
@@ -442,6 +457,13 @@ pub fn ready_output(status: u16, cap: usize, ptr: usize, len: usize) -> [u8; POL
 mod tests {
     use super::*;
 
+    /// The 0.1.0.2208 layout the tests' fake requests are built with.
+    const L: HttpLayout = HttpLayout::AOB_TABLE;
+    const URL: usize = L.url;
+    const METHOD: usize = L.method;
+    const BODY_TAG: usize = L.body;
+    const BODY_BYTES: usize = L.body + 8;
+
     /// Separate regions of fake memory; a read must fall inside one of them.
     struct Fake(Vec<(usize, Vec<u8>)>);
 
@@ -501,14 +523,14 @@ mod tests {
     fn reads_method_url_and_body() {
         let mem = request("https://discord.com/api/v9/science", 2, Some(br#"{"a":1}"#));
         assert_eq!(
-            read_head(&mem, REQ).unwrap(),
+            read_head(&mem, REQ, &L).unwrap(),
             RequestHead {
                 method: "POST".into(),
                 url: "https://discord.com/api/v9/science".into()
             }
         );
         assert_eq!(
-            read_body(&mem, REQ, IMAGE),
+            read_body(&mem, REQ, IMAGE, &L),
             Body::Bytes(br#"{"a":1}"#.to_vec())
         );
     }
@@ -524,31 +546,79 @@ mod tests {
         patch(&mut mem, 0x68, VTABLE);
         patch(&mut mem, 0x70, BODY_AT);
         patch(&mut mem, 0x78, 2);
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::Bytes(b"{}".to_vec()));
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::Bytes(b"{}".to_vec()));
+    }
+
+    /// 0.1.0.2498 moved the fields (body `+0x78`, URL `+0xb0`, method `+0xf8`): a request read
+    /// with its decoded layout reads, with the old one it is refused, never misread.
+    #[test]
+    fn the_phoenix_2498_layout_reads_with_its_own_offsets() {
+        let l = HttpLayout {
+            body: 0x78,
+            url: 0xb0,
+            method: 0xf8,
+            response: ResponseKind::Streamed { status: 0x1c0 },
+        };
+        let url = "https://discord.com/api/v9/science";
+        let mut req = vec![0u8; 0x168];
+        put(&mut req, l.url, url.len());
+        put(&mut req, l.url + 8, URL_AT);
+        put(&mut req, l.url + 16, url.len());
+        req[l.method] = 2;
+        put(&mut req, l.body, 1);
+        put(&mut req, body_bytes(&l) + 8 * BYTES_VTABLE, VTABLE);
+        put(&mut req, body_bytes(&l) + 8 * BYTES_PTR, BODY_AT);
+        put(&mut req, body_bytes(&l) + 8 * BYTES_LEN, 2);
+        let mem = Fake(vec![
+            (URL_AT, url.as_bytes().to_vec()),
+            (BODY_AT, b"{}".to_vec()),
+            (REQ, req),
+        ]);
+        let head = read_head(&mem, REQ, &l).unwrap();
+        assert_eq!((head.method.as_str(), head.url.as_str()), ("POST", url));
+        assert_eq!(read_body(&mem, REQ, IMAGE, &l), Body::Bytes(b"{}".to_vec()));
+        assert_eq!(read_head(&mem, REQ, &L), Err(AbiError::BadUrl));
+    }
+
+    /// A streamed answer is never read: its output is not the `0x80`-byte one.
+    #[test]
+    fn a_streamed_answer_is_left_alone() {
+        let mem = ready(200, b"{}");
+        let streamed = HttpLayout {
+            response: ResponseKind::Streamed { status: 0x1c0 },
+            ..L
+        };
+        assert!(read_response(&mem, OUT, &streamed).is_none());
+        let unknown = HttpLayout {
+            response: ResponseKind::Unknown,
+            ..L
+        };
+        assert!(read_response(&mem, OUT, &unknown).is_none());
+        assert!(read_response(&mem, OUT, &L).is_some());
     }
 
     #[test]
     fn a_request_without_body_has_none() {
         let mem = request("https://discord.com/api/v9/users/@me", 1, None);
-        assert_eq!(read_head(&mem, REQ).unwrap().method, "GET");
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::None);
+        assert_eq!(read_head(&mem, REQ, &L).unwrap().method, "GET");
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::None);
     }
 
     #[test]
     fn a_vtable_outside_the_image_makes_the_body_opaque() {
         let mut mem = request("https://discord.com/api/v9/x", 2, Some(b"{}"));
         patch(&mut mem, BODY_BYTES + 8 * BYTES_VTABLE, 0x42);
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::Opaque);
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::Opaque);
     }
 
     #[test]
     fn unknown_body_tags_and_huge_bodies_are_opaque() {
         let mut mem = request("https://discord.com/api/v9/x", 2, Some(b"{}"));
         patch(&mut mem, BODY_TAG, 2);
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::Opaque);
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::Opaque);
         patch(&mut mem, BODY_TAG, 1);
         patch(&mut mem, BODY_BYTES + 8 * BYTES_LEN, MAX_BODY + 1);
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::Opaque);
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::Opaque);
     }
 
     #[test]
@@ -556,27 +626,33 @@ mod tests {
         let mut mem = request("https://discord.com/api/v9/x", 1, None);
         // Length over capacity.
         patch(&mut mem, URL, 2);
-        assert_eq!(read_head(&mem, REQ), Err(AbiError::BadUrl));
+        assert_eq!(read_head(&mem, REQ, &L), Err(AbiError::BadUrl));
         // Null pointer.
         patch(&mut mem, URL, 100);
         patch(&mut mem, URL + 8, 0);
-        assert_eq!(read_head(&mem, REQ), Err(AbiError::BadUrl));
+        assert_eq!(read_head(&mem, REQ, &L), Err(AbiError::BadUrl));
         // A pointer to unreadable memory.
         patch(&mut mem, URL + 8, 0xdead_0000);
-        assert_eq!(read_head(&mem, REQ), Err(AbiError::Unreadable(0xdead_0000)));
+        assert_eq!(
+            read_head(&mem, REQ, &L),
+            Err(AbiError::Unreadable(0xdead_0000))
+        );
     }
 
     #[test]
     fn a_url_that_is_not_http_is_refused() {
         let mem = request("C:\\Windows\\win.ini", 1, None);
-        assert_eq!(read_head(&mem, REQ), Err(AbiError::NotHttp));
+        assert_eq!(read_head(&mem, REQ, &L), Err(AbiError::NotHttp));
     }
 
     #[test]
     fn an_unreadable_request_is_reported() {
         let mem = Fake(Vec::new());
-        assert_eq!(read_head(&mem, REQ), Err(AbiError::Unreadable(REQ + URL)));
-        assert_eq!(read_body(&mem, REQ, IMAGE), Body::Opaque);
+        assert_eq!(
+            read_head(&mem, REQ, &L),
+            Err(AbiError::Unreadable(REQ + URL))
+        );
+        assert_eq!(read_body(&mem, REQ, IMAGE, &L), Body::Opaque);
     }
 
     #[test]
@@ -642,7 +718,7 @@ mod tests {
     #[test]
     fn a_ready_answer_reads_status_and_body() {
         let mem = ready(200, br#"{"a":1}"#);
-        let r = read_response(&mem, OUT).unwrap().unwrap();
+        let r = read_response(&mem, OUT, &L).unwrap().unwrap();
         assert_eq!((r.status, r.body.as_slice()), (200, &br#"{"a":1}"#[..]));
         assert_eq!((r.cap, r.ptr), (12, RBODY));
     }
@@ -650,7 +726,7 @@ mod tests {
     #[test]
     fn an_empty_204_has_an_unallocated_body() {
         let mem = ready(204, b"");
-        let r = read_response(&mem, OUT).unwrap().unwrap();
+        let r = read_response(&mem, OUT, &L).unwrap().unwrap();
         assert_eq!((r.status, r.body.len(), r.ptr), (204, 0, 1));
     }
 
@@ -658,12 +734,15 @@ mod tests {
     fn pending_and_wrong_fields_are_left_alone() {
         let mut mem = ready(200, b"{}");
         patch_out(&mut mem, 0, usize::MAX - 1);
-        assert!(read_response(&mem, OUT).is_none(), "pending");
+        assert!(read_response(&mem, OUT, &L).is_none(), "pending");
         let mut mem = ready(200, b"{}");
         patch_out(&mut mem, RESP_BODY + 16, 99);
-        assert_eq!(read_response(&mem, OUT), Some(Err(AbiError::BadBody)));
+        assert_eq!(read_response(&mem, OUT, &L), Some(Err(AbiError::BadBody)));
         let mem = ready(42, b"{}");
-        assert_eq!(read_response(&mem, OUT), Some(Err(AbiError::BadStatus(42))));
+        assert_eq!(
+            read_response(&mem, OUT, &L),
+            Some(Err(AbiError::BadStatus(42)))
+        );
     }
 
     #[test]
@@ -675,13 +754,13 @@ mod tests {
             "empty headers"
         );
         let mem = Fake(vec![(OUT, out.to_vec()), (RBODY, body.to_vec())]);
-        let r = read_response(&mem, OUT).unwrap().unwrap();
+        let r = read_response(&mem, OUT, &L).unwrap().unwrap();
         assert_eq!((r.status, r.body.as_slice()), (200, &body[..]));
         assert_eq!((r.cap, r.ptr), (16, RBODY));
         // A 204 without a body: the same empty `Vec` the client itself writes.
         let out = ready_output(204, 0, 1, 0);
         let mem = Fake(vec![(OUT, out.to_vec())]);
-        let r = read_response(&mem, OUT).unwrap().unwrap();
+        let r = read_response(&mem, OUT, &L).unwrap().unwrap();
         assert_eq!((r.status, r.body.len(), r.cap, r.ptr), (204, 0, 0, 1));
     }
 

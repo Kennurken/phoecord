@@ -130,7 +130,14 @@ mod windows {
         let base = image.start;
         let abs = |rva: u32| base + rva as usize;
         let send = found.send.as_ref().ok().map(|f| abs(f.rva));
-        let poll_vtable = found.poll.as_ref().ok().map(|f| abs(f.rva));
+        // Answers are read in-process only when the build hands them back whole (2.4.22).
+        let poll_vtable = found
+            .poll
+            .as_ref()
+            .ok()
+            .filter(|_| found.responses())
+            .map(|f| abs(f.rva));
+        let layout = found.layout.clone().ok();
         let bytes_static = found.bytes_static.as_ref().ok().map(|f| abs(f.rva));
         let gateway_send = found.gateway_send.as_ref().ok().map(|f| abs(f.rva));
         let send_text = found.send_text.as_ref().ok().map(|f| (abs(f.rva), f.rva));
@@ -158,7 +165,7 @@ mod windows {
                 None
             }
         };
-        let Some(send) = send else {
+        let (Some(send), Some(layout)) = (send, layout) else {
             // `is_active` needs every locator, so this cannot happen; refuse rather than guess.
             log("in-process: no send locator although the transport is on; nothing hooked");
             return mark_failed(launched, text_hash, &log);
@@ -176,6 +183,7 @@ mod windows {
                 poll_vtable,
                 bytes_static,
                 allocator,
+                layout,
             };
             // SAFETY: every address is the unique match of its locator inside this image.
             unsafe {

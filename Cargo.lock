@@ -3661,6 +3661,7 @@ dependencies = [
  "phoecord-i18n",
  "phoecord-plugin-runtime",
  "phoecord-plugins",
+ "phoecord-sigs",
  "phoecord-transport",
  "retour",
  "serde",

@@ -49,6 +49,7 @@ pub fn with_scan<R>(f: impl FnOnce(usize, &Scan<'_>) -> Result<R, String>) -> Re
             text: bytes,
             text_rva: text.virtual_address,
             image_len: image.len() as u32,
+            structural: None,
         },
     )
 }

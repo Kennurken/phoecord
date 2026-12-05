@@ -106,6 +106,8 @@ pub struct Targets {
     pub bytes_static: Option<usize>,
     /// `__rust_alloc` and `__rust_dealloc`; `None` leaves response bodies unchanged.
     pub allocator: Option<(usize, usize)>,
+    /// Where this build's request keeps its fields and how its answers come back (2.4.22).
+    pub layout: abi::HttpLayout,
 }
 
 struct State {
@@ -117,6 +119,7 @@ struct State {
     poll_vtable: Option<usize>,
     bytes_static: Option<usize>,
     allocator: Option<(usize, usize)>,
+    layout: abi::HttpLayout,
     /// Response future (data pointer) → the request it answers.
     futures: Mutex<HashMap<usize, (String, String)>>,
 }
@@ -254,6 +257,7 @@ pub unsafe fn prepare(
         poll_vtable: targets.poll_vtable,
         bytes_static: targets.bytes_static,
         allocator: targets.allocator,
+        layout: targets.layout,
         futures: Mutex::new(HashMap::new()),
     };
     if STATE.set(state).is_err() {
@@ -479,6 +483,15 @@ fn leaked(state: &State) {
 /// Builds a local reply's state in the client's memory and leaves it for `on_sent`. Without the
 /// allocator shims, or when the client's allocator refuses, the request is sent unchanged.
 fn prepare_reply(state: &State, status: u16, body: Vec<u8>, method: &str, route: &str) {
+    // A reply's `poll` writes the whole-body answer of `abi::ready_output`; a build whose answers
+    // have another shape would read it wrong, so the request goes out unchanged there.
+    if state.layout.response != abi::ResponseKind::Buffered {
+        return once(state, LOG_REPLY, || {
+            format!(
+                "http_send: {method} {route}: this build's answers are not whole-body, a local reply is not applied; request sent unchanged"
+            )
+        });
+    }
     let Some((alloc, dealloc)) = state.allocator else {
         return once(state, LOG_REPLY, || {
             format!(
@@ -574,7 +587,7 @@ fn observe_request(state: &State, request: usize) {
         "http_send: first request seen".into()
     });
     let mem = ProcessMemory;
-    let head = match abi::read_head(&mem, request) {
+    let head = match abi::read_head(&mem, request, &state.layout) {
         Ok(h) => h,
         Err(e) => return abi_error(state, &e),
     };
@@ -595,7 +608,7 @@ fn observe_request(state: &State, request: usize) {
     if !state.sink.wants(&head.method, &head.url) {
         return;
     }
-    let body = match abi::read_body(&mem, request, state.image.clone()) {
+    let body = match abi::read_body(&mem, request, state.image.clone(), &state.layout) {
         Body::None => None,
         Body::Bytes(b) => Some(b),
         Body::Opaque => {
@@ -643,7 +656,7 @@ fn replace_request_body(state: &State, request: usize, new: Vec<u8>, method: &st
         });
     };
     let mem = ProcessMemory;
-    let at = |i: usize| request + abi::BODY_BYTES + 8 * i;
+    let at = |i: usize| request + abi::body_bytes(&state.layout) + 8 * i;
     let (Some(old_vt), Some(old_ptr), Some(old_len), Some(old_data)) = (
         mem.word(at(abi::BYTES_VTABLE)),
         mem.word(at(abi::BYTES_PTR)),
@@ -686,7 +699,7 @@ fn observe_response(state: &State, out: usize, future: usize) {
         "http_poll: first poll seen".into()
     });
     let mem = ProcessMemory;
-    let Some(read) = abi::read_response(&mem, out) else {
+    let Some(read) = abi::read_response(&mem, out, &state.layout) else {
         return;
     };
     let Some((method, url)) = state

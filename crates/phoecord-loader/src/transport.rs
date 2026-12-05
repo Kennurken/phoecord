@@ -626,6 +626,7 @@ mod tests {
 
     fn found(send: bool, poll: bool, registry: bool, gateway_send: bool) -> HookPlan {
         let mut plan = HookPlan::none();
+        plan.layout = Ok(crate::structural::HttpLayout::AOB_TABLE);
         if gateway_send {
             plan.gateway_send = Ok(Found {
                 rva: 4,

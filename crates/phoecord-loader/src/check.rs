@@ -10,13 +10,19 @@
 //! [`transport_plan`] is the same check as the in-process transport sees it: the hook locators of
 //! [`crate::found`] run on the exe on disk and give a [`Plan`]. `phoecord launch --channel
 //! phoenix` picks the launch's transport from it (2.2.8).
+//!
+//! Both also run the structural locators ([`crate::structural`], 2.4.22) on the exe: a target they
+//! find counts as found even when the AOB table misses it or there is no table for the build, as
+//! it does for the loader.
 
 use crate::found::{HookPlan, Scan};
 use crate::locators::{self, Image, LocatorError};
 use crate::pe::Pe;
 use crate::plan::Plan;
 use crate::signatures::{ResolveError, SignatureError, SignatureSet, resolve_all};
+use crate::structural::Structural;
 use crate::version::{self, ClientVersion, VersionError};
+use phoecord_sigs::targets::Targets;
 use std::{fmt, io, path::Path};
 
 #[derive(Debug)]
@@ -131,26 +137,72 @@ pub struct Report {
     pub skipped: Vec<(String, SignatureError)>,
     /// The typed locators, in a fixed order.
     pub locators: Vec<LocatorEntry>,
+    /// The structural locators' targets; `None` for an exe they cannot read (not x86-64, no
+    /// function table).
+    pub structural: Option<Targets>,
 }
 
 impl Report {
+    /// Entries found by their signature, or by the structural locator of the same name.
     pub fn found(&self) -> usize {
-        self.entries.iter().filter(|e| e.result.is_ok()).count()
+        self.entries
+            .iter()
+            .filter(|e| e.result.is_ok() || self.structural_rva(&e.name).is_some())
+            .count()
     }
 
-    /// Everything resolved: a table was picked, it is not empty, every entry matched exactly once
-    /// and no signature file was skipped (a skipped file may hold entries nobody checked).
+    /// The RVA the structural locators found for a signature name they cover.
+    pub fn structural_rva(&self, name: &str) -> Option<u32> {
+        let targets = self.structural.clone()?;
+        crate::structural::Structural { targets }.rva(name)?.ok()
+    }
+
+    /// Every structural target was found.
+    pub fn structural_passed(&self) -> bool {
+        self.structural
+            .as_ref()
+            .is_some_and(|t| t.report().iter().all(|(_, r)| r.is_ok()))
+    }
+
+    /// Everything resolved, and no signature file was skipped (a skipped file may hold entries
+    /// nobody checked): either a table was picked, it is not empty and every entry matched
+    /// exactly once or was found structurally; or there is no table and every structural target
+    /// was found.
     pub fn passed(&self) -> bool {
-        self.table.is_some()
-            && !self.entries.is_empty()
-            && self.found() == self.entries.len()
-            && self.skipped.is_empty()
+        let table =
+            self.table.is_some() && !self.entries.is_empty() && self.found() == self.entries.len();
+        let structural_only = self.table.is_none() && self.structural_passed();
+        (table || structural_only) && self.skipped.is_empty()
     }
 
-    /// Every typed locator found its target.
+    /// Every typed locator found its target, or the structural locators found the same one.
     pub fn locators_passed(&self) -> bool {
-        self.locators.iter().all(|l| l.result.is_ok())
+        self.locators.iter().all(|l| {
+            l.result.is_ok()
+                || match l.name {
+                    "http_send" => self.structural_rva(crate::found::HTTP_SEND).is_some(),
+                    "allocator" => {
+                        self.structural_rva(crate::found::RUST_ALLOC).is_some()
+                            && self.structural_rva(crate::found::RUST_DEALLOC).is_some()
+                    }
+                    _ => false,
+                }
+        })
     }
+}
+
+/// The structural targets of the exe in `exe`, from `%LOCALAPPDATA%\PhoeCord\locators.json`
+/// when this locator code already ran on the same build, else located now (seconds) and
+/// remembered there.
+pub fn structural(exe: &[u8], version: &ClientVersion) -> Option<Targets> {
+    let pe = Pe::parse(exe).ok()?;
+    let cache = crate::structural::Cache::default_path(std::env::var_os("LOCALAPPDATA"));
+    crate::structural::cached_or(
+        cache.as_deref(),
+        &crate::structural::build_key(version),
+        || crate::structural::locate(&pe, pe.image_base as usize, None),
+    )
+    .map(|(t, _)| t)
 }
 
 /// Checks the bytes of a client exe against every table in `signatures_dir`.
@@ -175,12 +227,14 @@ pub fn check(exe: &[u8], signatures_dir: &Path) -> Result<Report, CheckError> {
         }
         None => (None, Vec::new()),
     };
+    let structural = structural(exe, &version);
     Ok(Report {
         version,
         table,
         entries,
         skipped,
         locators: locate_all(exe),
+        structural,
     })
 }
 
@@ -202,15 +256,22 @@ pub fn transport_plan(
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
     let (set, _skipped) = SignatureSet::load_with_builtin(Some(signatures_dir));
-    let plan = match set.select(&version) {
-        Some((_, sigs)) => Plan::from_hooks(&HookPlan::locate(&Scan {
+    let structural = structural(exe, &version).map(|targets| Structural { targets });
+    let plan = match (set.select(&version), &structural) {
+        (Some((_, sigs)), _) => Some(sigs),
+        // No table: what the structural locators find alone, as the loader does.
+        (None, Some(_)) => Some(&[][..]),
+        (None, None) => None,
+    }
+    .map_or_else(Plan::unknown_build, |sigs| {
+        Plan::from_hooks(&HookPlan::locate(&Scan {
             sigs,
             text,
             text_rva: version.text_rva,
             image_len,
-        })),
-        None => Plan::unknown_build(),
-    };
+            structural: structural.as_ref(),
+        }))
+    });
     Ok((version, plan))
 }
 

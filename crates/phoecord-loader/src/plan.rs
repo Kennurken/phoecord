@@ -152,8 +152,10 @@ impl Plan {
     /// the same plan from `Discord.exe` on disk ([`crate::check::transport_plan`]).
     pub fn from_hooks(hooks: &HookPlan) -> Plan {
         Plan::resolve(|target| match target {
-            Target::Net(EntryPoint::Request) => probe(&hooks.send),
-            Target::Net(EntryPoint::Response) => probe(&hooks.poll),
+            Target::Net(EntryPoint::Request) => {
+                probe(&hooks.send).and(hooks.layout.as_ref().map(|_| ()).map_err(Clone::clone))
+            }
+            Target::Net(EntryPoint::Response) => probe(&hooks.poll).and(hooks.response_layout()),
             Target::Net(EntryPoint::Dispatch) => probe(&hooks.inflate),
             Target::Net(EntryPoint::Send) => match &hooks.send_text {
                 Ok(_) => Ok(()),
@@ -371,9 +373,41 @@ mod tests {
             rva: 3,
             target: GatewayInflate,
         });
+        hooks.layout = Ok(crate::structural::HttpLayout::AOB_TABLE);
         let plan = Plan::from_hooks(&hooks);
         assert_eq!(plan.route(EntryPoint::Request), &Route::InProcess);
         assert!(!plan.all_in_process());
+    }
+
+    #[test]
+    fn streamed_answers_send_the_responses_through_the_proxy() {
+        // 0.1.0.2498: `send` and `poll` found, but answers come back as a stream (2.4.22).
+        use crate::found::{Found, HookPlan, HttpPoll, HttpSend};
+        use crate::structural::{HttpLayout, Response};
+        let mut hooks = HookPlan::none();
+        hooks.send = Ok(Found {
+            rva: 1,
+            target: HttpSend,
+        });
+        hooks.poll = Ok(Found {
+            rva: 2,
+            target: HttpPoll,
+        });
+        hooks.layout = Ok(HttpLayout {
+            body: 0x78,
+            url: 0xb0,
+            method: 0xf8,
+            response: Response::Streamed { status: 0x1c0 },
+        });
+        let plan = Plan::from_hooks(&hooks);
+        assert_eq!(plan.route(EntryPoint::Request), &Route::InProcess);
+        assert!(matches!(plan.route(EntryPoint::Response), Route::Proxy(_)));
+        assert!(hooks.requests() && !hooks.responses());
+        // Without a layout neither side is read.
+        hooks.layout = Err("http layout: not found".into());
+        let plan = Plan::from_hooks(&hooks);
+        assert!(matches!(plan.route(EntryPoint::Request), Route::Proxy(_)));
+        assert!(!hooks.requests());
     }
 
     #[test]
