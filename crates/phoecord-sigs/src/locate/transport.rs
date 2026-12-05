@@ -237,3 +237,245 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
         notify,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::{DataHits, Format, Image, Pdata, Segment};
+    use crate::index::Isa;
+    use std::borrow::Cow;
+
+    const BASE: usize = 0x1_4000_0000;
+    const TEXT: usize = BASE + 0x1000;
+    const RDATA: usize = BASE + 0x8000;
+    const PDATA: usize = BASE + 0x9000;
+
+    /// A made-up Win64 image: `functions` laid out in `.text` at their RVAs, the anchor strings in
+    /// `.rdata`, and a `.pdata` entry per function.
+    struct Mock {
+        text: Vec<u8>,
+        rdata: Vec<u8>,
+        funcs: Vec<(usize, usize)>,
+    }
+
+    impl Mock {
+        fn new() -> Mock {
+            Mock {
+                text: vec![0xCC; 0x6000],
+                rdata: vec![0; 0x400],
+                funcs: Vec::new(),
+            }
+        }
+
+        /// A string in `.rdata`; its address.
+        fn string(&mut self, at: usize, s: &[u8]) -> usize {
+            self.rdata[at..at + s.len()].copy_from_slice(s);
+            RDATA + at
+        }
+
+        /// A function at `addr` made of `code`, padded with `nop`s to `size` and ending in `ret`.
+        fn func(&mut self, addr: usize, size: usize, code: &[Insn]) {
+            let mut bytes = Vec::new();
+            for insn in code {
+                let ip = addr + bytes.len();
+                match *insn {
+                    Insn::Call(to) => {
+                        bytes.push(0xE8);
+                        bytes.extend(rel32(ip + 5, to));
+                    }
+                    Insn::LeaRdx(to) => {
+                        bytes.extend([0x48, 0x8D, 0x15]);
+                        bytes.extend(rel32(ip + 7, to));
+                    }
+                    Insn::Raw(raw) => bytes.extend_from_slice(raw),
+                }
+            }
+            bytes.resize(size - 1, 0x90);
+            bytes.push(0xC3);
+            let at = addr - TEXT;
+            self.text[at..at + size].copy_from_slice(&bytes);
+            self.funcs.push((addr, addr + size));
+        }
+
+        fn image(&self) -> Image<'_> {
+            let mut funcs = self.funcs.clone();
+            funcs.sort_unstable();
+            let mut pdata = Vec::new();
+            for (start, end) in funcs {
+                pdata.extend(((start - BASE) as u32).to_le_bytes());
+                pdata.extend(((end - BASE) as u32).to_le_bytes());
+                pdata.extend(0u32.to_le_bytes());
+            }
+            let len = pdata.len();
+            let seg = |addr, bytes: Vec<u8>, executable| Segment {
+                addr,
+                bytes: Cow::Owned(bytes),
+                executable,
+                writable: false,
+            };
+            Image {
+                path: "mock.exe".into(),
+                format: Format::Pe,
+                build_id: None,
+                segments: vec![
+                    seg(TEXT, self.text.clone(), true),
+                    seg(RDATA, self.rdata.clone(), false),
+                    seg(PDATA, pdata, false),
+                ],
+                eh_frame_hdr: None,
+                arm_exidx: None,
+                pdata: Pdata::new(0x8664, BASE, PDATA, len),
+                pointer_width: 8,
+                function_starts: None,
+                data_hits: DataHits::default(),
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Insn {
+        Call(usize),
+        LeaRdx(usize),
+        Raw(&'static [u8]),
+    }
+
+    fn rel32(next: usize, to: usize) -> [u8; 4] {
+        i32::try_from(to as isize - next as isize)
+            .unwrap()
+            .to_le_bytes()
+    }
+
+    /// The gateway's shapes as both checked builds have them, at made-up addresses.
+    fn gateway() -> Mock {
+        let mut m = Mock::new();
+        let zstd = m.string(0x00, b"gateway: zstd-stream failed; reconnecting");
+        let dropped = m.string(0x40, b"gateway: background request dropped");
+        let token = m.string(0x80, b"/d/token<token>");
+        let (wrapper, inflate, handler) = (TEXT, TEXT + 0x100, TEXT + 0x1000);
+        m.func(
+            wrapper,
+            0x40,
+            &[Insn::Call(inflate), Insn::LeaRdx(zstd), Insn::Call(handler)],
+        );
+        m.func(inflate, 0x20, &[]);
+        m.func(handler, 0x1200, &[]);
+        let (sender, encoder) = (TEXT + 0x200, TEXT + 0x300);
+        m.func(
+            sender,
+            0x40,
+            &[
+                Insn::Call(encoder),
+                Insn::LeaRdx(dropped),
+                Insn::Call(encoder),
+            ],
+        );
+        m.func(encoder, 0x20, &[]);
+        let (send_text, text_sender) = (TEXT + 0x400, TEXT + 0x500);
+        m.func(send_text, 0x20, &[Insn::Call(text_sender)]);
+        m.func(text_sender, 0x20, &[Insn::LeaRdx(token)]);
+        m
+    }
+
+    #[test]
+    fn the_gateway_targets_are_found_by_their_strings_and_calls() {
+        let m = gateway();
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(
+            gateway_frames(&ix),
+            Ok(GatewayFrames {
+                inflate: TEXT + 0x100,
+                frame: TEXT + 0x1000,
+            })
+        );
+        assert_eq!(gateway_send(&ix), Ok(TEXT + 0x300));
+        assert_eq!(gateway_send_text(&ix), Ok(TEXT + 0x400));
+    }
+
+    #[test]
+    fn a_second_caller_or_a_missing_anchor_is_a_miss_not_a_guess() {
+        let mut m = gateway();
+        // Another caller of the text sender: `send_text` is no longer the only one.
+        m.func(TEXT + 0x600, 0x20, &[Insn::Call(TEXT + 0x500)]);
+        // The encoder called only once.
+        m.func(
+            TEXT + 0x200,
+            0x40,
+            &[Insn::Call(TEXT + 0x300), Insn::LeaRdx(RDATA + 0x40)],
+        );
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(gateway_send_text(&ix).is_err());
+        assert!(gateway_send(&ix).is_err());
+        let empty = Mock::new();
+        let image = empty.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(gateway_frames(&ix).is_err());
+    }
+
+    /// `frame_schedule` and its siblings, the closure's `call_once` and `App::notify`, shaped as on
+    /// both checked builds.
+    #[test]
+    fn frame_requests_follow_the_closure_to_app_notify() {
+        const MOV_RSI_RCX: &[u8] = &[0x48, 0x89, 0xCE];
+        // mov r14, [rsi + 0x3558]; cmp qword [r14 + 0x10], 0
+        const LIST: &[u8] = &[
+            0x4C, 0x8B, 0xB6, 0x58, 0x35, 0x00, 0x00, 0x49, 0x83, 0x7E, 0x10, 0x00,
+        ];
+        const SIZE_16: &[u8] = &[0xB9, 0x10, 0x00, 0x00, 0x00, 0xBA, 0x08, 0x00, 0x00, 0x00];
+        const SIZE_32: &[u8] = &[0xB9, 0x20, 0x00, 0x00, 0x00, 0xBA, 0x08, 0x00, 0x00, 0x00];
+        // mov r9d, r8d; mov r8d, edx
+        const SHUFFLE: &[u8] = &[0x45, 0x89, 0xC1, 0x41, 0x89, 0xD0];
+        let mut m = Mock::new();
+        let alloc = TEXT + 0x100;
+        let (schedule, sibling) = (TEXT + 0x200, TEXT + 0x300);
+        let (call_once, first, outer) = (TEXT + 0x400, TEXT + 0x480, TEXT + 0x500);
+        let (other, notify) = (TEXT + 0x600, TEXT + 0x700);
+        let vtable = RDATA + 0x100;
+        for (i, word) in [0, 0x10, 8, call_once].into_iter().enumerate() {
+            let at = 0x100 + 8 * i;
+            m.rdata[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        m.func(alloc, 0x20, &[]);
+        m.func(
+            schedule,
+            0x60,
+            &[
+                Insn::Raw(MOV_RSI_RCX),
+                Insn::Raw(LIST),
+                Insn::Raw(SIZE_16),
+                Insn::Call(alloc),
+                Insn::LeaRdx(vtable),
+            ],
+        );
+        // A sibling boxing a bigger closure: not the one.
+        m.func(
+            sibling,
+            0x60,
+            &[
+                Insn::Raw(MOV_RSI_RCX),
+                Insn::Raw(LIST),
+                Insn::Raw(SIZE_32),
+                Insn::Call(alloc),
+            ],
+        );
+        m.func(call_once, 0x40, &[Insn::Call(first), Insn::Call(outer)]);
+        m.func(first, 0x20, &[]);
+        m.func(outer, 0x40, &[Insn::Call(other), Insn::Call(notify)]);
+        m.func(other, 0x20, &[]);
+        m.func(notify, 0x40, &[Insn::Raw(SHUFFLE)]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(
+            frame_requests(&ix, alloc),
+            Ok(FrameRequests {
+                schedule,
+                callbacks: 0x3558,
+                closure_vtable: vtable,
+                notify,
+            })
+        );
+        // Without the allocator's call shape nothing is picked.
+        assert!(frame_requests(&ix, other).is_err());
+    }
+}
