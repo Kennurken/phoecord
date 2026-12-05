@@ -136,10 +136,17 @@ pub struct Tweaks {
     /// SpotifyTweaks `keepActivityWhenIdle`: the presence builder's idle test, made to keep the
     /// Spotify activity.
     pub spotify_idle_activity: Found<Patch>,
+    /// MoreQuickReactions: the four code bytes holding the message hover bar's quick reaction
+    /// count (the `3` of its `take(3)`), an `imm32`.
+    pub quick_reactions: Found<usize>,
 }
 
 /// The names [`Tweaks::report`] prints, in its order.
-pub const TWEAK_NAMES: &[&str] = &["spotify_auto_pause", "spotify_idle_activity"];
+pub const TWEAK_NAMES: &[&str] = &[
+    "spotify_auto_pause",
+    "spotify_idle_activity",
+    "quick_reactions",
+];
 
 impl Tweaks {
     /// Every tweak missed for the same reason.
@@ -147,15 +154,17 @@ impl Tweaks {
         Tweaks {
             spotify_auto_pause: Err(why.to_owned()),
             spotify_idle_activity: Err(why.to_owned()),
+            quick_reactions: Err(why.to_owned()),
         }
     }
 
     /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
-        use crate::locate::spotify;
+        use crate::locate::{reactions, spotify};
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
             spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
+            quick_reactions: reactions::quick_reaction_take(ix).map(rva),
         }
     }
 
@@ -177,6 +186,13 @@ impl Tweaks {
         vec![
             ("spotify_auto_pause", patch(&self.spotify_auto_pause)),
             ("spotify_idle_activity", patch(&self.spotify_idle_activity)),
+            (
+                "quick_reactions",
+                self.quick_reactions
+                    .as_ref()
+                    .map(|v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
         ]
     }
 }

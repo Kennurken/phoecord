@@ -6,6 +6,7 @@
 //! |:---|:---|:---|
 //! | SpotifyTweaks | `keepPlayingInVoice` | the function that pauses Spotify after 30 s of talking in voice returns at once |
 //! | SpotifyTweaks | `keepActivityWhenIdle` | the presence builder keeps the Spotify activity while you are idle |
+//! | MoreQuickReactions | `reactionCount` | the message hover bar's `take(3)` of your most used emojis takes 1 to 20 |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
 //! and so is one whose site no longer holds the bytes the locator read on this build (another mod
@@ -14,12 +15,23 @@
 //! read once, when the loader starts: a change needs a client restart (as with the other code
 //! patches, [`super::behaviour`]).
 
-use phoecord_sigs::targets::{Patch, Tweaks};
+use phoecord_sigs::{
+    index::Isa,
+    locate::reactions,
+    targets::{Patch, Tweaks},
+};
 use phoecord_transport::config::Config;
 use std::fmt;
 
 /// SpotifyTweaks' table in `config.toml`.
 pub const SPOTIFY_ID: &str = "spotify_tweaks";
+/// MoreQuickReactions' table in `config.toml`.
+pub const REACTIONS_ID: &str = "more_quick_reactions";
+/// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
+/// default).
+pub const REACTIONS_DEFAULT: u8 = 5;
+/// The most quick reactions it shows: the hover bar has room for no more (Vencord allows 42).
+pub const REACTIONS_MOST: u8 = 20;
 
 /// One switch of one plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +40,8 @@ pub enum Switch {
     SpotifyAutoPause,
     /// SpotifyTweaks `keepActivityWhenIdle`.
     SpotifyIdleActivity,
+    /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
+    QuickReactions(u8),
 }
 
 impl Switch {
@@ -38,6 +52,7 @@ impl Switch {
     pub fn plugin(self) -> &'static str {
         match self {
             Switch::SpotifyAutoPause | Switch::SpotifyIdleActivity => SPOTIFY_ID,
+            Switch::QuickReactions(_) => REACTIONS_ID,
         }
     }
 
@@ -46,6 +61,7 @@ impl Switch {
         match self {
             Switch::SpotifyAutoPause => "keepPlayingInVoice",
             Switch::SpotifyIdleActivity => "keepActivityWhenIdle",
+            Switch::QuickReactions(_) => "reactionCount",
         }
     }
 
@@ -54,6 +70,13 @@ impl Switch {
         let found = match self {
             Switch::SpotifyAutoPause => &tweaks.spotify_auto_pause,
             Switch::SpotifyIdleActivity => &tweaks.spotify_idle_activity,
+            Switch::QuickReactions(count) => {
+                return tweaks
+                    .quick_reactions
+                    .as_ref()
+                    .map(|&site| reactions_patch(site, count))
+                    .map_err(|e| format!("locator missed: {e}"));
+            }
         };
         found
             .as_ref()
@@ -62,9 +85,37 @@ impl Switch {
     }
 }
 
+/// The count's `imm32` at `site` rewritten from Phoenix's 3 to `count`.
+fn reactions_patch(site: usize, count: u8) -> Patch {
+    let isa = Isa::X86_64 { win64: true };
+    let shipped = u32::from(reactions::SHIPPED).to_le_bytes();
+    Patch {
+        site,
+        len: 4,
+        shipped,
+        patched: reactions::with_count(isa, shipped, count),
+    }
+}
+
+/// MoreQuickReactions' count: `reactionCount` rounded into 1..=[`REACTIONS_MOST`], or the default.
+fn reaction_count(cfg: &Config) -> u8 {
+    let value = cfg
+        .plugins
+        .get(REACTIONS_ID)
+        .and_then(|t| t.get("reactionCount"))
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+    match value {
+        Some(v) if v.is_finite() => v.round().clamp(1.0, f64::from(REACTIONS_MOST)) as u8,
+        _ => REACTIONS_DEFAULT,
+    }
+}
+
 /// The switches the user turned on: none of a plugin that is not enabled; a switch missing from
 /// the table takes its default (every switch here defaults to on, as in the reused plugins).
 pub fn wanted(cfg: &Config) -> Vec<Switch> {
+    let reactions = cfg
+        .is_enabled(REACTIONS_ID)
+        .then(|| Switch::QuickReactions(reaction_count(cfg)));
     Switch::SWITCHES
         .into_iter()
         .filter(|s| cfg.is_enabled(s.plugin()))
@@ -75,6 +126,7 @@ pub fn wanted(cfg: &Config) -> Vec<Switch> {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true)
         })
+        .chain(reactions)
         .collect()
 }
 
@@ -237,6 +289,37 @@ mod tests {
     }
 
     #[test]
+    fn the_reaction_count_is_clamped_and_defaults_to_five() {
+        let on = |extra: &str| {
+            wanted(&config(&format!(
+                "[plugins.more_quick_reactions]\nenabled = true\n{extra}"
+            )))
+        };
+        assert_eq!(on(""), vec![Switch::QuickReactions(5)]);
+        assert_eq!(on("reactionCount = 8"), vec![Switch::QuickReactions(8)]);
+        assert_eq!(on("reactionCount = 7.6"), vec![Switch::QuickReactions(8)]);
+        assert_eq!(on("reactionCount = 0"), vec![Switch::QuickReactions(1)]);
+        assert_eq!(on("reactionCount = 42"), vec![Switch::QuickReactions(20)]);
+        assert!(wanted(&config("[plugins.more_quick_reactions]\nenabled = false")).is_empty());
+    }
+
+    #[test]
+    fn the_reaction_patch_rewrites_only_the_count() {
+        let mut t = Tweaks::missed("x");
+        assert!(Switch::QuickReactions(8).patch(&t).is_err());
+        t.quick_reactions = Ok(0x2a40);
+        let p = Switch::QuickReactions(8).patch(&t).unwrap();
+        assert_eq!(
+            (p.site, p.shipped(), p.patched()),
+            (0x2a40, &[3, 0, 0, 0][..], &[8, 0, 0, 0][..])
+        );
+        assert_eq!(check(&p, &[3, 0, 0, 0]), Ok(true));
+        // Phoenix's own count is nothing to write.
+        let same = Switch::QuickReactions(3).patch(&t).unwrap();
+        assert_eq!(check(&same, &[3, 0, 0, 0]), Ok(false));
+    }
+
+    #[test]
     fn a_missed_locator_is_an_error_of_that_switch_only() {
         let mut t = Tweaks::missed("not found");
         t.spotify_idle_activity = Ok(patch(&[0x85], &[0x39]));
@@ -294,7 +377,10 @@ mod tests {
             for (tweak, found) in tweaks.report() {
                 assert!(found.is_ok(), "{name}: {tweak}: {found:?}");
             }
-            for s in Switch::SWITCHES {
+            for s in Switch::SWITCHES
+                .into_iter()
+                .chain([Switch::QuickReactions(8)])
+            {
                 let p = s.patch(tweaks).unwrap();
                 assert_eq!(check(&p, at(&pe, p.site, p.len)), Ok(true), "{name}: {s:?}");
             }
