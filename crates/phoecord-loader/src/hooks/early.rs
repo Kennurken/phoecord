@@ -39,9 +39,25 @@ pub fn with_scan<R>(f: impl FnOnce(usize, &Scan<'_>) -> Result<R, String>) -> Re
         text_rva: text.virtual_address,
         text_len: text.virtual_size,
     };
-    let (_, sigs) = set
-        .select(&v)
-        .ok_or_else(|| format!("no signature table for build {version}"))?;
+    // What the structural locators found on this version at an earlier start, when this locator
+    // code found it (2.4.22): reading the cache is cheap, running them is not. The worker confirms
+    // it later with the hashed build key; a cold cache leaves the signature table alone.
+    let structural = crate::structural::Cache::default_path(std::env::var_os("LOCALAPPDATA"))
+        .and_then(|path| {
+            crate::structural::Cache::load(&path)
+                .get_by_version(&version, phoecord_sigs::SOURCE)
+                .cloned()
+        })
+        .map(|targets| crate::structural::Structural { targets });
+    let sigs: &[Signature] = match (set.select(&v), &structural) {
+        (Some((_, sigs)), _) => sigs,
+        (None, Some(_)) => &[],
+        (None, None) => {
+            return Err(format!(
+                "no signature table and no cached structural result for build {version}"
+            ));
+        }
+    };
     f(
         base,
         &Scan {
@@ -49,27 +65,47 @@ pub fn with_scan<R>(f: impl FnOnce(usize, &Scan<'_>) -> Result<R, String>) -> Re
             text: bytes,
             text_rva: text.virtual_address,
             image_len: image.len() as u32,
-            structural: None,
+            structural: structural.as_ref(),
         },
     )
 }
 
-/// The pattern and `rip` of the entry `name` in `sigs`, to remember what a hook was placed by.
-pub fn placed_by(sigs: &[Signature], name: &str) -> Option<(Pattern, Option<usize>)> {
-    sigs.iter()
-        .find(|s| s.name == name)
-        .map(|s| (s.pattern.clone(), s.rip))
+/// What an early hook was placed by, to check it later against the worker's hashed build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placed {
+    /// The signature table's entry: its pattern and `rip`.
+    Signature(Pattern, Option<usize>),
+    /// A cached structural result: the RVA.
+    Structural(u32),
 }
 
-/// Whether `sigs` (the worker's table, selected with the hash) has the same entry `name` a hook
-/// was placed by. Compared, not rescanned: the hook's jump has changed the first bytes by now.
-pub fn same_signature(
-    sigs: &[Signature],
-    name: &str,
-    placed: Option<&(Pattern, Option<usize>)>,
-) -> bool {
-    sigs.iter()
+/// What `scan` resolves `name` by: the structural result when it has one for that name, else the
+/// signature entry.
+pub fn placed_by(scan: &Scan<'_>, name: &str) -> Option<Placed> {
+    if let Some(Ok(rva)) = scan.structural.and_then(|s| s.rva(name)) {
+        return Some(Placed::Structural(rva));
+    }
+    scan.sigs
+        .iter()
         .find(|s| s.name == name)
-        .zip(placed)
-        .is_some_and(|(s, (pattern, rip))| s.pattern == *pattern && s.rip == *rip)
+        .map(|s| Placed::Signature(s.pattern.clone(), s.rip))
+}
+
+/// Whether the worker's view of the hashed build places `name` where the early hook went: the same
+/// signature entry in `sigs` (compared, not rescanned: the hook's jump has changed the first bytes
+/// by now), or the same structural RVA in `structural`.
+pub fn same_placement(
+    sigs: &[Signature],
+    structural: Option<&crate::structural::Structural>,
+    name: &str,
+    placed: Option<&Placed>,
+) -> bool {
+    match placed {
+        Some(Placed::Signature(pattern, rip)) => sigs
+            .iter()
+            .find(|s| s.name == name)
+            .is_some_and(|s| s.pattern == *pattern && s.rip == *rip),
+        Some(Placed::Structural(rva)) => structural.and_then(|s| s.rva(name)) == Some(Ok(*rva)),
+        None => false,
+    }
 }
