@@ -313,9 +313,12 @@ impl App {
         );
         // Title block; its height decides where the text starts.
         let mut head = ui.new_child(egui::UiBuilder::new().max_rect(top));
-        let (mark, _) = head.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        theme::paint_mark(head.painter(), mark);
-        head.add_space(theme::S3);
+        // In the onboarding the mark is on its top bar already.
+        if self.onboarding.is_none() {
+            let (mark, _) = head.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+            theme::paint_mark(head.painter(), mark);
+            head.add_space(theme::S3);
+        }
         widgets::h1(
             &mut head,
             self.tr.t(if self.terms_viewing {
@@ -434,7 +437,9 @@ impl App {
             if Button::new(&quit, Kind::Ghost).show(ui).clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if !ready {
+            // On narrow windows the hint would run into the language button; the dimmed
+            // Accept and the fading text say the same there.
+            if !ready && bar.width() >= 600.0 {
                 widgets::caption(ui, self.tr.t("gui-terms-scroll"));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

@@ -25,6 +25,10 @@ pub mod dur {
     pub const CHECK: f32 = 0.32;
     /// The window's light moving to the next tab or step (slow: it is background).
     pub const BACKDROP: f32 = 0.9;
+    /// One step of a staggered entrance (rows, points), and the most steps that are staggered:
+    /// later items come in with the last one, so a long list never makes anyone wait.
+    pub const STAGGER: f32 = 0.035;
+    pub const STAGGER_MAX: usize = 8;
 }
 
 pub type Ease = fn(f32) -> f32;
@@ -160,6 +164,21 @@ pub fn age(ctx: &Context, id: Id) -> f32 {
     if reduced(ctx) { f32::MAX } else { a }
 }
 
+/// How far item `i` of a staggered entrance has come in (0..1), `age` seconds after it started.
+pub fn stagger(age: f32, i: usize) -> f32 {
+    let delay = dur::STAGGER * i.min(dur::STAGGER_MAX) as f32;
+    out_quint(((age - delay) / dur::ROW).clamp(0.0, 1.0))
+}
+
+/// [`stagger`] keyed by `id` (its age), asking for frames until item `i` is in.
+pub fn stagger_in(ctx: &Context, id: Id, i: usize) -> f32 {
+    let a = stagger(age(ctx, id), i);
+    if a < 1.0 {
+        ctx.request_repaint();
+    }
+    a
+}
+
 pub fn forget(ctx: &Context, id: Id) {
     ctx.data_mut(|d| {
         d.remove::<f64>(id);
@@ -192,6 +211,15 @@ mod tests {
             .map(|i| out_back(i as f32 / 100.0))
             .fold(0.0, f32::max);
         assert!(peak > 1.0 && peak < 1.08, "{peak}");
+    }
+
+    #[test]
+    fn stagger_is_capped() {
+        assert_eq!(stagger(0.0, 0), 0.0);
+        // Item 50 waits no longer than item STAGGER_MAX.
+        let late = dur::STAGGER * dur::STAGGER_MAX as f32 + dur::ROW;
+        assert_eq!(stagger(late, 50), 1.0);
+        assert!(stagger(0.1, 1) > stagger(0.1, 3));
     }
 
     #[test]
