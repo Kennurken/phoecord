@@ -404,7 +404,7 @@ fn report_full_ready(log: &Logger, sigs: &[signatures::Signature]) {
     use crate::hooks::client_state as cs;
     let Some(status) = cs::status() else { return };
     log.log(&format!("full_ready: {status}"));
-    match cs::confirm(sigs) {
+    match cs::confirm(sigs, structural()) {
         // `IDENTIFY` may still be ahead (the client connects the gateway after its first REST
         // calls): wait for it on a thread of our own, never the client's.
         Ok(_) => {
@@ -438,7 +438,7 @@ fn report_send_text(log: &Logger, sigs: &[signatures::Signature]) {
     let Some(status) = text::status() else { return };
     log.log(&format!("gateway send: {status}"));
     if text::early()
-        && let Err(e) = text::confirm(sigs)
+        && let Err(e) = text::confirm(sigs, structural())
     {
         log.log(&format!("gateway send: {e}"));
     }

@@ -51,7 +51,6 @@ pub use imp::*;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod imp {
     use super::{HOLD, op_of, waits_for_engine};
-    use crate::aob::Pattern;
     use crate::found::GATEWAY_SEND_TEXT;
     use crate::hook::{HookError, HookSet};
     use crate::hooks::detour::ProcessMemory;
@@ -83,7 +82,7 @@ mod imp {
     static INSTALLED_RVA: AtomicU32 = AtomicU32::new(0);
     static EARLY: AtomicBool = AtomicBool::new(false);
     static STATUS: OnceLock<String> = OnceLock::new();
-    static PLACED_BY: OnceLock<(Pattern, Option<usize>)> = OnceLock::new();
+    static PLACED_BY: OnceLock<early::Placed> = OnceLock::new();
     /// How long the first `IDENTIFY` waited for the engine, in ms (`u32::MAX`: it did not wait).
     static HELD_MS: AtomicU32 = AtomicU32::new(u32::MAX);
     /// Ops already logged once (bit `op % 64`), and the one-off log lines.
@@ -124,7 +123,7 @@ mod imp {
     fn try_install() -> Result<u32, String> {
         early::with_scan(|base, scan| {
             let found = scan.gateway_send_text().map_err(|e| e.to_string())?;
-            if let Some(p) = early::placed_by(scan.sigs, GATEWAY_SEND_TEXT) {
+            if let Some(p) = early::placed_by(scan, GATEWAY_SEND_TEXT) {
                 let _ = PLACED_BY.set(p);
             }
             let mut set = crate::hook::global()
@@ -213,11 +212,14 @@ mod imp {
 
     /// The worker's check of the early placement with the hashed build's table: `Ok` when it has
     /// the same `gateway_send_text` signature, else the hook passes everything through.
-    pub fn confirm(sigs: &[Signature]) -> Result<u32, String> {
+    pub fn confirm(
+        sigs: &[Signature],
+        structural: Option<&crate::structural::Structural>,
+    ) -> Result<u32, String> {
         if !early() {
             return Err("not installed".into());
         }
-        if early::same_signature(sigs, GATEWAY_SEND_TEXT, PLACED_BY.get()) {
+        if early::same_placement(sigs, structural, GATEWAY_SEND_TEXT, PLACED_BY.get()) {
             return Ok(rva());
         }
         ENABLED.store(false, Ordering::Release);
