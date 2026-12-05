@@ -2611,9 +2611,9 @@ fn row_ui_surface(
     }
 }
 
-/// The theme hook (2.3.1): a detour on `App::global::<ManaTheme>()` that paints the theme in
-/// `theme.toml` next to `config.toml` (the file the themes picker writes, 2.3.22) after each
-/// return, and a thread that reads the file again every `theme::POLL_INTERVAL`, so an edit or a
+/// The theme hook (2.3.1, from the client's start since 2.4.20): [`install_palette`] themes the
+/// client with `theme.toml` next to `config.toml` (the file the themes picker writes, 2.3.22),
+/// and a thread that reads the file again every `theme::POLL_INTERVAL`, so an edit or a
 /// pick applies without a restart (an emptied or removed file gives the client its own colours
 /// back). The detour goes on even when there is no `theme.toml` at start
 /// ([`crate::theme::Theme::at_start`]): with nothing to paint a call costs one lock and one
@@ -2697,9 +2697,115 @@ fn install_theme(log: &Logger) -> bool {
     }
 }
 
-/// The palette hook of [`install_theme`] (2.3.1): a detour on `App::global::<ManaTheme>()`.
+/// The palette hook of [`install_theme`]: the theme from the client's start (2.4.20), a detour on
+/// `App::set_global::<ManaTheme>` and a flush in the overlay render, found by the structural
+/// locators; when they miss or their targets refuse, the palette accessor's detour of 2.3.1,
+/// found by its AOB (0.1.0.2208 only).
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn install_palette(
+    log: &Logger,
+    image: &crate::locators::Image<'_>,
+    base: usize,
+    theme: &crate::theme::Theme,
+) -> bool {
+    use crate::hooks::theme::ID;
+    match structural().map(|s| &s.targets) {
+        Some(t) => match &t.mana_theme {
+            Ok(found) => {
+                if install_mana_theme(log, base, found, &t.overlay_render, theme) {
+                    return true;
+                }
+            }
+            Err(e) => log.log(&format!("{ID}: structural locator missed ({e})")),
+        },
+        None => log.log(&format!("{ID}: no structural locators on this build")),
+    }
+    log.log(&format!("{ID}: falling back to the palette accessor"));
+    install_palette_accessor(log, image, base, theme)
+}
+
+/// The structural theme hook (2.4.20): see [`crate::hooks::mana_theme`].
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn install_mana_theme(
+    log: &Logger,
+    base: usize,
+    found: &phoecord_sigs::locate::mana_theme::ManaTheme,
+    overlay: &phoecord_sigs::Found<phoecord_sigs::targets::OverlayRender>,
+    theme: &crate::theme::Theme,
+) -> bool {
+    use crate::hooks::mana_theme::{ID, Shape, Targets, prepare};
+    let abs = |rva: usize| base + rva;
+    let overlay = match overlay {
+        Ok(o) => Some((abs(o.render), o.args)),
+        Err(e) => {
+            log.log(&format!(
+                "{ID}: no overlay render ({e}); a theme shows only once the client installs its \
+                 own (a theme switch), and the live reload waits for one"
+            ));
+            None
+        }
+    };
+    let targets = Targets {
+        set_global: abs(found.set_global),
+        global: abs(found.global),
+        sync_theme: abs(found.sync_theme),
+        sync_pool: abs(found.sync_pool),
+        drop_in_place: abs(found.drop_in_place),
+        get_mut: abs(found.get_mut),
+        overlay,
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let installed = match crate::hook::global().lock() {
+        // SAFETY: every address is what the structural locators found in this image, the shape
+        // read from the same build; `prepare` checks the shape and tests `get_mut` first.
+        Ok(mut set) => unsafe { prepare(&mut set, targets, Shape::of(found), theme, hook_log) }
+            .and_then(|unknown| set.install_all().map(|()| unknown)),
+        Err(_) => {
+            log.log(&format!("{ID}: off (hook set poisoned)"));
+            return false;
+        }
+    };
+    match installed {
+        Ok(unknown) => {
+            log.log(&format!(
+                "{ID}: \"{}\" on set_global {:#x} (size {:#x}, colours {:#x}), applied {}",
+                theme.name,
+                found.set_global,
+                found.size,
+                found.colors_size,
+                if overlay.is_some() {
+                    "at the next overlay render"
+                } else {
+                    "when the client installs its theme"
+                }
+            ));
+            log_unknown_tokens(log, &unknown);
+            true
+        }
+        Err(e) => {
+            log.log(&format!("{ID}: structural hook not installed ({e})"));
+            false
+        }
+    }
+}
+
+/// One line naming the theme's colours this build has no slot for (skipped, never guessed).
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn log_unknown_tokens(log: &Logger, unknown: &[String]) {
+    if !unknown.is_empty() {
+        log.log(&format!(
+            "{}: {} colour(s) this build has no token for, skipped: {}",
+            crate::hooks::mana_theme::ID,
+            unknown.len(),
+            unknown.join(", ")
+        ));
+    }
+}
+
+/// The palette accessor's detour (2.3.1), the fallback of [`install_palette`].
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn install_palette_accessor(
     log: &Logger,
     image: &crate::locators::Image<'_>,
     base: usize,
@@ -2796,7 +2902,8 @@ fn install_colour_remap(
 }
 
 /// The live reload of `theme.toml` (2.3.1): a thread of our own polls the file and hands every
-/// change to the theme hook, which applies it on the accessor's next call.
+/// change to the theme hook, which applies it at the next overlay render (the structural hook,
+/// 2.4.20) or the accessor's next call (its fallback).
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn watch_theme(path: std::path::PathBuf) {
     use crate::hooks::colour_remap::set_remap;
@@ -2822,7 +2929,12 @@ fn watch_theme(path: std::path::PathBuf) {
                                 p.reason
                             ));
                         }
-                        set_theme(&theme);
+                        match crate::hooks::mana_theme::set_theme(&theme) {
+                            Some(unknown) => log_unknown_tokens(&log, &unknown),
+                            None => {
+                                set_theme(&theme);
+                            }
+                        }
                         set_remap(&theme.remap);
                         apply_background(&theme, &log);
                         log.log(&format!(
@@ -2839,7 +2951,9 @@ fn watch_theme(path: std::path::PathBuf) {
                         ));
                     }
                     Some(Change::Removed) => {
-                        set_theme(&Theme::default());
+                        if crate::hooks::mana_theme::set_theme(&Theme::default()).is_none() {
+                            set_theme(&Theme::default());
+                        }
                         set_remap(&Remap::default());
                         apply_background(&Theme::default(), &log);
                         log.log(&format!(

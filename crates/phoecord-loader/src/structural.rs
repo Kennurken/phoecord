@@ -346,6 +346,8 @@ mod tests {
             frames: miss(),
             bytes_static: Ok(0x5000),
             client_state: miss(),
+            mana_theme: miss(),
+            overlay_render: miss(),
         }
     }
 

@@ -13,6 +13,7 @@ use crate::{
     index::{Index, Isa},
     locate::{
         http::{RequestLayout, ResponseLayout},
+        mana_theme::ManaTheme,
         transport,
     },
 };
@@ -39,6 +40,16 @@ pub struct Allocator {
     pub dealloc: usize,
 }
 
+/// The client's overlay render, `Workspace::render_overlays`: a function the UI thread runs while
+/// it draws the main window, with the window and its `&mut Context` as its last two arguments.
+/// The theme hook applies a theme there, where the client's `&mut App` is at hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OverlayRender {
+    pub render: usize,
+    /// How many arguments it takes counting the return slot first: five, four from build 2383.
+    pub args: usize,
+}
+
 /// The names [`Targets::report`] prints, the signature names of `signatures/*.toml` where one
 /// exists, in its order.
 pub const NAMES: &[&str] = &[
@@ -56,6 +67,8 @@ pub const NAMES: &[&str] = &[
     "app_notify",
     "bytes_static_vtable",
     "client_state",
+    "mana_theme",
+    "overlay_render",
 ];
 
 /// Every target, each located on its own.
@@ -72,6 +85,11 @@ pub struct Targets {
     pub bytes_static: Found<usize>,
     /// The `ClientState` serializer `IDENTIFY` carries (the `full_ready` hook).
     pub client_state: Found<usize>,
+    /// The client's theme global: every function is an RVA, `size`, `colors_size` and `layout`
+    /// are sizes and offsets read from its code.
+    pub mana_theme: Found<ManaTheme>,
+    /// Where the theme hook applies a theme on the UI thread.
+    pub overlay_render: Found<OverlayRender>,
 }
 
 impl Targets {
@@ -91,6 +109,8 @@ impl Targets {
                     frames: Err(not_x86()),
                     bytes_static: Err(not_x86()),
                     client_state: Err(not_x86()),
+                    mana_theme: Err(not_x86()),
+                    overlay_render: Err(not_x86()),
                 };
             }
         };
@@ -134,6 +154,19 @@ impl Targets {
             frames,
             bytes_static: transport::bytes_static(ix).map(rva),
             client_state: transport::client_state(ix).map(rva),
+            mana_theme: crate::locate::mana_theme::mana_theme(ix).map(|t| ManaTheme {
+                set_global: rva(t.set_global),
+                global: rva(t.global),
+                sync_pool: rva(t.sync_pool),
+                sync_theme: rva(t.sync_theme),
+                drop_in_place: rva(t.drop_in_place),
+                get_mut: rva(t.get_mut),
+                ..t
+            }),
+            overlay_render: overlay_render(ix).map(|o| OverlayRender {
+                render: rva(o.render),
+                ..o
+            }),
         }
     }
 
@@ -230,8 +263,46 @@ impl Targets {
                 self.client_state
                     .as_ref()
                     .map(|v| hex(*v))
+                "overlay_render",
+                self.overlay_render
+                    .as_ref()
+                    .map(|o| format!("{} ({} args)", hex(o.render), o.args))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "mana_theme",
+                self.mana_theme
+                    .as_ref()
+                    .map(|t| {
+                        format!(
+                            "set_global {} global {} sync {} pool {} drop {} get_mut {} \
+                             size {:#x} colors {:#x} {:x?}",
+                            hex(t.set_global),
+                            hex(t.global),
+                            hex(t.sync_theme),
+                            hex(t.sync_pool),
+                            hex(t.drop_in_place),
+                            hex(t.get_mut),
+                            t.size,
+                            t.colors_size,
+                            t.layout
+                        )
+                    })
                     .map_err(Clone::clone),
             ),
         ]
     }
+}
+
+/// `Workspace::render_overlays`, found through the GPUI builders and layouts the native modal's
+/// locator needs; addresses, not RVAs.
+fn overlay_render(ix: &Index<'_>) -> Found<OverlayRender> {
+    let gpui = crate::locate::gpui::gpui(ix).map_err(|e| format!("needs the builders ({e})"))?;
+    let layouts = crate::locate::gpui_layout::gpui_layouts(ix, &gpui)
+        .map_err(|e| format!("needs the layouts ({e})"))?;
+    let modal = crate::locate::modal::modal(ix, gpui.div_into_any, &layouts.div)?;
+    Ok(OverlayRender {
+        render: modal.overlay_render,
+        args: modal.overlay_args,
+    })
 }
