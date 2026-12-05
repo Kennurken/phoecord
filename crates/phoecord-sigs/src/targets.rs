@@ -98,6 +98,9 @@ pub struct Targets {
     /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`:
     /// a plugin's miss is not a failed build check.
     pub calls: Found<CallButtons>,
+    /// `ChannelSidebar::column`'s RVA (`locate::channel::channel_sidebar`); CollapseChannels
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`.
+    pub collapse_channels: Found<usize>,
 }
 
 /// A one-instruction rewrite of the client's code ([`CodePatch`] with its site as an RVA): `len`
@@ -237,6 +240,7 @@ impl Targets {
                     overlay_render: Err(not_x86()),
                     tweaks: Tweaks::missed(&not_x86()),
                     calls: Err(not_x86()),
+                    collapse_channels: Err(not_x86()),
                 };
             }
         };
@@ -298,19 +302,29 @@ impl Targets {
                 func: rva(c.func),
                 video: c.video,
             }),
+            collapse_channels: crate::locate::channel::channel_sidebar(ix).map(|cs| rva(cs.column)),
         }
     }
 
-    /// `call_buttons`, apart from [`Targets::report`] like [`Tweaks::report`]: a plugin's miss is
-    /// not a failed build check.
+    /// `call_buttons` and `channel_sidebar`'s column, apart from [`Targets::report`] like
+    /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
     pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
-        vec![(
-            "call_buttons",
-            self.calls
-                .as_ref()
-                .map(|c| format!("{:#010x} (video +{:#x})", c.func, c.video))
-                .map_err(Clone::clone),
-        )]
+        vec![
+            (
+                "call_buttons",
+                self.calls
+                    .as_ref()
+                    .map(|c| format!("{:#010x} (video +{:#x})", c.func, c.video))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "channel_sidebar_column",
+                self.collapse_channels
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+        ]
     }
 
     /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `phoecord sigs`

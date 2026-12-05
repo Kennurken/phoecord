@@ -16,6 +16,7 @@ pub mod block_keywords;
 pub mod blur_nsfw;
 mod bounded;
 pub mod clear_urls;
+pub mod collapse_channels;
 pub mod commands;
 pub mod copy_user_urls;
 pub mod custom_commands;
@@ -27,6 +28,7 @@ pub mod fake_deafen;
 pub mod fake_nitro;
 pub mod fake_nitro_view;
 pub mod fake_profile_themes;
+pub mod favorite_anything;
 pub mod fix_embeds;
 pub mod fix_images_quality;
 pub mod follow_user;
@@ -470,6 +472,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/fake_deafen.ftl"),
     ),
     (
+        "favorite_anything",
+        "en",
+        include_str!("../i18n/en/favorite_anything.ftl"),
+    ),
+    (
+        "favorite_anything",
+        "ru",
+        include_str!("../i18n/ru/favorite_anything.ftl"),
+    ),
+    (
         "fake_nitro",
         "en",
         include_str!("../i18n/en/fake_nitro.ftl"),
@@ -802,6 +814,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let experiments_command = experiments.command();
     let fake_deafen = fake_deafen::FakeDeafen::new();
     let fake_deafen_command = fake_deafen.command();
+    let favorite_anything = favorite_anything::FavoriteAnything::new();
+    let favorite_anything_command = favorite_anything.command();
     let follow_user = follow_user::FollowUser::new();
     let follow_user_commands = follow_user.commands();
     let anti_rickroll = anti_rickroll::AntiRickroll::new();
@@ -905,6 +919,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(show_hidden_things),
         Box::new(experiments),
         Box::new(fake_deafen),
+        Box::new(favorite_anything),
         Box::new(follow_user),
         Box::new(anti_rickroll),
         Box::new(local_dev_badges::LocalDevBadges::new()),
@@ -915,6 +930,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(quick_delete::QuickDelete::new()),
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
+        Box::new(collapse_channels::CollapseChannels::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),
@@ -986,6 +1002,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         .with(show_hidden_things_command)
         .with(experiments_command)
         .with(fake_deafen_command)
+        .with(favorite_anything_command)
         .with(anti_rickroll_command)
         .with(voice_chat_utilities_command)
         .with(rmcord_command)
