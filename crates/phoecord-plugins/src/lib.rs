@@ -71,6 +71,7 @@ pub mod reply_timestamp;
 pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
+pub mod send_and_forget;
 pub mod send_timestamps;
 pub mod server_info;
 pub mod settings;
@@ -900,6 +901,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
+        Box::new(send_and_forget::SendAndForget::new()),
         Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),
         Box::new(quest_master),
