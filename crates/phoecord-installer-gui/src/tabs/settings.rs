@@ -23,31 +23,42 @@ impl App {
         hint: &str,
         control: impl FnOnce(&mut App, &mut egui::Ui),
     ) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(r, 0.0, color::LINE);
-        ui.add_space(theme::S4);
-        let wide = ui.available_width() >= 620.0;
-        if wide {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(260.0);
-                    widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
-                    widgets::caption(ui, hint);
+        // Groups come in one after another when the tab opens.
+        let n = ui.ctx().data_mut(|d| {
+            let k = d.get_temp_mut_or_default::<usize>(Id::new("setting-n"));
+            *k += 1;
+            *k - 1
+        });
+        let s = motion::stagger_in(ui.ctx(), Id::new(crate::app::TAB_AGE), n);
+        ui.scope(|ui| {
+            ui.set_opacity(s);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(r, 0.0, color::LINE);
+            ui.add_space(theme::S4);
+            let wide = ui.available_width() >= 620.0;
+            if wide {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(260.0);
+                        widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
+                        widgets::caption(ui, hint);
+                    });
+                    ui.add_space(theme::S5);
+                    ui.vertical(|ui| control(self, ui));
                 });
-                ui.add_space(theme::S5);
-                ui.vertical(|ui| control(self, ui));
-            });
-        } else {
-            widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
-            widgets::caption(ui, hint);
-            ui.add_space(theme::S2);
-            control(self, ui);
-        }
-        ui.add_space(theme::S5);
+            } else {
+                widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
+                widgets::caption(ui, hint);
+                ui.add_space(theme::S2);
+                control(self, ui);
+            }
+            ui.add_space(theme::S5);
+        });
     }
 
     pub(crate) fn settings_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        ctx.data_mut(|d| d.insert_temp(Id::new("setting-n"), 0usize));
         widgets::h1(ui, self.tr.t("gui-settings-title"));
         ui.add_space(theme::S6);
 

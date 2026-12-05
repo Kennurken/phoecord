@@ -166,8 +166,8 @@ impl App {
                     });
                 });
         }
-        for r in &packages {
-            self.plugin_row(ui, r);
+        for (i, r) in packages.iter().enumerate() {
+            self.plugin_row(ui, r, i);
         }
         // Only `--demo` has built-ins here: the real ones are managed inside Discord.
         if !self.builtin.is_empty() {
@@ -176,8 +176,8 @@ impl App {
             if builtin.is_empty() {
                 widgets::muted(ui, self.tr.t("gui-plugins-no-match"));
             }
-            for r in &builtin {
-                self.plugin_row(ui, r);
+            for (i, r) in builtin.iter().enumerate() {
+                self.plugin_row(ui, r, packages.len() + i);
             }
         }
         let _ = ctx;
@@ -210,7 +210,8 @@ impl App {
 
     /// A plugin row. It grows in when it first appears and collapses before its package is
     /// removed.
-    fn plugin_row(&mut self, ui: &mut egui::Ui, r: &Row) {
+    /// One plugin. `i` is its place in the tab, for the staggered entrance when the tab opens.
+    fn plugin_row(&mut self, ui: &mut egui::Ui, r: &Row, i: usize) {
         let ctx = ui.ctx().clone();
         let id = Id::new(("plugin-row", r.package, &r.id));
         let leaving = self.leaving.contains(&r.id) && r.package;
@@ -222,10 +223,14 @@ impl App {
         let h = (full_h + theme::S2) * t;
         let w = ui.available_width();
         let (slot, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        let rect = Rect::from_min_size(slot.min + vec2(0.0, 6.0 * (1.0 - t)), vec2(w, full_h));
+        // Rows come in one after another when the tab opens (the first eight; the rest with
+        // the eighth), rising a little; leaving rows collapse as before.
+        let s = motion::stagger_in(&ctx, Id::new(crate::app::TAB_AGE), i);
+        let rise = 6.0 * (1.0 - t) + 8.0 * (1.0 - s);
+        let rect = Rect::from_min_size(slot.min + vec2(0.0, rise), vec2(w, full_h));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(id));
         child.set_clip_rect(slot.intersect(ui.clip_rect()));
-        child.set_opacity(t);
+        child.set_opacity(t * s);
         let ui = &mut child;
         let hover = ui.rect_contains_pointer(rect);
         let hv = motion::tween(

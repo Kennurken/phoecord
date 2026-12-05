@@ -169,6 +169,8 @@ pub struct App {
 }
 
 const REDUCE_KEY: &str = "reduce_motion";
+/// The age of the open tab (`motion::age`), for staggered entrances; reset on every tab change.
+pub const TAB_AGE: &str = "tab-age";
 /// The sounds switch; on unless it was turned off (PDSTheme's `sound` setting, default true).
 const SOUNDS_KEY: &str = "ui_sounds";
 
@@ -350,6 +352,7 @@ impl App {
             self.prev_tab = self.tab;
             self.tab = tab;
             motion::forget(ctx, Id::new("tab-enter"));
+            motion::forget(ctx, Id::new(TAB_AGE));
         }
     }
 
@@ -759,7 +762,10 @@ impl App {
         let mut y = side.bottom() - 18.0;
         if !rail {
             let v = p.layout_no_wrap(
-                format!("PhoeCord {}", env!("CARGO_PKG_VERSION")),
+                self.tr.f(
+                    "gui-about-version",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                ),
                 theme::regular(theme::T_CAPTION),
                 color::MUTED,
             );
