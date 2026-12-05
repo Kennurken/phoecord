@@ -38,6 +38,7 @@ mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
 pub mod implicit_relationships;
+pub mod keyword_notify;
 pub mod local_dev_badges;
 pub mod member_count;
 pub mod message_click_actions;
@@ -692,6 +693,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/quick_delete.ftl"),
     ),
+    (
+        "keyword_notify",
+        "en",
+        include_str!("../i18n/en/keyword_notify.ftl"),
+    ),
+    (
+        "keyword_notify",
+        "ru",
+        include_str!("../i18n/ru/keyword_notify.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -725,6 +736,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let typing_indicator_command = typing_indicator.command();
     let user_voice_show = user_voice_show::UserVoiceShow::new();
     let user_voice_show_command = user_voice_show.command();
+    let keyword_notify = keyword_notify::KeywordNotify::new();
+    let keyword_notify_command = keyword_notify.command();
     let member_count = member_count::MemberCount::new();
     let member_count_command = member_count.command();
     let better_sessions = better_sessions::BetterSessions::new();
@@ -837,6 +850,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(user_voice_show),
         Box::new(vc_narrator::VcNarrator::new()),
         Box::new(member_count),
+        Box::new(keyword_notify),
         Box::new(better_sessions),
         Box::new(implicit_relationships),
         Box::new(mutual_group_dms),
@@ -911,6 +925,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         .with(typing_indicator_command)
         .with(user_voice_show_command)
         .with(member_count_command)
+        .with(keyword_notify_command)
         .with(better_sessions_command)
         .with(implicit_relationships_command)
         .with(mutual_group_dms_command)

@@ -84,9 +84,9 @@ impl Options {
 
 /// One compiled entry. A literal word is a regex of its escaped text, and its matches are
 /// checked for word boundaries by hand (the `regex` crate has no look-around).
-struct Matcher {
-    regex: Regex,
-    whole_word: bool,
+pub(crate) struct Matcher {
+    pub(crate) regex: Regex,
+    pub(crate) whole_word: bool,
 }
 
 fn word_char(c: char) -> bool {
@@ -94,7 +94,11 @@ fn word_char(c: char) -> bool {
 }
 
 impl Matcher {
-    fn compile(entry: &str, use_regex: bool, case_sensitive: bool) -> Result<Matcher, String> {
+    pub(crate) fn compile(
+        entry: &str,
+        use_regex: bool,
+        case_sensitive: bool,
+    ) -> Result<Matcher, String> {
         if entry.len() > MAX_PATTERN {
             return Err("too long".into());
         }
@@ -114,16 +118,21 @@ impl Matcher {
         })
     }
 
-    fn is_match(&self, text: &str) -> bool {
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.find(text).is_some()
+    }
+
+    /// The first match (a whole word for a literal), as a byte range of `text`.
+    pub(crate) fn find(&self, text: &str) -> Option<std::ops::Range<usize>> {
         if !self.whole_word {
-            return self.regex.is_match(text);
+            return self.regex.find(text).map(|m| m.range());
         }
         let mut from = 0;
         while let Some(m) = self.regex.find_at(text, from) {
             let before = text[..m.start()].chars().next_back();
             let after = text[m.end()..].chars().next();
             if !before.is_some_and(word_char) && !after.is_some_and(word_char) {
-                return true;
+                return Some(m.range());
             }
             // Try again one character later: "aa" in "aaa aa" matches at the second word.
             match text[m.start()..].chars().next() {
@@ -131,7 +140,7 @@ impl Matcher {
                 None => break,
             }
         }
-        false
+        None
     }
 }
 

@@ -244,6 +244,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors | 🌐 Network | — | done: sends and edits; presets and custom hosts per site, `customRules` |
 | SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | — | done: data — `/phoecord spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15) |
 | QuickDelete | Delete your own message from its menu without confirming | 🎨 UI | — | done: "Quick Delete" in the message menu (2.3.5's menus) deletes your own seen messages; the entry shows on every message (no per-message visibility in the menu API); not run on Phoenix (2.5.1) |
+| KeywordNotify | Notify you when someone says one of your keywords in servers you watch | 🌐 Network | — | done: notification per match, last 50 kept, `/phoecord keywords`; words or `/regex/flags`, `wholeWords`, `scope`, `servers`; catch-up through Discord's search not ported (automated search as your account) |
 
 ## How to read "Where"
 

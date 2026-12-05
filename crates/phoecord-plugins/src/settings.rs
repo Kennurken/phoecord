@@ -62,6 +62,7 @@ pub const KNOWN: &[&str] = &[
     "block_keywords",
     "fix_embeds",
     "quick_delete",
+    "keyword_notify",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1312,6 +1313,32 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(false),
             "setting-quick-delete-success",
         )],
+        "keyword_notify" => vec![
+            SettingSpec::new(
+                "keywords",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-keyword-notify-keywords",
+            ),
+            SettingSpec::new(
+                "wholeWords",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-keyword-notify-whole-words",
+            ),
+            SettingSpec::choice(
+                "scope",
+                vec![Val::Str("picked".into()), Val::Str("all".into())],
+                Val::Str("picked".into()),
+                "setting-keyword-notify-scope",
+            ),
+            SettingSpec::new(
+                "servers",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-keyword-notify-servers",
+            ),
+        ],
         "view_raw" => vec![
             SettingSpec::new(
                 "sortKeys",

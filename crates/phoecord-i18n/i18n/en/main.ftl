@@ -182,6 +182,7 @@ plugin-desc-voice_chat_utilities = Move, mute, deafen or disconnect everyone in 
 plugin-desc-rmcord = Delete your own messages in bulk
 plugin-desc-silent_delete = Replace a message, then delete it, so loggers keep the replacement
 plugin-desc-quest_master = Complete Discord Quests automatically
+plugin-desc-keyword_notify = Notify you when someone says one of your keywords
 plugin-desc-quick_delete = Delete your own message from its menu without confirming
 plugin-desc-spoiler_mode = Send your messages and files behind a spoiler
 plugin-desc-fix_embeds = Rewrite X, Instagram and TikTok links you send for working embeds
