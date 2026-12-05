@@ -25,6 +25,7 @@ use phoecord_plugin_runtime::package::PackageSet;
 use phoecord_plugin_runtime::wasm::WasmRuntime;
 use phoecord_proxy::config::{Config, Paths, PhoenixTransport};
 use phoecord_proxy::{Proxy, ca, server, trust};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Help texts are set at run time by `help::localize`: clap wants `&'static str` here.
@@ -702,7 +703,12 @@ fn client_start(
             &l.command, l.channel, &clients, listen,
         )?));
     }
-    let client = phoecord_installer::launch::choose(&clients, l.channel)?;
+    let mut client = phoecord_installer::launch::choose(&clients, l.channel)?;
+    if apply_staged_build(&paths.data, &client.root, l10n) {
+        // The executable may have a new name or version: find it again.
+        let clients = phoecord_installer::discover::discover_with(&cfg.clients);
+        client = phoecord_installer::launch::choose(&clients, l.channel)?;
+    }
     let env = phoecord_installer::system::Env::system()?;
     let loader = phoecord_installer::loader::default_source(&env);
     let signatures = cfg!(windows)
@@ -750,6 +756,40 @@ fn client_start(
             }
         },
     )
+}
+
+/// Installs the supported Discord build the PhoeCord app downloaded (2.4.22) before Phoenix
+/// starts; `true` when it went in. A failure is printed and the installed build starts as it is.
+fn apply_staged_build(data: &Path, app: &Path, l10n: &Localizer) -> bool {
+    use phoecord_installer::discord_build::{Applied, apply};
+    match apply(data, app) {
+        Ok(Applied::Installed(v)) => {
+            println!(
+                "{}",
+                tf(l10n, "cli-discord-build-installed", &[("version", &v)])
+            );
+            true
+        }
+        Ok(Applied::Running(v)) => {
+            eprintln!(
+                "{}",
+                tf(l10n, "cli-discord-build-running", &[("version", &v)])
+            );
+            false
+        }
+        Ok(Applied::Nothing | Applied::Kept(_)) => false,
+        Err(e) => {
+            eprintln!(
+                "{}",
+                tf(
+                    l10n,
+                    "cli-discord-build-failed",
+                    &[("why", &format!("{e:#}"))]
+                )
+            );
+            false
+        }
+    }
 }
 
 /// The line `launch` prints about Phoenix's transport.
