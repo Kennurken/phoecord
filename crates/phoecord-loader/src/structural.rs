@@ -173,11 +173,12 @@ impl Structural {
         })
     }
 
-    /// One log line per target.
+    /// One log line per target, then one per tweak (`hooks::tweaks`).
     pub fn report(&self) -> Vec<String> {
         self.targets
             .report()
             .into_iter()
+            .chain(self.targets.tweaks.report())
             .map(|(name, r)| match r {
                 Ok(v) => format!("structural {name}: {v}"),
                 Err(e) => format!("structural {name}: missed ({e})"),
@@ -348,6 +349,7 @@ mod tests {
             client_state: miss(),
             mana_theme: miss(),
             overlay_render: miss(),
+            tweaks: phoecord_sigs::targets::Tweaks::missed("not in this test"),
         }
     }
 

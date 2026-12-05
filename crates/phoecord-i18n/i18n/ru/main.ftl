@@ -193,6 +193,7 @@ plugin-desc-quick_delete = Удаляет ваше сообщение из ег�
 plugin-desc-spoiler_mode = Отправляет сообщения и файлы под спойлером
 plugin-desc-fix_embeds = Меняет ссылки на X, Instagram и TikTok в ваших сообщениях на зеркала с рабочими превью
 plugin-desc-block_keywords = Скрывает сообщения со словами или шаблонами, которые вы задали
+plugin-desc-spotify_tweaks = Spotify не встаёт на паузу, пока вы говорите в голосовом канале, и активность не пропадает в режиме «Неактивен» (Phoenix)
 
 # CLI: log
 cli-log-empty = пока ничего не записано ({ $path })

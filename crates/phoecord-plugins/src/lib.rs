@@ -82,6 +82,7 @@ pub mod silent_message_toggle;
 pub mod silent_typing;
 pub mod spoiler_mode;
 pub mod spotify_share_commands;
+pub mod spotify_tweaks;
 pub mod state;
 pub mod text_replace;
 pub mod translate;
@@ -714,6 +715,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/global_badges.ftl"),
     ),
+    (
+        "spotify_tweaks",
+        "en",
+        include_str!("../i18n/en/spotify_tweaks.ftl"),
+    ),
+    (
+        "spotify_tweaks",
+        "ru",
+        include_str!("../i18n/ru/spotify_tweaks.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -878,6 +889,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
+        Box::new(spotify_tweaks::SpotifyTweaks::new()),
         Box::new(quest_master),
         Box::new(voice_messages),
         Box::new(volume_booster::VolumeBooster::new()),

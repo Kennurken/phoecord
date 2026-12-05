@@ -268,6 +268,7 @@ mod tests {
             client_state: Err("x".into()),
             mana_theme: Err("x".into()),
             overlay_render: Err("x".into()),
+            tweaks: phoecord_sigs::targets::Tweaks::missed("x"),
         };
         let mut r = report(
             Some("1.0.0.1"),
