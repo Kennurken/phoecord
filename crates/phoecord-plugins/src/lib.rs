@@ -46,6 +46,7 @@ pub mod message_click_actions;
 pub mod message_latency;
 pub mod message_link_embeds;
 pub mod message_logger;
+pub mod more_quick_reactions;
 pub mod music_rich_presence;
 pub mod mutual_group_dms;
 pub mod names;
@@ -70,6 +71,7 @@ pub mod reply_timestamp;
 pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
+pub mod send_and_forget;
 pub mod send_timestamps;
 pub mod server_info;
 pub mod settings;
@@ -82,6 +84,7 @@ pub mod silent_message_toggle;
 pub mod silent_typing;
 pub mod spoiler_mode;
 pub mod spotify_share_commands;
+pub mod spotify_tweaks;
 pub mod state;
 pub mod text_replace;
 pub mod translate;
@@ -714,6 +717,26 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/global_badges.ftl"),
     ),
+    (
+        "spotify_tweaks",
+        "en",
+        include_str!("../i18n/en/spotify_tweaks.ftl"),
+    ),
+    (
+        "spotify_tweaks",
+        "ru",
+        include_str!("../i18n/ru/spotify_tweaks.ftl"),
+    ),
+    (
+        "more_quick_reactions",
+        "en",
+        include_str!("../i18n/en/more_quick_reactions.ftl"),
+    ),
+    (
+        "more_quick_reactions",
+        "ru",
+        include_str!("../i18n/ru/more_quick_reactions.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -878,6 +901,9 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
+        Box::new(send_and_forget::SendAndForget::new()),
+        Box::new(more_quick_reactions::MoreQuickReactions::new()),
+        Box::new(spotify_tweaks::SpotifyTweaks::new()),
         Box::new(quest_master),
         Box::new(voice_messages),
         Box::new(volume_booster::VolumeBooster::new()),

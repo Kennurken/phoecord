@@ -12,6 +12,7 @@ use crate::{
     Found,
     index::{Index, Isa},
     locate::{
+        CodePatch,
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         transport,
@@ -90,6 +91,117 @@ pub struct Targets {
     pub mana_theme: Found<ManaTheme>,
     /// Where the theme hook applies a theme on the UI thread.
     pub overlay_render: Found<OverlayRender>,
+    /// The client behaviour switches of the 2.4.23 plugins, each on its own.
+    pub tweaks: Tweaks,
+}
+
+/// A one-instruction rewrite of the client's code ([`CodePatch`] with its site as an RVA): `len`
+/// bytes at `site`, `shipped` as the build has them and `patched` as the plugin wants them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patch {
+    pub site: usize,
+    pub len: usize,
+    pub shipped: [u8; 4],
+    pub patched: [u8; 4],
+}
+
+impl Patch {
+    fn of(found: CodePatch, rva: impl Fn(usize) -> usize) -> Patch {
+        Patch {
+            site: rva(found.site),
+            len: found.len,
+            shipped: found.shipped,
+            patched: found.patched,
+        }
+    }
+
+    /// The bytes the build has at `site`.
+    pub fn shipped(&self) -> &[u8] {
+        &self.shipped[..self.len.min(4)]
+    }
+
+    /// The bytes that replace them.
+    pub fn patched(&self) -> &[u8] {
+        &self.patched[..self.len.min(4)]
+    }
+}
+
+/// What the 2.4.23 plugins that change the client's behaviour patch or replace, each located on
+/// its own: a miss turns off only the plugin (or the switch) that needs it. RVAs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Tweaks {
+    /// SpotifyTweaks `keepPlayingInVoice`: the entry of the function that pauses Spotify after
+    /// 30 s of talking in voice, made to return at once.
+    pub spotify_auto_pause: Found<Patch>,
+    /// SpotifyTweaks `keepActivityWhenIdle`: the presence builder's idle test, made to keep the
+    /// Spotify activity.
+    pub spotify_idle_activity: Found<Patch>,
+    /// MoreQuickReactions: the four code bytes holding the message hover bar's quick reaction
+    /// count (the `3` of its `take(3)`), an `imm32`.
+    pub quick_reactions: Found<usize>,
+    /// SendAndForget: the entry of the function the forward dialog calls to open the one
+    /// destination's channel, made to return at once.
+    pub stay_after_forward: Found<Patch>,
+}
+
+/// The names [`Tweaks::report`] prints, in its order.
+pub const TWEAK_NAMES: &[&str] = &[
+    "spotify_auto_pause",
+    "spotify_idle_activity",
+    "quick_reactions",
+    "stay_after_forward",
+];
+
+impl Tweaks {
+    /// Every tweak missed for the same reason.
+    pub fn missed(why: &str) -> Tweaks {
+        Tweaks {
+            spotify_auto_pause: Err(why.to_owned()),
+            spotify_idle_activity: Err(why.to_owned()),
+            quick_reactions: Err(why.to_owned()),
+            stay_after_forward: Err(why.to_owned()),
+        }
+    }
+
+    /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
+    fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
+        use crate::locate::{forward, reactions, spotify};
+        Tweaks {
+            spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
+            spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
+            quick_reactions: reactions::quick_reaction_take(ix).map(rva),
+            stay_after_forward: forward::stay_after_forward(ix).map(|p| Patch::of(p, rva)),
+        }
+    }
+
+    /// One line per tweak, `(name, Ok(RVA) or Err(why))`, in [`TWEAK_NAMES`]' order. Kept apart
+    /// from [`Targets::report`]: a plugin's miss is not a failed build check.
+    pub fn report(&self) -> Vec<(&'static str, Result<String, String>)> {
+        let patch = |p: &Found<Patch>| {
+            p.as_ref()
+                .map(|p| {
+                    format!(
+                        "{:#010x} {:02x?} -> {:02x?}",
+                        p.site,
+                        p.shipped(),
+                        p.patched()
+                    )
+                })
+                .map_err(Clone::clone)
+        };
+        vec![
+            ("spotify_auto_pause", patch(&self.spotify_auto_pause)),
+            ("spotify_idle_activity", patch(&self.spotify_idle_activity)),
+            (
+                "quick_reactions",
+                self.quick_reactions
+                    .as_ref()
+                    .map(|v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            ("stay_after_forward", patch(&self.stay_after_forward)),
+        ]
+    }
 }
 
 impl Targets {
@@ -111,6 +223,7 @@ impl Targets {
                     client_state: Err(not_x86()),
                     mana_theme: Err(not_x86()),
                     overlay_render: Err(not_x86()),
+                    tweaks: Tweaks::missed(&not_x86()),
                 };
             }
         };
@@ -167,6 +280,7 @@ impl Targets {
                 render: rva(o.render),
                 ..o
             }),
+            tweaks: Tweaks::locate(ix, rva),
         }
     }
 

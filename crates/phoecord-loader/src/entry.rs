@@ -362,6 +362,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_view_wraps(log, sigs, text, &v);
         patched |= install_settings_page(log, sigs, text, &v);
         patched |= install_theme(log);
+        patched |= install_tweaks(log);
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -991,6 +992,75 @@ fn install_behaviour_patches(
     #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// The 2.4.23 plugins' client patches ([`crate::hooks::tweaks`]) the user switched on, each from
+/// the structural locators and each on its own. Returns whether at least one is in place.
+fn install_tweaks(log: &Logger) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::tweaks;
+        use phoecord_transport::config::{Config, Paths};
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        let wanted = match Config::load(&paths.config) {
+            Ok(cfg) => tweaks::wanted(&cfg),
+            Err(e) => {
+                log.log(&format!(
+                    "tweaks: off ({} not readable: {e:#})",
+                    paths.config.display()
+                ));
+                return false;
+            }
+        };
+        if wanted.is_empty() {
+            return false;
+        }
+        let Some(found) = structural().map(|s| &s.targets.tweaks) else {
+            for s in wanted {
+                log.log(&format!(
+                    "{}: {} off (no structural locators on this build)",
+                    s.plugin(),
+                    s.setting()
+                ));
+            }
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let image = base..base + image_len() as usize;
+        let mut on = false;
+        for s in wanted {
+            let applied = s.patch(found).and_then(|patch| {
+                // SAFETY: `image` is the host exe's mapped range from `base`, and `patch` is what
+                // the structural locators found on this build; `apply` checks the bytes first.
+                unsafe { tweaks::apply(image.clone(), base, &patch) }
+                    .map(|()| patch)
+                    .map_err(|e| e.to_string())
+            });
+            match applied {
+                Ok(patch) => {
+                    on = true;
+                    log.log(&format!(
+                        "{}: {} on (rva {:#x})",
+                        s.plugin(),
+                        s.setting(),
+                        patch.site
+                    ));
+                }
+                Err(e) => log.log(&format!("{}: {} off ({e})", s.plugin(), s.setting())),
+            }
+        }
+        on
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = log;
         false
     }
 }

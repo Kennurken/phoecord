@@ -11,9 +11,9 @@
 mod app;
 mod backdrop;
 mod backend;
-mod discord_build;
 #[cfg(debug_assertions)]
 mod devshot;
+mod discord_build;
 mod motion;
 mod onboarding;
 mod packages;
