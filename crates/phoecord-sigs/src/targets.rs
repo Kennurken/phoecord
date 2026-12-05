@@ -12,7 +12,10 @@ use crate::{
     Found,
     index::{Index, Isa},
     locate::{
+        CodePatch,
+        calls::CallButtons,
         http::{RequestLayout, ResponseLayout},
+        mana_theme::ManaTheme,
         transport,
     },
 };
@@ -39,6 +42,16 @@ pub struct Allocator {
     pub dealloc: usize,
 }
 
+/// The client's overlay render, `Workspace::render_overlays`: a function the UI thread runs while
+/// it draws the main window, with the window and its `&mut Context` as its last two arguments.
+/// The theme hook applies a theme there, where the client's `&mut App` is at hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OverlayRender {
+    pub render: usize,
+    /// How many arguments it takes counting the return slot first: five, four from build 2383.
+    pub args: usize,
+}
+
 /// The names [`Targets::report`] prints, the signature names of `signatures/*.toml` where one
 /// exists, in its order.
 pub const NAMES: &[&str] = &[
@@ -56,6 +69,8 @@ pub const NAMES: &[&str] = &[
     "app_notify",
     "bytes_static_vtable",
     "client_state",
+    "mana_theme",
+    "overlay_render",
 ];
 
 /// Every target, each located on its own.
@@ -72,6 +87,136 @@ pub struct Targets {
     pub bytes_static: Found<usize>,
     /// The `ClientState` serializer `IDENTIFY` carries (the `full_ready` hook).
     pub client_state: Found<usize>,
+    /// The client's theme global: every function is an RVA, `size`, `colors_size` and `layout`
+    /// are sizes and offsets read from its code.
+    pub mana_theme: Found<ManaTheme>,
+    /// Where the theme hook applies a theme on the UI thread.
+    pub overlay_render: Found<OverlayRender>,
+    /// The client behaviour switches of the 2.4.23 plugins, each on its own.
+    pub tweaks: Tweaks,
+    /// The DM header's call buttons function ([`CallButtons`]), `func`'s RVA; NoAccidentalCalls
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`:
+    /// a plugin's miss is not a failed build check.
+    pub calls: Found<CallButtons>,
+    /// `ChannelSidebar::column`'s RVA (`locate::channel::channel_sidebar`); CollapseChannels
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`.
+    pub collapse_channels: Found<usize>,
+}
+
+/// A one-instruction rewrite of the client's code ([`CodePatch`] with its site as an RVA): `len`
+/// bytes at `site`, `shipped` as the build has them and `patched` as the plugin wants them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patch {
+    pub site: usize,
+    pub len: usize,
+    pub shipped: [u8; 4],
+    pub patched: [u8; 4],
+}
+
+impl Patch {
+    fn of(found: CodePatch, rva: impl Fn(usize) -> usize) -> Patch {
+        Patch {
+            site: rva(found.site),
+            len: found.len,
+            shipped: found.shipped,
+            patched: found.patched,
+        }
+    }
+
+    /// The bytes the build has at `site`.
+    pub fn shipped(&self) -> &[u8] {
+        &self.shipped[..self.len.min(4)]
+    }
+
+    /// The bytes that replace them.
+    pub fn patched(&self) -> &[u8] {
+        &self.patched[..self.len.min(4)]
+    }
+}
+
+/// What the 2.4.23 plugins that change the client's behaviour patch or replace, each located on
+/// its own: a miss turns off only the plugin (or the switch) that needs it. RVAs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Tweaks {
+    /// SpotifyTweaks `keepPlayingInVoice`: the entry of the function that pauses Spotify after
+    /// 30 s of talking in voice, made to return at once.
+    pub spotify_auto_pause: Found<Patch>,
+    /// SpotifyTweaks `keepActivityWhenIdle`: the presence builder's idle test, made to keep the
+    /// Spotify activity.
+    pub spotify_idle_activity: Found<Patch>,
+    /// MoreQuickReactions: the four code bytes holding the message hover bar's quick reaction
+    /// count (the `3` of its `take(3)`), an `imm32`.
+    pub quick_reactions: Found<usize>,
+    /// SendAndForget: the entry of the function the forward dialog calls to open the one
+    /// destination's channel, made to return at once.
+    pub stay_after_forward: Found<Patch>,
+    /// HideComposerButtons `gift`: the branch that leaves the chat bar's Nitro gift button out,
+    /// made unconditional.
+    pub composer_gift: Found<Patch>,
+}
+
+/// The names [`Tweaks::report`] prints, in its order.
+pub const TWEAK_NAMES: &[&str] = &[
+    "spotify_auto_pause",
+    "spotify_idle_activity",
+    "quick_reactions",
+    "stay_after_forward",
+    "composer_gift",
+];
+
+impl Tweaks {
+    /// Every tweak missed for the same reason.
+    pub fn missed(why: &str) -> Tweaks {
+        Tweaks {
+            spotify_auto_pause: Err(why.to_owned()),
+            spotify_idle_activity: Err(why.to_owned()),
+            quick_reactions: Err(why.to_owned()),
+            stay_after_forward: Err(why.to_owned()),
+            composer_gift: Err(why.to_owned()),
+        }
+    }
+
+    /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
+    fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
+        use crate::locate::{composer, forward, reactions, spotify};
+        Tweaks {
+            spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
+            spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
+            quick_reactions: reactions::quick_reaction_take(ix).map(rva),
+            stay_after_forward: forward::stay_after_forward(ix).map(|p| Patch::of(p, rva)),
+            composer_gift: composer::composer_gift(ix).map(|p| Patch::of(p, rva)),
+        }
+    }
+
+    /// One line per tweak, `(name, Ok(RVA) or Err(why))`, in [`TWEAK_NAMES`]' order. Kept apart
+    /// from [`Targets::report`]: a plugin's miss is not a failed build check.
+    pub fn report(&self) -> Vec<(&'static str, Result<String, String>)> {
+        let patch = |p: &Found<Patch>| {
+            p.as_ref()
+                .map(|p| {
+                    format!(
+                        "{:#010x} {:02x?} -> {:02x?}",
+                        p.site,
+                        p.shipped(),
+                        p.patched()
+                    )
+                })
+                .map_err(Clone::clone)
+        };
+        vec![
+            ("spotify_auto_pause", patch(&self.spotify_auto_pause)),
+            ("spotify_idle_activity", patch(&self.spotify_idle_activity)),
+            (
+                "quick_reactions",
+                self.quick_reactions
+                    .as_ref()
+                    .map(|v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            ("stay_after_forward", patch(&self.stay_after_forward)),
+            ("composer_gift", patch(&self.composer_gift)),
+        ]
+    }
 }
 
 impl Targets {
@@ -91,6 +236,11 @@ impl Targets {
                     frames: Err(not_x86()),
                     bytes_static: Err(not_x86()),
                     client_state: Err(not_x86()),
+                    mana_theme: Err(not_x86()),
+                    overlay_render: Err(not_x86()),
+                    tweaks: Tweaks::missed(&not_x86()),
+                    calls: Err(not_x86()),
+                    collapse_channels: Err(not_x86()),
                 };
             }
         };
@@ -134,7 +284,47 @@ impl Targets {
             frames,
             bytes_static: transport::bytes_static(ix).map(rva),
             client_state: transport::client_state(ix).map(rva),
+            mana_theme: crate::locate::mana_theme::mana_theme(ix).map(|t| ManaTheme {
+                set_global: rva(t.set_global),
+                global: rva(t.global),
+                sync_pool: rva(t.sync_pool),
+                sync_theme: rva(t.sync_theme),
+                drop_in_place: rva(t.drop_in_place),
+                get_mut: rva(t.get_mut),
+                ..t
+            }),
+            overlay_render: overlay_render(ix).map(|o| OverlayRender {
+                render: rva(o.render),
+                ..o
+            }),
+            tweaks: Tweaks::locate(ix, rva),
+            calls: crate::locate::calls::call_buttons(ix).map(|c| CallButtons {
+                func: rva(c.func),
+                video: c.video,
+            }),
+            collapse_channels: crate::locate::channel::channel_sidebar(ix).map(|cs| rva(cs.column)),
         }
+    }
+
+    /// `call_buttons` and `channel_sidebar`'s column, apart from [`Targets::report`] like
+    /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
+    pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
+        vec![
+            (
+                "call_buttons",
+                self.calls
+                    .as_ref()
+                    .map(|c| format!("{:#010x} (video +{:#x})", c.func, c.video))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "channel_sidebar_column",
+                self.collapse_channels
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+        ]
     }
 
     /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `phoecord sigs`
@@ -232,6 +422,47 @@ impl Targets {
                     .map(|v| hex(*v))
                     .map_err(Clone::clone),
             ),
+            (
+                "overlay_render",
+                self.overlay_render
+                    .as_ref()
+                    .map(|o| format!("{} ({} args)", hex(o.render), o.args))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "mana_theme",
+                self.mana_theme
+                    .as_ref()
+                    .map(|t| {
+                        format!(
+                            "set_global {} global {} sync {} pool {} drop {} get_mut {} \
+                             size {:#x} colors {:#x} {:x?}",
+                            hex(t.set_global),
+                            hex(t.global),
+                            hex(t.sync_theme),
+                            hex(t.sync_pool),
+                            hex(t.drop_in_place),
+                            hex(t.get_mut),
+                            t.size,
+                            t.colors_size,
+                            t.layout
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
         ]
     }
+}
+
+/// `Workspace::render_overlays`, found through the GPUI builders and layouts the native modal's
+/// locator needs; addresses, not RVAs.
+fn overlay_render(ix: &Index<'_>) -> Found<OverlayRender> {
+    let gpui = crate::locate::gpui::gpui(ix).map_err(|e| format!("needs the builders ({e})"))?;
+    let layouts = crate::locate::gpui_layout::gpui_layouts(ix, &gpui)
+        .map_err(|e| format!("needs the layouts ({e})"))?;
+    let modal = crate::locate::modal::modal(ix, gpui.div_into_any, &layouts.div)?;
+    Ok(OverlayRender {
+        render: modal.overlay_render,
+        args: modal.overlay_args,
+    })
 }

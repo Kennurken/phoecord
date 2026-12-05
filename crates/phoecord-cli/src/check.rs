@@ -266,6 +266,11 @@ mod tests {
             frames: Err("x".into()),
             bytes_static: Err("x".into()),
             client_state: Err("x".into()),
+            mana_theme: Err("x".into()),
+            overlay_render: Err("x".into()),
+            tweaks: phoecord_sigs::targets::Tweaks::missed("x"),
+            calls: Err("x".into()),
+            collapse_channels: Err("x".into()),
         };
         let mut r = report(
             Some("1.0.0.1"),
