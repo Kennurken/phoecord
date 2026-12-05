@@ -15,6 +15,8 @@ pub mod color {
 
     /// Window background.
     pub const BG: Color32 = Color32::from_rgb(0x0E, 0x0A, 0x0B);
+    /// The sidebar, a step darker than the window (drawn at [`SIDEBAR_ALPHA`] over the light).
+    pub const SIDEBAR: Color32 = Color32::from_rgb(0x0A, 0x07, 0x08);
     /// Tiles, rows, fields.
     pub const SURFACE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
     /// Secondary buttons, the selected tab, hovered rows.
@@ -62,6 +64,9 @@ pub const S5: f32 = 24.0;
 pub const S6: f32 = 32.0;
 pub const S7: f32 = 48.0;
 
+/// How much of the window's light shows through the sidebar.
+pub const SIDEBAR_ALPHA: f32 = 0.86;
+
 pub const R_CONTROL: u8 = 8;
 pub const R_TILE: u8 = 12;
 pub const R_DIALOG: u8 = 14;
@@ -72,8 +77,17 @@ pub fn radius(r: u8) -> CornerRadius {
 
 /// Widest the content column gets; the window can be wider.
 pub const CONTENT_MAX: f32 = 880.0;
-/// Height of the header with the tabs.
-pub const HEADER_H: f32 = 60.0;
+/// The sidebar with the tabs: full width, and the icon rail it folds into on narrow windows.
+pub const SIDEBAR_W: f32 = 216.0;
+pub const RAIL_W: f32 = 64.0;
+/// Below this window width the sidebar is a rail.
+pub const SIDEBAR_BREAK: f32 = 820.0;
+
+/// Where the PhoeCord mark sits in the sidebar and on the onboarding's top bar, from the window's
+/// top-left corner. The splash's mark lands exactly here.
+pub fn brand_rect(window: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(window.min + egui::vec2(18.0, 20.0), egui::vec2(28.0, 28.0))
+}
 
 // Type scale.
 pub const T_CAPTION: f32 = 12.5;
@@ -246,26 +260,27 @@ pub fn fade(c: Color32, alpha: f32) -> Color32 {
     c.gamma_multiply(alpha.clamp(0.0, 1.0))
 }
 
+/// WCAG contrast ratio between two colours (tests check the palette with it).
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    fn lum(c: Color32) -> f32 {
+        let ch = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    }
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// WCAG relative luminance contrast.
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        fn lum(c: Color32) -> f32 {
-            let ch = |v: u8| {
-                let s = v as f32 / 255.0;
-                if s <= 0.03928 {
-                    s / 12.92
-                } else {
-                    ((s + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
-        }
-        let (x, y) = (lum(a), lum(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
 
     #[test]
     fn text_colours_are_readable() {

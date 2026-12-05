@@ -644,9 +644,13 @@ impl App {
 
 /// `s` cut to fit `width`, with an ellipsis.
 fn elide(ui: &egui::Ui, s: &str, font: egui::FontId, width: f32) -> String {
+    elide_text(ui.painter(), s, font, width)
+}
+
+/// [`elide`] with a painter (the sidebar's labels).
+pub(crate) fn elide_text(p: &egui::Painter, s: &str, font: egui::FontId, width: f32) -> String {
     let fits = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_string(), font.clone(), color::TEXT)
+        p.layout_no_wrap(t.to_string(), font.clone(), color::TEXT)
             .size()
             .x
             <= width

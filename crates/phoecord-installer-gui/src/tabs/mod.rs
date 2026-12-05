@@ -2,7 +2,7 @@
 
 pub mod catalog;
 mod install;
-mod plugins;
+pub(crate) mod plugins;
 mod settings;
 mod theme_preview;
 pub mod themes;
