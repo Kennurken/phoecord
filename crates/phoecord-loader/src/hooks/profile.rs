@@ -11,6 +11,9 @@
 //!   permissions), so only an in-process launch has any.
 //! * **Drawing:** a text element for each of the sections' [`lines`], through the shared
 //!   [`Builders::append`]; strings are kept by [`intern`]. Unstyled, and nothing is clickable.
+//!   With the UI kit (2.4.9) the sections are styled and their buttons clickable; in an
+//!   in-process launch PermissionsViewer's roles button and ViewIcons' picture buttons run the
+//!   plugins' user menu entries ([`KitShared::set_menu`], 2.4.16), so their windows open.
 //!
 //! **Not run on Phoenix** (2.5.1).
 
@@ -22,6 +25,7 @@ use crate::ui::profile::{Facts, Models, ProfileClient, Section, Seen, lines};
 use crate::ui::profile_ui::{self, ProfileAction, ProfileState};
 use phoecord_i18n::{Args, Localizer};
 use phoecord_transport::config::Config;
+use phoecord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -84,9 +88,15 @@ pub struct Kit {
     pub shared: Arc<KitShared>,
 }
 
+/// Runs a plugin's menu entry for a click on the profile: `(plugin, entry, the menu's ids)`.
+/// Called on the UI thread: it must hand the work to another thread.
+pub type ProfileMenu = Box<dyn Fn(&'static str, &'static str, MenuClick) + Send + Sync>;
+
 /// What the draws and the clicks share.
 pub struct KitShared {
     inner: Mutex<KitInner>,
+    /// Where a click runs a plugin's menu entry; unset, the pictures open in the browser.
+    menu: OnceLock<ProfileMenu>,
 }
 
 struct KitInner {
@@ -106,7 +116,18 @@ impl KitShared {
                 state: ProfileState::default(),
                 entities: std::collections::HashMap::new(),
             }),
+            menu: OnceLock::new(),
         })
+    }
+
+    /// Runs plugins' menu entries through `menu` from now on. The first one set stays.
+    pub fn set_menu(&self, menu: ProfileMenu) {
+        let _ = self.menu.set(menu);
+    }
+
+    /// Whether a click can run a plugin's menu entry.
+    pub fn has_menu(&self) -> bool {
+        self.menu.get().is_some()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, KitInner> {
@@ -125,6 +146,18 @@ impl KitShared {
                 let mut inner = self.lock();
                 inner.state.toggle(plugin, user);
                 inner.entities.get(&user).copied()
+            }
+            ProfileAction::Picture { .. } | ProfileAction::ViewPermissions { .. } => {
+                match (profile_ui::menu_of(&action), self.menu.get()) {
+                    (Some((plugin, entry, click)), Some(menu)) => menu(plugin, entry, click),
+                    // Without the plugins in the client a picture still opens in the browser.
+                    _ => {
+                        if let ProfileAction::Picture { url, .. } = &action {
+                            open(url);
+                        }
+                    }
+                }
+                None
             }
         }
     }
@@ -298,6 +331,7 @@ impl<M: Memory + Send + Sync + 'static> ProfileClient for PhoenixProfile<M> {
                 now,
                 ui: &ui,
                 clickable: kit.builders.clicks.is_some(),
+                menus: kit.shared.has_menu(),
             };
             let nodes = profile_ui::nodes(user, facts, sections, state, &mut ctx);
             (nodes, motions.moving(now))
@@ -531,6 +565,51 @@ mod tests {
         assert_eq!(client.facts(&call(0xdead_0000)), None);
         assert!(stand_in::take().is_empty());
         assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_button_runs_the_plugins_menu_entry_and_a_picture_falls_back_to_the_browser() {
+        let picture = ProfileAction::Picture {
+            url: "https://cdn.discordapp.com/avatars/7/a.png?size=4096".into(),
+            kind: crate::ui::profile::Kind::Avatar,
+            user: 7,
+            guild: Some(3),
+        };
+        let roles = ProfileAction::ViewPermissions { user: 7, guild: 3 };
+        let opened = Mutex::new(Vec::<String>::new());
+        let open = |url: &str| opened.lock().unwrap().push(url.into());
+        // No menu: the picture opens in the browser, the roles button does nothing.
+        let shared = KitShared::new(false);
+        let (pk, rk) = {
+            let mut inner = shared.lock();
+            (inner.actions.key(&picture), inner.actions.key(&roles))
+        };
+        assert_eq!(shared.press(pk, &open), None);
+        assert_eq!(shared.press(rk, &open), None);
+        assert_eq!(opened.lock().unwrap().len(), 1);
+        // With a menu both run their plugin's entry, and nothing opens in the browser.
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let sink = ran.clone();
+        shared.set_menu(Box::new(move |plugin, entry, click| {
+            sink.lock().unwrap().push((plugin, entry, click));
+        }));
+        assert!(shared.has_menu());
+        shared.press(pk, &open);
+        shared.press(rk, &open);
+        assert_eq!(opened.lock().unwrap().len(), 1);
+        let ran = ran.lock().unwrap();
+        let user = MenuClick::User {
+            user_id: 7,
+            guild_id: Some(3),
+            channel_id: None,
+        };
+        assert_eq!(
+            *ran,
+            [
+                ("view_icons", "view_avatar", user),
+                ("permissions_viewer", "user_permissions", user)
+            ]
+        );
     }
 
     #[test]

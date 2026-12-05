@@ -187,6 +187,12 @@ plugin-desc-voice_chat_utilities = Переместить, заглушить и
 plugin-desc-rmcord = Массово удалить свои сообщения
 plugin-desc-silent_delete = Подменить сообщение и удалить его, чтобы логгеры сохранили подмену
 plugin-desc-quest_master = Автоматически выполнять квесты Discord
+plugin-desc-global_badges = Значки других модов клиента в профилях (список скачивается с badges.equicord.org)
+plugin-desc-keyword_notify = Уведомляет, когда кто-то пишет одно из ваших ключевых слов
+plugin-desc-quick_delete = Удаляет ваше сообщение из его меню без подтверждения
+plugin-desc-spoiler_mode = Отправляет сообщения и файлы под спойлером
+plugin-desc-fix_embeds = Меняет ссылки на X, Instagram и TikTok в ваших сообщениях на зеркала с рабочими превью
+plugin-desc-block_keywords = Скрывает сообщения со словами или шаблонами, которые вы задали
 
 # CLI: log
 cli-log-empty = пока ничего не записано ({ $path })
@@ -865,6 +871,7 @@ phoenix-profile-owner = Владелец сервера
 phoenix-profile-granted-by = Даёт роль { $role }
 phoenix-profile-more = Ещё { $count }
 phoenix-profile-less = Свернуть
+phoenix-profile-view-permissions = Просмотр прав
 phoenix-fake-nitro-emoji = Это эмодзи FakeNitro: настоящим его видите только вы. Пользователи без плагина видят ссылку.
 phoenix-fake-nitro-sticker = Это стикер FakeNitro: настоящим его видите только вы. Пользователи без плагина видят ссылку.
 phoenix-permission-unknown = Неизвестное право (бит { $bit })

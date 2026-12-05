@@ -12,6 +12,7 @@ pub mod anti_rickroll;
 pub mod auto_dnd_while_playing;
 pub mod better_role_context;
 pub mod better_sessions;
+pub mod block_keywords;
 pub mod blur_nsfw;
 mod bounded;
 pub mod clear_urls;
@@ -26,15 +27,19 @@ pub mod fake_deafen;
 pub mod fake_nitro;
 pub mod fake_nitro_view;
 pub mod fake_profile_themes;
+pub mod fix_embeds;
 pub mod fix_images_quality;
 pub mod follow_user;
 pub mod force_owner_crown;
 pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_provider_switcher;
+pub mod global_badges;
+mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
 pub mod implicit_relationships;
+pub mod keyword_notify;
 pub mod local_dev_badges;
 pub mod member_count;
 pub mod message_click_actions;
@@ -58,6 +63,7 @@ pub mod picture_overrides;
 pub mod platform_indicators;
 pub mod presence;
 pub mod quest_master;
+pub mod quick_delete;
 pub mod read_all_notifications;
 pub mod relationship_notifier;
 pub mod reply_timestamp;
@@ -74,6 +80,7 @@ pub mod show_timeout_duration;
 pub mod silent_delete;
 pub mod silent_message_toggle;
 pub mod silent_typing;
+pub mod spoiler_mode;
 pub mod spotify_share_commands;
 pub mod state;
 pub mod text_replace;
@@ -647,6 +654,66 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/valid_user.ftl"),
     ),
+    (
+        "block_keywords",
+        "en",
+        include_str!("../i18n/en/block_keywords.ftl"),
+    ),
+    (
+        "block_keywords",
+        "ru",
+        include_str!("../i18n/ru/block_keywords.ftl"),
+    ),
+    (
+        "fix_embeds",
+        "en",
+        include_str!("../i18n/en/fix_embeds.ftl"),
+    ),
+    (
+        "fix_embeds",
+        "ru",
+        include_str!("../i18n/ru/fix_embeds.ftl"),
+    ),
+    (
+        "spoiler_mode",
+        "en",
+        include_str!("../i18n/en/spoiler_mode.ftl"),
+    ),
+    (
+        "spoiler_mode",
+        "ru",
+        include_str!("../i18n/ru/spoiler_mode.ftl"),
+    ),
+    (
+        "quick_delete",
+        "en",
+        include_str!("../i18n/en/quick_delete.ftl"),
+    ),
+    (
+        "quick_delete",
+        "ru",
+        include_str!("../i18n/ru/quick_delete.ftl"),
+    ),
+    (
+        "keyword_notify",
+        "en",
+        include_str!("../i18n/en/keyword_notify.ftl"),
+    ),
+    (
+        "keyword_notify",
+        "ru",
+        include_str!("../i18n/ru/keyword_notify.ftl"),
+    ),
+    (
+        "global_badges",
+        "en",
+        include_str!("../i18n/en/global_badges.ftl"),
+    ),
+    (
+        "global_badges",
+        "ru",
+        include_str!("../i18n/ru/global_badges.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -660,6 +727,8 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let silent = silent_message_toggle::SilentMessageToggle::new();
     let silent_command = silent.command();
+    let spoiler_mode = spoiler_mode::SpoilerMode::new();
+    let spoiler_mode_command = spoiler_mode.command();
     // Stage 1.2.16 / 1.2.18 data parts (off by default); the ones with a `/phoecord` command
     // share their state with it.
     let message_link_embeds = message_link_embeds::MessageLinkEmbeds::new();
@@ -678,6 +747,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let typing_indicator_command = typing_indicator.command();
     let user_voice_show = user_voice_show::UserVoiceShow::new();
     let user_voice_show_command = user_voice_show.command();
+    let keyword_notify = keyword_notify::KeywordNotify::new();
+    let keyword_notify_command = keyword_notify.command();
     let member_count = member_count::MemberCount::new();
     let member_count_command = member_count.command();
     let better_sessions = better_sessions::BetterSessions::new();
@@ -746,6 +817,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
         Box::new(silent_typing::SilentTyping::new()),
         Box::new(clear_urls::ClearUrls::new()),
+        Box::new(fix_embeds::FixEmbeds::new()),
         Box::new(unindent::Unindent::new()),
         Box::new(auto_dnd_while_playing),
         Box::new(game_activity_toggle::GameActivityToggle::new()),
@@ -758,6 +830,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         )),
         Box::new(i_love_spam::ILoveSpam::new()),
         Box::new(no_blocked_messages::NoBlockedMessages::new()),
+        Box::new(block_keywords::BlockKeywords::new()),
         Box::new(fake_profile_themes::FakeProfileThemes::new()),
         // After fake_profile_themes: with both on, it removes the fake colours of everyone else too.
         Box::new(no_profile_themes::NoProfileThemes::new()),
@@ -765,6 +838,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(text_replace::TextReplace::new()),
         Box::new(send_timestamps::SendTimestamps::new()),
         Box::new(anonymise_file_names::AnonymiseFileNames::new()),
+        // After AnonymiseFileNames, so the SPOILER_ prefix stays on the new name.
+        Box::new(spoiler_mode),
         Box::new(silent),
         Box::new(valid_user::ValidUser::new()),
         Box::new(valid_reply::ValidReply::new()),
@@ -786,6 +861,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(user_voice_show),
         Box::new(vc_narrator::VcNarrator::new()),
         Box::new(member_count),
+        Box::new(keyword_notify),
         Box::new(better_sessions),
         Box::new(implicit_relationships),
         Box::new(mutual_group_dms),
@@ -797,9 +873,11 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(follow_user),
         Box::new(anti_rickroll),
         Box::new(local_dev_badges::LocalDevBadges::new()),
+        Box::new(global_badges::GlobalBadges::new()),
         Box::new(voice_chat_utilities),
         Box::new(rmcord),
         Box::new(silent_delete),
+        Box::new(quick_delete::QuickDelete::new()),
         Box::new(quest_master),
         Box::new(voice_messages),
         Box::new(volume_booster::VolumeBooster::new()),
@@ -850,6 +928,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     infos.push(commands::PluginInfo::of(&commands));
     let mut commands = commands::Commands::new(infos)
         .with(silent_command)
+        .with(spoiler_mode_command)
         .with(message_link_embeds_command)
         .with(new_guild_settings_command)
         .with(pause_invites_forever_command)
@@ -858,6 +937,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         .with(typing_indicator_command)
         .with(user_voice_show_command)
         .with(member_count_command)
+        .with(keyword_notify_command)
         .with(better_sessions_command)
         .with(implicit_relationships_command)
         .with(mutual_group_dms_command)

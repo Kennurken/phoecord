@@ -59,6 +59,11 @@ pub const KNOWN: &[&str] = &[
     "show_timeout_duration",
     "user_messages_pronouns",
     "show_me_your_name",
+    "block_keywords",
+    "fix_embeds",
+    "quick_delete",
+    "keyword_notify",
+    "global_badges",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1199,6 +1204,147 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             vec![Val::Int(0), Val::Int(1)],
             Val::Int(0),
             "setting-permissions-sort-order",
+        )],
+        "block_keywords" => vec![
+            SettingSpec::new(
+                "blockedWords",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-block-keywords-words",
+            ),
+            SettingSpec::new(
+                "useRegex",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-block-keywords-regex",
+            ),
+            SettingSpec::new(
+                "caseSensitive",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-block-keywords-case",
+            ),
+            SettingSpec::new(
+                "checkEmbeds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-block-keywords-embeds",
+            ),
+            SettingSpec::new(
+                "notifyInvalidRegex",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-block-keywords-notify-invalid",
+            ),
+        ],
+        "fix_embeds" => vec![
+            SettingSpec::new(
+                "twitter",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-twitter",
+            ),
+            SettingSpec::choice(
+                "twitterDomain",
+                crate::fix_embeds::TWITTER_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::TWITTER_MIRRORS[0].into()),
+                "setting-fix-embeds-twitter-domain",
+            ),
+            SettingSpec::new(
+                "customTwitterDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-twitter-custom",
+            ),
+            SettingSpec::new(
+                "instagram",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-instagram",
+            ),
+            SettingSpec::choice(
+                "instagramDomain",
+                crate::fix_embeds::INSTAGRAM_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::INSTAGRAM_MIRRORS[0].into()),
+                "setting-fix-embeds-instagram-domain",
+            ),
+            SettingSpec::new(
+                "customInstagramDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-instagram-custom",
+            ),
+            SettingSpec::new(
+                "tiktok",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-tiktok",
+            ),
+            SettingSpec::choice(
+                "tiktokDomain",
+                crate::fix_embeds::TIKTOK_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::TIKTOK_MIRRORS[0].into()),
+                "setting-fix-embeds-tiktok-domain",
+            ),
+            SettingSpec::new(
+                "customTiktokDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-tiktok-custom",
+            ),
+            SettingSpec::new(
+                "customRules",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-rules",
+            ),
+        ],
+        "quick_delete" => vec![SettingSpec::new(
+            "showSuccessToast",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-quick-delete-success",
+        )],
+        "keyword_notify" => vec![
+            SettingSpec::new(
+                "keywords",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-keyword-notify-keywords",
+            ),
+            SettingSpec::new(
+                "wholeWords",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-keyword-notify-whole-words",
+            ),
+            SettingSpec::choice(
+                "scope",
+                vec![Val::Str("picked".into()), Val::Str("all".into())],
+                Val::Str("picked".into()),
+                "setting-keyword-notify-scope",
+            ),
+            SettingSpec::new(
+                "servers",
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-keyword-notify-servers",
+            ),
+        ],
+        "global_badges" => vec![SettingSpec::new(
+            "badgeVault",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-global-badges-vault",
         )],
         "view_raw" => vec![
             SettingSpec::new(

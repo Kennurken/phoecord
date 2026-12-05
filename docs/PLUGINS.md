@@ -113,7 +113,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | MutedServersActivityBadge | Activity badge on muted servers | 🎨 UI | 1.x | 3.2.3 |
 | MutualGroupDMs | Mutual group DMs on profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord mutualgdms <user>` / 2 (profile tab) |
 | NewGuildSettings | Auto-mute and set up servers you join | 🌐 Network | v1.0 | done: new servers get your mute/suppress settings, `/phoecord newguildsettings` |
-| NoBlockedMessages | Hide blocked users' messages completely | 🌐 Network | v1.0 | done (history filtering is opt-in: `filter_history`) |
+| NoBlockedMessages | Hide blocked users' messages completely | 🌐 Network | v1.0 | done (history filtering is opt-in: `filter_history`; a filtered page is topped up from the next ones, 2.4.23) |
 | NoDevtoolsWarning | Hide the DevTools warning | ⛔ N/A | — | DevTools only |
 | NoF1 | Disable the F1 help key | 🎨 UI | 1.x | 3.2.6 |
 | NoMaskedUrlPaste | No masked link on paste over text | 🎨 UI | 1.x | 3.2.1 |
@@ -135,7 +135,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | OverrideForumDefaults | Your own forum layout and sort | 🌐 Network | v1.0 | done: default forum layout and sort rewritten in payloads |
 | PauseInvitesForever | Pause invites indefinitely | 🌐 + 🎨 | v1.0 | done: data — `/phoecord pauseinvites` / 2 (invite dialog link) |
 | PermissionFreeWill | No client-side permission limits | 🎨 UI | 1.x | 3.2.3 |
-| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | partial: 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; 2.4.10: "Permissions" (user menu), "Server Permissions" and "Channel Permissions" open the popout's and the modal's views as windows on Phoenix, not checked live; not ported: the button beside the roles, role icons; the rest: 2.4.16 (ken) |
+| PermissionsViewer | View user, channel and role permissions | 🎨 UI | v1.0 | partial: 2.4.9: data done (`permissions_viewer`: a member's "granted by" list, a server's roles, a channel's overwrites, effective permissions; `permissionsSortOrder`; on Phoenix the profile writes the list as text, not checked live); 2.4.9 UI: on the Phoenix profile, the owner badge and a chip per permission (Administrator red, folded past 12), not checked live; 2.4.10: "Permissions" (user menu), "Server Permissions" and "Channel Permissions" open the popout's and the modal's views as windows on Phoenix, not checked live; 2.4.16: the profile's roles button ("View Permissions") opens the member's window, which has "Role Details" (the member's roles and what each allows), and role icons beside role names in the windows (emoji in the text, a role's picture above its line), not checked live; not ported: the button beside the client's own role pills (not located), the popout's sort-order switch |
 | petpet | /petpet headpat GIF command | 🌐 Network | v1.0 | done — `/phoecord petpet` |
 | PictureInPicture | Picture-in-picture for videos | 🎨 UI | v1.0 | 2 |
 | PinDMs | Pin DMs to the top | 🎨 UI | v1.0 | 2 |
@@ -151,7 +151,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | ReplyTimestamp | Timestamp on reply previews | 🎨 UI | v1.0 | done: 2.4.13: the time of the replied-to message (Vencord's `[12:30]`, with the day when it is not the reply's day) as a line under the reply, from the messages' snowflakes; Phoenix's reply preview is not reachable, so it is not inside the preview; the live run: 2.5.1 |
 | RevealAllSpoilers | Reveal all spoilers in a message | 🎨 UI | 1.x | 3.2.1 |
 | ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | ✅ 2.4.14 (`reverse_image_search`): "Search Image" in the message menu takes the message's first image (attachment, else embed) and opens a window with Vencord's seven engines and "All", each opening the engine in the browser; without a window the first engine's link is opened or shown. Not ported: the image menu (Phoenix has none) and picking among several images of one message; the live run is 2.5.1 |
-| ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only) / 2 (profile section). Writing is out: it needs a token header, which stays refused |
+| ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only); profile section (2.4.23): a profile the client opens has its first page of reviews read on a timer into `review_db::shared_reviews`, which 2.3.14's profile hook shows; not run on Phoenix (2.5.1). Writing is out: it needs a token header, which stays refused |
 | RoleColorEverywhere | Top role colour everywhere | 🎨 UI | 1.x | 3.2.3 (moved from 2.3.13, ruling 2026-12-04) |
 | SecretRingToneEnabler | Always the secret ringtone | 🎨 UI | 1.x | 3.2.5 |
 | SendTimestamps | Send timestamps with shortcuts | 🌐 Network | v1.0 | done (the picker button is Phase 2) |
@@ -190,7 +190,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | VcNarrator | Announce voice joins and leaves | 🌐 + 🎨 | v1.0 | done: data — desktop notifications, no speech / 2 (TTS, test button) |
 | VencordToolbox | Quick actions button | ♻️ Replaced | — | PhoeCord toolbox in the client: switches in Phoenix's title bar (2.3.23) |
 | VesktopPatches | Vesktop patches | ⛔ N/A | — | Vesktop only |
-| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | partial: 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; 2.4.11: entries in the user and server menus open the pictures at full size; 2.4.10: on Phoenix they open the image window (the picture, "Open in Browser"), not checked live; the rest: 2.4.16 (ken) |
+| ViewIcons | Click avatars and banners to view them | 🎨 UI | v1.0 | partial: 2.4.9: data done (`view_icons`: links per user, server and group DM at `imgSize` and 4096, `format`); 2.4.9 UI: on the Phoenix profile, a button per picture that opens it at full size in the browser, not checked live; 2.4.11: entries in the user and server menus open the pictures at full size; 2.4.10: on Phoenix they open the image window (the picture, "Open in Browser"), not checked live; 2.4.16: the profile's picture buttons open the image window too (an in-process launch; the browser elsewhere), not checked live; not ported: a click on the client's own avatar, banner or group icon (not located) |
 | ViewRaw | View raw message, channel or server JSON | 🌐 + 🎨 | v1.0 | done: data — `/phoecord viewraw`; "View Raw" in Phoenix's message, user and channel menus (2.3.5, 2.3.11; answer as a local message, checked live 2026-11-27) / 2 (other menus, modal, copy buttons) |
 | VoiceChatDoubleClick | Join voice on double-click | 🎨 UI | 1.x | 3.2.5 |
 | VoiceDownload | Download voice messages | 🎨 UI | v1.0 | done: "Download voice message" in Phoenix's message menu answers with the file's link as a local message (2.3.16) / 2 (a button on the player) |
@@ -233,6 +233,19 @@ From Nanda's Vencord `userplugins` folder. They behave 1:1 like the owner's orig
 | QuestMaster | Quest dashboard and auto-completion | 🌐 + 🎨 | v1.0 | done: data — `/phoecord quests <list\|start\|stop\|status\|claim\|retry\|consent>` runs the script's engine on timers: video progress, game and stream heartbeats with the game's presence sent on the wire, the ACHIEVEMENT bypass through `*.discordsays.com`; desktop heartbeat shapes not yet checked on a live account / 2 (dashboard, sound) |
 | TrustMeBro | Age verification bypass | 🌐 Network | — | not scheduled |
 
+
+## Other desktop plugins (2.4.23)
+
+Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-12-05). PhoeCord's own ports; off by default like everything else.
+
+| Plugin | What it does | Layer | v1.0 | Where |
+|:---|:---|:---|:---|:---|
+| BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | — | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
+| FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors | 🌐 Network | — | done: sends and edits; presets and custom hosts per site, `customRules` |
+| SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | — | done: data — `/phoecord spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15) |
+| QuickDelete | Delete your own message from its menu without confirming | 🎨 UI | — | done: "Quick Delete" in the message menu (2.3.5's menus) deletes your own seen messages; the entry shows on every message (no per-message visibility in the menu API); not run on Phoenix (2.5.1) |
+| KeywordNotify | Notify you when someone says one of your keywords in servers you watch | 🌐 Network | — | done: notification per match, last 50 kept, `/phoecord keywords`; words or `/regex/flags`, `wholeWords`, `scope`, `servers`; catch-up through Discord's search not ported (automated search as your account) |
+| GlobalBadges | Badges from other client mods on everyone's profile | 🌐 + 🎨 | — | done: data — downloads `badges.equicord.org/users` (third-party server, sees your IP; off by default) and puts the badges into profile answers (`badgeVault`) / 2 (badge pictures: the picture URL hook (2.3.8) does not cover badge icons yet, so they show without a picture) |
 
 ## How to read "Where"
 

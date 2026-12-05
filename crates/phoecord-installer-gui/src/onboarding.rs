@@ -36,8 +36,9 @@ pub fn mark_done(data: &Path) -> std::io::Result<()> {
     std::fs::write(data.join(MARKER), env!("CARGO_PKG_VERSION"))
 }
 
-/// The progress strip and its gap above the screen.
-const STRIP_H: f32 = 44.0;
+/// The top bar: the mark and name on the left (where the splash's flame lands), the pager in the
+/// middle, the step count on the right.
+const STRIP_H: f32 = 68.0;
 const BAR_H: f32 = 84.0;
 
 impl App {
@@ -76,31 +77,70 @@ impl App {
         }
     }
 
-    /// Four segments; the current one fills from the left.
+    /// The top bar. The pager is four dots; the current step is a rose capsule that stretches
+    /// towards the next step and catches up (its leading edge is quicker than its trailing one),
+    /// so a move reads as travel, not a blink. Steps already done stay lit, dimmer.
     fn progress_strip(&self, ui: &mut egui::Ui, full: Rect, step: u8) {
         let ctx = ui.ctx().clone();
-        let w = 640.0f32.min(full.width() - 48.0);
-        let gap = 6.0;
-        let seg = (w - gap * (STEPS as f32 - 1.0)) / STEPS as f32;
-        let left = full.center().x - w / 2.0;
-        let y = full.top() + 22.0;
-        let p = ui.painter();
-        for i in 0..STEPS {
-            let r = Rect::from_min_size(pos2(left + i as f32 * (seg + gap), y), vec2(seg, 3.0));
-            p.rect_filled(r, 2.0, color::LINE);
-            let target = if i <= step { 1.0 } else { 0.0 };
-            let f = motion::tween(
-                &ctx,
-                Id::new(("onboard-seg", i)),
-                target,
-                dur::ROW,
-                motion::out_cubic,
-            );
-            if f > 0.0 {
-                let fill = Rect::from_min_size(r.min, vec2(seg * f, r.height()));
-                p.rect_filled(fill, 2.0, color::ROSE);
-            }
+        let p = ui.painter().clone();
+        let mark = theme::brand_rect(full);
+        if !crate::splash::mark_in_flight(&ctx) {
+            theme::paint_mark(&p, mark);
         }
+        let name = p.layout_no_wrap("PhoeCord".into(), theme::semibold(16.0), color::TEXT);
+        let name_right = mark.right() + 10.0 + name.size().x;
+        let cy = mark.center().y;
+        let narrow = full.width() < 560.0;
+        if !narrow {
+            p.galley(
+                pos2(mark.right() + 10.0, cy - name.size().y / 2.0),
+                name,
+                color::TEXT,
+            );
+        }
+        // Pager.
+        let (dot, gap, wide) = (6.0, 14.0, 24.0);
+        let span = (STEPS as f32 - 1.0) * gap + wide;
+        let left = full.center().x - span / 2.0;
+        let x_of = |i: u8| {
+            if i <= step {
+                left + i as f32 * gap
+            } else {
+                left + i as f32 * gap + (wide - dot)
+            }
+        };
+        for i in 0..STEPS {
+            if i == step {
+                continue;
+            }
+            let c = pos2(x_of(i) + dot / 2.0, cy);
+            let col = if i < step {
+                theme::fade(color::ROSE, 0.45)
+            } else {
+                color::LINE_STRONG
+            };
+            p.circle_filled(c, dot / 2.0, col);
+        }
+        let (l_to, r_to) = (x_of(step), x_of(step) + wide);
+        let id = Id::new("onboard-pager");
+        let forward = !self.onboard_back;
+        let (lead, trail) = (dur::TAB * 0.8, dur::TAB * 1.5);
+        let l = motion::tween(
+            &ctx,
+            id.with("l"),
+            l_to,
+            if forward { trail } else { lead },
+            motion::out_cubic,
+        );
+        let r = motion::tween(
+            &ctx,
+            id.with("r"),
+            r_to,
+            if forward { lead } else { trail },
+            motion::out_cubic,
+        );
+        let cap = Rect::from_x_y_ranges(l..=r.max(l + dot), (cy - dot / 2.0)..=(cy + dot / 2.0));
+        p.rect_filled(cap, theme::radius(3), color::ROSE);
         let label = self.tr.f(
             "gui-onboard-step",
             &[
@@ -108,13 +148,15 @@ impl App {
                 ("total", &STEPS.to_string()),
             ],
         );
-        p.text(
-            pos2(left + w, y + 10.0),
-            egui::Align2::RIGHT_TOP,
-            label,
-            theme::regular(theme::T_CAPTION),
-            color::FAINT,
-        );
+        // The step count for screen readers on the pager, and in words where there is room.
+        let pager = Rect::from_x_y_ranges(left..=(left + span), (cy - 10.0)..=(cy + 10.0));
+        let resp = ui.interact(pager, id.with("a11y"), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+        let g = p.layout_no_wrap(label, theme::regular(theme::T_CAPTION), color::MUTED);
+        let x = full.right() - 24.0 - g.size().x;
+        if x > pager.right() + 16.0 && (narrow || x > name_right) {
+            p.galley(pos2(x, cy - g.size().y / 2.0), g, color::MUTED);
+        }
     }
 
     /// The column the text sits in, and the bottom bar under it.
@@ -184,9 +226,8 @@ impl App {
         let ctx = ui.ctx().clone();
         let (body, bar) = Self::column(full);
         Self::body_column(ui, body, "onboard-welcome-body", |c| {
-            let (mark, _) = c.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-            theme::paint_mark(c.painter(), mark);
-            c.add_space(theme::S4);
+            // The mark is on the top bar now (the splash's flame lands there); the title leads.
+            c.add_space(theme::S3);
             widgets::h1(c, self.tr.t("gui-onboard-welcome-title"));
             c.add_space(theme::S1);
             widgets::muted(c, self.tr.t("gui-onboard-welcome-sub"));
@@ -197,12 +238,8 @@ impl App {
                 (icon::ARROW_COUNTER_CLOCKWISE, "gui-onboard-point-undo"),
             ];
             for (i, (glyph, key)) in points.into_iter().enumerate() {
-                // The points arrive one after another, 60 ms apart.
-                let age = motion::age(&ctx, Id::new("onboard-welcome"));
-                let a = motion::out_quint(((age - 0.06 * i as f32) / dur::ROW).clamp(0.0, 1.0));
-                if a < 1.0 {
-                    ctx.request_repaint();
-                }
+                // The points arrive one after another, after the title has landed.
+                let a = motion::stagger_in(&ctx, Id::new("onboard-welcome"), i + 2);
                 c.scope(|ui| {
                     ui.set_opacity(a);
                     ui.horizontal_top(|ui| {

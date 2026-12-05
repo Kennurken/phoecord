@@ -23,31 +23,42 @@ impl App {
         hint: &str,
         control: impl FnOnce(&mut App, &mut egui::Ui),
     ) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(r, 0.0, color::LINE);
-        ui.add_space(theme::S4);
-        let wide = ui.available_width() >= 620.0;
-        if wide {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(260.0);
-                    widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
-                    widgets::caption(ui, hint);
+        // Groups come in one after another when the tab opens.
+        let n = ui.ctx().data_mut(|d| {
+            let k = d.get_temp_mut_or_default::<usize>(Id::new("setting-n"));
+            *k += 1;
+            *k - 1
+        });
+        let s = motion::stagger_in(ui.ctx(), Id::new(crate::app::TAB_AGE), n);
+        ui.scope(|ui| {
+            ui.set_opacity(s);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(r, 0.0, color::LINE);
+            ui.add_space(theme::S4);
+            let wide = ui.available_width() >= 620.0;
+            if wide {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(260.0);
+                        widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
+                        widgets::caption(ui, hint);
+                    });
+                    ui.add_space(theme::S5);
+                    ui.vertical(|ui| control(self, ui));
                 });
-                ui.add_space(theme::S5);
-                ui.vertical(|ui| control(self, ui));
-            });
-        } else {
-            widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
-            widgets::caption(ui, hint);
-            ui.add_space(theme::S2);
-            control(self, ui);
-        }
-        ui.add_space(theme::S5);
+            } else {
+                widgets::text(ui, title, theme::semibold(theme::T_BODY), color::TEXT);
+                widgets::caption(ui, hint);
+                ui.add_space(theme::S2);
+                control(self, ui);
+            }
+            ui.add_space(theme::S5);
+        });
     }
 
     pub(crate) fn settings_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        ctx.data_mut(|d| d.insert_temp(Id::new("setting-n"), 0usize));
         widgets::h1(ui, self.tr.t("gui-settings-title"));
         ui.add_space(theme::S6);
 
@@ -313,9 +324,12 @@ impl App {
         );
         // Title block; its height decides where the text starts.
         let mut head = ui.new_child(egui::UiBuilder::new().max_rect(top));
-        let (mark, _) = head.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        theme::paint_mark(head.painter(), mark);
-        head.add_space(theme::S3);
+        // In the onboarding the mark is on its top bar already.
+        if self.onboarding.is_none() {
+            let (mark, _) = head.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+            theme::paint_mark(head.painter(), mark);
+            head.add_space(theme::S3);
+        }
         widgets::h1(
             &mut head,
             self.tr.t(if self.terms_viewing {
@@ -434,7 +448,9 @@ impl App {
             if Button::new(&quit, Kind::Ghost).show(ui).clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if !ready {
+            // On narrow windows the hint would run into the language button; the dimmed
+            // Accept and the fading text say the same there.
+            if !ready && bar.width() >= 600.0 {
                 widgets::caption(ui, self.tr.t("gui-terms-scroll"));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
