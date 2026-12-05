@@ -28,6 +28,8 @@ pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
 pub mod behaviour;
+/// NoAccidentalCalls: the DM header's call buttons function replaced as a whole (task 2.4.23).
+pub mod calls;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).

@@ -189,6 +189,7 @@ plugin-desc-spoiler_mode = Send your messages and files behind a spoiler
 plugin-desc-fix_embeds = Rewrite X, Instagram and TikTok links you send for working embeds
 plugin-desc-block_keywords = Hide messages that contain words or patterns you choose
 plugin-desc-hide_composer_buttons = Hide the Nitro Gift button in the chat bar (Phoenix)
+plugin-desc-no_accidental_calls = Hide the DM header's call buttons; call from the "+" menu or a right-click instead (Phoenix)
 plugin-desc-send_and_forget = Stay in the current channel after forwarding a message to one channel (Phoenix)
 plugin-desc-more_quick_reactions = More of your most used emojis in the message hover bar (Phoenix)
 plugin-desc-spotify_tweaks = Keep Spotify playing while you talk in voice and its activity while you are idle (Phoenix)
