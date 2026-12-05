@@ -263,6 +263,9 @@ impl Targets {
                 self.client_state
                     .as_ref()
                     .map(|v| hex(*v))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "overlay_render",
                 self.overlay_render
                     .as_ref()
