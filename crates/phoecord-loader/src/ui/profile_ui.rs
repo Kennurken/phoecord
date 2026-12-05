@@ -5,8 +5,10 @@
 //! * PlatformIndicators: a pill per platform, its status as a coloured dot (online green, idle
 //!   yellow, do not disturb red), as Vencord's indicators;
 //! * PermissionsViewer: the owner badge and a chip per permission, Administrator in red; past
-//!   [`PERMISSIONS_SHOWN`] the rest behind "+N more";
-//! * ViewIcons: a button per picture, which opens it at full size;
+//!   [`PERMISSIONS_SHOWN`] the rest behind "+N more"; then Vencord's roles button (2.4.16), which
+//!   opens the plugin's user window;
+//! * ViewIcons: a button per picture, which opens it at full size: in the plugin's image window
+//!   where plugins' menu entries run in the client (2.4.16), else in the browser;
 //! * every other section: its rows, the text and a muted detail.
 //!
 //! Each section fades in and slides into place a little after the one above it.
@@ -14,7 +16,9 @@
 use super::actions::Actions;
 use super::kit::{Node, Press, Size, Surface, Tone};
 use super::motion::{ENTER, Entrance, Key, Motions};
-use super::profile::{Action, Facts, Platform, Section, Status};
+use super::profile::{Action, Facts, Kind, Platform, Section, Status};
+use phoecord_plugins::{permissions_viewer, view_icons};
+use phoecord_transport::menu::MenuClick;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -26,7 +30,11 @@ const STAGGER: Duration = Duration::from_millis(45);
 const ADMINISTRATOR: u8 = 3;
 
 /// The keys of these strings, so a test can check both languages have them.
-pub const KEYS: &[&str] = &["phoenix-profile-more", "phoenix-profile-less"];
+pub const KEYS: &[&str] = &[
+    "phoenix-profile-more",
+    "phoenix-profile-less",
+    "phoenix-profile-view-permissions",
+];
 
 /// What a click on the profile does.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +45,52 @@ pub enum ProfileAction {
         plugin: &'static str,
         user: u64,
     },
+    /// A picture of the user: ViewIcons' image window through its user menu entry, else `url`
+    /// (the full-size link) in the browser.
+    Picture {
+        url: String,
+        kind: Kind,
+        user: u64,
+        guild: Option<u64>,
+    },
+    /// PermissionsViewer's roles button: its user menu entry, which opens the user window.
+    ViewPermissions {
+        user: u64,
+        guild: u64,
+    },
+}
+
+/// The user menu entry of ViewIcons that opens a picture of this kind, if there is one.
+pub fn picture_entry(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Avatar => Some(view_icons::MENU_AVATAR),
+        Kind::ServerAvatar => Some(view_icons::MENU_SERVER_AVATAR),
+        Kind::Banner => Some(view_icons::MENU_BANNER),
+        _ => None,
+    }
+}
+
+/// The plugin, the menu entry and the menu's ids a click runs, for an action that runs one.
+pub fn menu_of(action: &ProfileAction) -> Option<(&'static str, &'static str, MenuClick)> {
+    let user = |user_id, guild_id| MenuClick::User {
+        user_id,
+        guild_id,
+        channel_id: None,
+    };
+    match *action {
+        ProfileAction::Picture {
+            kind,
+            user: id,
+            guild,
+            ..
+        } => Some(("view_icons", picture_entry(kind)?, user(id, guild))),
+        ProfileAction::ViewPermissions { user: id, guild } => Some((
+            "permissions_viewer",
+            permissions_viewer::MENU_USER,
+            user(id, Some(guild)),
+        )),
+        _ => None,
+    }
 }
 
 /// What the user unfolded.
@@ -65,6 +119,8 @@ pub struct Ctx<'a> {
     /// A string of PhoeCord's bundle with its values.
     pub ui: super::profile::Ui<'a>,
     pub clickable: bool,
+    /// Plugins' menu entries can be run from a click (an in-process launch).
+    pub menus: bool,
 }
 
 impl Ctx<'_> {
@@ -120,7 +176,7 @@ pub fn nodes(
         let body = match section.plugin {
             "platform_indicators" => platforms(facts, section, ctx),
             "permissions_viewer" => permissions(user, facts, section, state, ctx),
-            "view_icons" => pictures(user, section, ctx),
+            "view_icons" => pictures(user, facts, section, ctx),
             _ => rows(section),
         };
         if body.is_empty() {
@@ -202,10 +258,19 @@ fn permissions(
         );
         out.push(Node::link(label, Tone::Accent, press));
     }
+    // Vencord's shield button after the roles: the member's permissions window.
+    if let (true, true, Some(guild)) = (ctx.clickable, ctx.menus, facts.guild) {
+        let label = (ctx.ui)("phoenix-profile-view-permissions", &[]);
+        let press = ctx.press(
+            format!("pc-pf-perm-view-{user}"),
+            ProfileAction::ViewPermissions { user, guild },
+        );
+        out.push(Node::button(format!("🛡 {label}"), Tone::Accent, press));
+    }
     out
 }
 
-fn pictures(user: u64, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
+fn pictures(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
     if !ctx.clickable {
         return Vec::new();
     }
@@ -215,10 +280,20 @@ fn pictures(user: u64, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
         .enumerate()
         .filter_map(|(i, row)| match &row.action {
             Some(Action::OpenUrl(url)) => {
-                let press = ctx.press(
-                    format!("pc-pf-pic-{user}-{i}"),
-                    ProfileAction::OpenUrl(url.clone()),
-                );
+                // The rows are the pictures, in order.
+                let kind = facts.pictures.get(i).map(|(kind, _)| *kind);
+                let action = match kind {
+                    Some(kind) if ctx.menus && picture_entry(kind).is_some() => {
+                        ProfileAction::Picture {
+                            url: url.clone(),
+                            kind,
+                            user,
+                            guild: facts.guild,
+                        }
+                    }
+                    _ => ProfileAction::OpenUrl(url.clone()),
+                };
+                let press = ctx.press(format!("pc-pf-pic-{user}-{i}"), action);
                 Some(Node::button(format!("🖼 {}", row.text), Tone::Accent, press))
             }
             _ => None,
@@ -249,6 +324,7 @@ mod tests {
     struct Fixture {
         motions: Motions,
         actions: Actions<ProfileAction>,
+        menus: bool,
     }
 
     fn keys(key: &str, args: &[(&str, &str)]) -> String {
@@ -264,6 +340,7 @@ mod tests {
             now,
             ui: &keys,
             clickable: true,
+            menus: f.menus,
         };
         nodes(7, facts, &all, state, &mut ctx)
     }
@@ -272,6 +349,7 @@ mod tests {
         Fixture {
             motions: Motions::new(frames),
             actions: Actions::default(),
+            menus: false,
         }
     }
 
@@ -369,6 +447,107 @@ mod tests {
             ))
         );
         assert_eq!(out[0].texts()[1], "🖼 phoenix-profile-view-avatar");
+    }
+
+    #[test]
+    fn with_menus_a_picture_opens_the_plugins_window_and_the_roles_button_shows() {
+        let avatar = "https://cdn.discordapp.com/avatars/7/a.png?size=4096";
+        let decoration = "https://cdn.discordapp.com/avatar-decoration-presets/d.png";
+        let facts = Facts {
+            guild: Some(3),
+            pictures: vec![
+                (Kind::Avatar, avatar.into()),
+                (Kind::Decoration, decoration.into()),
+            ],
+            permissions: vec![crate::ui::profile::Permission {
+                bit: 10,
+                role: "Mods".into(),
+            }],
+            ..Facts::default()
+        };
+        let mut f = fixture(false);
+        f.menus = true;
+        let out = draw(&mut f, &facts, &ProfileState::default(), Instant::now());
+        // Pictures, then permissions (last).
+        let pictures = out[0].presses();
+        let avatar_action = f.actions.get(pictures[0].key).cloned().unwrap();
+        assert_eq!(
+            avatar_action,
+            ProfileAction::Picture {
+                url: avatar.into(),
+                kind: Kind::Avatar,
+                user: 7,
+                guild: Some(3),
+            }
+        );
+        assert_eq!(
+            menu_of(&avatar_action),
+            Some((
+                "view_icons",
+                "view_avatar",
+                MenuClick::User {
+                    user_id: 7,
+                    guild_id: Some(3),
+                    channel_id: None
+                }
+            ))
+        );
+        // ViewIcons has no menu entry for a decoration: it opens in the browser.
+        assert_eq!(
+            f.actions.get(pictures[1].key),
+            Some(&ProfileAction::OpenUrl(decoration.into()))
+        );
+        let permissions = &out[1];
+        assert_eq!(
+            permissions.texts().last().unwrap(),
+            &"🛡 phoenix-profile-view-permissions"
+        );
+        let button = f
+            .actions
+            .get(permissions.presses().last().unwrap().key)
+            .cloned()
+            .unwrap();
+        assert_eq!(button, ProfileAction::ViewPermissions { user: 7, guild: 3 });
+        assert_eq!(
+            menu_of(&button),
+            Some((
+                "permissions_viewer",
+                "user_permissions",
+                MenuClick::User {
+                    user_id: 7,
+                    guild_id: Some(3),
+                    channel_id: None
+                }
+            ))
+        );
+        assert_eq!(menu_of(&ProfileAction::OpenUrl(avatar.into())), None);
+    }
+
+    #[test]
+    fn without_menus_or_a_server_there_is_no_roles_button() {
+        let facts = Facts {
+            guild: Some(3),
+            permissions: vec![crate::ui::profile::Permission {
+                bit: 10,
+                role: "Mods".into(),
+            }],
+            ..Facts::default()
+        };
+        let out = draw(
+            &mut fixture(false),
+            &facts,
+            &ProfileState::default(),
+            Instant::now(),
+        );
+        assert!(out[0].presses().is_empty());
+        let mut f = fixture(false);
+        f.menus = true;
+        let no_server = Facts {
+            guild: None,
+            ..facts
+        };
+        let out = draw(&mut f, &no_server, &ProfileState::default(), Instant::now());
+        assert!(out.is_empty() || out[0].presses().is_empty());
     }
 
     #[test]
