@@ -4,6 +4,10 @@ AOB (array-of-bytes) signatures that let the PhoeCord loader find functions in a
 
 **The tables here are public and compiled into PhoeCord** (owner's ruling 2026-11-27, task 2.2.10): `phoenix.toml` holds Desktop Phoenix's, so every user has them without a download and gets new ones with PhoeCord's own signed updates. Add a build's signatures there once `phoecord check` finds them all. Never commit client binaries, disassembly or dumps of them: a signature is a short byte mask plus a name.
 
+## The supported build: `discord.json`
+
+`discord.json` names the Phoenix build these tables were checked on (`desktop`, per OS) and Discord's own package of that build (`distros`, per OS and CPU: `version`, `url` on Discord's download server, `sha256`, `size`). It is compiled into PhoeCord and the app reads it from `main` as well, so moving users to a new build is a change to this file: take the values from Discord's updater, never from a mirror. The URL must be `https://` on `dl.discordapp.net` or `dl2.discordapp.net` (or a subdomain of them), or the whole file is refused. Bump it only together with signature tables for that build.
+
 ## Where the loader looks
 
 First the tables compiled in from this folder (`phoecord_loader::signatures::BUILTIN`), then `%LOCALAPPDATA%\PhoeCord\signatures\*.toml` on top: files are read in name order and a table there replaces a compiled-in or earlier table with the same build key. A missing folder is fine (the compiled-in tables alone). A file that does not parse is skipped and logged; the rest still load.
