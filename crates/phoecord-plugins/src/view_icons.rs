@@ -32,8 +32,11 @@
 //! ([`MENU_AVATAR`], [`MENU_SERVER_AVATAR`], [`MENU_BANNER`]), so a click opens the same image
 //! window as Vencord's click on the picture does.
 //!
-//! Not ported: the clicks on the client's own avatars, banners and group icons (their elements
-//! are not located; the profile's buttons stand in for them).
+//! The client's own avatar in a profile (task 2.4.16): the loader's `hooks::avatar` makes a
+//! profile-sized avatar clickable and a click runs the same menu entries.
+//!
+//! Not ported: a click on the profile's banner and on group DM icons (their elements are not
+//! located).
 
 use crate::state::{Bounded, Members, dispatch_data, is_one_of, patch_text};
 use phoecord_core::route::query_pairs;

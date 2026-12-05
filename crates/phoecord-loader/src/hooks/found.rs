@@ -482,10 +482,14 @@ pub enum View {
     /// `nav::overlays::LayerHost`, which draws the window's layer stack: modals and their scrim,
     /// settings, overlays (2.3.12).
     LayerHost,
+    /// `mana_gpui::components::avatar::Avatar` (2.4.16): not a view but a component; its
+    /// locator is the closure of GPUI's cached component path, which has a render's signature
+    /// (`out`, the component's cell, window, cx) and writes an `AnyElement` to `out`.
+    Avatar,
 }
 
 impl View {
-    pub const ALL: [View; 19] = [
+    pub const ALL: [View; 20] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -505,6 +509,7 @@ impl View {
         View::App,
         View::MessageRow,
         View::LayerHost,
+        View::Avatar,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -529,6 +534,7 @@ impl View {
             View::App => "app_render",
             View::MessageRow => "message_row_render",
             View::LayerHost => "layer_host_render",
+            View::Avatar => "avatar_render",
         }
     }
 }

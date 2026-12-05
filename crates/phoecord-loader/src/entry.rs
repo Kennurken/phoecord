@@ -1674,23 +1674,10 @@ fn profile_kit(
     }
     // 2.4.16: the roles button and the picture buttons run PermissionsViewer's and ViewIcons'
     // user menu entries, whose windows only an in-process launch draws.
-    if builders.clicks.is_some() && crate::start::running().is_some() {
-        shared.set_menu(Box::new(|plugin, entry, click| {
-            // The plugin may take its time (and opens a modal): never on the UI thread.
-            let spawned = std::thread::Builder::new()
-                .name("phoecord-profile-menu".into())
-                .spawn(move || {
-                    let Some(transport) = crate::start::running() else {
-                        return;
-                    };
-                    if let Err(e) = transport.menu_action(plugin, entry, click) {
-                        Logger::from_env().log(&format!("profile surface: {plugin} {entry}: {e}"));
-                    }
-                });
-            if let Err(e) = spawned {
-                Logger::from_env().log(&format!("profile surface: no menu thread ({e})"));
-            }
-        }));
+    if builders.clicks.is_some()
+        && let Some(menu) = plugin_menu()
+    {
+        shared.set_menu(menu);
         log.log("profile surface: buttons run the plugins' menu entries");
     }
     Some(crate::hooks::profile::Kit {
@@ -1698,6 +1685,99 @@ fn profile_kit(
         frames,
         shared,
     })
+}
+
+/// What runs a plugin's menu entry for a click on PhoeCord's profile buttons and the avatars
+/// (2.4.16): in an in-process launch only, where the plugins' windows are drawn; `None` otherwise.
+#[cfg(target_arch = "x86_64")]
+fn plugin_menu() -> Option<crate::hooks::profile::ProfileMenu> {
+    crate::start::running()?;
+    Some(Box::new(|plugin, entry, click| {
+        // The plugin may take its time (and opens a modal): never on the UI thread.
+        let spawned = std::thread::Builder::new()
+            .name("phoecord-profile-menu".into())
+            .spawn(move || {
+                let Some(transport) = crate::start::running() else {
+                    return;
+                };
+                if let Err(e) = transport.menu_action(plugin, entry, click) {
+                    Logger::from_env().log(&format!("profile surface: {plugin} {entry}: {e}"));
+                }
+            });
+        if let Err(e) = spawned {
+            Logger::from_env().log(&format!("profile surface: no menu thread ({e})"));
+        }
+    }))
+}
+
+/// ViewIcons' click on a profile picture (2.4.16): registered only when `view_icons` is on at
+/// start and the element, style and click functions are found; it hooks `Avatar`'s render
+/// closure (`avatar_render`).
+#[cfg(target_arch = "x86_64")]
+fn avatar_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::avatar;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("view_icons") {
+        return;
+    }
+    let found = (|| {
+        let builders = scan.element_builders().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        let clicks = scan.element_clicks().map_err(|e| e.to_string())?;
+        Ok::<_, String>((builders, styling, clicks))
+    })();
+    let (found, styling, clicks) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("avatar clicks: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let shared = avatar::AvatarClicks::new();
+    if let Some(menu) = plugin_menu() {
+        shared.set_menu(menu);
+    }
+    if !shared.route() {
+        return log.log("avatar clicks: off, clicks not routed");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    log.log("avatar clicks: on (profile-sized avatars)");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on `Avatar`'s render
+    // closure only.
+    unsafe {
+        avatar::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            shared,
+            out,
+        );
+    }
 }
 
 /// Whether the background surface (3.1.4) is registered: the theme's `[background]` is then
@@ -3022,6 +3102,7 @@ fn install_view_wraps(
         member_row_surface(&mut hooks, &scan, base, log);
         name_icons_surface(&mut hooks, &scan, base, log);
         chat_bar_surface(&mut hooks, &scan, base, log);
+        avatar_surface(&mut hooks, &scan, base, log);
         account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
         if hooks.is_empty() {
