@@ -12,6 +12,7 @@ pub mod anti_rickroll;
 pub mod auto_dnd_while_playing;
 pub mod better_role_context;
 pub mod better_sessions;
+pub mod block_keywords;
 pub mod blur_nsfw;
 mod bounded;
 pub mod clear_urls;
@@ -648,6 +649,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/valid_user.ftl"),
     ),
+    (
+        "block_keywords",
+        "en",
+        include_str!("../i18n/en/block_keywords.ftl"),
+    ),
+    (
+        "block_keywords",
+        "ru",
+        include_str!("../i18n/ru/block_keywords.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -759,6 +770,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         )),
         Box::new(i_love_spam::ILoveSpam::new()),
         Box::new(no_blocked_messages::NoBlockedMessages::new()),
+        Box::new(block_keywords::BlockKeywords::new()),
         Box::new(fake_profile_themes::FakeProfileThemes::new()),
         // After fake_profile_themes: with both on, it removes the fake colours of everyone else too.
         Box::new(no_profile_themes::NoProfileThemes::new()),

@@ -59,6 +59,7 @@ pub const KNOWN: &[&str] = &[
     "show_timeout_duration",
     "user_messages_pronouns",
     "show_me_your_name",
+    "block_keywords",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1200,6 +1201,38 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Int(0),
             "setting-permissions-sort-order",
         )],
+        "block_keywords" => vec![
+            SettingSpec::new(
+                "blockedWords",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-block-keywords-words",
+            ),
+            SettingSpec::new(
+                "useRegex",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-block-keywords-regex",
+            ),
+            SettingSpec::new(
+                "caseSensitive",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-block-keywords-case",
+            ),
+            SettingSpec::new(
+                "checkEmbeds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-block-keywords-embeds",
+            ),
+            SettingSpec::new(
+                "notifyInvalidRegex",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-block-keywords-notify-invalid",
+            ),
+        ],
         "view_raw" => vec![
             SettingSpec::new(
                 "sortKeys",
