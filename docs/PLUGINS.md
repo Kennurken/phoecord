@@ -113,7 +113,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | MutedServersActivityBadge | Activity badge on muted servers | 🎨 UI | 1.x | 3.2.3 |
 | MutualGroupDMs | Mutual group DMs on profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord mutualgdms <user>` / 2 (profile tab) |
 | NewGuildSettings | Auto-mute and set up servers you join | 🌐 Network | v1.0 | done: new servers get your mute/suppress settings, `/phoecord newguildsettings` |
-| NoBlockedMessages | Hide blocked users' messages completely | 🌐 Network | v1.0 | done (history filtering is opt-in: `filter_history`) |
+| NoBlockedMessages | Hide blocked users' messages completely | 🌐 Network | v1.0 | done (history filtering is opt-in: `filter_history`; a filtered page is topped up from the next ones, 2.4.23) |
 | NoDevtoolsWarning | Hide the DevTools warning | ⛔ N/A | — | DevTools only |
 | NoF1 | Disable the F1 help key | 🎨 UI | 1.x | 3.2.6 |
 | NoMaskedUrlPaste | No masked link on paste over text | 🎨 UI | 1.x | 3.2.1 |
@@ -151,7 +151,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | ReplyTimestamp | Timestamp on reply previews | 🎨 UI | v1.0 | done: 2.4.13: the time of the replied-to message (Vencord's `[12:30]`, with the day when it is not the reply's day) as a line under the reply, from the messages' snowflakes; Phoenix's reply preview is not reachable, so it is not inside the preview; the live run: 2.5.1 |
 | RevealAllSpoilers | Reveal all spoilers in a message | 🎨 UI | 1.x | 3.2.1 |
 | ReverseImageSearch | Reverse image search in menus | 🎨 UI | v1.0 | ✅ 2.4.14 (`reverse_image_search`): "Search Image" in the message menu takes the message's first image (attachment, else embed) and opens a window with Vencord's seven engines and "All", each opening the engine in the browser; without a window the first engine's link is opened or shown. Not ported: the image menu (Phoenix has none) and picking among several images of one message; the live run is 2.5.1 |
-| ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only) / 2 (profile section). Writing is out: it needs a token header, which stays refused |
+| ReviewDB | Reviews on user profiles | 🌐 + 🎨 | v1.0 | done: data — `/phoecord reviews` (read only); profile section (2.4.23): a profile the client opens has its first page of reviews read on a timer into `review_db::shared_reviews`, which 2.3.14's profile hook shows; not run on Phoenix (2.5.1). Writing is out: it needs a token header, which stays refused |
 | RoleColorEverywhere | Top role colour everywhere | 🎨 UI | 1.x | 3.2.3 (moved from 2.3.13, ruling 2026-12-04) |
 | SecretRingToneEnabler | Always the secret ringtone | 🎨 UI | 1.x | 3.2.5 |
 | SendTimestamps | Send timestamps with shortcuts | 🌐 Network | v1.0 | done (the picker button is Phase 2) |
@@ -233,6 +233,19 @@ From Nanda's Vencord `userplugins` folder. They behave 1:1 like the owner's orig
 | QuestMaster | Quest dashboard and auto-completion | 🌐 + 🎨 | v1.0 | done: data — `/phoecord quests <list\|start\|stop\|status\|claim\|retry\|consent>` runs the script's engine on timers: video progress, game and stream heartbeats with the game's presence sent on the wire, the ACHIEVEMENT bypass through `*.discordsays.com`; desktop heartbeat shapes not yet checked on a live account / 2 (dashboard, sound) |
 | TrustMeBro | Age verification bypass | 🌐 Network | — | not scheduled |
 
+
+## Other desktop plugins (2.4.23)
+
+Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-12-05). PhoeCord's own ports; off by default like everything else.
+
+| Plugin | What it does | Layer | v1.0 | Where |
+|:---|:---|:---|:---|:---|
+| BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | — | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
+| FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors | 🌐 Network | — | done: sends and edits; presets and custom hosts per site, `customRules` |
+| SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | — | done: data — `/phoecord spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15) |
+| QuickDelete | Delete your own message from its menu without confirming | 🎨 UI | — | done: "Quick Delete" in the message menu (2.3.5's menus) deletes your own seen messages; the entry shows on every message (no per-message visibility in the menu API); not run on Phoenix (2.5.1) |
+| KeywordNotify | Notify you when someone says one of your keywords in servers you watch | 🌐 Network | — | done: notification per match, last 50 kept, `/phoecord keywords`; words or `/regex/flags`, `wholeWords`, `scope`, `servers`; catch-up through Discord's search not ported (automated search as your account) |
+| GlobalBadges | Badges from other client mods on everyone's profile | 🌐 + 🎨 | — | done: data — downloads `badges.equicord.org/users` (third-party server, sees your IP; off by default) and puts the badges into profile answers (`badgeVault`) / 2 (badge pictures: the picture URL hook (2.3.8) does not cover badge icons yet, so they show without a picture) |
 
 ## How to read "Where"
 

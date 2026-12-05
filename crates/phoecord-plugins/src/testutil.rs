@@ -118,6 +118,8 @@ pub struct Rec {
     pub modals: Vec<phoecord_core::Modal>,
     /// Every `close_modal` id, in order.
     pub closed_modals: Vec<String>,
+    /// The query of the request being handled.
+    pub query: Option<String>,
 }
 
 impl Rec {
@@ -176,6 +178,9 @@ impl Host for Rec {
     }
     fn self_id(&self) -> Option<u64> {
         self.self_id
+    }
+    fn request_query(&self) -> Option<String> {
+        self.query.clone()
     }
     fn notify(&mut self, title: &str, body: &str) {
         self.notes.push((title.into(), body.into()));

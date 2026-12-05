@@ -14,9 +14,11 @@
 //! - `apply_to_ignored_users` (default `true`), as in Vencord.
 //! - `filter_history` (default `false`). When `false`, `GET /channels/{id}/messages` answers are
 //!   left untouched and only live messages are dropped, so old messages from blocked users still
-//!   show when you scroll back. When `true`, history is filtered too, but a page then has fewer
-//!   messages than the client asked for, and the client may take that as "no older messages" and
-//!   stop loading further back. Turn it on only if you accept that trade-off.
+//!   show when you scroll back. When `true`, history is filtered too, and a filtered page is
+//!   topped up from the next pages in the same direction (`crate::history::refill`, at most three
+//!   more `GET`s through `Host::rest`), so the client does not take a short page for the end of
+//!   the channel. A page that still comes back short (a long run of blocked messages, or the
+//!   extra `GET`s refused) can still stop the client loading further back.
 //!
 //! Vencord's `ignoreMessages` has no separate switch here: dropping the live message is always on.
 
@@ -194,17 +196,26 @@ impl Plugin for NoBlockedMessages {
                     return Verdict::Pass;
                 }
                 let with_ignored = with_ignored(host);
-                let st = self.state.lock().unwrap();
                 let Some(list) = body.as_list_mut() else {
                     return Verdict::Pass;
                 };
-                let before = list.len();
-                list.retain(|m| !st.hides(m.id_at(&["author", "id"]), with_ignored));
-                if list.len() == before {
-                    Verdict::Pass
-                } else {
-                    Verdict::Changed
+                let mut hide = {
+                    let st = self.state.lock().unwrap();
+                    let (blocked, ignored) = (st.blocked.clone(), st.ignored.clone());
+                    move |m: &Val| {
+                        m.id_at(&["author", "id"]).is_some_and(|a| {
+                            blocked.contains(&a) || (with_ignored && ignored.contains(&a))
+                        })
+                    }
+                };
+                let kept: Vec<Val> = list.iter().filter(|m| !hide(m)).cloned().collect();
+                if kept.len() == list.len() {
+                    return Verdict::Pass;
                 }
+                let query = host.request_query();
+                *list =
+                    crate::history::refill(host, route, query.as_deref(), list, kept, &mut hide);
+                Verdict::Changed
             }
             _ => Verdict::Pass,
         }
@@ -356,6 +367,40 @@ mod tests {
         let mut other = j(r#"[{"id":"1","author":{"id":"10"}}]"#);
         let out = chain.rest_response(&mut h, "GET", "/channels/9/pins", 200, &mut other);
         assert_eq!(out, Outcome::Untouched);
+    }
+
+    #[test]
+    fn a_filtered_full_page_is_topped_up_from_the_next_one() {
+        use crate::testutil::Rec;
+        let chain = Chain::new(vec![Box::new(NoBlockedMessages::new())]);
+        let item = |i: u64| {
+            let author = if i.is_multiple_of(5) { 10 } else { 11 };
+            format!(r#"{{"id":"{i}","author":{{"id":"{author}"}}}}"#)
+        };
+        let list = |ids: &mut dyn Iterator<Item = u64>| {
+            format!("[{}]", ids.map(item).collect::<Vec<_>>().join(","))
+        };
+        let mut h = Rec::default()
+            .with("filter_history", Val::Bool(true))
+            .answer(
+                "GET",
+                "/channels/9/messages?limit=100&before=101",
+                200,
+                &list(&mut (1..=100).rev()),
+            );
+        h.query = Some("limit=50&before=151".into());
+        dispatch(&chain, &mut h, READY);
+        let mut history = j(&list(&mut (101..=150).rev()));
+        let out = chain.rest_response(&mut h, "GET", "/channels/9/messages", 200, &mut history);
+        assert_eq!(out, Outcome::Changed);
+        let ids: Vec<u64> = history
+            .as_list()
+            .iter()
+            .filter_map(|m| m.id_at(&["id"]))
+            .collect();
+        assert_eq!(ids.len(), 50);
+        assert!(ids.iter().all(|i| !i.is_multiple_of(5)));
+        assert_eq!((ids[0], ids[49]), (149, 88));
     }
 
     #[test]
