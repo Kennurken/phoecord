@@ -61,6 +61,7 @@ pub const KNOWN: &[&str] = &[
     "show_me_your_name",
     "block_keywords",
     "fix_embeds",
+    "quick_delete",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1305,6 +1306,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-fix-embeds-rules",
             ),
         ],
+        "quick_delete" => vec![SettingSpec::new(
+            "showSuccessToast",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-quick-delete-success",
+        )],
         "view_raw" => vec![
             SettingSpec::new(
                 "sortKeys",
