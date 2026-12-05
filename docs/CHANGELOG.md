@@ -23,6 +23,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - 2.4.22: the loader logs `hot-fix table <file> for <build> has N entries, the built-in had M; the built-in entries it leaves out stay off` when a signature hot-fix file replaces a compiled-in table with a smaller one, which turns off every hook whose entry it leaves out (RUNBOOK).
+### Changed
+
+- 2.4.23 (plugin updates): ClearURLs also strips `ttclid`, `oly_anon_id`, `oly_enc_id`, `vero_id`, `wickedid`, `__s`, `ref_src` and `ref_url` on every site, `si` on SoundCloud and `s` / `t` on TikTok (the WASM example follows). NoBlockedMessages with `filter_history` tops a filtered history page back up from the next pages (at most three more requests), so the client no longer takes a short page for the start of the channel.
 
 ## [0.9.0] - 2026-12-04
 
