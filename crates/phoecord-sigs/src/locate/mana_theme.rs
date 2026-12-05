@@ -48,10 +48,13 @@ pub struct ManaThemeLayout {
 
 /// Everything the desktop theming engine needs to hook `ManaTheme` and mutate
 /// its `SemanticColors` table without hardcoding struct sizes or field offsets.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ManaTheme {
     /// `gpui::App::set_global::<ManaTheme>(&mut self, global: ManaTheme)`.
     pub set_global: usize,
+    /// `gpui::App::global::<ManaTheme>(&self) -> &ManaTheme`, the unique loader of the type
+    /// name its missing-global panic cites.
+    pub global: usize,
     /// Per-window `ManaTheme` pool sync helper (`fn(*const c_void, *mut c_void) -> bool`)
     /// that copies `App::global::<ManaTheme>` into every window's cached theme slot.
     pub sync_pool: usize,
@@ -88,6 +91,7 @@ pub fn mana_theme(ix: &Index<'_>) -> Found<ManaTheme> {
         decode_eq_layout(ix, global, size)?;
     Ok(ManaTheme {
         set_global,
+        global: global.start,
         sync_pool,
         sync_theme,
         drop_in_place,

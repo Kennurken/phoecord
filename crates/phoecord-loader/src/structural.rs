@@ -305,6 +305,8 @@ mod tests {
             gateway_send: Ok(0x4000),
             gateway_send_text: miss(),
             frames: miss(),
+            mana_theme: miss(),
+            overlay_render: miss(),
         }
     }
 

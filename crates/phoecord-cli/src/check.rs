@@ -264,6 +264,8 @@ mod tests {
             gateway_send: Ok(0x49e5f0),
             gateway_send_text: Err("x".into()),
             frames: Err("x".into()),
+            mana_theme: Err("x".into()),
+            overlay_render: Err("x".into()),
         };
         let mut r = report(
             Some("1.0.0.1"),
