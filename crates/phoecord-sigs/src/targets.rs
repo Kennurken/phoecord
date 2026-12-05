@@ -142,6 +142,9 @@ pub struct Tweaks {
     /// SendAndForget: the entry of the function the forward dialog calls to open the one
     /// destination's channel, made to return at once.
     pub stay_after_forward: Found<Patch>,
+    /// HideComposerButtons `gift`: the branch that leaves the chat bar's Nitro gift button out,
+    /// made unconditional.
+    pub composer_gift: Found<Patch>,
 }
 
 /// The names [`Tweaks::report`] prints, in its order.
@@ -150,6 +153,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "spotify_idle_activity",
     "quick_reactions",
     "stay_after_forward",
+    "composer_gift",
 ];
 
 impl Tweaks {
@@ -160,17 +164,19 @@ impl Tweaks {
             spotify_idle_activity: Err(why.to_owned()),
             quick_reactions: Err(why.to_owned()),
             stay_after_forward: Err(why.to_owned()),
+            composer_gift: Err(why.to_owned()),
         }
     }
 
     /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
-        use crate::locate::{forward, reactions, spotify};
+        use crate::locate::{composer, forward, reactions, spotify};
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
             spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
             quick_reactions: reactions::quick_reaction_take(ix).map(rva),
             stay_after_forward: forward::stay_after_forward(ix).map(|p| Patch::of(p, rva)),
+            composer_gift: composer::composer_gift(ix).map(|p| Patch::of(p, rva)),
         }
     }
 
@@ -200,6 +206,7 @@ impl Tweaks {
                     .map_err(Clone::clone),
             ),
             ("stay_after_forward", patch(&self.stay_after_forward)),
+            ("composer_gift", patch(&self.composer_gift)),
         ]
     }
 }

@@ -248,6 +248,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | GlobalBadges | Badges from other client mods on everyone's profile | 🌐 + 🎨 | — | done: data — downloads `badges.equicord.org/users` (third-party server, sees your IP; off by default) and puts the badges into profile answers (`badgeVault`) / 2 (badge pictures: the picture URL hook (2.3.8) does not cover badge icons yet, so they show without a picture) |
 | SpotifyTweaks | Keep Spotify playing while you talk in voice and its activity while idle | 🎨 UI | — | done: two client patches (`keepPlayingInVoice`, `keepActivityWhenIdle`, both on), structural locators, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; not run on Phoenix (2.5.1) |
 | SendAndForget | Stay in the current channel after forwarding a message to one channel or DM | 🎨 UI | — | done: client patch (the forward dialog's channel switch returns at once), structural locator, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; not run on Phoenix (2.5.1) |
+| HideComposerButtons | Hide the Nitro Gift button in the chat bar | 🎨 UI | — | done: client patch (`gift`, on), structural locator, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; the reused plugin's voice message switch is phone-only and not ported; not run on Phoenix (2.5.1) |
 
 ## How to read "Where"
 

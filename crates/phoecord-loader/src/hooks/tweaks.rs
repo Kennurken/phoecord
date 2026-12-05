@@ -7,6 +7,7 @@
 //! | SpotifyTweaks | `keepPlayingInVoice` | the function that pauses Spotify after 30 s of talking in voice returns at once |
 //! | SpotifyTweaks | `keepActivityWhenIdle` | the presence builder keeps the Spotify activity while you are idle |
 //! | MoreQuickReactions | `reactionCount` | the message hover bar's `take(3)` of your most used emojis takes 1 to 20 |
+//! | HideComposerButtons | `gift` | the chat bar's branch past the Nitro gift button always jumps |
 //! | SendAndForget | (enabled) | after a forward to one channel or DM, the function that opens it returns at once |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
@@ -28,6 +29,8 @@ use std::fmt;
 pub const SPOTIFY_ID: &str = "spotify_tweaks";
 /// SendAndForget's table in `config.toml`.
 pub const FORWARD_ID: &str = "send_and_forget";
+/// HideComposerButtons' table in `config.toml`.
+pub const COMPOSER_ID: &str = "hide_composer_buttons";
 /// MoreQuickReactions' table in `config.toml`.
 pub const REACTIONS_ID: &str = "more_quick_reactions";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
@@ -45,16 +48,19 @@ pub enum Switch {
     SpotifyIdleActivity,
     /// SendAndForget, which has no switch but `enabled`.
     StayAfterForward,
+    /// HideComposerButtons `gift`.
+    ComposerGift,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 3] = [
+    pub const SWITCHES: [Switch; 4] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
+        Switch::ComposerGift,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -62,6 +68,7 @@ impl Switch {
         match self {
             Switch::SpotifyAutoPause | Switch::SpotifyIdleActivity => SPOTIFY_ID,
             Switch::QuickReactions(_) => REACTIONS_ID,
+            Switch::ComposerGift => COMPOSER_ID,
             Switch::StayAfterForward => FORWARD_ID,
         }
     }
@@ -72,6 +79,7 @@ impl Switch {
             Switch::SpotifyAutoPause => "keepPlayingInVoice",
             Switch::SpotifyIdleActivity => "keepActivityWhenIdle",
             Switch::QuickReactions(_) => "reactionCount",
+            Switch::ComposerGift => "gift",
             Switch::StayAfterForward => "enabled",
         }
     }
@@ -81,6 +89,7 @@ impl Switch {
         let found = match self {
             Switch::SpotifyAutoPause => &tweaks.spotify_auto_pause,
             Switch::SpotifyIdleActivity => &tweaks.spotify_idle_activity,
+            Switch::ComposerGift => &tweaks.composer_gift,
             Switch::StayAfterForward => &tweaks.stay_after_forward,
             Switch::QuickReactions(count) => {
                 return tweaks
