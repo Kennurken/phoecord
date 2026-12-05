@@ -64,6 +64,7 @@ pub const KNOWN: &[&str] = &[
     "quick_delete",
     "keyword_notify",
     "global_badges",
+    "spotify_tweaks",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1358,6 +1359,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Bool,
                 Val::Bool(true),
                 "setting-strip-sensitive-data",
+            ),
+        ],
+        "spotify_tweaks" => vec![
+            SettingSpec::new(
+                "keepPlayingInVoice",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-spotify-keep-playing",
+            ),
+            SettingSpec::new(
+                "keepActivityWhenIdle",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-spotify-keep-activity",
             ),
         ],
         _ => Vec::new(),

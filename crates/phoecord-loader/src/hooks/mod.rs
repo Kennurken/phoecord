@@ -104,6 +104,8 @@ pub mod switch;
 /// The live theme palette (task 2.3.1): [`theme::write_theme`] writes a loaded theme into it.
 pub mod theme;
 pub mod toolbox;
+/// The 2.4.23 plugins' one-instruction client patches, found structurally (SpotifyTweaks, ...).
+pub mod tweaks;
 pub mod view_wrap;
 #[cfg(windows)]
 pub mod volume;

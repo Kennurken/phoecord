@@ -188,6 +188,7 @@ plugin-desc-quick_delete = Delete your own message from its menu without confirm
 plugin-desc-spoiler_mode = Send your messages and files behind a spoiler
 plugin-desc-fix_embeds = Rewrite X, Instagram and TikTok links you send for working embeds
 plugin-desc-block_keywords = Hide messages that contain words or patterns you choose
+plugin-desc-spotify_tweaks = Keep Spotify playing while you talk in voice and its activity while you are idle (Phoenix)
 
 # CLI: log
 cli-log-empty = nothing logged yet ({ $path })
