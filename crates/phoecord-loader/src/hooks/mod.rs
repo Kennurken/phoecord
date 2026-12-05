@@ -38,6 +38,8 @@ pub mod chat_bar;
 /// A click on a `div` of PhoeCord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
+/// CollapseChannels: the channel column's width function replaced as a whole (task 2.4.23).
+pub mod collapse_channels;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
 pub mod colour_remap;
 #[cfg(all(windows, target_arch = "x86_64"))]
