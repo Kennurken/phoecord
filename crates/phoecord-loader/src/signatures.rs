@@ -238,6 +238,43 @@ impl SignatureSet {
         (all, errors)
     }
 
+    /// One warning per hot-fix table in `dir` that replaces a compiled-in table with fewer
+    /// entries than it has (2.4.22): the built-in entries it leaves out are not looked for at all,
+    /// so their features stay off. A file that does not parse is left to the load's own errors.
+    pub fn shrinking_hot_fixes(dir: &Path) -> Vec<String> {
+        let Ok(builtin) = SignatureSet::parse(BUILTIN) else {
+            return Vec::new();
+        };
+        let Ok(files) = toml_files(dir) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for path in files {
+            let Ok(set) = fs::read_to_string(&path)
+                .map_err(SignatureError::Io)
+                .and_then(|t| SignatureSet::parse(&t))
+            else {
+                continue;
+            };
+            let file = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            for (build, sigs) in &set.builds {
+                if let Some(built_in) = builtin.builds.get(build)
+                    && sigs.len() < built_in.len()
+                {
+                    out.push(format!(
+                        "hot-fix table {file} for {build} has {} entries, the built-in had {}; \
+                         the built-in entries it leaves out stay off",
+                        sigs.len(),
+                        built_in.len()
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self.builds.is_empty()
     }
@@ -467,5 +504,33 @@ mod tests {
         std::fs::write(dir.join("c.toml"), "bc").unwrap();
         assert_ne!(folder_hash(&dir).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A hot-fix table that replaces a compiled-in one with fewer entries is reported, by file,
+    /// build and both counts; one with at least as many, or for another build, is not.
+    #[test]
+    fn a_hot_fix_with_fewer_entries_than_the_built_in_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("network.toml"),
+            "[build.\"0.1.0.2208\"]\nhttp_send = { aob = \"55 8B EC\" }\n\
+             [build.\"9.9.9.9\"]\nx = { aob = \"55\" }\n",
+        )
+        .unwrap();
+        let built_in = SignatureSet::parse(BUILTIN)
+            .unwrap()
+            .builds
+            .get("0.1.0.2208")
+            .map(Vec::len)
+            .unwrap();
+        let warnings = SignatureSet::shrinking_hot_fixes(dir.path());
+        assert_eq!(
+            warnings,
+            [format!(
+                "hot-fix table network.toml for 0.1.0.2208 has 1 entries, the built-in had \
+                 {built_in}; the built-in entries it leaves out stay off"
+            )]
+        );
+        assert!(SignatureSet::shrinking_hot_fixes(&dir.path().join("absent")).is_empty());
     }
 }

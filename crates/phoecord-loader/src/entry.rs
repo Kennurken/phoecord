@@ -267,6 +267,11 @@ fn analyze(log: &Logger) -> Option<Report> {
     for (file, e) in errors {
         log.log(&format!("signature file {file} skipped: {e}"));
     }
+    if let Some(dir) = dir.as_deref() {
+        for line in signatures::SignatureSet::shrinking_hot_fixes(dir) {
+            log.log(&line);
+        }
+    }
     // A build without a table still gets what the structural locators find (2.4.22): the
     // in-process transport's targets; the UI hooks, which have no structural locator, stay off.
     let (key, sigs): (&str, &[signatures::Signature]) = match set.select(&v) {

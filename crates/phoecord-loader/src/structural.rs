@@ -264,6 +264,31 @@ impl Cache {
     }
 }
 
+/// What the `DllMain` hooks resolve with, before the `.text` hash is known: the signature table
+/// of the version `v` names (the whole table, hot-fix entries laid over the compiled-in ones), and
+/// what the structural locators found on this version at an earlier start, when this locator code
+/// found it (reading the cache is cheap, running the locators is not; the worker confirms the
+/// placement later with the hashed build). The structural result is asked first only for the names
+/// it covers; every other name comes from the table. A build with neither is an error.
+pub fn early_tables<'a>(
+    set: &'a crate::signatures::SignatureSet,
+    v: &crate::version::ClientVersion,
+    cache: Option<&Cache>,
+) -> Result<(&'a [crate::signatures::Signature], Option<Structural>), String> {
+    let version = v.file_version.as_deref().unwrap_or("unknown");
+    let structural = cache
+        .and_then(|c| c.get_by_version(version, phoecord_sigs::SOURCE))
+        .cloned()
+        .map(|targets| Structural { targets });
+    match (set.select(v), structural) {
+        (Some((_, sigs)), structural) => Ok((sigs, structural)),
+        (None, Some(structural)) => Ok((&[], Some(structural))),
+        (None, None) => Err(format!(
+            "no signature table and no cached structural result for build {version}"
+        )),
+    }
+}
+
 /// The cache key of a build: its file version and `.text` hash.
 pub fn build_key(v: &crate::version::ClientVersion) -> String {
     format!(
@@ -397,6 +422,89 @@ mod tests {
             c.get_by_version("0.1.0.2498", "s").is_none(),
             "two hotfix builds"
         );
+    }
+
+    fn hashless(version: &str) -> crate::version::ClientVersion {
+        crate::version::ClientVersion {
+            file_version: Some(version.into()),
+            text_hash: String::new(),
+            text_rva: 0x1000,
+            text_len: 0,
+        }
+    }
+
+    /// `DllMain` on 0.1.0.2208 with the compiled-in table: `client_state` and `gateway_send_text`
+    /// come from the table, cold cache or warm; on a build without a table only a cached result
+    /// places them.
+    #[test]
+    fn the_dllmain_hooks_find_their_entries_on_a_build_with_a_table() {
+        use crate::signatures::{BUILTIN, SignatureSet};
+        let set = SignatureSet::parse(BUILTIN).unwrap();
+        let v = hashless("0.1.0.2208");
+        let has =
+            |sigs: &[crate::signatures::Signature], name: &str| sigs.iter().any(|s| s.name == name);
+        let (sigs, structural) = early_tables(&set, &v, None).unwrap();
+        assert!(structural.is_none());
+        for name in [crate::found::CLIENT_STATE, crate::found::GATEWAY_SEND_TEXT] {
+            assert!(has(sigs, name), "{name}");
+        }
+        let mut warm = Cache::default();
+        warm.put(
+            "0.1.0.2208+0bf45c6e",
+            phoecord_sigs::SOURCE,
+            targets(0x1000),
+        );
+        let (sigs, structural) = early_tables(&set, &v, Some(&warm)).unwrap();
+        assert!(structural.is_some());
+        assert!(has(sigs, crate::found::CLIENT_STATE) && sigs.len() > 80);
+        // The table's own entries resolve whatever the structural result covers.
+        let scan_names = sigs
+            .iter()
+            .filter(|s| s.name == "message_menu_push")
+            .count();
+        assert_eq!(scan_names, 1);
+        // No table: only the cache places anything.
+        let v = hashless("0.1.0.2498");
+        assert!(early_tables(&set, &v, None).is_err());
+        let mut warm = Cache::default();
+        warm.put(
+            "0.1.0.2498+150b5198",
+            phoecord_sigs::SOURCE,
+            targets(0x1000),
+        );
+        let (sigs, structural) = early_tables(&set, &v, Some(&warm)).unwrap();
+        assert!(sigs.is_empty() && structural.is_some());
+    }
+
+    /// With structural targets on, every entry of a full table is still asked of the table: a
+    /// name they cover and find comes from them, every other name resolves (or misses) by its
+    /// signature exactly as without them; none is reported missing from the table.
+    #[test]
+    fn a_full_table_with_structural_targets_keeps_every_entry() {
+        use crate::found::{LocatorError, Scan};
+        use crate::signatures::{BUILTIN, SignatureSet};
+        let set = SignatureSet::parse(BUILTIN).unwrap();
+        let (_, sigs) = set.select(&hashless("0.1.0.2208")).unwrap();
+        let s = Structural {
+            targets: targets(0x1000),
+        };
+        let scan = |structural| Scan {
+            sigs,
+            text: &[0xCC; 64],
+            text_rva: 0x1000,
+            image_len: 0x2000_0000,
+            structural,
+        };
+        let (with, without) = (scan(Some(&s)), scan(None));
+        for sig in sigs {
+            let name: &'static str = Box::leak(sig.name.clone().into_boxed_str());
+            let (a, b) = (with.rva_of(name), without.rva_of(name));
+            match s.rva(name) {
+                Some(Ok(rva)) => assert_eq!(a, Ok(rva), "{name}"),
+                _ => assert_eq!(a, b, "{name}"),
+            }
+            assert!(!matches!(a, Err(LocatorError::Missing(_))), "{name}");
+        }
     }
 
     #[test]
