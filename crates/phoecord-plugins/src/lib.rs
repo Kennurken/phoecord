@@ -35,6 +35,7 @@ pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_provider_switcher;
 pub mod global_badges;
+pub mod hide_composer_buttons;
 mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
@@ -737,6 +738,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/more_quick_reactions.ftl"),
     ),
+    (
+        "hide_composer_buttons",
+        "en",
+        include_str!("../i18n/en/hide_composer_buttons.ftl"),
+    ),
+    (
+        "hide_composer_buttons",
+        "ru",
+        include_str!("../i18n/ru/hide_composer_buttons.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -901,6 +912,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
+        Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),

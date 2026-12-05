@@ -66,6 +66,7 @@ pub const KNOWN: &[&str] = &[
     "global_badges",
     "spotify_tweaks",
     "more_quick_reactions",
+    "hide_composer_buttons",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1381,6 +1382,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingKind::Number,
             Val::Int(5),
             "setting-reaction-count",
+        )],
+        "hide_composer_buttons" => vec![SettingSpec::new(
+            "gift",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-hide-composer-gift",
         )],
         _ => Vec::new(),
     }
