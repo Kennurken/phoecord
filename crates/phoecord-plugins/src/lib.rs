@@ -77,6 +77,7 @@ pub mod show_timeout_duration;
 pub mod silent_delete;
 pub mod silent_message_toggle;
 pub mod silent_typing;
+pub mod spoiler_mode;
 pub mod spotify_share_commands;
 pub mod state;
 pub mod text_replace;
@@ -670,6 +671,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/fix_embeds.ftl"),
     ),
+    (
+        "spoiler_mode",
+        "en",
+        include_str!("../i18n/en/spoiler_mode.ftl"),
+    ),
+    (
+        "spoiler_mode",
+        "ru",
+        include_str!("../i18n/ru/spoiler_mode.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -683,6 +694,8 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let silent = silent_message_toggle::SilentMessageToggle::new();
     let silent_command = silent.command();
+    let spoiler_mode = spoiler_mode::SpoilerMode::new();
+    let spoiler_mode_command = spoiler_mode.command();
     // Stage 1.2.16 / 1.2.18 data parts (off by default); the ones with a `/phoecord` command
     // share their state with it.
     let message_link_embeds = message_link_embeds::MessageLinkEmbeds::new();
@@ -790,6 +803,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(text_replace::TextReplace::new()),
         Box::new(send_timestamps::SendTimestamps::new()),
         Box::new(anonymise_file_names::AnonymiseFileNames::new()),
+        // After AnonymiseFileNames, so the SPOILER_ prefix stays on the new name.
+        Box::new(spoiler_mode),
         Box::new(silent),
         Box::new(valid_user::ValidUser::new()),
         Box::new(valid_reply::ValidReply::new()),
@@ -875,6 +890,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     infos.push(commands::PluginInfo::of(&commands));
     let mut commands = commands::Commands::new(infos)
         .with(silent_command)
+        .with(spoiler_mode_command)
         .with(message_link_embeds_command)
         .with(new_guild_settings_command)
         .with(pause_invites_forever_command)

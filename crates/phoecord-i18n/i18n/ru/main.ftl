@@ -187,6 +187,7 @@ plugin-desc-voice_chat_utilities = Переместить, заглушить и
 plugin-desc-rmcord = Массово удалить свои сообщения
 plugin-desc-silent_delete = Подменить сообщение и удалить его, чтобы логгеры сохранили подмену
 plugin-desc-quest_master = Автоматически выполнять квесты Discord
+plugin-desc-spoiler_mode = Отправляет сообщения и файлы под спойлером
 plugin-desc-fix_embeds = Меняет ссылки на X, Instagram и TikTok в ваших сообщениях на зеркала с рабочими превью
 plugin-desc-block_keywords = Скрывает сообщения со словами или шаблонами, которые вы задали
 
