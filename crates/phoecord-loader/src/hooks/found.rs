@@ -676,6 +676,12 @@ const CALLBACKS_LOAD: [u8; 3] = [0x4C, 0x8B, 0xB6];
 const CALLBACKS_REACH: usize = 0x40;
 
 impl Scan<'_> {
+    /// [`Scan::rva`] for tests outside this module.
+    #[cfg(test)]
+    pub fn rva_of(&self, name: &'static str) -> Result<u32, LocatorError> {
+        self.rva(name)
+    }
+
     fn rva(&self, name: &'static str) -> Result<u32, LocatorError> {
         let structural = match self.structural.and_then(|s| s.rva(name)) {
             Some(Ok(rva)) if rva >= self.image_len => {

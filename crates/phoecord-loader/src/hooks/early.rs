@@ -39,25 +39,9 @@ pub fn with_scan<R>(f: impl FnOnce(usize, &Scan<'_>) -> Result<R, String>) -> Re
         text_rva: text.virtual_address,
         text_len: text.virtual_size,
     };
-    // What the structural locators found on this version at an earlier start, when this locator
-    // code found it (2.4.22): reading the cache is cheap, running them is not. The worker confirms
-    // it later with the hashed build key; a cold cache leaves the signature table alone.
-    let structural = crate::structural::Cache::default_path(std::env::var_os("LOCALAPPDATA"))
-        .and_then(|path| {
-            crate::structural::Cache::load(&path)
-                .get_by_version(&version, phoecord_sigs::SOURCE)
-                .cloned()
-        })
-        .map(|targets| crate::structural::Structural { targets });
-    let sigs: &[Signature] = match (set.select(&v), &structural) {
-        (Some((_, sigs)), _) => sigs,
-        (None, Some(_)) => &[],
-        (None, None) => {
-            return Err(format!(
-                "no signature table and no cached structural result for build {version}"
-            ));
-        }
-    };
+    let cache = crate::structural::Cache::default_path(std::env::var_os("LOCALAPPDATA"))
+        .map(|path| crate::structural::Cache::load(&path));
+    let (sigs, structural) = crate::structural::early_tables(&set, &v, cache.as_ref())?;
     f(
         base,
         &Scan {
