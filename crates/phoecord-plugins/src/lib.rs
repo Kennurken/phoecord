@@ -61,6 +61,7 @@ pub mod picture_overrides;
 pub mod platform_indicators;
 pub mod presence;
 pub mod quest_master;
+pub mod quick_delete;
 pub mod read_all_notifications;
 pub mod relationship_notifier;
 pub mod reply_timestamp;
@@ -681,6 +682,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/spoiler_mode.ftl"),
     ),
+    (
+        "quick_delete",
+        "en",
+        include_str!("../i18n/en/quick_delete.ftl"),
+    ),
+    (
+        "quick_delete",
+        "ru",
+        include_str!("../i18n/ru/quick_delete.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -840,6 +851,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(voice_chat_utilities),
         Box::new(rmcord),
         Box::new(silent_delete),
+        Box::new(quick_delete::QuickDelete::new()),
         Box::new(quest_master),
         Box::new(voice_messages),
         Box::new(volume_booster::VolumeBooster::new()),

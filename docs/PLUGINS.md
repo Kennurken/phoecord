@@ -243,6 +243,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | — | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
 | FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors | 🌐 Network | — | done: sends and edits; presets and custom hosts per site, `customRules` |
 | SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | — | done: data — `/phoecord spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15) |
+| QuickDelete | Delete your own message from its menu without confirming | 🎨 UI | — | done: "Quick Delete" in the message menu (2.3.5's menus) deletes your own seen messages; the entry shows on every message (no per-message visibility in the menu API); not run on Phoenix (2.5.1) |
 
 ## How to read "Where"
 
