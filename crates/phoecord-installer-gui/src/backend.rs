@@ -131,6 +131,7 @@ fn demo_clients() -> Vec<Client> {
     vec![
         c(Channel::Stable, "1.0.9172", "/demo/Discord"),
         c(Channel::Canary, "1.0.1355", "/demo/Discord Canary"),
+        c(Channel::Phoenix, "0.1.0.2208", "/demo/DiscordPhoenix/app"),
     ]
 }
 
@@ -304,6 +305,8 @@ pub enum Msg {
     Plugin(crate::packages::Msg),
     /// PhoeCord's own update (`crate::update`).
     Update(crate::update::Note),
+    /// The supported Discord build (`crate::discord_build`).
+    DiscordBuild(crate::discord_build::Event),
 }
 
 /// The window's handle on background work. Every job is a thread that ends by sending a message

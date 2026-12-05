@@ -173,6 +173,15 @@ fn run() {
 
 /// Retries in the background (this is our own thread, never the client's), a few times, then
 /// gives up quietly: no proxy means a client started without `phoecord run`, which is fine.
+/// One log line when the running Phoenix is not the build `signatures/discord.json` supports
+/// (2.4.22); the compiled-in manifest only, so the loader never reaches the network for it.
+fn warn_unsupported(log: &Logger, installed: Option<&str>) {
+    let manifest = crate::supported::Manifest::builtin();
+    if let Some(line) = crate::supported::mismatch_line(installed, &manifest) {
+        log.log(&line);
+    }
+}
+
 fn report_to_proxy(log: &Logger, r: Report) {
     let name = match pipe::current_pipe_name() {
         Ok(n) => n,
@@ -238,6 +247,11 @@ fn analyze(log: &Logger) -> Option<Report> {
         v.file_version.as_deref().unwrap_or("unknown"),
         v.text_hash,
     ));
+    if version::ClientKind::of(&exe.to_string_lossy(), v.file_version.as_deref())
+        == version::ClientKind::Phoenix
+    {
+        warn_unsupported(log, v.file_version.as_deref());
+    }
     let off = |v: version::ClientVersion, reason: &str| {
         Some(Report {
             version: v,

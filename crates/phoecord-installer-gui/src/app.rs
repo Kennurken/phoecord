@@ -151,6 +151,8 @@ pub struct App {
     /// PhoeCord's own updates: the latest note and the last error (`crate::update`).
     pub update_note: Option<crate::update::Note>,
     pub update_error: Option<String>,
+    /// The supported Discord build and its download (`crate::discord_build`).
+    pub discord: crate::discord_build::State,
     pub dialog: Option<Dialog>,
     closing: Option<Dialog>,
     pub toasts: Vec<Toast>,
@@ -204,6 +206,7 @@ impl App {
             .filter(|m| chain.uses_gateway(&m.id))
             .map(|m| m.id.clone())
             .collect();
+        let mode_dry = mode.is_dry();
         let (backend, rx) = Backend::start(mode, cc.egui_ctx.clone());
         let mut app = App {
             backend,
@@ -239,6 +242,7 @@ impl App {
             ),
             update_note: None,
             update_error: None,
+            discord: crate::discord_build::State::new(mode_dry),
             dialog: None,
             closing: None,
             toasts: Vec::new(),
@@ -390,6 +394,14 @@ impl App {
     fn handle(&mut self, ctx: &egui::Context, m: Msg) {
         match m {
             Msg::Update(n) => self.update_noted(ctx, n),
+            Msg::DiscordBuild(e) => {
+                let now = ctx.input(|i| i.time);
+                if let Some(v) = self.discord.handle(e, now) {
+                    let t = self.tr.f("gui-dbuild-installed", &[("version", &v)]);
+                    self.toast(ctx, t, Tone::Ok);
+                    self.backend.refresh();
+                }
+            }
             Msg::Status(s) => {
                 let s = *s;
                 if self.selected.is_none_or(|c| s.client(c).is_none()) {
@@ -399,6 +411,9 @@ impl App {
                         .find(|c| s.is_on(c.client.channel))
                         .or(s.clients.first())
                         .map(|c| c.client.channel);
+                }
+                if s.client(Channel::Phoenix).is_some() {
+                    self.discord.check(&self.backend, false);
                 }
                 self.status = Some(s);
                 self.reload_plugins();
