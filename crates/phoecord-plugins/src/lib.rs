@@ -46,6 +46,7 @@ pub mod message_click_actions;
 pub mod message_latency;
 pub mod message_link_embeds;
 pub mod message_logger;
+pub mod more_quick_reactions;
 pub mod music_rich_presence;
 pub mod mutual_group_dms;
 pub mod names;
@@ -725,6 +726,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/spotify_tweaks.ftl"),
     ),
+    (
+        "more_quick_reactions",
+        "en",
+        include_str!("../i18n/en/more_quick_reactions.ftl"),
+    ),
+    (
+        "more_quick_reactions",
+        "ru",
+        include_str!("../i18n/ru/more_quick_reactions.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -889,6 +900,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
+        Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),
         Box::new(quest_master),
         Box::new(voice_messages),
