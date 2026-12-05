@@ -60,6 +60,7 @@ pub const KNOWN: &[&str] = &[
     "user_messages_pronouns",
     "show_me_your_name",
     "block_keywords",
+    "fix_embeds",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1231,6 +1232,77 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Bool,
                 Val::Bool(true),
                 "setting-block-keywords-notify-invalid",
+            ),
+        ],
+        "fix_embeds" => vec![
+            SettingSpec::new(
+                "twitter",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-twitter",
+            ),
+            SettingSpec::choice(
+                "twitterDomain",
+                crate::fix_embeds::TWITTER_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::TWITTER_MIRRORS[0].into()),
+                "setting-fix-embeds-twitter-domain",
+            ),
+            SettingSpec::new(
+                "customTwitterDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-twitter-custom",
+            ),
+            SettingSpec::new(
+                "instagram",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-instagram",
+            ),
+            SettingSpec::choice(
+                "instagramDomain",
+                crate::fix_embeds::INSTAGRAM_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::INSTAGRAM_MIRRORS[0].into()),
+                "setting-fix-embeds-instagram-domain",
+            ),
+            SettingSpec::new(
+                "customInstagramDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-instagram-custom",
+            ),
+            SettingSpec::new(
+                "tiktok",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-fix-embeds-tiktok",
+            ),
+            SettingSpec::choice(
+                "tiktokDomain",
+                crate::fix_embeds::TIKTOK_MIRRORS
+                    .iter()
+                    .map(|m| Val::Str((*m).into()))
+                    .collect(),
+                Val::Str(crate::fix_embeds::TIKTOK_MIRRORS[0].into()),
+                "setting-fix-embeds-tiktok-domain",
+            ),
+            SettingSpec::new(
+                "customTiktokDomain",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-tiktok-custom",
+            ),
+            SettingSpec::new(
+                "customRules",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-fix-embeds-rules",
             ),
         ],
         "view_raw" => vec![

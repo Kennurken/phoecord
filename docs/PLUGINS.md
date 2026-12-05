@@ -241,6 +241,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | Plugin | What it does | Layer | v1.0 | Where |
 |:---|:---|:---|:---|:---|
 | BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | — | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
+| FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors | 🌐 Network | — | done: sends and edits; presets and custom hosts per site, `customRules` |
 
 ## How to read "Where"
 

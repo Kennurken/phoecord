@@ -27,6 +27,7 @@ pub mod fake_deafen;
 pub mod fake_nitro;
 pub mod fake_nitro_view;
 pub mod fake_profile_themes;
+pub mod fix_embeds;
 pub mod fix_images_quality;
 pub mod follow_user;
 pub mod force_owner_crown;
@@ -659,6 +660,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/block_keywords.ftl"),
     ),
+    (
+        "fix_embeds",
+        "en",
+        include_str!("../i18n/en/fix_embeds.ftl"),
+    ),
+    (
+        "fix_embeds",
+        "ru",
+        include_str!("../i18n/ru/fix_embeds.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -758,6 +769,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
         Box::new(silent_typing::SilentTyping::new()),
         Box::new(clear_urls::ClearUrls::new()),
+        Box::new(fix_embeds::FixEmbeds::new()),
         Box::new(unindent::Unindent::new()),
         Box::new(auto_dnd_while_playing),
         Box::new(game_activity_toggle::GameActivityToggle::new()),
