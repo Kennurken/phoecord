@@ -18,8 +18,8 @@
 //! 1. **Style and clicks:** no colour, size or layout setter and no click handler is read, so the
 //!    lines are unstyled and nothing can be clicked.
 //! 2. **Some facts:** [`Seen`] keeps the linked accounts of the client's own profile answers and
-//!    the server a profile was asked for; platforms, pictures and permissions come from the
-//!    plugins' shared models ([`Models`]). Voice, group DMs and reviews live in the plugins'
+//!    the server a profile was asked for; platforms, pictures, permissions and reviews (2.4.23)
+//!    come from the plugins' shared models ([`Models`]). Voice and group DMs live in the plugins'
 //!    private state, which the Plugin API does not expose.
 //! 3. **The popout and the full-profile modal:** whether they are the same view with the same
 //!    layout is not checked; the popout has no located render function of its own.
@@ -30,6 +30,7 @@ use crate::ui::labels;
 use phoecord_core::Val;
 use phoecord_plugins::permissions_viewer::{Permissions, shared_permissions};
 use phoecord_plugins::platform_indicators::{Presences, shared_presences};
+use phoecord_plugins::review_db::{Reviews, shared_reviews};
 use phoecord_plugins::view_icons::{Icons, shared_icons};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -216,6 +217,7 @@ pub struct Models {
     pub presences: Arc<Presences>,
     pub icons: Arc<Icons>,
     pub permissions: Arc<Permissions>,
+    pub reviews: Arc<Reviews>,
 }
 
 impl Models {
@@ -225,6 +227,7 @@ impl Models {
             presences: shared_presences(),
             icons: shared_icons(),
             permissions: shared_permissions(),
+            reviews: shared_reviews(),
         }
     }
 
@@ -242,6 +245,14 @@ impl Models {
             .into_iter()
             .map(|e| (e.kind, e.picture.original))
             .collect();
+        facts.reviews = self.reviews.user(user).map(|list| {
+            list.into_iter()
+                .map(|r| Review {
+                    author: r.author,
+                    text: r.text,
+                })
+                .collect()
+        });
         let permissions = facts
             .guild
             .and_then(|guild| self.permissions.user(guild, user));
@@ -699,6 +710,33 @@ mod tests {
         assert_eq!(seen.facts(7).unwrap().guild, Some(33));
         seen.observe("GET", &profile_url(7), 200, &answer(7, "n"));
         assert_eq!(seen.facts(7).unwrap().guild, None);
+    }
+
+    #[test]
+    fn the_review_model_fills_the_reviews() {
+        use phoecord_plugins::review_db::ProfileReview;
+        let models = Models::default();
+        let mut facts = Facts::default();
+        models.fill(&mut facts, 5);
+        assert_eq!(facts.reviews, None, "not fetched");
+        models.reviews.set(
+            5,
+            vec![ProfileReview {
+                author: "ann".into(),
+                text: "nice".into(),
+            }],
+        );
+        models.reviews.set(6, Vec::new());
+        models.fill(&mut facts, 5);
+        assert_eq!(
+            facts.reviews,
+            Some(vec![Review {
+                author: "ann".into(),
+                text: "nice".into()
+            }])
+        );
+        models.fill(&mut facts, 6);
+        assert_eq!(facts.reviews, Some(Vec::new()));
     }
 
     #[test]

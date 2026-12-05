@@ -12,13 +12,23 @@
 //! `hideBlockedUsers` (default on; your blocked list comes from `GET /users/@me/relationships`).
 //! An answer longer than Discord's 2000 characters is cut.
 //!
+//! Profile section (2.4.23): when the client loads a profile (`GET /users/{id}/profile`), the
+//! first page of that user's reviews is read on a timer (not in the answer's path, so the profile
+//! is not held up) and kept in [`shared_reviews`], the last 256 users. The loader's profile hook
+//! (`ui::profile`, task 2.3.14) shows them in the ReviewDB section. The same settings apply;
+//! blocked users come from `READY` and the `RELATIONSHIP_*` events here, so no extra Discord call
+//! is made. A user is asked for again after ten minutes at the earliest.
+//!
 //! Not ported: writing, voting, reporting and deleting, and `notifyReviews`. They need the
-//! ReviewDB token in an `Authorization` header, which `Host::fetch_with` refuses. The profile
-//! section waits for Phase 2.
+//! ReviewDB token in an `Authorization` header, which `Host::fetch_with` refuses.
 
 use crate::commands::{Kept, Subcommand, invocation, is_interaction, kept_answer, snowflake_arg};
+use crate::state::{Bounded, dispatch_data};
 use phoecord_core::plugin::HostResponse;
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, TIMER_EVENT, Val, Verdict};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 const PLUGIN_ID: &str = "review_db";
 const SUB: &str = "reviews";
@@ -31,10 +41,72 @@ const SYSTEM: i64 = 3;
 /// Relationship type "blocked".
 const BLOCKED: i64 = 2;
 const MAX_LEN: usize = 2000;
+/// Users whose reviews [`Reviews`] keeps.
+const KEPT_USERS: usize = 256;
+/// How long a user's fetched reviews are not asked for again.
+const FRESH: Duration = Duration::from_secs(10 * 60);
+/// Timer tag of a profile fetch: `profile:<user id>`.
+const PROFILE_TAG: &str = "profile:";
+
+/// One review as the profile section shows it. `author` and `text` are other people's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileReview {
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Default)]
+struct Model {
+    users: Option<Bounded<u64, (Instant, Vec<ProfileReview>)>>,
+}
+
+/// The reviews of the profiles the client opened, which the loader's profile hook reads.
+#[derive(Default)]
+pub struct Reviews(Mutex<Model>);
+
+impl Reviews {
+    fn lock(&self) -> MutexGuard<'_, Model> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `user`'s reviews: `None` while not fetched (or the fetch failed), an empty list for none.
+    pub fn user(&self, user: u64) -> Option<Vec<ProfileReview>> {
+        self.lock()
+            .users
+            .as_ref()?
+            .get(&user)
+            .map(|(_, r)| r.clone())
+    }
+
+    fn fresh(&self, user: u64) -> bool {
+        self.lock()
+            .users
+            .as_ref()
+            .and_then(|u| u.get(&user))
+            .is_some_and(|(at, _)| at.elapsed() < FRESH)
+    }
+
+    /// Keeps `reviews` as `user`'s, fetched now.
+    pub fn set(&self, user: u64, reviews: Vec<ProfileReview>) {
+        self.lock()
+            .users
+            .get_or_insert_with(|| Bounded::new(KEPT_USERS))
+            .insert(user, (Instant::now(), reviews));
+    }
+}
+
+/// The model the built-in plugin fills, which a UI hook in the same process reads.
+pub fn shared_reviews() -> Arc<Reviews> {
+    static SHARED: OnceLock<Arc<Reviews>> = OnceLock::new();
+    SHARED.get_or_init(Arc::default).clone()
+}
 
 pub struct ReviewDb {
     manifest: Manifest,
     kept: Kept,
+    model: Arc<Reviews>,
+    /// Users you blocked, from the gateway.
+    blocked: Mutex<HashSet<u64>>,
 }
 
 impl ReviewDb {
@@ -53,7 +125,95 @@ impl ReviewDb {
                 m
             },
             kept: Kept::default(),
+            model: shared_reviews(),
+            blocked: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// A plugin that fills `model` instead of the shared one (tests).
+    pub fn with_model(model: Arc<Reviews>) -> ReviewDb {
+        ReviewDb {
+            model,
+            ..ReviewDb::new()
+        }
+    }
+
+    fn blocked(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.blocked.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn track(&self, name: &str, d: &Val) {
+        let user = |r: &Val| r.id_at(&["id"]).or_else(|| r.id_at(&["user", "id"]));
+        let mut blocked = self.blocked();
+        match name {
+            "READY" => {
+                blocked.clear();
+                for r in d.get("relationships").map(Val::as_list).unwrap_or_default() {
+                    if r.get("type").and_then(Val::as_i64) == Some(BLOCKED)
+                        && let Some(u) = user(r)
+                    {
+                        blocked.insert(u);
+                    }
+                }
+            }
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+                if let Some(u) = user(d) {
+                    if d.get("type").and_then(Val::as_i64) == Some(BLOCKED) {
+                        blocked.insert(u);
+                    } else {
+                        blocked.remove(&u);
+                    }
+                }
+            }
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(u) = user(d) {
+                    blocked.remove(&u);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Reads the first page of `user`'s reviews into the model.
+    fn fetch_profile(&self, host: &mut dyn Host, user: u64) {
+        let mut url = format!("https://{HOST}/api/reviewdb/users/{user}/reviews?limit={PER_PAGE}");
+        if !flag(host, "showWarning", true) {
+            url.push_str(&format!("&flags={WARNING_FLAG}"));
+        }
+        let data = match host.fetch_with("GET", &url, &[("Accept", "application/json")], None) {
+            Ok(HostResponse {
+                status: 200..=299,
+                body: Some(b),
+                ..
+            }) => b,
+            _ => return,
+        };
+        let hide = flag(host, "hideBlockedUsers", true);
+        let blocked = self.blocked().clone();
+        let reviews = if data.get("hasOptedOut").and_then(Val::as_bool) == Some(true) {
+            Vec::new()
+        } else {
+            data.get("reviews")
+                .map(Val::as_list)
+                .unwrap_or_default()
+                .iter()
+                .filter(|r| {
+                    !hide
+                        || r.get("sender")
+                            .and_then(|s| s.id_at(&["discordID"]))
+                            .is_none_or(|id| !blocked.contains(&id))
+                })
+                .map(|r| ProfileReview {
+                    author: r
+                        .str_at(&["sender", "username"])
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("?")
+                        .to_string(),
+                    text: r.str_at(&["comment"]).unwrap_or("").to_string(),
+                })
+                .collect()
+        };
+        self.model.set(user, reviews);
     }
 
     /// `/phoecord reviews`.
@@ -204,16 +364,79 @@ fn run(host: &mut dyn Host, user: u64, page: u64) -> String {
     out
 }
 
+fn is_relationship(name: &str) -> bool {
+    matches!(
+        name,
+        "READY" | "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE"
+    )
+}
+
+/// The user of `GET /users/{id}/profile` (any query string; not `@me`, your own reviews are in
+/// your own profile's section only when opened by id).
+fn profile_user(method: &str, route: &str) -> Option<u64> {
+    if method != "GET" {
+        return None;
+    }
+    route
+        .trim_end_matches('/')
+        .strip_prefix("/users/")?
+        .strip_suffix("/profile")?
+        .parse()
+        .ok()
+}
+
 impl Plugin for ReviewDb {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::RestRequest { method, route } if is_interaction(method, route))
+        match event {
+            EventKind::RestRequest { method, route } => is_interaction(method, route),
+            EventKind::RestResponse { method, route } => profile_user(method, route).is_some(),
+            EventKind::Dispatch { name } => *name == TIMER_EVENT || is_relationship(name),
+            _ => false,
+        }
+    }
+
+    fn wants_gateway(&self) -> bool {
+        true
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        match event {
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                ..
+            } => {
+                if let Some(user) = profile_user(method, route)
+                    && !self.model.fresh(user)
+                {
+                    let _ = host.schedule(0, &format!("{PROFILE_TAG}{user}"));
+                }
+                return Verdict::Pass;
+            }
+            Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
+                let user = payload
+                    .str_at(&["d", "tag"])
+                    .or_else(|| payload.str_at(&["tag"]))
+                    .and_then(|t| t.strip_prefix(PROFILE_TAG))
+                    .and_then(|u| u.parse().ok());
+                if let Some(user) = user
+                    && !self.model.fresh(user)
+                {
+                    self.fetch_profile(host, user);
+                }
+                return Verdict::Pass;
+            }
+            Event::Dispatch { name, payload, .. } => {
+                self.track(name, dispatch_data(payload));
+                return Verdict::Pass;
+            }
+            _ => {}
+        }
         if let Event::RestRequest {
             method,
             route,
@@ -345,5 +568,66 @@ mod tests {
         let out = run(&p, &mut h, r#"{"type":3,"name":"user","value":"5"}"#);
         assert!(out.chars().count() <= MAX_LEN, "{}", out.len());
         assert!(out.contains("(cut") && out.ends_with("page:2`"), "{out}");
+    }
+
+    #[test]
+    fn profiles_fill_the_model_on_a_timer() {
+        let model = Arc::new(Reviews::default());
+        let p = ReviewDb::with_model(model.clone());
+        let mut h = Rec::default().answer_fetch("GET", URL, 200, PAGE);
+        let mut ready = j(r#"{"op":0,"t":"READY","d":{"relationships":[{"id":"8","type":2}]}}"#);
+        p.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: "READY",
+                payload: &mut ready,
+                extra: &mut Vec::new(),
+            },
+        );
+        let mut body = j(r#"{"user":{"id":"5"}}"#);
+        p.on_event(
+            &mut h,
+            Event::RestResponse {
+                method: "GET",
+                route: "/users/5/profile",
+                status: 200,
+                body: &mut body,
+            },
+        );
+        assert!(h.fetch_calls.is_empty(), "not in the answer's path");
+        assert_eq!(h.scheduled, vec![(0, "profile:5".to_string())]);
+        assert_eq!(model.user(5), None);
+        let mut timer = Rec::timer_frame("profile:5");
+        p.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: TIMER_EVENT,
+                payload: &mut timer,
+                extra: &mut Vec::new(),
+            },
+        );
+        let got = model.user(5).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].author, "ReviewDB");
+        assert_eq!(
+            got[1],
+            ProfileReview {
+                author: "ann".into(),
+                text: "nice\nperson".into()
+            }
+        );
+        // Fresh: no second fetch within ten minutes.
+        p.on_event(
+            &mut h,
+            Event::RestResponse {
+                method: "GET",
+                route: "/users/5/profile",
+                status: 200,
+                body: &mut body,
+            },
+        );
+        assert_eq!(h.scheduled.len(), 1);
+        assert_eq!(profile_user("GET", "/users/@me/profile"), None);
+        assert_eq!(profile_user("POST", "/users/5/profile"), None);
     }
 }
