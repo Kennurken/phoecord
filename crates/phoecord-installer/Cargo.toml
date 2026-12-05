@@ -25,11 +25,18 @@ tracing.workspace = true
 # Automatic updates from GitHub Releases (2.4.5): the same client and TLS as the plugin catalog.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 minisign-verify = "0.3"
+# The supported Discord build (2.4.22): Discord's `full.distro` is a brotli-compressed tar, checked
+# by its SHA-256 while it downloads. Decompression and reading only.
+brotli-decompressor = "5"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+# Builds small `full.distro` packages for the unpack tests.
+brotli = "8"
 base64 = "0.23"
 blake2 = "0.11"
 ed25519-dalek = "3"
