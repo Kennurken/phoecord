@@ -32,6 +32,7 @@ pub mod force_owner_crown;
 pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_provider_switcher;
+mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
 pub mod implicit_relationships;
