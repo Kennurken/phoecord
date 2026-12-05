@@ -9,7 +9,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod backdrop;
 mod backend;
+#[cfg(debug_assertions)]
+mod devshot;
 mod discord_build;
 mod motion;
 mod onboarding;
@@ -29,13 +32,20 @@ fn main() -> eframe::Result<()> {
     let mode = backend::Mode::from_args(&args);
     // A downloaded PhoeCord update is installed before the window opens (exits when it takes over).
     let notes = update::at_start(&mode);
+    // Debug builds: `PHOECORD_GUI_SIZE` (crate::devshot) fixes the size, ignoring the saved one.
+    #[cfg(debug_assertions)]
+    let fixed = devshot::size();
+    #[cfg(not(debug_assertions))]
+    let fixed: Option<[f32; 2]> = None;
+    let size = fixed.unwrap_or([960.0, 640.0]);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PhoeCord")
             .with_app_id("dev.phoecord.installer")
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([520.0, 520.0])
+            .with_inner_size(size)
+            .with_min_inner_size([480.0, 520.0])
             .with_icon(theme::icon_data()),
+        persist_window: fixed.is_none(),
         ..Default::default()
     };
     eframe::run_native(

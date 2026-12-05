@@ -250,6 +250,19 @@ impl App {
             pending_open: None,
         };
         app.reload_plugins();
+        #[cfg(debug_assertions)]
+        {
+            if let Some(i) = crate::devshot::tab() {
+                app.tab = Tab::ALL[i.min(Tab::ALL.len() - 1)];
+            }
+            if crate::devshot::main_window() {
+                app.onboarding = None;
+                app.terms_needed = false;
+            }
+            if let Some(s) = crate::devshot::step() {
+                app.onboarding = Some(s.min(crate::onboarding::DONE));
+            }
+        }
         app.pending_open = app.backend.mode.open.clone();
         app.update_error = crate::update::last_error(&app.backend.mode);
         for n in notes {
@@ -963,6 +976,8 @@ impl eframe::App for App {
         self.drop_overlay(ctx);
         self.toasts(ctx);
         crate::splash::show(ctx);
+        #[cfg(debug_assertions)]
+        crate::devshot::frame(ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
