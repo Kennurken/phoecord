@@ -179,6 +179,7 @@ impl Structural {
             .report()
             .into_iter()
             .chain(self.targets.tweaks.report())
+            .chain(self.targets.calls_report())
             .map(|(name, r)| match r {
                 Ok(v) => format!("structural {name}: {v}"),
                 Err(e) => format!("structural {name}: missed ({e})"),
@@ -350,6 +351,8 @@ mod tests {
             mana_theme: miss(),
             overlay_render: miss(),
             tweaks: phoecord_sigs::targets::Tweaks::missed("not in this test"),
+            calls: miss(),
+            collapse_channels: miss(),
         }
     }
 

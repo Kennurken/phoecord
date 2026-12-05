@@ -28,6 +28,8 @@ pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
 pub mod behaviour;
+/// NoAccidentalCalls: the DM header's call buttons function replaced as a whole (task 2.4.23).
+pub mod calls;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
@@ -36,6 +38,8 @@ pub mod chat_bar;
 /// A click on a `div` of PhoeCord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
+/// CollapseChannels: the channel column's width function replaced as a whole (task 2.4.23).
+pub mod collapse_channels;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
 pub mod colour_remap;
 #[cfg(all(windows, target_arch = "x86_64"))]

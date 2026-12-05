@@ -13,6 +13,7 @@ use crate::{
     index::{Index, Isa},
     locate::{
         CodePatch,
+        calls::CallButtons,
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         transport,
@@ -93,6 +94,13 @@ pub struct Targets {
     pub overlay_render: Found<OverlayRender>,
     /// The client behaviour switches of the 2.4.23 plugins, each on its own.
     pub tweaks: Tweaks,
+    /// The DM header's call buttons function ([`CallButtons`]), `func`'s RVA; NoAccidentalCalls
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`:
+    /// a plugin's miss is not a failed build check.
+    pub calls: Found<CallButtons>,
+    /// `ChannelSidebar::column`'s RVA (`locate::channel::channel_sidebar`); CollapseChannels
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`.
+    pub collapse_channels: Found<usize>,
 }
 
 /// A one-instruction rewrite of the client's code ([`CodePatch`] with its site as an RVA): `len`
@@ -142,6 +150,9 @@ pub struct Tweaks {
     /// SendAndForget: the entry of the function the forward dialog calls to open the one
     /// destination's channel, made to return at once.
     pub stay_after_forward: Found<Patch>,
+    /// HideComposerButtons `gift`: the branch that leaves the chat bar's Nitro gift button out,
+    /// made unconditional.
+    pub composer_gift: Found<Patch>,
 }
 
 /// The names [`Tweaks::report`] prints, in its order.
@@ -150,6 +161,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "spotify_idle_activity",
     "quick_reactions",
     "stay_after_forward",
+    "composer_gift",
 ];
 
 impl Tweaks {
@@ -160,17 +172,19 @@ impl Tweaks {
             spotify_idle_activity: Err(why.to_owned()),
             quick_reactions: Err(why.to_owned()),
             stay_after_forward: Err(why.to_owned()),
+            composer_gift: Err(why.to_owned()),
         }
     }
 
     /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
-        use crate::locate::{forward, reactions, spotify};
+        use crate::locate::{composer, forward, reactions, spotify};
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
             spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
             quick_reactions: reactions::quick_reaction_take(ix).map(rva),
             stay_after_forward: forward::stay_after_forward(ix).map(|p| Patch::of(p, rva)),
+            composer_gift: composer::composer_gift(ix).map(|p| Patch::of(p, rva)),
         }
     }
 
@@ -200,6 +214,7 @@ impl Tweaks {
                     .map_err(Clone::clone),
             ),
             ("stay_after_forward", patch(&self.stay_after_forward)),
+            ("composer_gift", patch(&self.composer_gift)),
         ]
     }
 }
@@ -224,6 +239,8 @@ impl Targets {
                     mana_theme: Err(not_x86()),
                     overlay_render: Err(not_x86()),
                     tweaks: Tweaks::missed(&not_x86()),
+                    calls: Err(not_x86()),
+                    collapse_channels: Err(not_x86()),
                 };
             }
         };
@@ -281,7 +298,33 @@ impl Targets {
                 ..o
             }),
             tweaks: Tweaks::locate(ix, rva),
+            calls: crate::locate::calls::call_buttons(ix).map(|c| CallButtons {
+                func: rva(c.func),
+                video: c.video,
+            }),
+            collapse_channels: crate::locate::channel::channel_sidebar(ix).map(|cs| rva(cs.column)),
         }
+    }
+
+    /// `call_buttons` and `channel_sidebar`'s column, apart from [`Targets::report`] like
+    /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
+    pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
+        vec![
+            (
+                "call_buttons",
+                self.calls
+                    .as_ref()
+                    .map(|c| format!("{:#010x} (video +{:#x})", c.func, c.video))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "channel_sidebar_column",
+                self.collapse_channels
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+        ]
     }
 
     /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `phoecord sigs`
