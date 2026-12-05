@@ -9,6 +9,7 @@ mod help;
 mod log;
 mod selftest;
 mod signatures;
+mod sigs;
 mod theme;
 mod upgrade;
 
@@ -168,6 +169,11 @@ enum Cmd {
         exe: std::path::PathBuf,
         #[arg(long, value_name = "DIR", default_value = "signatures")]
         signatures: std::path::PathBuf,
+        #[arg(long)]
+        no_addresses: bool,
+    },
+    Sigs {
+        exe: std::path::PathBuf,
         #[arg(long)]
         no_addresses: bool,
     },
@@ -340,6 +346,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             signatures,
             no_addresses,
         } => check::run(&exe, &signatures, !no_addresses, l10n),
+        Cmd::Sigs { exe, no_addresses } => sigs::run(&exe, !no_addresses, l10n),
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),

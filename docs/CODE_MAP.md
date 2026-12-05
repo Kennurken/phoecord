@@ -21,7 +21,7 @@ Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how the layers work; [`PL
 | `catalog/` | The plugin catalog (1.3.11): `plugins.json` (the index, empty until a community plugin has a hashed download), `plugins.schema.json`, `README.md` (how to add an entry) |
 | `README.md` | Product overview |
 | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | Process, security policy, conduct |
-| `LICENSE`, `NOTICE`, `LICENSES/` | GPL-3.0 text; copyright and exceptions; MIT notices for the v0 code (`MIT-v0.txt`) and the plugin SDK (`MIT-sdk.txt`) |
+| `LICENSE`, `NOTICE`, `LICENSES/` | GPL-3.0 text; copyright and exceptions; MIT notices for the v0 code (`MIT-v0.txt`) and the plugin SDK (`MIT-sdk.txt`); the EUPL-1.2 text of the structural locators in `crates/phoecord-sigs` |
 | `assets/logo.svg` | Logo used in the README |
 | `.github/workflows/ci.yml` | CI: rustfmt, generated docs freshness, check/clippy/test on Linux, Windows, macOS, MSRV 1.88; a PR's older run is cancelled by its next push, every commit on `main` gets its own run |
 | `.github/workflows/package.yml` | Native installers (2.4.5): the NSIS setup `.exe` on Windows (checked to carry `loader\version.dll`), `.app` in a `.dmg` on macOS arm64 and Intel, `.deb` (cargo-packager) and `.rpm` (cargo-generate-rpm) on Ubuntu 22.04, both test-installed (Ubuntu runner, Fedora container); `SHA256SUMS`, workflow artifacts; on PRs touching the installer, by hand, and called by `release.yml` |
@@ -54,6 +54,7 @@ Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how the layers work; [`PL
 | `phoecord-installer` | `crates/phoecord-installer/` | lib | core |
 | `phoecord-cli` | `crates/phoecord-cli/` | bin `phoecord` | catalog, core, proxy, transport, plugin-runtime, plugins |
 | `phoecord-i18n` | `crates/phoecord-i18n/` | lib | none |
+| `phoecord-sigs` | `crates/phoecord-sigs/` | lib (no `unsafe`) | none |
 | `phoecord-catalog` | `crates/phoecord-catalog/` | lib | plugin-runtime, transport |
 | `phoecord-installer-gui` | `crates/phoecord-installer-gui/` | bin `phoecord-installer` | catalog, core, i18n, installer, plugin-runtime, plugins, proxy |
 
@@ -417,6 +418,22 @@ The installer window (stage 1.4.3). Every change to the machine goes through `ph
 | `build.rs` (here and in `phoecord-cli`) | Embeds `assets/icon/icon.ico` and version info in the Windows `.exe` files (`winresource`) | Taskbar, Explorer and Settings > Apps read the icon from the exe; `with_icon` covers only the title bar |
 | `assets/fonts/Onest-*.ttf` | Onest 400/500/600, static instances of the variable font | SIL OFL 1.1, `LICENSES/OFL-onest.txt` |
 
+### `phoecord-sigs`
+
+The structural locators (2.4.22): Phoenix's functions, vtables and field offsets found from code flow, not from one build's bytes. EUPL-1.2 code (its licence text is in `LICENSES/`), reused as GPL-3.0; a copied file keeps any notice it carries.
+
+| File | What | Easy to break |
+|:---|:---|:---|
+| `build.rs` | Hashes every `src/**/*.rs` into `PHOECORD_SIGS_SOURCE` (`phoecord_sigs::SOURCE`) and emits the `x86_desktop` / `arm64_desktop` / `desktop_locators` cfgs | A cached locator result is trusted only with the same hash: any edit under `src/` invalidates every cache |
+| `src/image.rs`, `src/pattern.rs`, `src/sorted.rs`, `src/x86.rs`, `src/arm64.rs` | The image view (PE/ELF/Mach-O segments at their addresses, `.pdata` function table, pointer and string search), the byte-pattern scanner and the x86-64 / arm64 decoders | No inline-hook engine and no live-process reading: an `Image` is built from slices its caller hands it |
+| `src/index/` | `Index`: decodes every function once, sorted call and address-load tables, string slots, panic locations | Built once per image; the expensive part (seconds on a 300 MB exe) |
+| `src/locate.rs`, `src/locate/*.rs`, `src/registry.rs`, `src/layout.rs`, `src/ios.rs` | The locators, by feature (http transport and its request/response layouts, gateway, GPUI builders and layouts, menus, settings, ...); `LOCATORS` is the table `check` runs | Each returns `Found<T>` = `Result<T, String>`: exactly one match or an error |
+| `src/locate/transport.rs` | PhoeCord's own locators for the in-process transport: `gateway_frames` (inflater and per-frame handler, from the zstd-stream wrapper's log string), `gateway_send` (encoder, from the background-request log string), `gateway_send_text` (the only caller of the redacted-token sender), `frame_requests` (`frame_schedule` by its `alloc(0x10, 8)` and next-frame list read, the list's `Window` offset, the closure vtable, `App::notify` by its argument shuffle) | Anchored on facts that hold on 0.1.0.2208 and 0.1.0.2498; re-check with `phoecord sigs` on every new build |
+| `src/targets.rs` | `Targets`: every hook target of the in-process transport as RVAs (serializable, the loader's cache), `NAMES`, `report()` | RVAs, never absolute addresses: a result is reused at another base |
+| `src/check.rs` | `check::desktop`: every desktop locator plus `Targets`, as `phoecord sigs` prints them | |
+| `src/file.rs` (feature `file`) | Executables from disk through `object` | The loader builds without it |
+| `tests/real_builds.rs` | Every desktop locator on the exes `PHOECORD_PHOENIX_EXE` names (separated like `PATH`); passes without reading anything when unset | Never commit a client binary for it |
+
 ### `phoecord-i18n`
 
 | File | What | Easy to break |
@@ -438,6 +455,7 @@ The installer window (stage 1.4.3). Every change to the machine goes through `ph
 | `src/catalog.rs` | `phoecord install <id\|https link\|path>`, `update [id]`, `remove <id>`, `catalog` (1.3.11): stage through `phoecord-catalog`, print what the plugin asks for, ask (`--yes` skips; no terminal and no `--yes` means no) | `uninstall` stays the undo of `setup`, so removing a plugin is `remove`; an install from a link or a path has no hash and says so |
 | `src/log.rs`, `src/selftest.rs` | `phoecord log` output, `phoecord selftest` | |
 | `src/check.rs` | `phoecord check <exe> [--signatures <dir>] [--no-addresses]` (2.2.6): prints the build, a table of signature name, status and RVA, then one row per typed locator (what it found and how, or why not); `--no-addresses` leaves names and statuses only (for logs). CI on real builds is `.github/workflows/phoecord-check.yml` in the private `phoecord-recon`, not in this repository (RUNBOOK §3g) | Exit code 1 on any signature miss, on a locator miss when the exe is Phoenix (`DiscordPhoenix` in its path), a skipped file, an empty or missing table; the default folder is `signatures` under the current directory, not the loader's `%LOCALAPPDATA%` one |
+| `src/sigs.rs` | `phoecord sigs <exe> [--no-addresses]` (2.4.22): runs every structural locator (`phoecord_sigs::check::desktop`) on an exe from disk; the in-process transport's targets print with their RVAs, the others by name and status | Exit code 1 on any miss; needs no signature table |
 | `src/signatures.rs` | `phoecord signatures install <file or folder>` and `signatures list` (2.2.10; list shows the compiled-in builds, marked replaced by a hot-fix file, then the hot-fix files) | Windows only: the folder comes from `phoecord_loader::signatures::default_dir` |
 | `src/theme.rs` | `phoecord theme import <css> [--out <file>] [--name <name>]` (2.3.2): prints or writes the `theme.toml`, lists unsupported and skipped variables on stderr | Exit code 1 when no colour carries over |
 | `src/dev/mod.rs`, `src/dev/console.rs` | `phoecord dev console` (1.3.9): attaches with the token from `dev-token`, prints the stream (`--filter`, `--plugin`), runs `toggle` / `reload` / `settings` / `kv` / `replay` typed on stdin. Other `dev` subcommands get their own file here | Strings through `cli-dev-*` keys; nested help keys are `cmd-dev-<sub>` and `cli-arg-dev-<sub>-<arg>` (`help.rs`) |

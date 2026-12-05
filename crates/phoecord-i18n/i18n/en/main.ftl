@@ -652,6 +652,11 @@ cli-check-bad-rip = bad rip offset
 cli-check-summary = Found { $found } of { $total }
 cli-check-failed = the signature check failed
 cli-check-locators = Typed locators of the hook targets:
+cmd-sigs = Run the structural locators on a client exe and show which targets they find (read-only, needs no signature table)
+cli-sigs-head = Structural locators:
+cli-sigs-err-parse = cannot read { $path } as an executable
+cli-sigs-not-windows = { $path } is not a Windows x86-64 executable with a function table
+cli-sigs-failed = a structural locator missed this build
 
 # phoecord signatures (task 2.2.10)
 cmd-signatures = Update the signature files the loader reads (hot-fix, Windows)
