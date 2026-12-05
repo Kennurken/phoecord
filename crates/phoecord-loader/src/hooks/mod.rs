@@ -6,6 +6,7 @@
 //! * [`guard`]: the panic guard every hook entry runs under.
 //! * [`view_wrap`]: PhoeCord code around a Phoenix view's render, keyed by view (2.3.10).
 //! * [`theme`]: writes a loaded theme into the live `ManaTheme` palette by token name, from a detour on the accessor (2.3.1).
+//! * [`mana_theme`]: the theme from the client's start, a detour on `App::set_global::<ManaTheme>` (2.4.20); [`theme`] is its fallback.
 //! * [`http`], [`gateway`]: client data in, `Engine` call, verdict out.
 //! * [`HookRuntime`]: the three entry points a detour calls ([`HookRuntime::request`],
 //!   [`HookRuntime::response`], [`HookRuntime::dispatch`]). Each is guarded and gated by its
@@ -64,6 +65,8 @@ pub mod guard;
 pub mod http;
 /// The client's text field on PhoeCord's pages (task 2.3.24).
 pub mod input;
+/// The theme from the client's start (task 2.4.20): a detour on `App::set_global::<ManaTheme>`.
+pub mod mana_theme;
 /// PlatformIndicators on the member list, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod member_row;
