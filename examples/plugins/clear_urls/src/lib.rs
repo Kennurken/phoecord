@@ -17,7 +17,8 @@ struct ClearUrls;
 /// Parameters removed on every site. A trailing `*` matches a prefix.
 const GLOBAL: &[&str] = &[
     "utm_*", "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
-    "twclid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi", "mkt_tok",
+    "twclid", "ttclid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi",
+    "mkt_tok", "oly_anon_id", "oly_enc_id", "vero_id", "wickedid", "__s", "ref_src", "ref_url",
 ];
 
 /// Parameters removed only on these sites and their subdomains.
@@ -25,11 +26,12 @@ const PER_SITE: &[(&str, &[&str])] = &[
     ("youtube.com", &["si", "pp", "feature"]),
     ("youtu.be", &["si", "feature"]),
     ("spotify.com", &["si"]),
-    ("twitter.com", &["s", "t", "ref_src", "ref_url"]),
-    ("x.com", &["s", "t", "ref_src", "ref_url"]),
+    ("soundcloud.com", &["si"]),
+    ("twitter.com", &["s", "t"]),
+    ("x.com", &["s", "t"]),
     (
         "tiktok.com",
-        &["_r", "_t", "is_from_webapp", "sender_device"],
+        &["_r", "_t", "s", "t", "is_from_webapp", "sender_device"],
     ),
     ("reddit.com", &["share_id", "rdt"]),
 ];
