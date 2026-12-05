@@ -858,6 +858,7 @@ phoenix-profile-owner = Server owner
 phoenix-profile-granted-by = Granted by { $role }
 phoenix-profile-more = +{ $count } more
 phoenix-profile-less = Show less
+phoenix-profile-view-permissions = View Permissions
 phoenix-fake-nitro-emoji = This is a FakeNitro emoji and renders like a real emoji only for you. Appears as a link to non-plugin users.
 phoenix-fake-nitro-sticker = This is a FakeNitro sticker and renders like a real sticker only for you. Appears as a link to non-plugin users.
 phoenix-permission-unknown = Unknown permission (bit { $bit })

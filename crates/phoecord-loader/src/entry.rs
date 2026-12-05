@@ -1672,6 +1672,27 @@ fn profile_kit(
     if builders.clicks.is_some() && !shared.route() {
         log.log("profile surface: clicks not routed");
     }
+    // 2.4.16: the roles button and the picture buttons run PermissionsViewer's and ViewIcons'
+    // user menu entries, whose windows only an in-process launch draws.
+    if builders.clicks.is_some() && crate::start::running().is_some() {
+        shared.set_menu(Box::new(|plugin, entry, click| {
+            // The plugin may take its time (and opens a modal): never on the UI thread.
+            let spawned = std::thread::Builder::new()
+                .name("phoecord-profile-menu".into())
+                .spawn(move || {
+                    let Some(transport) = crate::start::running() else {
+                        return;
+                    };
+                    if let Err(e) = transport.menu_action(plugin, entry, click) {
+                        Logger::from_env().log(&format!("profile surface: {plugin} {entry}: {e}"));
+                    }
+                });
+            if let Err(e) = spawned {
+                Logger::from_env().log(&format!("profile surface: no menu thread ({e})"));
+            }
+        }));
+        log.log("profile surface: buttons run the plugins' menu entries");
+    }
     Some(crate::hooks::profile::Kit {
         builders,
         frames,

@@ -865,6 +865,7 @@ phoenix-profile-owner = Владелец сервера
 phoenix-profile-granted-by = Даёт роль { $role }
 phoenix-profile-more = Ещё { $count }
 phoenix-profile-less = Свернуть
+phoenix-profile-view-permissions = Просмотр прав
 phoenix-fake-nitro-emoji = Это эмодзи FakeNitro: настоящим его видите только вы. Пользователи без плагина видят ссылку.
 phoenix-fake-nitro-sticker = Это стикер FakeNitro: настоящим его видите только вы. Пользователи без плагина видят ссылку.
 phoenix-permission-unknown = Неизвестное право (бит { $bit })
