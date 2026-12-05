@@ -65,6 +65,14 @@ message_row_render        = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? ?? ?
 # every `[rbp+disp32]` are masked; the sentinel and the argument moves after the xmm saves are
 # what tell it from the renders that share its prologue.
 layer_host_render         = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 44 0F 29 A5 ?? ?? ?? ?? 44 0F 29 9D ?? ?? ?? ?? 44 0F 29 95 ?? ?? ?? ?? 44 0F 29 8D ?? ?? ?? ?? 44 0F 29 85 ?? ?? ?? ?? 0F 29 BD ?? ?? ?? ?? 0F 29 B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 CC 4D 89 C5 48 89 D6" }
+# `mana_gpui::components::avatar::Avatar` (2.4.16, ViewIcons' click on a profile picture): the
+# closure GPUI's cached component path calls to render one avatar, `(out, &RefCell<Option<Avatar>>,
+# window, cx) -> out`, which takes the avatar out, renders it and writes an `AnyElement` to `out`.
+# Found with phoecord-sigs' view survey and checked with `phoecord check` on 0.1.0.2208. The frame
+# size and the stack offsets are masked; the avatar's size (`mov r8d, 0x170`, its copy) is what
+# tells it from the other components' closures of the same shape, so it stays literal: a build
+# whose avatar is laid out otherwise (0.1.0.2498: 0x178) must miss, as the hook reads its fields.
+avatar_render             = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? 00 00 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? 00 00 FE FF FF FF 4C 8B 3A 49 83 3F 00 75 ?? 49 C7 07 FF FF FF FF 4D 8B 77 08 49 C7 47 08 FE FF FF FF 49 83 FE FE 74 ?? 4C 89 CF 4C 89 C3 48 89 CE 49 8D 57 10 48 8D 4D ?? 41 B8 70 01 00 00 E8" }
 # GPUI's text element, into_any_element of a SharedString, checked with `phoecord check` on
 # 0.1.0.2208.
 element_text              = { aob = "55 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE 31 C9 E8 ?? ?? ?? ?? 80 38 00 0F 84 ?? ?? ?? ?? 48 8B 47 10 48 89 45 ?? 0F 10 07 0F 29 45 ??" }

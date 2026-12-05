@@ -1255,6 +1255,49 @@ impl Builders {
         })
     }
 
+    /// Makes the element at `out` report `click` (2.4.16, a click on the client's avatar): it is
+    /// moved into a new, otherwise unstyled `div` that takes the click, and that `div` is written
+    /// to `out`. `Ok(false)`, with the element left as it was, without the click functions. Once
+    /// the element is moved, `out` always gets the new `div`, even when the click could not be
+    /// attached (`Ok(false)` then too). On an error no client function has been called.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`]: `out` holds the `AnyElement` the hooked function has just written.
+    pub unsafe fn clickable(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        click: Click,
+    ) -> Result<bool, ElementError> {
+        if self.clicks.is_none() {
+            return Ok(false);
+        }
+        let mut original = [0usize; ANY_ELEMENT_WORDS];
+        for (i, word) in original.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        let block = Block {
+            click: Some(click),
+            children: &[Child::Ready(original)],
+            ..Block::default()
+        };
+        // SAFETY: forwarded from the caller's contract; the client's element is moved into the
+        // block once.
+        let built = unsafe { self.block(&block)? };
+        let Child::Ready(words) = built.element else {
+            return Err(ElementError::NotAnElement);
+        };
+        // SAFETY: `out` holds an `AnyElement` (checked above), four words the hooked function
+        // wrote and its caller owns; the element that was there now lives in the block, so it is
+        // written over without being dropped.
+        unsafe { (out as *mut [usize; ANY_ELEMENT_WORDS]).write(words) };
+        Ok(built.clickable)
+    }
+
     /// One child as an `AnyElement`.
     ///
     /// # Safety

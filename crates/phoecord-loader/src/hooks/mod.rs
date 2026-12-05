@@ -23,6 +23,8 @@ pub mod abi;
 pub mod account;
 /// FixImagesQuality's default mode on Phoenix (task 2.3.9).
 pub mod attachment_size;
+/// ViewIcons' click on a profile picture, on `Avatar`'s render closure (task 2.4.16).
+pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
 pub mod behaviour;
