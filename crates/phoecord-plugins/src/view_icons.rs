@@ -28,7 +28,12 @@
 //! menu entry opens the picture in one, with "Open in Browser" (the full-size link, through the
 //! opener) and "Close"; elsewhere it opens in the browser as above.
 //!
-//! Not ported: the clicks on avatars and banners themselves.
+//! Profile buttons (task 2.4.16): the profile's picture buttons run the user menu entries
+//! ([`MENU_AVATAR`], [`MENU_SERVER_AVATAR`], [`MENU_BANNER`]), so a click opens the same image
+//! window as Vencord's click on the picture does.
+//!
+//! Not ported: the clicks on the client's own avatars, banners and group icons (their elements
+//! are not located; the profile's buttons stand in for them).
 
 use crate::state::{Bounded, Members, dispatch_data, is_one_of, patch_text};
 use phoecord_core::route::query_pairs;
@@ -69,9 +74,10 @@ const SERVERS: usize = 1_000;
 const GROUPS: usize = 1_000;
 const GROUP_DM: i64 = 3;
 
-const MENU_AVATAR: &str = "view_avatar";
-const MENU_SERVER_AVATAR: &str = "view_server_avatar";
-const MENU_BANNER: &str = "view_banner";
+/// The user menu entries, which the profile's picture buttons run too (2.4.16).
+pub const MENU_AVATAR: &str = "view_avatar";
+pub const MENU_SERVER_AVATAR: &str = "view_server_avatar";
+pub const MENU_BANNER: &str = "view_banner";
 const MENU_ICON: &str = "view_icon";
 const MENU_SERVER_BANNER: &str = "view_server_banner";
 /// The image window's modal id and its buttons.
@@ -269,7 +275,7 @@ impl Image {
 }
 
 /// What a listed picture is; the UI names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Avatar,
     ServerAvatar,
