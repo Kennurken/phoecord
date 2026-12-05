@@ -1,6 +1,7 @@
 //! The five tabs, as `impl App` blocks over the window's state.
 
 pub mod catalog;
+mod discord_build;
 mod install;
 mod plugins;
 mod settings;

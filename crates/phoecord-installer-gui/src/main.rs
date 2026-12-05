@@ -10,6 +10,7 @@
 
 mod app;
 mod backend;
+mod discord_build;
 mod motion;
 mod onboarding;
 mod packages;

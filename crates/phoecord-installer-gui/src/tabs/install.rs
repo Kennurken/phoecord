@@ -156,6 +156,10 @@ impl App {
             widgets::caption(ui, self.tr.t(hint));
             ui.add_space(theme::S4);
             self.elsewhere_row(ui);
+            if let Some(p) = status.client(Channel::Phoenix) {
+                ui.add_space(theme::S5);
+                self.discord_build_row(ui, &p.client);
+            }
         }
         ui.add_space(theme::S7);
         self.facts(ui);
