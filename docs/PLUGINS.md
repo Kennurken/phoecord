@@ -250,6 +250,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | SendAndForget | Stay in the current channel after forwarding a message to one channel or DM | 🎨 UI | — | done: client patch (the forward dialog's channel switch returns at once), structural locator, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; not run on Phoenix (2.5.1) |
 | HideComposerButtons | Hide the Nitro Gift button in the chat bar | 🎨 UI | — | done: client patch (`gift`, on), structural locator, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; the reused plugin's voice message switch is phone-only and not ported; not run on Phoenix (2.5.1) |
 | NoAccidentalCalls | Hide the DM header's call buttons; call from the "+" menu or a right-click instead | 🎨 UI | — | done: the DM header's call-buttons function replaced as a whole (not a one-instruction patch), structural locator, found on 0.1.0.2208 and 0.1.0.2498 offline; a restart applies a change; not run on Phoenix (2.5.1) |
+| ScrollSpeedFix | Fix a scroll-wheel speed bug | ⛔ N/A | — | the reused plugin's own code refuses to run outside Linux (a Wayland/X11 wheel-step bug); Desktop Phoenix on Windows and macOS has no such bug to fix; Linux only |
 
 ## How to read "Where"
 
