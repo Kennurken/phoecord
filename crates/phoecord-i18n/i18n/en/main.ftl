@@ -182,6 +182,7 @@ plugin-desc-voice_chat_utilities = Move, mute, deafen or disconnect everyone in 
 plugin-desc-rmcord = Delete your own messages in bulk
 plugin-desc-silent_delete = Replace a message, then delete it, so loggers keep the replacement
 plugin-desc-quest_master = Complete Discord Quests automatically
+plugin-desc-block_keywords = Hide messages that contain words or patterns you choose
 
 # CLI: log
 cli-log-empty = nothing logged yet ({ $path })

@@ -187,6 +187,7 @@ plugin-desc-voice_chat_utilities = Переместить, заглушить и
 plugin-desc-rmcord = Массово удалить свои сообщения
 plugin-desc-silent_delete = Подменить сообщение и удалить его, чтобы логгеры сохранили подмену
 plugin-desc-quest_master = Автоматически выполнять квесты Discord
+plugin-desc-block_keywords = Скрывает сообщения со словами или шаблонами, которые вы задали
 
 # CLI: log
 cli-log-empty = пока ничего не записано ({ $path })

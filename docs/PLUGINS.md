@@ -234,6 +234,14 @@ From Nanda's Vencord `userplugins` folder. They behave 1:1 like the owner's orig
 | TrustMeBro | Age verification bypass | 🌐 Network | — | not scheduled |
 
 
+## Other desktop plugins (2.4.23)
+
+Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-12-05). PhoeCord's own ports; off by default like everything else.
+
+| Plugin | What it does | Layer | v1.0 | Where |
+|:---|:---|:---|:---|:---|
+| BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | — | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
+
 ## How to read "Where"
 
 - `done`: built and merged; `done: data` means the network part.
