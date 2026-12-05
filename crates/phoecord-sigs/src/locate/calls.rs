@@ -6,7 +6,7 @@ use crate::{
     index::{Index, Op, Value, flow},
 };
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CallButtons {
     /// `call_buttons(out, client: &Client, channel_id) -> out`, which answers
     /// both buttons as `Option<CallButton>` in its return slot.

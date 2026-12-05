@@ -52,6 +52,7 @@ pub mod music_rich_presence;
 pub mod mutual_group_dms;
 pub mod names;
 pub mod new_guild_settings;
+pub mod no_accidental_calls;
 pub mod no_blocked_messages;
 pub mod no_profile_themes;
 pub mod no_reply_mention;
@@ -913,6 +914,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(silent_delete),
         Box::new(quick_delete::QuickDelete::new()),
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
+        Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(more_quick_reactions::MoreQuickReactions::new()),
         Box::new(spotify_tweaks::SpotifyTweaks::new()),

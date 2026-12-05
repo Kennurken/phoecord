@@ -13,6 +13,7 @@ use crate::{
     index::{Index, Isa},
     locate::{
         CodePatch,
+        calls::CallButtons,
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         transport,
@@ -93,6 +94,10 @@ pub struct Targets {
     pub overlay_render: Found<OverlayRender>,
     /// The client behaviour switches of the 2.4.23 plugins, each on its own.
     pub tweaks: Tweaks,
+    /// The DM header's call buttons function ([`CallButtons`]), `func`'s RVA; NoAccidentalCalls
+    /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`:
+    /// a plugin's miss is not a failed build check.
+    pub calls: Found<CallButtons>,
 }
 
 /// A one-instruction rewrite of the client's code ([`CodePatch`] with its site as an RVA): `len`
@@ -231,6 +236,7 @@ impl Targets {
                     mana_theme: Err(not_x86()),
                     overlay_render: Err(not_x86()),
                     tweaks: Tweaks::missed(&not_x86()),
+                    calls: Err(not_x86()),
                 };
             }
         };
@@ -288,7 +294,23 @@ impl Targets {
                 ..o
             }),
             tweaks: Tweaks::locate(ix, rva),
+            calls: crate::locate::calls::call_buttons(ix).map(|c| CallButtons {
+                func: rva(c.func),
+                video: c.video,
+            }),
         }
+    }
+
+    /// `call_buttons`, apart from [`Targets::report`] like [`Tweaks::report`]: a plugin's miss is
+    /// not a failed build check.
+    pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
+        vec![(
+            "call_buttons",
+            self.calls
+                .as_ref()
+                .map(|c| format!("{:#010x} (video +{:#x})", c.func, c.video))
+                .map_err(Clone::clone),
+        )]
     }
 
     /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `phoecord sigs`

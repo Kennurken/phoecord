@@ -363,6 +363,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_settings_page(log, sigs, text, &v);
         patched |= install_theme(log);
         patched |= install_tweaks(log);
+        patched |= install_no_accidental_calls(log);
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -1057,6 +1058,62 @@ fn install_tweaks(log: &Logger) -> bool {
             }
         }
         on
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// NoAccidentalCalls (2.4.23), if the user switched it on, from the structural `call_buttons`
+/// target. Returns whether it is in place.
+fn install_no_accidental_calls(log: &Logger) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::hooks::calls;
+        use phoecord_transport::config::{Config, Paths};
+        let id = calls::ID;
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        if !Config::load(&paths.config).is_ok_and(|cfg| calls::wanted(&cfg)) {
+            return false;
+        }
+        let Some(found) = structural().map(|s| &s.targets.calls) else {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
+            return false;
+        };
+        let target = match found {
+            Ok(c) => c,
+            Err(e) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the target is the unique match of its locator in this image.
+            Ok(mut set) => unsafe { calls::prepare(&mut set, base + target.func, target.video) }
+                .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{id}: patched"));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
