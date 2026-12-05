@@ -1,9 +1,12 @@
 //! ClearURLs: strips tracking parameters from links in the messages you send (Vencord: ClearURLs).
 //!
 //! Only the query string of `http(s)://` links in `content` changes; the path, the fragment, every
-//! other parameter and all other text stay byte for byte. Extra rules come from the `extra_rules`
-//! setting: `"ref"` (any site), `"ref_*"` (prefix) or `"amazon.com:tag"` (one site and its
-//! subdomains).
+//! other parameter and all other text stay byte for byte. The built-in list covers the common
+//! click ids and mail and ad trackers (`utm_*`, `fbclid`, `gclid`, `ttclid`, `ref_src`, ...) on
+//! every site, and short names (`si`, `s`, `t`, `feature`, `pp`) only on the sites that use them
+//! for tracking (YouTube, Spotify, SoundCloud, X, TikTok, Reddit). Extra rules come from the
+//! `extra_rules` setting: `"ref"` (any site), `"ref_*"` (prefix) or `"amazon.com:tag"` (one site
+//! and its subdomains).
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 
@@ -37,8 +40,33 @@ impl Default for ClearUrls {
 
 /// Parameters removed on every site. A trailing `*` matches a prefix.
 const GLOBAL: &[&str] = &[
-    "utm_*", "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
-    "twclid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi", "mkt_tok",
+    "utm_*",
+    "fbclid",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "twclid",
+    "ttclid",
+    "igshid",
+    "igsh",
+    "mc_cid",
+    "mc_eid",
+    "_ga",
+    "_gl",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "oly_anon_id",
+    "oly_enc_id",
+    "vero_id",
+    "wickedid",
+    "__s",
+    "ref_src",
+    "ref_url",
 ];
 
 /// Parameters removed only on these sites and their subdomains.
@@ -46,11 +74,12 @@ const PER_SITE: &[(&str, &[&str])] = &[
     ("youtube.com", &["si", "pp", "feature"]),
     ("youtu.be", &["si", "feature"]),
     ("spotify.com", &["si"]),
-    ("twitter.com", &["s", "t", "ref_src", "ref_url"]),
-    ("x.com", &["s", "t", "ref_src", "ref_url"]),
+    ("soundcloud.com", &["si"]),
+    ("twitter.com", &["s", "t"]),
+    ("x.com", &["s", "t"]),
     (
         "tiktok.com",
-        &["_r", "_t", "is_from_webapp", "sender_device"],
+        &["_r", "_t", "s", "t", "is_from_webapp", "sender_device"],
     ),
     ("reddit.com", &["share_id", "rdt"]),
 ];
@@ -269,6 +298,27 @@ mod tests {
         );
         assert_eq!(clean("https://example.com/?si=1&t=2"), None);
         assert_eq!(clean("https://notyoutube.com/?si=1"), None);
+    }
+
+    #[test]
+    fn newer_trackers_are_stripped() {
+        assert_eq!(
+            clean("https://soundcloud.com/a/b?si=1&in=x").as_deref(),
+            Some("https://soundcloud.com/a/b?in=x")
+        );
+        assert_eq!(
+            clean("https://www.tiktok.com/@a/video/1?s=08&t=abc&lang=en").as_deref(),
+            Some("https://www.tiktok.com/@a/video/1?lang=en")
+        );
+        assert_eq!(
+            clean("https://news.example/x?ref_src=twsrc&ttclid=1&oly_enc_id=2&vero_id=3&k=v")
+                .as_deref(),
+            Some("https://news.example/x?k=v")
+        );
+        assert_eq!(
+            clean("https://shop.example/?wickedid=1&__s=2").as_deref(),
+            Some("https://shop.example/")
+        );
     }
 
     #[test]
