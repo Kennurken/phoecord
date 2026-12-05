@@ -38,6 +38,15 @@ impl Tab {
     fn index(self) -> usize {
         Tab::ALL.iter().position(|t| *t == self).unwrap()
     }
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::Install => icon::DOWNLOAD_SIMPLE,
+            Tab::Plugins => icon::PUZZLE_PIECE,
+            Tab::Themes => icon::PALETTE,
+            Tab::Settings => icon::GEAR_SIX,
+            Tab::About => icon::INFO,
+        }
+    }
     fn key(self) -> &'static str {
         match self {
             Tab::Install => "gui-tab-install",
@@ -551,97 +560,227 @@ impl App {
     // Frame
     // -----------------------------------------------------------------------------------------
 
-    fn header(&mut self, ui: &mut egui::Ui) {
-        let full = ui.max_rect();
-        let rect = Rect::from_min_size(full.min, vec2(full.width(), theme::HEADER_H));
-        let p = ui.painter();
-        // A soft garnet glow behind the header: the window's one decorative light.
-        let glow =
-            Rect::from_center_size(pos2(rect.center().x, rect.top() - 30.0), vec2(620.0, 200.0));
+    /// The tabs as a sidebar on the left (an icon rail on narrow windows): the mark and name at
+    /// the top, the tabs, and the proxy's state and the version at the bottom. Returns its rect.
+    fn sidebar(&mut self, ui: &mut egui::Ui, full: Rect) -> Rect {
+        let ctx = ui.ctx().clone();
+        let rail = full.width() < theme::SIDEBAR_BREAK;
+        let w = if rail {
+            theme::RAIL_W
+        } else {
+            theme::SIDEBAR_W
+        };
+        let side = Rect::from_min_size(full.min, vec2(w, full.height()));
+        let p = ui.painter().clone();
+        p.rect_filled(side, 0.0, theme::fade(color::SIDEBAR, theme::SIDEBAR_ALPHA));
+        // A faint garnet wash from the top: the window's light reaching into the sidebar.
+        let wash = Rect::from_min_size(side.min, vec2(w, 180.0f32.min(side.height())));
         let mut mesh = egui::epaint::Mesh::default();
-        let n = 40;
-        mesh.colored_vertex(glow.center(), theme::fade(color::ACCENT, 0.32));
-        for i in 0..=n {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(
-                glow.center() + vec2(a.cos() * glow.width() / 2.0, a.sin() * glow.height() / 2.0),
-                egui::Color32::TRANSPARENT,
-            );
-        }
-        for i in 0..n {
-            mesh.add_triangle(0, 1 + i, 2 + i);
-        }
+        let top = theme::fade(color::ACCENT, 0.10);
+        let clear = egui::Color32::TRANSPARENT;
+        mesh.colored_vertex(wash.left_top(), top);
+        mesh.colored_vertex(wash.right_top(), top);
+        mesh.colored_vertex(wash.right_bottom(), clear);
+        mesh.colored_vertex(wash.left_bottom(), clear);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
         p.add(mesh);
         p.line_segment(
-            [rect.left_bottom(), rect.right_bottom()],
+            [side.right_top(), side.right_bottom()],
             theme::stroke(1.0, color::LINE),
         );
-        // Layout: brand left, tabs centred, status right. When the window is narrow the tabs
-        // move right of the brand, then the brand keeps only its mark and the tabs get
-        // tighter; the status shows only where it fits.
-        let labels: Vec<String> = Tab::ALL.iter().map(|t| self.tr.t(t.key())).collect();
-        let font = theme::medium(theme::T_BODY);
-        let tabs_width = |pad: f32| -> f32 {
-            labels
-                .iter()
-                .map(|l| {
-                    p.layout_no_wrap(l.clone(), font.clone(), color::TEXT)
-                        .size()
-                        .x
-                        + pad * 2.0
-                })
-                .sum::<f32>()
-                + 6.0
-        };
-        let mark = Rect::from_min_size(
-            pos2(rect.left() + 24.0, rect.center().y - 12.0),
-            vec2(24.0, 24.0),
-        );
-        let brand = p.layout_no_wrap("PhoeCord".into(), theme::semibold(16.0), color::TEXT);
-        let brand_right_full = mark.right() + 10.0 + brand.size().x;
-        let edge = rect.right() - 20.0;
-        let (mut pad, mut show_brand) = (16.0, true);
-        let mut tw = tabs_width(pad);
-        let mut left = rect.center().x - tw / 2.0;
-        if left < brand_right_full + 20.0 {
-            left = brand_right_full + 20.0;
+
+        // Brand.
+        let mark = theme::brand_rect(full);
+        if !crate::splash::mark_in_flight(&ctx) {
+            theme::paint_mark(&p, mark);
         }
-        if left + tw > edge {
-            show_brand = false;
-            pad = 10.0;
-            tw = tabs_width(pad);
-            left = (rect.center().x - tw / 2.0).max(mark.right() + 14.0);
-            if left + tw > edge {
-                left = (edge - tw).max(mark.right() + 8.0);
-            }
-        }
-        theme::paint_mark(p, mark);
-        if show_brand {
-            p.galley(
-                pos2(mark.right() + 10.0, rect.center().y - brand.size().y / 2.0),
-                brand,
+        if !rail {
+            p.text(
+                pos2(mark.right() + 10.0, mark.center().y),
+                Align2::LEFT_CENTER,
+                "PhoeCord",
+                theme::semibold(16.0),
                 color::TEXT,
             );
         }
-        // Status on the right, only where it fits.
-        let mut right = rect.right() - 24.0;
-        let room_from = left + tw + 20.0;
-        if self.backend.mode.is_dry() {
-            let t = self.tr.t("gui-dry-run");
-            let g = p.layout_no_wrap(t, theme::medium(theme::T_CAPTION), color::WARN);
-            let r = Rect::from_min_size(
-                pos2(right - g.size().x - 18.0, rect.center().y - 11.0),
-                vec2(g.size().x + 18.0, 22.0),
-            );
-            if r.left() > room_from {
-                p.rect_filled(r, theme::radius(11), color::WARN_BG);
-                p.galley(
-                    pos2(r.left() + 9.0, r.center().y - g.size().y / 2.0),
-                    g,
-                    color::WARN,
-                );
-                right = r.left() - 12.0;
+
+        // Tabs.
+        let item_h = 40.0;
+        let gap = 4.0;
+        let inset = 10.0;
+        let first = full.top() + 76.0;
+        let item = |i: usize| {
+            Rect::from_min_size(
+                pos2(side.left() + inset, first + i as f32 * (item_h + gap)),
+                vec2(w - inset * 2.0, item_h),
+            )
+        };
+        let sel = self.tab.index();
+        let target = item(sel);
+        let id = Id::new("sidebar");
+        let y = motion::tween(
+            &ctx,
+            id.with("y"),
+            target.top(),
+            dur::TAB,
+            motion::in_out_cubic,
+        );
+        let pill = Rect::from_min_size(pos2(target.left(), y), target.size());
+        p.rect(
+            pill,
+            theme::radius(theme::R_CONTROL),
+            color::RAISED,
+            theme::stroke(1.0, color::LINE_STRONG),
+            StrokeKind::Inside,
+        );
+        // The rose bar stretches towards the new tab and then catches up: its leading edge
+        // moves faster than its trailing one.
+        let down = target.top() >= y;
+        let (lead, trail) = (dur::TAB * 0.75, dur::TAB * 1.3);
+        let bar_top = motion::tween(
+            &ctx,
+            id.with("bt"),
+            target.top() + 11.0,
+            if down { trail } else { lead },
+            motion::out_cubic,
+        );
+        let bar_bottom = motion::tween(
+            &ctx,
+            id.with("bb"),
+            target.bottom() - 11.0,
+            if down { lead } else { trail },
+            motion::out_cubic,
+        );
+        p.rect_filled(
+            Rect::from_x_y_ranges(
+                (target.left() + 1.0)..=(target.left() + 4.0),
+                bar_top..=bar_bottom.max(bar_top + 2.0),
+            ),
+            theme::radius(2),
+            color::ROSE,
+        );
+        let mut picked = None;
+        for (i, tab) in Tab::ALL.iter().enumerate() {
+            let r = item(i);
+            let label = self.tr.t(tab.key());
+            let resp = ui.interact(r, id.with(i), Sense::click());
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    i == sel,
+                    &label,
+                )
+            });
+            if resp.clicked() && i != sel {
+                picked = Some(i);
             }
+            let on = motion::tween(
+                &ctx,
+                id.with(("on", i)),
+                (i == sel) as u8 as f32,
+                dur::TAB,
+                motion::out_cubic,
+            );
+            let hov = motion::tween(
+                &ctx,
+                id.with(("h", i)),
+                resp.hovered() as u8 as f32,
+                dur::HOVER,
+                motion::out_cubic,
+            );
+            if i != sel {
+                p.rect_filled(
+                    r,
+                    theme::radius(theme::R_CONTROL),
+                    theme::fade(color::SURFACE, hov),
+                );
+            }
+            let fg = theme::lerp_color(
+                theme::lerp_color(color::MUTED, color::TEXT, hov * 0.7),
+                color::TEXT,
+                on,
+            );
+            let glyph_col = theme::lerp_color(fg, color::ROSE, on);
+            let icon_x = if rail {
+                r.center().x
+            } else {
+                r.left() + 16.0 + 9.0
+            };
+            p.text(
+                pos2(icon_x, r.center().y),
+                Align2::CENTER_CENTER,
+                tab.icon(),
+                theme::icon(18.0),
+                glyph_col,
+            );
+            if rail {
+                if resp.hovered() {
+                    resp.clone().on_hover_text(&label);
+                }
+            } else {
+                let font = theme::medium(theme::T_BODY);
+                let room = r.right() - (r.left() + 42.0) - 8.0;
+                let text = crate::tabs::plugins::elide_text(&p, &label, font.clone(), room);
+                p.text(
+                    pos2(r.left() + 42.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    text,
+                    font,
+                    fg,
+                );
+            }
+            widgets::focus_ring(ui, &resp, r, theme::R_CONTROL);
+        }
+        // Up and down move between tabs when one has focus; Ctrl (Cmd) + 1–5 from anywhere.
+        let focused = (0..Tab::ALL.len()).any(|i| ctx.memory(|m| m.has_focus(id.with(i))));
+        if focused {
+            let (up, dn) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                )
+            });
+            if up && sel > 0 {
+                picked = Some(sel - 1);
+            }
+            if dn && sel + 1 < Tab::ALL.len() {
+                picked = Some(sel + 1);
+            }
+            if let Some(n) = picked {
+                ctx.memory_mut(|m| m.request_focus(id.with(n)));
+            }
+        }
+        if !ctx.wants_keyboard_input() && self.dialog.is_none() {
+            let keys = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+            ];
+            for (i, k) in keys.iter().enumerate() {
+                if ctx.input_mut(|inp| inp.consume_key(egui::Modifiers::COMMAND, *k)) {
+                    picked = Some(i);
+                }
+            }
+        }
+        if let Some(i) = picked {
+            self.go(&ctx, Tab::ALL[i]);
+        }
+
+        // Footer: the dry-run badge, the proxy's state, the version.
+        let mut y = side.bottom() - 18.0;
+        if !rail {
+            let v = p.layout_no_wrap(
+                format!("PhoeCord {}", env!("CARGO_PKG_VERSION")),
+                theme::regular(theme::T_CAPTION),
+                color::MUTED,
+            );
+            y -= v.size().y;
+            p.galley(pos2(side.left() + 20.0, y), v, color::MUTED);
+            y -= 8.0;
         }
         if let Some(s) = &self.status {
             let (txt, col) = match &s.proxy {
@@ -649,34 +788,62 @@ impl App {
                 Proxy::Stopped => (self.tr.t("gui-proxy-stopped"), color::MUTED),
                 Proxy::PortTaken => (self.tr.t("gui-proxy-port-taken"), color::WARN),
             };
-            let g = p.layout_no_wrap(txt, theme::regular(theme::T_CAPTION), color::MUTED);
-            let x = right - g.size().x;
-            if x - 16.0 > room_from {
-                p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, color::MUTED);
-                // The dot is the proxy's state (semantic, not decoration).
-                p.circle_filled(pos2(x - 10.0, rect.center().y), 3.5, col);
-                let hover = ui.interact(
-                    Rect::from_min_max(
-                        pos2(x - 16.0, rect.top() + 14.0),
-                        pos2(right, rect.bottom() - 14.0),
-                    ),
-                    Id::new("proxy-chip"),
-                    Sense::hover(),
+            let tip = self.tr.f("gui-proxy-tip", &[("listen", &s.listen)]);
+            let row = if rail {
+                let r = Rect::from_center_size(pos2(side.center().x, y - 10.0), vec2(28.0, 20.0));
+                p.circle_filled(r.center(), 4.0, col);
+                r
+            } else {
+                let room = w - 40.0 - 16.0;
+                let txt = crate::tabs::plugins::elide_text(
+                    &p,
+                    &txt,
+                    theme::regular(theme::T_CAPTION),
+                    room,
                 );
-                hover.on_hover_text(self.tr.f("gui-proxy-tip", &[("listen", &s.listen)]));
+                let g = p.layout_no_wrap(txt, theme::regular(theme::T_CAPTION), color::MUTED);
+                let top = y - g.size().y;
+                p.circle_filled(pos2(side.left() + 24.0, top + g.size().y / 2.0), 3.5, col);
+                let r = Rect::from_min_size(
+                    pos2(side.left() + 18.0, top),
+                    vec2(16.0 + g.size().x, g.size().y),
+                );
+                p.galley(pos2(side.left() + 34.0, top), g, color::MUTED);
+                r
+            };
+            let resp = ui.interact(row, Id::new("proxy-chip"), Sense::hover());
+            resp.on_hover_text(if rail { format!("{txt}\n{tip}") } else { tip });
+            y = row.top() - 10.0;
+        }
+        if self.backend.mode.is_dry() {
+            let t = self.tr.t("gui-dry-run");
+            if rail {
+                let r = Rect::from_center_size(pos2(side.center().x, y - 12.0), vec2(28.0, 24.0));
+                p.rect_filled(r, theme::radius(theme::R_CONTROL), color::WARN_BG);
+                p.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    icon::FLASK,
+                    theme::icon(15.0),
+                    color::WARN,
+                );
+                ui.interact(r, Id::new("dry-chip"), Sense::hover())
+                    .on_hover_text(t);
+            } else {
+                let g = p.layout_no_wrap(t, theme::medium(theme::T_CAPTION), color::WARN);
+                let r = Rect::from_min_size(
+                    pos2(side.left() + 18.0, y - 22.0),
+                    vec2(g.size().x + 18.0, 22.0),
+                );
+                p.rect_filled(r, theme::radius(11), color::WARN_BG);
+                p.galley(
+                    pos2(r.left() + 9.0, r.center().y - g.size().y / 2.0),
+                    g,
+                    color::WARN,
+                );
             }
         }
-        let tabs_rect = Rect::from_min_size(pos2(left, rect.center().y - 18.0), vec2(tw, 36.0));
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(tabs_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        if let Some(i) = widgets::tabs(&mut child, Id::new("tabs"), &labels, self.tab.index(), pad)
-        {
-            let ctx = ui.ctx().clone();
-            self.go(&ctx, Tab::ALL[i]);
-        }
+        side
     }
 
     fn content(&mut self, ui: &mut egui::Ui, area: Rect) {
@@ -689,23 +856,24 @@ impl App {
             dur::TAB,
             motion::out_quint,
         );
+        // The tabs are stacked vertically, so the new one comes from the side it sits on.
         let dir = if self.tab.index() >= self.prev_tab.index() {
             1.0
         } else {
             -1.0
         };
-        let dx = dir * 18.0 * (1.0 - t);
+        let dy = dir * 14.0 * (1.0 - t);
+        let shifted = area.translate(vec2(0.0, dy));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(area.translate(vec2(dx, 0.0)))
+                .max_rect(shifted)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         child.set_clip_rect(area);
         child.set_opacity(t);
         if self.tab == Tab::Themes {
             // Editors and preview side by side, each with its own scrolling.
-            let a = area.translate(vec2(dx, 0.0));
-            self.themes_tab(&mut child, a);
+            self.themes_tab(&mut child, shifted);
             return;
         }
         egui::ScrollArea::vertical()
@@ -713,12 +881,11 @@ impl App {
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
                 let w = ui.available_width();
-                let col =
-                    theme::CONTENT_MAX.min(w - 2.0 * if w < 760.0 { theme::S5 } else { theme::S7 });
-                let side = ((w - col) / 2.0).max(0.0);
-                ui.add_space(36.0);
+                let gutter = if w < 640.0 { theme::S5 } else { theme::S7 };
+                let col = theme::CONTENT_MAX.min(w - 2.0 * gutter);
+                ui.add_space(40.0);
                 ui.horizontal_top(|ui| {
-                    ui.add_space(side);
+                    ui.add_space(gutter);
                     ui.vertical(|ui| {
                         ui.set_width(col);
                         match self.tab {
@@ -915,11 +1082,6 @@ impl App {
     }
 }
 
-/// The rect left for tab content under the header.
-fn content_rect(full: Rect) -> Rect {
-    Rect::from_min_max(pos2(full.left(), full.top() + theme::HEADER_H), full.max)
-}
-
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(m) = self.rx.try_recv() {
@@ -942,6 +1104,15 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(color::BG))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
+                // The window's light: where it sits depends on the screen (backdrop.rs).
+                let light = match self.onboarding {
+                    Some(step) => crate::backdrop::step_light(step),
+                    None if self.terms_needed || self.terms_viewing => {
+                        crate::backdrop::step_light(crate::onboarding::TERMS)
+                    }
+                    None => crate::backdrop::tab_light(self.tab.index()),
+                };
+                crate::backdrop::paint(ctx, ui.painter(), full, "window", light);
                 // Under the opening animation the window comes in after the mark: the header
                 // first, the rest a beat later (`crate::splash`).
                 let entering = |ui: &mut egui::Ui, content: bool| {
@@ -968,9 +1139,15 @@ impl eframe::App for App {
                     self.terms_screen(ui, full);
                     return;
                 }
-                let mut head = entering(ui, false);
-                self.header(&mut head);
-                self.content(ui, content_rect(full));
+                // The sidebar slides in from the left under the opening animation.
+                let (alpha, off) = crate::splash::reveal(ui.ctx(), false);
+                let mut side_ui =
+                    ui.new_child(egui::UiBuilder::new().max_rect(full.translate(vec2(-off, 0.0))));
+                side_ui.set_clip_rect(full);
+                side_ui.set_opacity(alpha);
+                let side = self.sidebar(&mut side_ui, full.translate(vec2(-off, 0.0)));
+                let area = Rect::from_min_max(pos2(side.right() + off, full.top()), full.max);
+                self.content(ui, area);
             });
         self.dialogs(ctx);
         self.drop_overlay(ctx);

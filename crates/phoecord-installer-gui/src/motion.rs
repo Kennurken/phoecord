@@ -23,6 +23,8 @@ pub mod dur {
     pub const ROW: f32 = 0.24;
     /// A check mark drawing itself.
     pub const CHECK: f32 = 0.32;
+    /// The window's light moving to the next tab or step (slow: it is background).
+    pub const BACKDROP: f32 = 0.9;
 }
 
 pub type Ease = fn(f32) -> f32;

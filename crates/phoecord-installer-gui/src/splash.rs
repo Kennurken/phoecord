@@ -1,5 +1,7 @@
 //! The opening animation, about 1.4 s, played once per start. The flame lights up, then the window
-//! opens out of it like an iris:
+//! opens out of it like an iris and the flame flies to its place in the window's corner, where it
+//! stays as the sidebar's (or the onboarding's) mark, so the opening hands over to the window
+//! instead of ending on a cut:
 //!
 //! | Element        | Role       | Starts | Length | Motion                                          |
 //! |----------------|------------|--------|--------|-------------------------------------------------|
@@ -7,12 +9,14 @@
 //! | Mark (flame)   | lead       | 0.05   | 0.50   | rises 28 px, 0.82 → 1 with a 4 % overshoot,     |
 //! |                |            |        |        | garnet → white                                  |
 //! | Ignition flash | decoration | 0.42   | 0.33   | a rose bloom at the moment the mark lands       |
-//! | Shock rings    | decoration | 0.42   | 0.53   | two rings, the second 60 ms behind and thinner  |
+//! | Shock ring     | decoration | 0.42   | 0.53   | one ring spreading from the flame               |
 //! | Embers         | decoration | 0.40   | ≤ 0.70 | sparks lift off the flame, drift and go out     |
 //! | Name           | support    | 0.30   | 0.65   | letters rise in a wave, 35 ms apart             |
+//! | Underline      | support    | 0.55   | 0.30   | a rose line draws out from under the name       |
 //! | Iris           | hand-off   | 0.95   | 0.45   | a hole opens from the flame to the corners,     |
-//! |                |            |        |        | with a soft garnet rim; mark grows and fades    |
-//! | Header         | support    | 0.95   | 0.32   | fades in, rises 8 px inside the iris            |
+//! |                |            |        |        | with a soft garnet rim                          |
+//! | Mark flight    | hand-off   | 0.95   | 0.45   | the flame shrinks into the brand spot top-left  |
+//! | Sidebar        | support    | 0.95   | 0.32   | fades in, slides 8 px from the left             |
 //! | Window content | lead       | 1.00   | 0.42   | fades in, rises 16 px                           |
 //!
 //! Any click or key jumps to the iris. With "Reduce motion" none of it is shown.
@@ -30,8 +34,8 @@ const MARK: (f32, f32) = (0.05, 0.55);
 /// The mark lands (its overshoot peaks) here: the flash, the rings and the embers start with it.
 const IGNITE: f32 = 0.42;
 const FLASH: (f32, f32) = (IGNITE, 0.75);
-const RING_A: (f32, f32) = (IGNITE, 0.95);
-const RING_B: (f32, f32) = (IGNITE + 0.06, 0.95);
+const RING: (f32, f32) = (IGNITE, 0.95);
+const UNDERLINE: (f32, f32) = (0.55, 0.85);
 /// First letter of the name, the gap between letters and each letter's length.
 const NAME_AT: f32 = 0.30;
 const NAME_STEP: f32 = 0.035;
@@ -48,7 +52,7 @@ const HEADER_IN: (f32, f32) = (0.0, 0.32);
 const CONTENT_IN: (f32, f32) = (0.05, 0.47);
 /// The soft edge of the iris, px.
 const FEATHER: f32 = 36.0;
-const EMBERS: u32 = 40;
+const EMBERS: u32 = 28;
 /// The longest step one frame may move the clock (two 60 Hz frames).
 const MAX_STEP: f32 = 1.0 / 30.0;
 
@@ -95,8 +99,15 @@ fn since_out(ctx: &egui::Context) -> Option<f32> {
     read(ctx).map(|c| c.t - c.out_at).filter(|s| *s < tail())
 }
 
+/// The splash is still on screen: its flying mark stands in for the window's own brand mark,
+/// which the window then leaves out (one mark, never two).
+pub fn mark_in_flight(ctx: &egui::Context) -> bool {
+    since_out(ctx).is_some()
+}
+
 /// How far the window's own content has come in: 0 under the splash, 1 once it is over.
-/// `(opacity, rise in px)` for the header (`content` false) or the rest of the window.
+/// `(opacity, offset in px)` for the sidebar (`content` false, the offset is to the left) or the
+/// rest of the window (the offset is downwards).
 pub fn reveal(ctx: &egui::Context, content: bool) -> (f32, f32) {
     let Some(s) = since_out(ctx) else {
         return (1.0, 0.0);
@@ -183,36 +194,52 @@ fn paint(p: &egui::Painter, screen: Rect, age: f32, since: f32) {
             ),
         );
     }
-    for (window, from, to, width, col) in [
-        (RING_A, 50.0, 170.0, 2.0_f32, color::ROSE),
-        (RING_B, 50.0, 120.0, 1.0_f32, color::ACCENT_HOVER),
-    ] {
-        let r = ramp(age, window);
-        if r > 0.0 && r < 1.0 {
-            let k = out_cubic(r);
-            p.circle_stroke(
-                c,
-                from + (to - from) * k,
-                Stroke::new(width, theme::fade(col, 0.55 * (1.0 - k) * a)),
-            );
-        }
+    let r = ramp(age, RING);
+    if r > 0.0 && r < 1.0 {
+        let k = out_cubic(r);
+        p.circle_stroke(
+            c,
+            50.0 + 120.0 * k,
+            Stroke::new(2.0_f32, theme::fade(color::ROSE, 0.55 * (1.0 - k) * a)),
+        );
     }
     embers(p, c, age, a);
 
     // The flame lifts into place, lands with a small overshoot and catches: garnet while it
-    // rises, white once it is there; it grows a little as the iris opens.
+    // rises, white once it is there. When the iris opens it flies to the brand spot.
     let m = ramp(age, MARK);
-    let size = 88.0 * (0.82 + 0.18 * out_back(m)) * (1.0 + 0.12 * leave);
+    let size = 88.0 * (0.82 + 0.18 * out_back(m));
     let rise = 28.0 * (1.0 - out_quint(m));
-    let rect = Rect::from_center_size(c + vec2(0.0, rise), vec2(size, size));
+    let home = Rect::from_center_size(c + vec2(0.0, rise), vec2(size, size));
+    let fly = out_cubic(ramp(since, (0.0, OUT)));
+    let rect = lerp_rect(home, theme::brand_rect(screen), fly);
     let tint = lerp(
         color::ACCENT,
         Color32::WHITE,
         out_cubic(ramp(age, (0.15, IGNITE))),
     );
-    theme::paint_mark_tinted(p, rect, tint.gamma_multiply(out_quint(m).min(1.0) * a));
+    theme::paint_mark_tinted(p, rect, tint.gamma_multiply(out_quint(m).min(1.0)));
 
     name(p, c, age, a);
+    underline(p, c, age, a);
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
+}
+
+/// A rose line drawing out from the middle under the name, the last thing before the iris.
+fn underline(p: &egui::Painter, c: Pos2, age: f32, alpha: f32) {
+    let u = out_quint(ramp(age, UNDERLINE));
+    if u <= 0.0 {
+        return;
+    }
+    let y = c.y + 44.0 + 22.0 + 36.0;
+    let half = 64.0 * u;
+    p.line_segment(
+        [pos2(c.x - half, y), pos2(c.x + half, y)],
+        Stroke::new(2.0_f32, theme::fade(color::ROSE, 0.9 * alpha)),
+    );
 }
 
 /// The splash background with a round hole of the iris's radius at `c`, its edge feathered and
@@ -369,11 +396,20 @@ mod tests {
         // Everything in the intro has landed before the iris opens.
         let last_letter = NAME_AT + NAME_STEP * (NAME.len() - 1) as f32 + NAME_LEN;
         let last_ember = IGNITE - 0.02 + 0.22 + 0.42 + 0.28;
-        for end in [GLOW.1, MARK.1, FLASH.1, RING_A.1, RING_B.1, last_letter] {
+        for end in [GLOW.1, MARK.1, FLASH.1, RING.1, UNDERLINE.1, last_letter] {
             assert!(end <= HOLD_UNTIL, "{end}");
         }
         // Embers may still be going out while the iris opens, but not after it.
         assert!(last_ember <= HOLD_UNTIL + OUT, "{last_ember}");
+    }
+
+    #[test]
+    fn the_mark_lands_on_the_brand_spot() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(960.0, 640.0));
+        let home = Rect::from_center_size(screen.center(), vec2(88.0, 88.0));
+        let brand = theme::brand_rect(screen);
+        assert_eq!(lerp_rect(home, brand, 1.0), brand);
+        assert_eq!(lerp_rect(home, brand, 0.0), home);
     }
 
     #[test]
