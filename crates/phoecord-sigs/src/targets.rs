@@ -54,6 +54,8 @@ pub const NAMES: &[&str] = &[
     "gateway_send_text",
     "frame_schedule",
     "app_notify",
+    "bytes_static_vtable",
+    "client_state",
 ];
 
 /// Every target, each located on its own.
@@ -66,6 +68,10 @@ pub struct Targets {
     pub gateway_send_text: Found<usize>,
     /// `schedule`, `closure_vtable` and `notify` are RVAs; `callbacks` is a field offset.
     pub frames: Found<transport::FrameRequests>,
+    /// `bytes`'s static `Bytes` vtable, for replacing a request body.
+    pub bytes_static: Found<usize>,
+    /// The `ClientState` serializer `IDENTIFY` carries (the `full_ready` hook).
+    pub client_state: Found<usize>,
 }
 
 impl Targets {
@@ -83,6 +89,8 @@ impl Targets {
                     gateway_send: Err(not_x86()),
                     gateway_send_text: Err(not_x86()),
                     frames: Err(not_x86()),
+                    bytes_static: Err(not_x86()),
+                    client_state: Err(not_x86()),
                 };
             }
         };
@@ -124,6 +132,8 @@ impl Targets {
             gateway_send: transport::gateway_send(ix).map(rva),
             gateway_send_text: transport::gateway_send_text(ix).map(rva),
             frames,
+            bytes_static: transport::bytes_static(ix).map(rva),
+            client_state: transport::client_state(ix).map(rva),
         }
     }
 
@@ -206,6 +216,20 @@ impl Targets {
                 self.frames
                     .as_ref()
                     .map(|f| hex(f.notify))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "bytes_static_vtable",
+                self.bytes_static
+                    .as_ref()
+                    .map(|v| hex(*v))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "client_state",
+                self.client_state
+                    .as_ref()
+                    .map(|v| hex(*v))
                     .map_err(Clone::clone),
             ),
         ]
