@@ -63,6 +63,7 @@ pub const KNOWN: &[&str] = &[
     "fix_embeds",
     "quick_delete",
     "keyword_notify",
+    "global_badges",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -1339,6 +1340,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-keyword-notify-servers",
             ),
         ],
+        "global_badges" => vec![SettingSpec::new(
+            "badgeVault",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-global-badges-vault",
+        )],
         "view_raw" => vec![
             SettingSpec::new(
                 "sortKeys",
