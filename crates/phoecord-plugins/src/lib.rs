@@ -34,6 +34,7 @@ pub mod force_owner_crown;
 pub mod friend_invites;
 pub mod game_activity_toggle;
 pub mod gif_provider_switcher;
+pub mod global_badges;
 mod history;
 pub mod i_love_spam;
 pub mod ignore_activities;
@@ -703,6 +704,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/keyword_notify.ftl"),
     ),
+    (
+        "global_badges",
+        "en",
+        include_str!("../i18n/en/global_badges.ftl"),
+    ),
+    (
+        "global_badges",
+        "ru",
+        include_str!("../i18n/ru/global_badges.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -862,6 +873,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(follow_user),
         Box::new(anti_rickroll),
         Box::new(local_dev_badges::LocalDevBadges::new()),
+        Box::new(global_badges::GlobalBadges::new()),
         Box::new(voice_chat_utilities),
         Box::new(rmcord),
         Box::new(silent_delete),

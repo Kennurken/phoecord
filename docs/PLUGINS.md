@@ -245,6 +245,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 | SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | — | done: data — `/phoecord spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15) |
 | QuickDelete | Delete your own message from its menu without confirming | 🎨 UI | — | done: "Quick Delete" in the message menu (2.3.5's menus) deletes your own seen messages; the entry shows on every message (no per-message visibility in the menu API); not run on Phoenix (2.5.1) |
 | KeywordNotify | Notify you when someone says one of your keywords in servers you watch | 🌐 Network | — | done: notification per match, last 50 kept, `/phoecord keywords`; words or `/regex/flags`, `wholeWords`, `scope`, `servers`; catch-up through Discord's search not ported (automated search as your account) |
+| GlobalBadges | Badges from other client mods on everyone's profile | 🌐 + 🎨 | — | done: data — downloads `badges.equicord.org/users` (third-party server, sees your IP; off by default) and puts the badges into profile answers (`badgeVault`) / 2 (badge pictures: the picture URL hook (2.3.8) does not cover badge icons yet, so they show without a picture) |
 
 ## How to read "Where"
 
