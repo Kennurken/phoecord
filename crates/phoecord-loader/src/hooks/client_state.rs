@@ -35,7 +35,6 @@ pub use imp::*;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod imp {
     use super::{GUILD_VERSIONS, should_empty};
-    use crate::aob::Pattern;
     use crate::found::CLIENT_STATE;
     use crate::hooks::abi::Memory;
     use crate::hooks::detour::ProcessMemory;
@@ -54,7 +53,7 @@ mod imp {
     /// What `early_install` did, for the worker to log (`DllMain` does not log).
     static STATUS: OnceLock<String> = OnceLock::new();
     /// The signature the early hook was placed by (pattern, `rip`), for [`confirm`].
-    static PLACED_BY: OnceLock<(Pattern, Option<usize>)> = OnceLock::new();
+    static PLACED_BY: OnceLock<early::Placed> = OnceLock::new();
     /// Calls that emptied the map, and the length the last one found.
     static EMPTIED: AtomicU32 = AtomicU32::new(0);
     static LAST_LEN: AtomicUsize = AtomicUsize::new(0);
@@ -80,7 +79,7 @@ mod imp {
     fn try_install() -> Result<u32, String> {
         early::with_scan(|base, scan| {
             let found = scan.client_state().map_err(|e| e.to_string())?;
-            if let Some(p) = early::placed_by(scan.sigs, CLIENT_STATE) {
+            if let Some(p) = early::placed_by(scan, CLIENT_STATE) {
                 let _ = PLACED_BY.set(p);
             }
             let target = base + found.rva as usize;
@@ -112,12 +111,15 @@ mod imp {
     /// selected has the same `client_state` signature the hook was placed by, else the hook is
     /// switched to a pass-through and `Err` says why. The signature is compared, not rescanned:
     /// the hook's own jump has changed the function's first bytes in memory by now.
-    pub fn confirm(sigs: &[Signature]) -> Result<u32, String> {
+    pub fn confirm(
+        sigs: &[Signature],
+        structural: Option<&crate::structural::Structural>,
+    ) -> Result<u32, String> {
         let rva = INSTALLED_RVA.load(Ordering::Acquire);
         if rva == 0 {
             return Err("not installed".into());
         }
-        let same = early::same_signature(sigs, CLIENT_STATE, PLACED_BY.get());
+        let same = early::same_placement(sigs, structural, CLIENT_STATE, PLACED_BY.get());
         if same {
             return Ok(rva);
         }

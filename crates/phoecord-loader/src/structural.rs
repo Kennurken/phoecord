@@ -149,6 +149,8 @@ impl Structural {
             f::GATEWAY_SEND_TEXT => t.gateway_send_text.clone(),
             f::FRAME_SCHEDULE => t.frames.as_ref().map(|f| f.schedule).map_err(Clone::clone),
             f::APP_NOTIFY => t.frames.as_ref().map(|f| f.notify).map_err(Clone::clone),
+            f::BYTES_STATIC => t.bytes_static.clone(),
+            f::CLIENT_STATE => t.client_state.clone(),
             _ => return None,
         };
         Some(found.and_then(|rva| {
@@ -237,6 +239,18 @@ impl Cache {
             .map(|e| &e.targets)
     }
 
+    /// What `source` found on a build of file version `version` (any `.text` hash), when exactly
+    /// one cached build has it: what the `DllMain` hooks use before the hash is known.
+    pub fn get_by_version(&self, version: &str, source: &str) -> Option<&Targets> {
+        let prefix = format!("{version}+");
+        let mut hits = self
+            .entries
+            .iter()
+            .filter(|e| e.source == source && e.build.starts_with(&prefix));
+        let first = hits.next()?;
+        hits.next().is_none().then_some(&first.targets)
+    }
+
     /// Remembers `targets` for `build` and `source`, replacing that build's older entry.
     pub fn put(&mut self, build: &str, source: &str, targets: Targets) {
         self.entries.retain(|e| e.build != build);
@@ -305,6 +319,8 @@ mod tests {
             gateway_send: Ok(0x4000),
             gateway_send_text: miss(),
             frames: miss(),
+            bytes_static: Ok(0x5000),
+            client_state: miss(),
         }
     }
 
@@ -316,6 +332,8 @@ mod tests {
         assert_eq!(s.rva(crate::found::HTTP_SEND), Some(Ok(0x1000)));
         assert_eq!(s.rva(crate::found::HTTP_POLL), Some(Ok(0x9000)));
         assert_eq!(s.rva(crate::found::GATEWAY_SEND), Some(Ok(0x4000)));
+        assert_eq!(s.rva(crate::found::BYTES_STATIC), Some(Ok(0x5000)));
+        assert!(matches!(s.rva(crate::found::CLIENT_STATE), Some(Err(_))));
         assert!(matches!(s.rva(crate::found::RUST_ALLOC), Some(Err(_))));
         assert_eq!(s.rva("message_menu_push"), None);
         assert_eq!(
@@ -355,6 +373,30 @@ mod tests {
         std::fs::write(&path, b"{not json").unwrap();
         let (_, hit) = cached_or(Some(&path), "0.1.0.2498+ab", || Some(targets(0x3000))).unwrap();
         assert!(!hit);
+    }
+
+    /// `DllMain` knows the version only: one cached build of it is used, two are not told apart.
+    #[test]
+    fn the_early_lookup_takes_the_one_build_of_a_version() {
+        let mut c = Cache::default();
+        c.put("0.1.0.2498+aa", "s", targets(0x1000));
+        c.put("0.1.0.2208+bb", "s", targets(0x2000));
+        c.put("0.1.0.2208+cc", "old", targets(0x3000));
+        assert_eq!(c.get_by_version("0.1.0.2498", "s"), Some(&targets(0x1000)));
+        assert_eq!(c.get_by_version("0.1.0.2208", "s"), Some(&targets(0x2000)));
+        assert!(
+            c.get_by_version("0.1.0.2208", "new").is_none(),
+            "other locator code"
+        );
+        assert!(
+            c.get_by_version("0.1.0.249", "s").is_none(),
+            "a prefix is not a version"
+        );
+        c.put("0.1.0.2498+dd", "s", targets(0x4000));
+        assert!(
+            c.get_by_version("0.1.0.2498", "s").is_none(),
+            "two hotfix builds"
+        );
     }
 
     #[test]

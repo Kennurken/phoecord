@@ -264,6 +264,8 @@ mod tests {
             gateway_send: Ok(0x49e5f0),
             gateway_send_text: Err("x".into()),
             frames: Err("x".into()),
+            bytes_static: Err("x".into()),
+            client_state: Err("x".into()),
         };
         let mut r = report(
             Some("1.0.0.1"),

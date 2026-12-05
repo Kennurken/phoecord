@@ -238,6 +238,61 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     })
 }
 
+/// The literal `ClientState`'s `Serialize` impl loads: the struct name, then its first field.
+const CLIENT_STATE: &[u8] = b"ClientStateguild_versions";
+
+/// The `ClientState` serializer `IDENTIFY`'s builder calls: the only function loading the literal
+/// that starts with the struct's name and its first field.
+pub fn client_state(ix: &Index<'_>) -> Found<usize> {
+    loader_of(ix, CLIENT_STATE, "ClientState serializer").map(|func| func.start)
+}
+
+/// `bytes`'s static `Bytes` vtable, `[clone, to_vec, to_mut, is_unique, drop]`: the one whose
+/// `clone` loads the vtable itself (a static `Bytes` clones into another static one), whose
+/// `is_unique` is `xor eax, eax; ret` and whose `drop` is a bare `ret`. The shared and promotable
+/// vtables' `drop`s free memory; nothing else has this shape.
+pub fn bytes_static(ix: &Index<'_>) -> Found<usize> {
+    let image = ix.image;
+    let starts_with = |addr: usize, code: &[u8]| {
+        image
+            .read(addr, code.len())
+            .is_some_and(|bytes| bytes == code)
+    };
+    // `clone` is a leaf without unwind data, so the index has not decoded it: its first
+    // instructions are read here, and one of them must load the vtable.
+    let loads_itself = |clone: usize, vtable: usize| {
+        image.read(clone, 0x20).is_some_and(|code| {
+            crate::x86::disasm(code, clone, 8)
+                .iter()
+                .any(|line| line.target == Some(vtable))
+        })
+    };
+    let mut found = Vec::new();
+    for seg in image.segments.iter().filter(|seg| !seg.executable) {
+        let words = seg.bytes.len() / 8;
+        for i in 0..words.saturating_sub(4) {
+            let vtable = seg.addr + i * 8;
+            let read = |at: usize| image.read_usize(vtable + at);
+            let (Some(drop), Some(is_unique)) = (read(32), read(24)) else {
+                continue;
+            };
+            if !(image.is_code(drop)
+                && starts_with(drop, &[0xC3])
+                && starts_with(is_unique, &[0x31, 0xC0, 0xC3]))
+            {
+                continue;
+            }
+            let fns = [read(0), read(8), read(16)];
+            if fns.iter().all(|f| f.is_some_and(|f| image.is_code(f)))
+                && fns[0].is_some_and(|clone| loads_itself(clone, vtable))
+            {
+                found.push(vtable);
+            }
+        }
+    }
+    one("static Bytes vtable", &found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +532,45 @@ mod tests {
         );
         // Without the allocator's call shape nothing is picked.
         assert!(frame_requests(&ix, other).is_err());
+    }
+
+    /// The static `Bytes` vtable by its self-loading `clone`, its `false` `is_unique` and its empty
+    /// `drop`; the `ClientState` serializer by its literal.
+    #[test]
+    fn the_static_bytes_vtable_and_the_client_state_serializer() {
+        let mut m = Mock::new();
+        let (clone, other, is_unique, drop, shared_drop) = (
+            TEXT + 0x100,
+            TEXT + 0x140,
+            TEXT + 0x180,
+            TEXT + 0x1a0,
+            TEXT + 0x1c0,
+        );
+        let (vtable, shared) = (RDATA + 0x200, RDATA + 0x240);
+        // clone: lea rcx, [vtable]; ret (a leaf: no `.pdata` entry).
+        let mut code = vec![0x48, 0x8D, 0x0D];
+        code.extend(rel32(clone + 7, vtable));
+        code.push(0xC3);
+        m.text[clone - TEXT..clone - TEXT + code.len()].copy_from_slice(&code);
+        m.text[other - TEXT] = 0xC3;
+        m.text[is_unique - TEXT..is_unique - TEXT + 3].copy_from_slice(&[0x31, 0xC0, 0xC3]);
+        m.text[drop - TEXT] = 0xC3;
+        // A shared vtable: its `drop` does work.
+        m.text[shared_drop - TEXT..shared_drop - TEXT + 2].copy_from_slice(&[0x90, 0xC3]);
+        for (at, words) in [
+            (0x200, [clone, other, other, is_unique, drop]),
+            (0x240, [other, other, other, is_unique, shared_drop]),
+        ] {
+            for (i, w) in words.into_iter().enumerate() {
+                m.rdata[at + 8 * i..at + 8 * i + 8].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        let literal = m.string(0x300, b"ClientStateguild_versionshighest_last_message_id");
+        m.func(TEXT + 0x400, 0x40, &[Insn::LeaRdx(literal)]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(bytes_static(&ix), Ok(vtable));
+        assert_ne!(bytes_static(&ix), Ok(shared));
+        assert_eq!(client_state(&ix), Ok(TEXT + 0x400));
     }
 }
