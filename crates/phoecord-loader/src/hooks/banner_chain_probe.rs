@@ -5,7 +5,7 @@
 //! `0x2000` bytes on a live run, either profile, on both builds — so the banner's own data is
 //! never written back into `ProfileView` at all. Read as: it only ever exists as a *call
 //! argument* of the 3-function chain `phoecord-recon/re-2-4-16-banner-2026-12-06.md` found
-//! statically (`0x9b1704` → `0x9080700` → `0xad7ba015`), live for the length of that one call,
+//! statically (`0x9b1704` → `0x9080700` → `0xad7ba15`), live for the length of that one call,
 //! never landing anywhere `banner_probe`'s memory scan could reach.
 //!
 //! This hooks the chain's first and last calls directly by their own RVA — not through
@@ -80,7 +80,7 @@ mod install {
     use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
     pub const RVA_FIRST: usize = 0x9b1704;
-    pub const RVA_LAST: usize = 0xad7ba015;
+    pub const RVA_LAST: usize = 0xad7ba15;
     /// Stop logging after this many calls of each, so two clicks don't flood the file if either
     /// fires on every redraw rather than once per profile shown.
     const MAX_LOGS: u32 = 8;
