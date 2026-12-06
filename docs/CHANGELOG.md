@@ -18,6 +18,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - `discover` (and so `phoecord launch --channel phoenix` and the app's client tiles) finds Phoenix when its package names the executable `DiscordDevelopment.exe` (`discord-packaging.json`), not only `Discord.exe`. Found by the 2.5.1 checks.
 - The loader's theme line reads `loaded (N palette colours, M [remap] entries)` instead of `(N colours, M remapped)`, which read as if no colour had been applied when a theme had no `[remap]` section.
 - When no loader DLL is next to `phoecord`, the launch line says how to get one (copy `phoecord_loader.dll` there as `version.dll`, or start the installed PhoeCord). English and Russian.
+- 3.1.3 (saving as a PhoeCord theme): the setup's themes tab has a "Save to PhoeCord" button next to the project actions. It writes a `theme.toml` straight into PhoeCord's own themes folder, so the theme shows up in PhoeCord's Themes page at once (pick it there to apply it), then asks where to save the matching CSS for Electron clients (Vencord, BetterDiscord). The accent, background and text colours map onto Phoenix's palette tokens (2.3.1), the same ones the Vencord importer (2.3.2) uses; a background picture has its blur and brightness baked into its own pixels first, since Phoenix cannot filter one at render time (3.1.4). Fonts, corner radius, button/avatar/message shape, the scrollbar style, animation and custom CSS have no Phoenix token at all and are listed under the button as Electron only. Not run on Phoenix (2.5.1).
 
 ## [0.9.1] - 2026-12-06
 
