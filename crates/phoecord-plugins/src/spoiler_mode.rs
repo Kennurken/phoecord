@@ -11,7 +11,10 @@
 //! rewrites multipart bodies); the client's cloud upload sends the names in the JSON above.
 //!
 //! Switching it on:
-//! - `[plugins.spoiler_mode] enabled = true`: every message, always.
+//! - `[plugins.spoiler_mode] always = true`: every message, always. A plain `enabled = true`
+//!   alone only turns the plugin on (`setting("enabled")` is every plugin's own master switch,
+//!   always true once it is running, so it cannot double as this one too; follow-up of PR #295,
+//!   ruling 2026-12-05); `always` is the separate key for "every message".
 //! - `/phoecord spoiler [on|off]` (no argument flips it): the toggle the original's chat bar
 //!   button is. It lives in memory and starts off.
 //!
@@ -136,7 +139,7 @@ impl Plugin for SpoilerMode {
         else {
             return Verdict::Pass;
         };
-        let always = host.setting("enabled").and_then(|v| v.as_bool()) == Some(true);
+        let always = host.setting("always").and_then(|v| v.as_bool()) == Some(true);
         if !is_send(method, route) || !(always || self.armed.load(Ordering::Relaxed)) {
             return Verdict::Pass;
         }
@@ -254,7 +257,7 @@ mod tests {
     #[test]
     fn always_on_and_too_long() {
         let chain = Chain::new(vec![Box::new(SpoilerMode::new())]);
-        let mut h = Rec::default().with("enabled", Val::Bool(true));
+        let mut h = Rec::default().with("always", Val::Bool(true));
         let mut body = j(&format!(r#"{{"content":"{}"}}"#, "x".repeat(1999)));
         let out = chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
         assert_eq!(out, Outcome::Untouched);
@@ -262,6 +265,20 @@ mod tests {
         let mut body = j(r#"{"content":"ok"}"#);
         chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
         assert_eq!(body.str_at(&["content"]), Some("||ok||"));
+    }
+
+    /// Follow-up of PR #295 (ruling 2026-12-05): `enabled = true` (the plugin's own on-switch,
+    /// always true in a real host once it is running at all) must not itself force "always"
+    /// mode — only a separate `always = true` does, and the toggle command still works either
+    /// way.
+    #[test]
+    fn plain_enabled_does_not_force_always_mode() {
+        let chain = Chain::new(vec![Box::new(SpoilerMode::new())]);
+        let mut h = Rec::default().with("enabled", Val::Bool(true));
+        let mut body = j(r#"{"content":"ok"}"#);
+        let out = chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
+        assert_eq!(out, Outcome::Untouched);
+        assert_eq!(body.str_at(&["content"]), Some("ok"));
     }
 
     #[test]
