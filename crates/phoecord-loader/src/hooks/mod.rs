@@ -29,6 +29,8 @@ pub mod attachment_size;
 pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
+/// TEMPORARY live probe for 2.4.16's open banner lead; not a feature, delete once answered.
+pub mod banner_probe;
 pub mod behaviour;
 pub mod call_timer;
 /// NoAccidentalCalls: the DM header's call buttons function replaced as a whole (task 2.4.23).

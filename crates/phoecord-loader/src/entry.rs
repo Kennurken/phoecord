@@ -1865,6 +1865,20 @@ fn profile_surface(
     profile::register(hooks, client);
 }
 
+/// TEMPORARY (2.4.16's open banner lead, `phoecord-recon/re-2-4-16-banner-2026-12-06.md`):
+/// always on, read-only, logs once per distinct profile shown. Delete with
+/// `hooks::banner_probe` once the live read is in.
+#[cfg(target_arch = "x86_64")]
+fn banner_probe_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger) {
+    use crate::found::View;
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let _ = log;
+    let probe =
+        crate::hooks::banner_probe::BannerProbe::new(crate::hooks::detour::ProcessMemory, out);
+    hooks.add(View::Profile, probe);
+}
+
 /// The profile's UI kit (2.4.9): with the style functions and their layout; buttons when the
 /// click functions are found, motion when the frame functions are.
 #[cfg(target_arch = "x86_64")]
@@ -3685,6 +3699,7 @@ fn install_view_wraps(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let mut hooks = view_surfaces();
         profile_surface(&mut hooks, &scan, base, log);
+        banner_probe_surface(&mut hooks, log);
         // Before the overlay and the modals: the picture is the innermost layer.
         background_surface(&mut hooks, &scan, base, log);
         overlay_surface(&mut hooks, &scan, base, log);
