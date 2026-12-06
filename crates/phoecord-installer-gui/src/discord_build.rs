@@ -279,10 +279,15 @@ impl State {
                 };
             }
             Event::Staged(Err(f)) => {
-                // A cancel keeps the bytes so far: the button offers to resume.
-                if let Step::Downloading { done, .. } = self.step {
-                    self.partial = if f == Fail::Hash { 0 } else { done };
-                }
+                // A cancel or network drop mid-download keeps the bytes so far: the button
+                // offers to resume. A hash mismatch deletes the `.part` (nothing to resume), and
+                // so does any failure once the download itself is done (unpacking): `self.step`
+                // is past `Downloading` by then, and leaving `self.partial` at its last download
+                // value would offer to "resume" a file that is no longer on disk.
+                self.partial = match &self.step {
+                    Step::Downloading { done, .. } if f != Fail::Hash => *done,
+                    _ => 0,
+                };
                 self.step = if f == Fail::Cancelled {
                     Step::Idle
                 } else {
@@ -393,6 +398,14 @@ mod tests {
         };
         s.handle(Event::Staged(Err(Fail::Hash)), 7.0);
         assert_eq!(s.step_fail(), Some(Fail::Hash));
+        assert_eq!(s.partial, 0);
+
+        // A failure once the download itself finished (unpacking) leaves nothing on disk to
+        // resume from, even though `self.partial` was last set to a real download's bytes.
+        s.partial = 100;
+        s.step = Step::Unpacking;
+        s.handle(Event::Staged(Err(Fail::Other("bad tar".into()))), 8.0);
+        assert_eq!(s.step_fail(), Some(Fail::Other("bad tar".into())));
         assert_eq!(s.partial, 0);
     }
 
