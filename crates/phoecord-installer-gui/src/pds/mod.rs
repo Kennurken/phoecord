@@ -12,6 +12,7 @@ pub mod color;
 pub mod css_template;
 pub mod cssgen;
 pub mod model;
+pub mod phoecord_theme;
 pub mod presets;
 mod py;
 

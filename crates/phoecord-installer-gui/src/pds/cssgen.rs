@@ -192,7 +192,12 @@ pub struct Derived {
 }
 
 impl Derived {
-    #[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
+    #[cfg_attr(not(test), allow(dead_code))]
+    // used by the tests only: saving as a PhoeCord theme
+    // (3.1.3, `phoecord_theme::color_tokens`) reads `chat`, `sidebar` and `rail` straight off
+    // `Derived`'s fields instead — Phoenix's palette (2.3.1) has a token for only those three
+    // of these 19 surfaces (`background-base-low/lower/lowest`), so the full ordered list has
+    // no PhoeCord use.
     /// Every surface under PDSTheme's name for it, in its order.
     pub fn entries(&self) -> [(&'static str, &Shade); 19] {
         [
@@ -257,7 +262,10 @@ pub fn css_color(item: &Shade) -> String {
     rgba(&item.hex, item.alpha)
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // used by the tests; saving as a PhoeCord theme (3.1.3) is next
+#[cfg_attr(not(test), allow(dead_code))]
+// used by the tests only: `theme.toml` (3.1.3) takes
+// `color::rgba`'s `rgba(r, g, b, a)` text, the form `phoecord_loader::theme::parse_color` reads,
+// not Qt's own `#AARRGGBB`.
 /// Qt's `#AARRGGBB` spelling of a shade (PDSTheme's preview format).
 pub fn qt_color(item: &Shade) -> String {
     let (r, g, b) = hex_to_rgb(&item.hex);
