@@ -160,6 +160,11 @@ pub enum TweakError {
     Changed(Vec<u8>),
     /// A patch of a length the writer does not handle.
     Length(usize),
+    /// A 2- or 4-byte patch whose site is not aligned to its own width: the single store
+    /// [`write::apply`]'s doc promises (a thread sees the old or the new instruction whole, never
+    /// a mix) is not guaranteed across a word boundary, so a locator bug that lands here is
+    /// refused instead of silently writing a torn instruction.
+    Unaligned,
     /// Windows refused to change the page protection.
     Protect,
 }
@@ -173,6 +178,7 @@ impl fmt::Display for TweakError {
                 "the site holds {found:02x?}, not the bytes this build ships; left alone"
             ),
             TweakError::Length(n) => write!(f, "a {n}-byte patch is not written"),
+            TweakError::Unaligned => f.write_str("the site is not aligned to the patch's width"),
             TweakError::Protect => f.write_str("the page protection could not be changed"),
         }
     }
@@ -210,7 +216,9 @@ mod write {
 
     /// Writes `patch` into the running image at `base + patch.site`, after [`check`]ing the bytes
     /// there. One store of the patch's width, so a thread running the code sees the old or the
-    /// new instruction whole (the locators keep every patch inside one aligned word).
+    /// new instruction whole: refused when the site is not aligned to that width, since only
+    /// then is the store guaranteed indivisible, and the locators are trusted but not proven to
+    /// keep every patch inside one aligned word.
     ///
     /// # Safety
     /// `image` must be the host exe's mapped range and `base` its start; `patch` must be what the
@@ -223,6 +231,9 @@ mod write {
             .ok_or(TweakError::OutOfImage)?;
         if !matches!(len, 1 | 2 | 4) {
             return Err(TweakError::Length(len));
+        }
+        if at % len != 0 {
+            return Err(TweakError::Unaligned);
         }
         // SAFETY: `at..at + len` lies inside the mapped image (checked above).
         let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) }.to_vec();

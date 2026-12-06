@@ -501,6 +501,7 @@ mod tests {
             text_rva: 0x1000,
             image_len: 0x2000_0000,
             structural,
+            build: "0.1.0.2208",
         };
         let (with, without) = (scan(Some(&s)), scan(None));
         for sig in sigs {

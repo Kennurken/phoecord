@@ -1,5 +1,7 @@
 //! Offline signature check (task 2.2.6): run the signature table of a client exe against the exe
-//! on disk, the way the loader would inside the process. Pure: `phoecord check` prints the result.
+//! on disk, the way the loader would inside the process. `phoecord check` prints the result and
+//! touches nothing of the exe or Phoenix's own files; the one write is [`structural`]'s own
+//! `%LOCALAPPDATA%\PhoeCord\locators.json` cache, the same one the loader keeps live (2.4.22).
 //!
 //! The AOB signatures of `signatures/*.toml` are checked, and so are the typed locators of the
 //! hook targets (2.2.5 part 2, [`crate::locators`]): [`Report::locators`], one row each, with the
@@ -270,6 +272,7 @@ pub fn transport_plan(
             text_rva: version.text_rva,
             image_len,
             structural: structural.as_ref(),
+            build: version.file_version.as_deref().unwrap_or(""),
         }))
     });
     Ok((version, plan))
@@ -432,8 +435,17 @@ only = { aob = \"55 8B EC\" }",
         );
         let (version, plan) = transport_plan(&exe_with_image_size(), &dir.0).unwrap();
         assert_eq!(version.file_version.as_deref(), Some("1.0.0.1"));
-        assert_eq!(plan.route(EntryPoint::Request), &Route::InProcess);
-        assert_eq!(plan.route(EntryPoint::Response), &Route::InProcess);
+        // Not build 0.1.0.2208 and no structural locators: the request layout is unknown, so
+        // both the request and (needing it) the response go through the proxy, even though
+        // `http_send`/`http_poll` themselves resolved.
+        assert!(matches!(
+            plan.route(EntryPoint::Request),
+            Route::Proxy(Reason::Locator(why)) if why.contains("http layout")
+        ));
+        assert!(matches!(
+            plan.route(EntryPoint::Response),
+            Route::Proxy(Reason::Locator(why)) if why.contains("http layout")
+        ));
         assert!(matches!(
             plan.route(EntryPoint::Dispatch),
             Route::Proxy(Reason::Locator(why)) if why.contains("gateway_inflate")

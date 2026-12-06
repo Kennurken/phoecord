@@ -188,8 +188,6 @@ fn run() {
     }
 }
 
-/// Retries in the background (this is our own thread, never the client's), a few times, then
-/// gives up quietly: no proxy means a client started without `phoecord run`, which is fine.
 /// One log line when the running Phoenix is not the build `signatures/discord.json` supports
 /// (2.4.22); the compiled-in manifest only, so the loader never reaches the network for it.
 fn warn_unsupported(log: &Logger, installed: Option<&str>) {
@@ -199,6 +197,8 @@ fn warn_unsupported(log: &Logger, installed: Option<&str>) {
     }
 }
 
+/// Retries in the background (this is our own thread, never the client's), a few times, then
+/// gives up quietly: no proxy means a client started without `phoecord run`, which is fine.
 fn report_to_proxy(log: &Logger, r: Report) {
     let name = match pipe::current_pipe_name() {
         Ok(n) => n,
@@ -553,6 +553,7 @@ fn install_context_menus(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -756,6 +757,7 @@ fn install_settings_page(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         // The page is text and switches: without the text element there is nothing to draw.
         // Without the sidebar's functions no page of PhoeCord's can be opened, and without the
@@ -1006,6 +1008,7 @@ fn install_behaviour_patches(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -1256,6 +1259,7 @@ fn install_no_unblock_to_jump(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let rva = match scan.jump_rejection() {
             Ok(found) => found.rva,
@@ -1321,6 +1325,7 @@ fn install_edit_last_patch(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let rva = match scan.last_editable_pick() {
             Ok(found) => found.rva,
@@ -1387,6 +1392,7 @@ fn install_emoji_command_patch(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let found = match scan.emoji_command() {
             Ok(found) => found,
@@ -1457,6 +1463,7 @@ fn install_show_all_message_buttons(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let rva = match scan.modifier_update() {
             Ok(found) => found.rva,
@@ -1540,6 +1547,7 @@ fn install_picture_hook(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let allocator = match scan.allocator() {
             Ok(found) => found,
@@ -1628,6 +1636,7 @@ fn install_attachment_size(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         let located = scan.allocator().and_then(|allocator| {
             let formatter = scan.picture_url(PictureUrl::AttachmentUrl)?;
@@ -1717,6 +1726,7 @@ fn install_volume_booster(
             text_rva: v.text_rva,
             image_len,
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         use crate::found::VolumeSite as Site;
         // The stream slider's three places only make sense together.
@@ -2891,6 +2901,7 @@ fn install_list_order(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -3584,6 +3595,7 @@ fn install_view_wraps(
             text_rva: v.text_rva,
             image_len: image_len(),
             structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -3844,6 +3856,7 @@ fn report_network_plan(
         text_rva: v.text_rva,
         image_len,
         structural: structural(),
+        build: v.file_version.as_deref().unwrap_or(""),
     });
     // Hooked from `DllMain`: the rescan cannot match its patched first bytes.
     #[cfg(target_arch = "x86_64")]

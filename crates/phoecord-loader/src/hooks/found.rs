@@ -686,7 +686,17 @@ pub struct Scan<'a> {
     /// The structural targets of this build; a name they cover and find is taken from them, a
     /// miss falls back to the signature table.
     pub structural: Option<&'a crate::structural::Structural>,
+    /// The key [`signatures::SignatureSet::select`] matched `sigs` on (`"<version>"` or
+    /// `"<version>+<hash prefix>"`): [`Scan::http_layout`]'s AOB fallback is the layout of one
+    /// build only, and must not run on another build's table just because its own `http_send`
+    /// also happens to resolve (follow-up of PR #295, ruling 2026-12-05).
+    pub build: &'a str,
 }
+
+/// The build [`crate::structural::HttpLayout::AOB_TABLE`] was written for: [`Scan::http_layout`]'s
+/// fallback must not use it on any other build just because that build's own `http_send` also
+/// happens to resolve (follow-up of PR #295, ruling 2026-12-05).
+const AOB_TABLE_BUILD: &str = "0.1.0.2208";
 
 /// `mov r14, [rsi + disp32]`: how `frame_schedule` reads the window's next-frame list.
 const CALLBACKS_LOAD: [u8; 3] = [0x4C, 0x8B, 0xB6];
@@ -1060,8 +1070,9 @@ impl Scan<'_> {
                     Some(Err(why)) => why,
                     _ => "no structural locators".into(),
                 };
+                let is_aob_build = self.build.split('+').next() == Some(AOB_TABLE_BUILD);
                 match self.sigs.iter().find(|s| s.name == HTTP_SEND) {
-                    Some(sig) if sig.resolve(self.text, self.text_rva).is_ok() => {
+                    Some(sig) if is_aob_build && sig.resolve(self.text, self.text_rva).is_ok() => {
                         Ok(crate::structural::HttpLayout::AOB_TABLE)
                     }
                     _ => Err(format!("http layout: {structural}")),
@@ -1186,6 +1197,7 @@ impl HookPlan {
             text_rva: 0,
             image_len: 0,
             structural: None,
+            build: "",
         })
     }
 
@@ -1279,6 +1291,34 @@ mod tests {
         }
     }
 
+    /// Follow-up of PR #295 (ruling 2026-12-05): the hardcoded `AOB_TABLE` layout is only the
+    /// real layout on 0.1.0.2208; a `http_send` that resolves on some other build's table (a
+    /// hot-fix, or just a coincidence) must not borrow it.
+    #[test]
+    fn the_aob_fallback_only_fires_on_the_build_it_was_written_for() {
+        let text = [0x90u8, 0x90];
+        let sigs = [sig(HTTP_SEND, "90 90")];
+        let scan = |build: &'static str| Scan {
+            sigs: &sigs,
+            text: &text,
+            text_rva: 0x1000,
+            image_len: 0x2000,
+            structural: None,
+            build,
+        };
+        assert_eq!(
+            scan("0.1.0.2208").http_layout(),
+            Ok(crate::structural::HttpLayout::AOB_TABLE)
+        );
+        assert_eq!(
+            scan("0.1.0.2208+deadbeef00").http_layout(),
+            Ok(crate::structural::HttpLayout::AOB_TABLE),
+            "a hash suffix on the matched key must not block the build it still names"
+        );
+        assert!(scan("0.1.0.2498").http_layout().is_err());
+        assert!(scan("").http_layout().is_err());
+    }
+
     #[test]
     fn the_message_menu_needs_all_three_places() {
         let mut text = vec![0xCCu8; 0x100];
@@ -1297,6 +1337,7 @@ mod tests {
                 text_rva: 0x1000,
                 image_len: 0x10000,
                 structural: None,
+                build: "",
             }
             .message_menu()
         };
@@ -1348,6 +1389,7 @@ mod element_tests {
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_builders()
         };
@@ -1390,6 +1432,7 @@ mod element_tests {
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .menu_item_drop(0x1020)
         };
@@ -1436,6 +1479,7 @@ mod element_tests {
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan(sigs).element_clicks(),
@@ -1464,6 +1508,7 @@ mod element_tests {
                     text_rva: 0x1000,
                     image_len: 0x2000,
                     structural: None,
+                    build: "",
                 }
                 .element_clicks()
                 .is_err(),
@@ -1531,6 +1576,7 @@ element_layout = { aob = \"AA 21\" }",
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_image()
         };
@@ -1565,6 +1611,7 @@ element_layout = { aob = \"AA 21\" }",
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_image(),
             Err(LocatorError::Disagrees(ELEMENT_IMAGE, 0x1080))
@@ -1579,6 +1626,7 @@ element_layout = { aob = \"AA 21\" }",
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_image(),
             Err(LocatorError::NotACall(ELEMENT_IMAGE, 0x1000 + call as u32))
@@ -1618,6 +1666,7 @@ element_layout = { aob = \"AA 21\" }",
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan.frame_requests(),
@@ -1637,6 +1686,7 @@ element_layout = { aob = \"AA 21\" }",
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan.frame_requests(),
@@ -1650,6 +1700,7 @@ element_layout = { aob = \"AA 21\" }",
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan.frame_requests(),
@@ -1683,6 +1734,7 @@ element_layout = { aob = \"AA 21\" }",
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_input()
         }
@@ -1720,6 +1772,7 @@ element_layout = { aob = \"AA 21\" }",
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan.element_text(),
@@ -1762,6 +1815,7 @@ element_layout = { aob = \"AA 21\" }",
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .element_styling()
         }
@@ -1858,6 +1912,7 @@ mod sidebar_tests {
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .settings_sidebar()
         }
@@ -1898,6 +1953,7 @@ mod sidebar_tests {
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .settings_title()
         };
@@ -1959,6 +2015,7 @@ mod view_tests {
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         for (i, view) in View::ALL.into_iter().enumerate() {
             let found = scan.view_render(view).unwrap();
@@ -2005,6 +2062,7 @@ mod view_tests {
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(scan.modifier_update().unwrap().rva, 0x1007);
     }
@@ -2052,6 +2110,7 @@ mod view_tests {
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         let found = scan.view_render(View::LayerHost).unwrap();
         assert_eq!(found.rva, 0x1007);
@@ -2112,6 +2171,7 @@ mod volume_tests {
             text_rva: 0x1000,
             image_len,
             structural: None,
+            build: "",
         };
         let found = scan(0x2000).volume_load(VolumeSite::EngineClamp).unwrap();
         assert_eq!(found.rva, 0x1000 + 17);
@@ -2145,6 +2205,7 @@ mod volume_tests {
                 text_rva: 0x1000,
                 image_len: 0x2000,
                 structural: None,
+                build: "",
             }
             .volume_load(VolumeSite::MenuSliderMax)
             .map(|found| found.rva)
@@ -2187,6 +2248,7 @@ mod picture_url_tests {
             text_rva: 0,
             image_len: 0,
             structural: None,
+            build: "",
         };
         assert_eq!(
             scan.picture_url(PictureUrl::Avatar),

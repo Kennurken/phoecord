@@ -542,6 +542,7 @@ mod tests {
             text_rva: 0x1000,
             image_len: 0x2000,
             structural: None,
+            build: "",
         };
         assert_eq!(Builder::UserBanner.locate(&scan), Ok(0x1001));
         assert_eq!(

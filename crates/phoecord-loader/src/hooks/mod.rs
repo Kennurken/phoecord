@@ -324,6 +324,7 @@ mod tests {
             text_rva: TEXT_RVA,
             image_len: IMAGE_LEN,
             structural: None,
+            build: "0.1.0.2208",
         })
     }
 
@@ -430,6 +431,7 @@ mod tests {
             text_rva: TEXT_RVA,
             image_len: TEXT_RVA + 0x10,
             structural: None,
+            build: "",
         });
         assert_eq!(
             p.send.unwrap_err(),
