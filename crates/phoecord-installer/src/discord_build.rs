@@ -11,9 +11,13 @@
 //!   `<data>/discord/<version>`, regular files only, with every path checked to stay inside (an
 //!   entry with `..`, a root or a drive refuses the whole package) and a cap on the unpacked size.
 //! - **Apply** ([`apply`]): while Discord is closed, the staged files replace the installed ones,
-//!   each old file moved aside first and every file put back if one move fails. A newer or
-//!   unreadable installed build is never replaced. `phoecord launch` applies it before it starts
-//!   Phoenix, and the app applies it at once when Discord is not running.
+//!   each old file moved aside first and every file put back if one move fails. A newer installed
+//!   build is never replaced, and its staged download is removed, nothing more to do with it. An
+//!   unreadable installed build could be a newer Discord, so it is not replaced either, but this
+//!   is an error, not a quiet no-op: the staged download (hundreds of MB) is kept on disk for the
+//!   next try instead of being thrown away over what may be a transient read failure. `phoecord
+//!   launch` applies it before it starts Phoenix, and the app applies it at once when Discord is
+//!   not running.
 //!
 //! The Discord build itself is never changed: PhoeCord installs exactly the package Discord's
 //! servers sent, after its hash matched. Nothing downloaded is ever run here. The network is
@@ -452,7 +456,7 @@ pub enum Applied {
     Installed(String),
     /// Discord is running; the staged build waits for the next start.
     Running(String),
-    /// The installed build is the same, newer or unreadable: left alone, the staged one removed.
+    /// The installed build is the same or newer: left alone, the staged one removed.
     Kept(String),
 }
 
@@ -467,12 +471,24 @@ pub fn apply(data_dir: &Path, app: &Path) -> Result<Applied> {
     if old.as_deref().is_some_and(in_use) {
         return Ok(Applied::Running(version));
     }
-    // An unreadable version could be a newer Discord, so it is never replaced.
-    let newer = old.as_ref().is_none_or(|exe| {
-        pe_version::file_version(exe)
-            .and_then(|v| supported::parts(&v))
-            .is_some_and(|installed| installed < wanted)
-    });
+    // An unreadable version could be a newer Discord, so it is never replaced; but that is an
+    // error the caller must see, not silent success, and the staged download (hundreds of MB)
+    // stays on disk for the next try instead of being thrown away over what may be a transient
+    // read failure.
+    let newer = match &old {
+        None => true,
+        Some(exe) => {
+            let installed = pe_version::file_version(exe)
+                .and_then(|v| supported::parts(&v))
+                .ok_or_else(|| {
+                    anyhow!(
+                        "the installed Discord build's version could not be read; kept the \
+                         staged {version} build to try again"
+                    )
+                })?;
+            installed < wanted
+        }
+    };
     if !newer {
         let _ = fs::remove_dir_all(&staged);
         return Ok(Applied::Kept(version));
@@ -944,26 +960,54 @@ mod tests {
         assert_eq!(staged(&data), None);
         assert_eq!(apply(&data, &app).unwrap(), Applied::Nothing);
 
-        // A newer installed build is never downgraded; neither is an unreadable one.
-        for installed in [Some((0, 1, 0, 3000)), None] {
-            stage(
-                &Fake::new(pkg.clone()),
-                &d,
-                &data,
-                &no,
-                Duration::ZERO,
-                &mut |_| {},
-            )
-            .unwrap();
-            let exe = pe_version::fake_pe(installed);
-            fs::write(app.join("Discord.exe"), &exe).unwrap();
-            assert_eq!(
-                apply(&data, &app).unwrap(),
-                Applied::Kept("0.1.0.2498".into())
-            );
-            assert_eq!(fs::read(app.join("Discord.exe")).unwrap(), exe);
-            assert_eq!(staged(&data), None);
-        }
+        // A newer installed build is never downgraded, and its staged download is removed: there
+        // is nothing more to do with it.
+        stage(
+            &Fake::new(pkg.clone()),
+            &d,
+            &data,
+            &no,
+            Duration::ZERO,
+            &mut |_| {},
+        )
+        .unwrap();
+        let exe = pe_version::fake_pe(Some((0, 1, 0, 3000)));
+        fs::write(app.join("Discord.exe"), &exe).unwrap();
+        assert_eq!(
+            apply(&data, &app).unwrap(),
+            Applied::Kept("0.1.0.2498".into())
+        );
+        assert_eq!(fs::read(app.join("Discord.exe")).unwrap(), exe);
+        assert_eq!(staged(&data), None);
+
+        // An unreadable installed build is never downgraded either, but unlike a confirmed newer
+        // one, this is an error: the hundreds of MB just staged must not be thrown away over
+        // what may be a transient read failure (follow-up of PR #295, ruling 2026-12-05).
+        stage(
+            &Fake::new(pkg.clone()),
+            &d,
+            &data,
+            &no,
+            Duration::ZERO,
+            &mut |_| {},
+        )
+        .unwrap();
+        let exe = pe_version::fake_pe(None);
+        fs::write(app.join("Discord.exe"), &exe).unwrap();
+        assert!(apply(&data, &app).is_err());
+        assert_eq!(fs::read(app.join("Discord.exe")).unwrap(), exe);
+        assert_eq!(staged(&data).map(|s| s.0).as_deref(), Some("0.1.0.2498"));
+        // Retrying once the installed exe is readable again picks the staged build right back up.
+        fs::write(
+            app.join("Discord.exe"),
+            pe_version::fake_pe(Some((0, 1, 0, 2208))),
+        )
+        .unwrap();
+        assert_eq!(
+            apply(&data, &app).unwrap(),
+            Applied::Installed("0.1.0.2498".into())
+        );
+        assert_eq!(staged(&data), None);
     }
 
     #[test]
