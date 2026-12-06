@@ -10,7 +10,7 @@
 
 use crate::app::{App, Dialog, button_row};
 use crate::pds::model::{self, FONT_FAMILIES, Project, Settings};
-use crate::pds::{cssgen, presets};
+use crate::pds::{cssgen, phoecord_theme, presets};
 use crate::sound::Sfx;
 use crate::tabs::theme_preview::{self, Picture, Words};
 use crate::text::Tr;
@@ -215,6 +215,8 @@ enum Action {
     Copy,
     Surprise,
     PickImage,
+    /// "Save to PhoeCord" (task 3.1.3): the Phoenix `theme.toml` and the Electron CSS together.
+    SaveToPhoeCord,
 }
 
 impl App {
@@ -430,6 +432,83 @@ impl App {
                     Sfx::Error
                 });
                 self.theme_saved(ctx, res, "gui-theme-exported");
+            }
+            Action::SaveToPhoeCord => {
+                self.sounds.play(Sfx::Click);
+                let s = self.themes.s().clone();
+                let baked = phoecord_theme::baked_background(&s);
+                if let Some(Err(path)) = &baked {
+                    self.sounds.play(Sfx::Error);
+                    let t = self
+                        .tr
+                        .f("gui-theme-phoecord-bg-failed", &[("path", path.as_str())]);
+                    self.toast(ctx, t, Tone::Danger);
+                    return;
+                }
+
+                // The Phoenix side (task 3.1.3): `<data>/themes`, the folder
+                // `ui::themes_page::folder` and `ui::themes::select` watch (2.3.22, 2.3.24) —
+                // picking the theme there is the Phoenix half of "save to PhoeCord". Joined by
+                // hand, not through `themes_page` itself, since that module is behind the
+                // loader's `dll` feature (Windows hooking) this setup never turns on.
+                let dir = self.backend.mode.paths().data.join("themes");
+                let without_bg = phoecord_theme::to_toml(&s, None);
+                let id =
+                    match phoecord_loader::ui::themes::save_new(&dir, &s.theme_name, &without_bg) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            self.sounds.play(Sfx::Error);
+                            let t = self
+                                .tr
+                                .f("gui-theme-save-failed", &[("error", &e.to_string())]);
+                            self.toast(ctx, t, Tone::Danger);
+                            return;
+                        }
+                    };
+                if let Some(Ok(img)) = baked {
+                    // The toml above has no id to name the picture after yet; `save_new` just
+                    // claimed one, so the picture is saved now and the file rewritten with it.
+                    let name = format!("{id}.bg.png");
+                    if img.save(dir.join(&name)).is_ok() {
+                        let with_bg = phoecord_theme::to_toml(&s, Some(&name));
+                        let _ = std::fs::write(dir.join(format!("{id}.toml")), with_bg);
+                    }
+                }
+
+                // The Electron side: the same CSS `gui-theme-export` already builds, saved
+                // where the user keeps it (Vencord's QuickCSS or a BetterDiscord theme folder).
+                let Some(mut path) = rfd::FileDialog::new()
+                    .set_title(self.tr.t("gui-theme-phoecord-save"))
+                    .set_file_name(format!("{id}.css"))
+                    .add_filter("CSS", &["css"])
+                    .save_file()
+                else {
+                    self.sounds.play(Sfx::Success);
+                    let t = self.tr.f("gui-theme-phoecord-saved", &[("name", &id)]);
+                    self.toast(ctx, t, Tone::Ok);
+                    return;
+                };
+                if !path.to_string_lossy().to_lowercase().ends_with(".css") {
+                    path.as_mut_os_string().push(".css");
+                }
+                let res = std::fs::write(&path, cssgen::build_css(&s));
+                self.sounds.play(if res.is_ok() {
+                    Sfx::Success
+                } else {
+                    Sfx::Error
+                });
+                match res {
+                    Ok(()) => {
+                        let t = self.tr.f("gui-theme-phoecord-saved", &[("name", &id)]);
+                        self.toast(ctx, t, Tone::Ok);
+                    }
+                    Err(e) => {
+                        let t = self
+                            .tr
+                            .f("gui-theme-save-failed", &[("error", &e.to_string())]);
+                        self.toast(ctx, t, Tone::Danger);
+                    }
+                }
             }
             Action::Save => {
                 let Some(mut path) = rfd::FileDialog::new()
@@ -813,6 +892,30 @@ fn general(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
                 Some(1) => action = Some(Action::Save),
                 Some(2) => action = Some(Action::Reset),
                 _ => {}
+            }
+        },
+    );
+    group(
+        ui,
+        false,
+        &tr.t("gui-theme-phoecord"),
+        &tr.t("gui-theme-phoecord-hint"),
+        |ui| {
+            let save = tr.t("gui-theme-phoecord-save");
+            if Button::new(&save, Kind::Primary)
+                .icon(icon::DOWNLOAD_SIMPLE)
+                .show(ui)
+                .clicked()
+            {
+                action = Some(Action::SaveToPhoeCord);
+            }
+            let only = phoecord_theme::electron_only(st.s());
+            if !only.is_empty() {
+                ui.add_space(theme::S2);
+                widgets::muted(ui, tr.t("gui-theme-phoecord-electron-only"));
+                for key in only {
+                    widgets::muted(ui, format!("• {}", tr.t(key)));
+                }
             }
         },
     );

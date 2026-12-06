@@ -1220,3 +1220,17 @@ gui-theme-preview-online = online
 gui-theme-preview-msg1 = Just finished the new theme. The colours finally feel like home.
 gui-theme-preview-msg2 = lower the surface opacity and the wallpaper shows through. More in
 gui-theme-preview-msg3 = Same radius everywhere:
+
+# Saving as a PhoeCord theme (task 3.1.3): the Phoenix theme.toml next to the CSS.
+gui-theme-phoecord = Save to PhoeCord
+gui-theme-phoecord-hint = Writes the Phoenix side as a theme you pick in PhoeCord's own Themes page, then asks where to save the CSS for Electron clients.
+gui-theme-phoecord-save = Save to PhoeCord
+gui-theme-phoecord-saved = Saved as “{ $name }”. Pick it in PhoeCord's Themes page; the CSS is saved where you chose.
+gui-theme-phoecord-bg-failed = The background picture could not be read: { $path }
+gui-theme-phoecord-electron-only = Electron clients only (Vencord, BetterDiscord): PhoeCord's native palette has no colour for these.
+gui-theme-electron-only-font = Fonts, size and letter spacing
+gui-theme-electron-only-shape = Corner radius, button, avatar and message shape
+gui-theme-electron-only-scrollbar = Scrollbar style
+gui-theme-electron-only-animation = Hover animations and accent glow
+gui-theme-electron-only-custom-css = Your custom CSS
+gui-theme-electron-only-background = The background (pick “Image” to carry it over)

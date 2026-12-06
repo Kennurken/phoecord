@@ -1227,3 +1227,17 @@ gui-theme-preview-online = в сети
 gui-theme-preview-msg1 = Закончила новую тему. Цвета наконец ощущаются как дома.
 gui-theme-preview-msg2 = убавь непрозрачность поверхностей, и обои просвечивают. Подробнее в
 gui-theme-preview-msg3 = Одинаковый радиус везде:
+
+# Сохранение как темы PhoeCord (задача 3.1.3): theme.toml для Phoenix рядом с CSS.
+gui-theme-phoecord = Сохранить в PhoeCord
+gui-theme-phoecord-hint = Записывает тему для Phoenix — выбери её на странице тем PhoeCord — и спрашивает, куда сохранить CSS для Electron-клиентов.
+gui-theme-phoecord-save = Сохранить в PhoeCord
+gui-theme-phoecord-saved = Сохранено как «{ $name }». Выбери её на странице тем PhoeCord; CSS сохранён туда, куда ты указал.
+gui-theme-phoecord-bg-failed = Не удалось прочитать фоновую картинку: { $path }
+gui-theme-phoecord-electron-only = Только для Electron-клиентов (Vencord, BetterDiscord): в нативной палитре PhoeCord для этого нет цвета.
+gui-theme-electron-only-font = Шрифты, размер и межбуквенный интервал
+gui-theme-electron-only-shape = Радиус углов, форма кнопок, аватаров и сообщений
+gui-theme-electron-only-scrollbar = Стиль полосы прокрутки
+gui-theme-electron-only-animation = Анимации при наведении и свечение акцента
+gui-theme-electron-only-custom-css = Свой CSS
+gui-theme-electron-only-background = Фон (выбери «Картинка», чтобы перенести его)
