@@ -21,6 +21,9 @@
 //! * [`import`]: a Vencord CSS theme ([`crate::theme::import`]) saved as a new file in the
 //!   themes directory, so it then shows up in [`page`]. Mirrors `phoecord theme import`
 //!   (`phoecord-cli`), as a tab action instead of a command.
+//! * [`save_new`]: the same new-file-named-after step `import` uses, public so the setup's
+//!   PDSTheme editor (`phoecord-installer-gui`) writes its own `theme.toml` text straight into
+//!   the themes directory ("Save to PhoeCord", task 3.1.3) without going through CSS at all.
 
 use crate::theme::{Hsla, Theme, import};
 use std::fmt;
@@ -210,7 +213,10 @@ pub fn import(
 
 /// `text` as a new theme file in `dir`, named after `name` ([`slug`]). An id already in use gets
 /// `-2`, `-3`, …: an existing theme is never overwritten. Returns the id.
-pub(crate) fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
+///
+/// Public so the setup's "Save to PhoeCord" (task 3.1.3, `phoecord-installer-gui`) writes
+/// straight into the themes directory this crate already watches, the same way [`import`] does.
+pub fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
     std::fs::create_dir_all(dir)?;
     let base = slug(name);
     let mut id = base.clone();
