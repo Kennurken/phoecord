@@ -18,30 +18,62 @@
 //!   topped up from the next pages in the same direction (`crate::history::refill`, at most three
 //!   more `GET`s through `Host::rest`), so the client does not take a short page for the end of
 //!   the channel. A page that still comes back short (a long run of blocked messages, or the
-//!   extra `GET`s refused) can still stop the client loading further back.
+//!   extra `GET`s refused) can still stop the client loading further back. The refill's filter
+//!   combines this plugin's own with BlockKeywords' (the other history-filtering plugin,
+//!   [`State::hides_in_history`]), so a short page from one does not stop the other's refill and
+//!   a message the other hides does not come back in the extra pages (follow-up of PR #295,
+//!   ruling 2026-12-05).
 //!
 //! Vencord's `ignoreMessages` has no separate switch here: dropping the live message is always on.
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Relationship type of a blocked user.
 const BLOCKED: i64 = 2;
 
-#[derive(Default)]
-struct State {
+/// `blocked`/`ignored` plus the two settings this plugin's own history filter needs, cached here
+/// (updated from `Host::setting` only while this plugin's own events run) so `block_keywords`'s
+/// combined filter can read them too without a `Host` of its own ([`State::hides_in_history`]).
+pub(crate) struct State {
     blocked: HashSet<u64>,
     ignored: HashSet<u64>,
+    filter_history: bool,
+    with_ignored: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            blocked: HashSet::new(),
+            ignored: HashSet::new(),
+            filter_history: false,
+            with_ignored: true,
+        }
+    }
 }
 
 pub struct NoBlockedMessages {
     manifest: Manifest,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    /// `block_keywords`'s shared state, read only, to combine both plugins' history filters
+    /// (`combined_hide`); wired to the real instance in `builtin()`, a fresh default in tests.
+    block_keywords: Arc<Mutex<crate::block_keywords::State>>,
 }
 
 impl NoBlockedMessages {
     pub fn new() -> NoBlockedMessages {
+        NoBlockedMessages::with_store(Arc::default(), Arc::default())
+    }
+
+    /// `state` and `block_keywords` are shared with the live `BlockKeywords` plugin instance so
+    /// each plugin's `GET /channels/{id}/messages` handler sees the other's current filter
+    /// (`builtin()` wires both together; a test instance gets its own, so it sees neither).
+    pub(crate) fn with_store(
+        state: Arc<Mutex<State>>,
+        block_keywords: Arc<Mutex<crate::block_keywords::State>>,
+    ) -> NoBlockedMessages {
         NoBlockedMessages {
             manifest: {
                 let mut m = Manifest::new(
@@ -54,7 +86,30 @@ impl NoBlockedMessages {
                 m.vencord = Some("NoBlockedMessages".into());
                 m
             },
-            state: Mutex::new(State::default()),
+            state,
+            block_keywords,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `message` is hidden from history by this plugin or by `block_keywords` (the other
+    /// history-filtering plugin): both run on the same event, in some order, and only cover each
+    /// other's criteria when combined like this — otherwise a short page from one stops the
+    /// other's `history::refill` too early, and a user or keyword match the other plugin hides
+    /// reappears in the extra pages it fetches (follow-up of PR #295, ruling 2026-12-05).
+    fn combined_hide(&self, message: &Val, me: Option<u64>) -> bool {
+        let own = self
+            .lock()
+            .hides_in_history(message.id_at(&["author", "id"]));
+        own || {
+            let mut bk = self
+                .block_keywords
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            bk.hides(message, me)
         }
     }
 }
@@ -134,6 +189,13 @@ impl State {
             self.blocked.contains(&a) || (with_ignored && self.ignored.contains(&a))
         })
     }
+
+    /// [`State::hides`] with this plugin's own cached settings; `false` for everyone while
+    /// `filter_history` is off, so `block_keywords`'s combined filter sees nothing from a
+    /// disabled or history-untouched NoBlockedMessages.
+    pub(crate) fn hides_in_history(&self, author: Option<u64>) -> bool {
+        self.filter_history && self.hides(author, self.with_ignored)
+    }
 }
 
 fn filter_history(host: &dyn Host) -> bool {
@@ -171,7 +233,7 @@ impl Plugin for NoBlockedMessages {
                 let Some(d) = payload.get("d") else {
                     return Verdict::Pass;
                 };
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.lock();
                 match name {
                     "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                         if st.hides(d.id_at(&["author", "id"]), with_ignored(host)) {
@@ -192,27 +254,25 @@ impl Plugin for NoBlockedMessages {
                 body,
                 ..
             } if is_history(method, route) => {
-                if !filter_history(host) {
-                    return Verdict::Pass;
+                {
+                    let mut st = self.lock();
+                    st.filter_history = filter_history(host);
+                    st.with_ignored = with_ignored(host);
                 }
-                let with_ignored = with_ignored(host);
+                let me = host.self_id();
                 let Some(list) = body.as_list_mut() else {
                     return Verdict::Pass;
                 };
-                let mut hide = {
-                    let st = self.state.lock().unwrap();
-                    let (blocked, ignored) = (st.blocked.clone(), st.ignored.clone());
-                    move |m: &Val| {
-                        m.id_at(&["author", "id"]).is_some_and(|a| {
-                            blocked.contains(&a) || (with_ignored && ignored.contains(&a))
-                        })
-                    }
-                };
-                let kept: Vec<Val> = list.iter().filter(|m| !hide(m)).cloned().collect();
+                let kept: Vec<Val> = list
+                    .iter()
+                    .filter(|m| !self.combined_hide(m, me))
+                    .cloned()
+                    .collect();
                 if kept.len() == list.len() {
                     return Verdict::Pass;
                 }
                 let query = host.request_query();
+                let mut hide = |m: &Val| self.combined_hide(m, me);
                 *list =
                     crate::history::refill(host, route, query.as_deref(), list, kept, &mut hide);
                 Verdict::Changed
@@ -401,6 +461,84 @@ mod tests {
         assert_eq!(ids.len(), 50);
         assert!(ids.iter().all(|i| !i.is_multiple_of(5)));
         assert_eq!((ids[0], ids[49]), (149, 88));
+    }
+
+    /// Follow-up of PR #295 (ruling 2026-12-05): with both NoBlockedMessages (`filter_history`)
+    /// and BlockKeywords on, each plugin's `history::refill` must cover the other's criteria
+    /// too, whichever one runs first in the chain — otherwise a blocked author or a keyword
+    /// match the other plugin alone would have removed comes back in the extra pages, and a
+    /// page the other plugin already shortened makes this one skip its own refill.
+    #[test]
+    fn combines_with_block_keywords_so_neither_misses_the_others_filter() {
+        use crate::block_keywords::BlockKeywords;
+        use crate::testutil::Rec;
+
+        // Shared the same way `builtin()` wires the two live instances together.
+        let nb_state = Arc::<Mutex<State>>::default();
+        let bk_state = Arc::<Mutex<crate::block_keywords::State>>::default();
+        let chain = Chain::new(vec![
+            Box::new(NoBlockedMessages::with_store(
+                nb_state.clone(),
+                bk_state.clone(),
+            )),
+            Box::new(BlockKeywords::with_store(bk_state, nb_state)),
+        ]);
+
+        // Every 5th author is blocked, every 3rd message says "spam".
+        let item = |i: u64| {
+            let author = if i.is_multiple_of(5) { 10 } else { 11 };
+            let text = if i.is_multiple_of(3) { "spam" } else { "ok" };
+            format!(r#"{{"id":"{i}","author":{{"id":"{author}"}},"content":"{text}"}}"#)
+        };
+        let list = |ids: &mut dyn Iterator<Item = u64>| {
+            format!("[{}]", ids.map(item).collect::<Vec<_>>().join(","))
+        };
+        let mut h = Rec::default()
+            .with("filter_history", Val::Bool(true))
+            .with("blockedWords", Val::Str("spam".into()))
+            .answer(
+                "GET",
+                "/channels/9/messages?limit=100&before=101",
+                200,
+                &list(&mut (1..=100).rev()),
+            );
+        h.self_id = Some(999);
+        h.query = Some("limit=50&before=151".into());
+        dispatch(&chain, &mut h, READY); // declares author "10" blocked (type 2)
+        // A live message first, as in a running client, so BlockKeywords' own matchers are
+        // already warm before the history page: each plugin only ever refreshes itself from a
+        // correctly-scoped `Host`, so one plugin cannot warm the other's settings on its behalf.
+        dispatch(&chain, &mut h, &msg("MESSAGE_CREATE", "11"));
+
+        let mut history = j(&list(&mut (101..=150).rev()));
+        let out = chain.rest_response(&mut h, "GET", "/channels/9/messages", 200, &mut history);
+        assert_eq!(out, Outcome::Changed);
+
+        let kept = history.as_list();
+        assert_eq!(
+            kept.len(),
+            50,
+            "a short page from one plugin must not stop the other's refill: {kept:?}"
+        );
+        for m in kept {
+            assert_ne!(
+                m.id_at(&["author", "id"]),
+                Some(10),
+                "blocked author back: {m:?}"
+            );
+            assert_ne!(
+                m.str_at(&["content"]),
+                Some("spam"),
+                "keyword match back: {m:?}"
+            );
+        }
+        // Whichever plugin ran first did the whole job; the other saw nothing left to do.
+        assert_eq!(
+            h.rest_calls.len(),
+            1,
+            "fetched the extra page twice: {:?}",
+            h.rest_calls
+        );
     }
 
     #[test]

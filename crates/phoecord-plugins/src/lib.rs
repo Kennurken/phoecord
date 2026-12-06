@@ -827,6 +827,19 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let show_hidden_things_command = show_hidden_things.command();
     let experiments = experiments::Experiments::new();
     let experiments_command = experiments.command();
+    // Shared so each plugin's history filter (`GET /channels/{id}/messages`) sees the other's,
+    // combined in `history::refill` (follow-up of PR #295, ruling 2026-12-05).
+    let block_keywords_state = std::sync::Arc::<std::sync::Mutex<block_keywords::State>>::default();
+    let no_blocked_messages_state =
+        std::sync::Arc::<std::sync::Mutex<no_blocked_messages::State>>::default();
+    let block_keywords = block_keywords::BlockKeywords::with_store(
+        block_keywords_state.clone(),
+        no_blocked_messages_state.clone(),
+    );
+    let no_blocked_messages = no_blocked_messages::NoBlockedMessages::with_store(
+        no_blocked_messages_state,
+        block_keywords_state,
+    );
     let fake_deafen = fake_deafen::FakeDeafen::new();
     let fake_deafen_command = fake_deafen.command();
     let favorite_anything = favorite_anything::FavoriteAnything::new();
@@ -893,8 +906,8 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
             message_logger::shared_marks(),
         )),
         Box::new(i_love_spam::ILoveSpam::new()),
-        Box::new(no_blocked_messages::NoBlockedMessages::new()),
-        Box::new(block_keywords::BlockKeywords::new()),
+        Box::new(no_blocked_messages),
+        Box::new(block_keywords),
         Box::new(fake_profile_themes::FakeProfileThemes::new()),
         // After fake_profile_themes: with both on, it removes the fake colours of everyone else too.
         Box::new(no_profile_themes::NoProfileThemes::new()),

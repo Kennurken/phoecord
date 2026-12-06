@@ -2,9 +2,15 @@
 //!
 //! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. Messages
 //! are taken out on the way in:
-//! - `MESSAGE_CREATE` and `MESSAGE_UPDATE` that match are dropped, so the client never sees them;
+//! - a matching `MESSAGE_CREATE` is dropped, so the client never sees it;
+//! - a matching `MESSAGE_UPDATE` is turned into a `MESSAGE_DELETE` for the same id instead of
+//!   dropped: the client already shows the message from before the edit, so dropping only the
+//!   update would leave the old text on screen (follow-up of PR #295, ruling 2026-12-05);
 //! - `GET /channels/{id}/messages` answers lose the matching messages, and a full page is topped
-//!   up from the next pages (`crate::history::refill`), so scrolling back does not stop early.
+//!   up from the next pages (`crate::history::refill`), combined with NoBlockedMessages' own
+//!   filter so a short page from one does not stop the other's refill and a message the other
+//!   hides does not come back in the extra pages (same follow-up), so scrolling back does not
+//!   stop early.
 //!
 //! What is searched: the message text, with `checkEmbeds` also the embeds' title, description,
 //! author name, footer and fields, and the same parts of a forwarded message
@@ -26,7 +32,7 @@
 use crate::state::{Bounded, dispatch_data, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use regex::{Regex, RegexBuilder};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const PLUGIN_ID: &str = "block_keywords";
 const EVENTS: &[&str] = &["MESSAGE_CREATE", "MESSAGE_UPDATE"];
@@ -144,10 +150,22 @@ impl Matcher {
     }
 }
 
-struct State {
+/// `block_keywords`'s matchers and own-message cache, shared read-only with `no_blocked_messages`
+/// so its combined history filter can check them too ([`State::hides`]).
+pub(crate) struct State {
     options: Option<Options>,
     matchers: Vec<Matcher>,
     own: Bounded<u64, ()>,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            options: None,
+            matchers: Vec::new(),
+            own: Bounded::new(OWN_MESSAGES),
+        }
+    }
 }
 
 impl State {
@@ -177,7 +195,7 @@ impl State {
     }
 
     /// Whether `message` is hidden; `me` is the signed-in user.
-    fn hides(&mut self, message: &Val, me: Option<u64>) -> bool {
+    pub(crate) fn hides(&mut self, message: &Val, me: Option<u64>) -> bool {
         // Until "me" is known nothing is hidden, so your own messages never are.
         let Some(me) = me else {
             return false;
@@ -241,6 +259,16 @@ fn searchable(message: &Val, embeds: bool) -> String {
     parts.join("\n")
 }
 
+/// Replaces the event name and data of a gateway frame, keeping everything else (`s`, `op`).
+fn rewrite(payload: &mut Val, name: &str, data: Val) {
+    let t = payload
+        .get("t")
+        .map(|v| v.str_like(name))
+        .unwrap_or_else(|| Val::Str(name.into()));
+    payload.set("t", t);
+    payload.set("d", data);
+}
+
 /// `GET /channels/{id}/messages`.
 fn is_history(method: &str, route: &str) -> bool {
     let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
@@ -249,11 +277,25 @@ fn is_history(method: &str, route: &str) -> bool {
 
 pub struct BlockKeywords {
     manifest: Manifest,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    /// `no_blocked_messages`'s shared state, read only, to combine both plugins' history
+    /// filters (`combined_hide`); wired to the real instance in `builtin()`, a fresh default in
+    /// tests.
+    no_blocked: Arc<Mutex<crate::no_blocked_messages::State>>,
 }
 
 impl BlockKeywords {
     pub fn new() -> BlockKeywords {
+        BlockKeywords::with_store(Arc::default(), Arc::default())
+    }
+
+    /// `state` and `no_blocked` are shared with the live `NoBlockedMessages` plugin instance so
+    /// each plugin's `GET /channels/{id}/messages` handler sees the other's current filter
+    /// (`builtin()` wires both together; a test instance gets its own, so it sees neither).
+    pub(crate) fn with_store(
+        state: Arc<Mutex<State>>,
+        no_blocked: Arc<Mutex<crate::no_blocked_messages::State>>,
+    ) -> BlockKeywords {
         BlockKeywords {
             manifest: {
                 let mut m = Manifest::new(
@@ -265,16 +307,25 @@ impl BlockKeywords {
                 m.authors = vec!["Cheterin Group".into()];
                 m
             },
-            state: Mutex::new(State {
-                options: None,
-                matchers: Vec::new(),
-                own: Bounded::new(OWN_MESSAGES),
-            }),
+            state,
+            no_blocked,
         }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `message` is hidden from history by this plugin or by `no_blocked_messages` (the
+    /// other history-filtering plugin): see the identical method there for why both must combine.
+    fn combined_hide(&self, message: &Val, me: Option<u64>) -> bool {
+        self.lock().hides(message, me) || {
+            let author = message.id_at(&["author", "id"]);
+            self.no_blocked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .hides_in_history(author)
+        }
     }
 
     /// The state with matchers for the current settings; a notification when lines are invalid.
@@ -318,12 +369,31 @@ impl Plugin for BlockKeywords {
         match event {
             Event::Dispatch { name, payload, .. } if is_one_of(name, EVENTS) => {
                 let me = host.self_id();
-                let mut st = self.refreshed(host);
-                if st.hides(dispatch_data(payload), me) {
-                    Verdict::Drop
-                } else {
-                    Verdict::Pass
+                let hidden = self.refreshed(host).hides(dispatch_data(payload), me);
+                if !hidden {
+                    return Verdict::Pass;
                 }
+                if name == "MESSAGE_CREATE" {
+                    return Verdict::Drop;
+                }
+                // A MESSAGE_UPDATE that newly matches: the client already shows the message
+                // from before the edit, so dropping only the update would leave the old text
+                // on screen. Turn it into a MESSAGE_DELETE for the same id, as NoBlockedMessages
+                // and MessageLogger already do for their own kind of removal.
+                let d = dispatch_data(payload);
+                let (Some(id), Some(channel_id)) = (d.id_at(&["id"]), d.id_at(&["channel_id"]))
+                else {
+                    return Verdict::Drop;
+                };
+                let data = Val::Map(vec![
+                    (Val::Str("id".into()), Val::Str(id.to_string())),
+                    (
+                        Val::Str("channel_id".into()),
+                        Val::Str(channel_id.to_string()),
+                    ),
+                ]);
+                rewrite(payload, "MESSAGE_DELETE", data);
+                Verdict::Changed
             }
             Event::RestResponse {
                 method,
@@ -332,21 +402,20 @@ impl Plugin for BlockKeywords {
                 body,
             } if is_history(method, route) => {
                 let me = host.self_id();
+                drop(self.refreshed(host));
                 let Some(list) = body.as_list_mut() else {
                     return Verdict::Pass;
                 };
-                let kept: Vec<Val> = {
-                    let mut st = self.refreshed(host);
-                    if st.matchers.is_empty() {
-                        return Verdict::Pass;
-                    }
-                    list.iter().filter(|m| !st.hides(m, me)).cloned().collect()
-                };
+                let kept: Vec<Val> = list
+                    .iter()
+                    .filter(|m| !self.combined_hide(m, me))
+                    .cloned()
+                    .collect();
                 if kept.len() == list.len() {
                     return Verdict::Pass;
                 }
                 let query = host.request_query();
-                let mut hide = |m: &Val| self.lock().hides(m, me);
+                let mut hide = |m: &Val| self.combined_hide(m, me);
                 *list =
                     crate::history::refill(host, route, query.as_deref(), list, kept, &mut hide);
                 Verdict::Changed
@@ -386,7 +455,9 @@ mod tests {
     fn whole_words_any_case_and_commas() {
         let chain = Chain::new(vec![Box::new(BlockKeywords::new())]);
         let mut h = host("cat, spoiler\nбот");
-        let msg = |text: &str| format!(r#"{{"id":"5","author":{{"id":"2"}},"content":"{text}"}}"#);
+        let msg = |text: &str| {
+            format!(r#"{{"id":"5","channel_id":"9","author":{{"id":"2"}},"content":"{text}"}}"#)
+        };
         assert!(dropped(dispatch(
             &chain,
             &mut h,
@@ -399,12 +470,14 @@ mod tests {
             "MESSAGE_CREATE",
             &msg("no spoiler")
         )));
-        assert!(dropped(dispatch(
-            &chain,
-            &mut h,
-            "MESSAGE_UPDATE",
-            &msg("это Бот")
-        )));
+        // An update that newly matches turns into a delete, not a drop: the client already
+        // shows the pre-edit text, which a plain drop would leave on screen.
+        let mut update = frame("MESSAGE_UPDATE", &msg("это Бот"));
+        let out = chain.dispatch(&mut h, "MESSAGE_UPDATE", &mut update, &mut Vec::new());
+        assert_eq!(out, Outcome::Changed);
+        assert_eq!(update.str_at(&["t"]), Some("MESSAGE_DELETE"));
+        assert_eq!(update.str_at(&["d", "id"]), Some("5"));
+        assert_eq!(update.str_at(&["d", "channel_id"]), Some("9"));
         for clean in ["concat", "cats", "spoilers", "роботы", "nothing"] {
             assert_eq!(
                 dispatch(&chain, &mut h, "MESSAGE_CREATE", &msg(clean)),
