@@ -10,8 +10,11 @@
 //! Settings (`[plugins.keyword_notify]`, off by default):
 //! - `keywords` (list of strings, `[]`): one keyword per entry; an entry with line breaks is split
 //!   into lines. Matched in any case. An entry written `/source/flags` is a regular expression
-//!   (Rust `regex` syntax; flags `i`, `m`, `s`, and `g`, `y`, `u`, which change nothing here).
-//!   Entries starting with `#` are skipped.
+//!   (Rust `regex` syntax; flags `i`, `m`, `s`, and `g`, `y`, `u`, which change nothing here); an
+//!   entry that starts and later has a `/` but whose "flags" half is not one of those letters
+//!   (`/r/rust`) is kept as its own literal text instead. A notification names how many entries
+//!   are not valid regular expressions, once per change of the list (the other entries still
+//!   work). Entries starting with `#` are skipped.
 //! - `wholeWords` (`true`): "bird" matches "bird" but not "bluebird"; regexes match as written.
 //! - `scope` (`picked` or `all`; default `picked`): only the servers in `servers`, or every one.
 //! - `servers` (list of server ids, `[]`).
@@ -96,6 +99,13 @@ struct Keyword {
     matcher: Matcher,
 }
 
+/// Every letter a `/source/flags` entry's `flags` half may hold (doc comment above).
+fn known_flags(flags: &str) -> bool {
+    flags
+        .bytes()
+        .all(|b| matches!(b, b'i' | b'm' | b's' | b'g' | b'y' | b'u'))
+}
+
 /// `flags` of a `/source/flags` entry turned into a builder; `None` for an unknown letter.
 fn regex_entry(source: &str, flags: &str) -> Option<Result<Matcher, String>> {
     let mut b = RegexBuilder::new(source);
@@ -121,34 +131,45 @@ fn regex_entry(source: &str, flags: &str) -> Option<Result<Matcher, String>> {
     }))
 }
 
-fn parse(lines: &[String], whole_words: bool) -> Vec<Keyword> {
-    lines
+/// The keywords that compiled, and how many entries did not (a bad regex): the caller notifies
+/// once per settings change, as `notifyInvalidRegex` does for BlockKeywords.
+fn parse(lines: &[String], whole_words: bool) -> (Vec<Keyword>, usize) {
+    let mut invalid = 0;
+    let keywords = lines
         .iter()
         .flat_map(|l| l.lines())
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .take(MAX_KEYWORDS)
         .filter_map(|line| {
+            // `flags` must be letters this plugin understands: a non-regex entry that merely
+            // starts and has a later '/' (a path, a URL fragment, "/r/rust") is otherwise taken
+            // for a regex with an unsupported flag and silently dropped instead of matched as
+            // the plain text it is (follow-up of PR #295, ruling 2026-12-05).
             let as_regex = line
                 .strip_prefix('/')
                 .and_then(|r| r.rsplit_once('/'))
-                .filter(|(src, flags)| {
-                    !src.is_empty() && flags.bytes().all(|b| b.is_ascii_lowercase())
-                });
-            let matcher = match as_regex {
+                .filter(|(src, flags)| !src.is_empty() && known_flags(flags));
+            let result = match as_regex {
                 Some((src, flags)) => regex_entry(src, flags)?,
                 None => Matcher::compile(line, false, false).map(|mut m| {
                     m.whole_word = whole_words;
                     m
                 }),
+            };
+            match result {
+                Ok(matcher) => Some(Keyword {
+                    line: line.to_string(),
+                    matcher,
+                }),
+                Err(_) => {
+                    invalid += 1;
+                    None
+                }
             }
-            .ok()?;
-            Some(Keyword {
-                line: line.to_string(),
-                matcher,
-            })
         })
-        .collect()
+        .collect();
+    (keywords, invalid)
 }
 
 #[derive(Default)]
@@ -162,7 +183,11 @@ struct State {
     built_from: Option<(Vec<String>, bool)>,
 }
 
-fn list_setting(host: &dyn Host, key: &str) -> Vec<String> {
+/// `key`'s list setting, a `Val::List` as itself or a `Val::Str` split on `split_on`. A plain id
+/// list (`servers`) reads naturally with commas as well as newlines; `keywords` must split on
+/// newlines only, since a comma can be part of an entry's own text or regex (`/a{2,4}/`) and
+/// splitting on it there breaks the entry in two (follow-up of PR #295, ruling 2026-12-05).
+fn list_setting(host: &dyn Host, key: &str, split_on: &[char]) -> Vec<String> {
     match host.setting(key) {
         Some(Val::List(items)) => items
             .iter()
@@ -172,7 +197,7 @@ fn list_setting(host: &dyn Host, key: &str) -> Vec<String> {
                     .or_else(|| i.as_i64().map(|n| n.to_string()))
             })
             .collect(),
-        Some(Val::Str(s)) => s.split([',', '\n']).map(str::to_string).collect(),
+        Some(Val::Str(s)) => s.split(split_on).map(str::to_string).collect(),
         _ => Vec::new(),
     }
 }
@@ -181,7 +206,7 @@ fn watched(host: &dyn Host, guild: u64) -> bool {
     host.setting("scope")
         .and_then(|v| v.as_str().map(|s| s == "all"))
         .unwrap_or(false)
-        || list_setting(host, "servers")
+        || list_setting(host, "servers", &[',', '\n'])
             .iter()
             .any(|s| s.trim().parse::<u64>() == Ok(guild))
 }
@@ -195,16 +220,23 @@ fn snippet(content: &str) -> String {
 }
 
 impl State {
-    fn refresh(&mut self, host: &dyn Host) {
+    fn refresh(&mut self, host: &mut dyn Host) {
         let from = (
-            list_setting(host, "keywords"),
+            list_setting(host, "keywords", &['\n']),
             host.setting("wholeWords")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         );
         if self.built_from.as_ref() != Some(&from) {
-            self.keywords = parse(&from.0, from.1);
+            let (keywords, invalid) = parse(&from.0, from.1);
+            self.keywords = keywords;
             self.built_from = Some(from);
+            if invalid > 0 {
+                let n = invalid.to_string();
+                let title = host.t("keyword_notify-plugin-title", &[]);
+                let body = host.t("keyword_notify-invalid", &[("count", &n)]);
+                host.notify(&title, &body);
+            }
         }
         if !self.loaded {
             self.loaded = true;
@@ -497,11 +529,62 @@ mod tests {
     #[test]
     fn bad_regexes_and_odd_payloads_are_skipped() {
         let p = KeywordNotify::new();
+        // "/(unclosed/" does not compile (reported, once); "/x/q" has an unknown flag and is
+        // kept as its own literal text instead (follow-up of PR #295, ruling 2026-12-05).
         let mut h = host(&["/(unclosed/", "/x/q", "ok"]);
         for d in ["null", r#"{"id":"5","guild_id":"1","content":5}"#] {
             send(&p, &mut h, "MESSAGE_CREATE", d);
         }
         send(&p, &mut h, "MESSAGE_CREATE", &msg(6, 1, 2, "ok"));
-        assert_eq!(h.notes.len(), 1);
+        assert_eq!(h.notes.len(), 2, "{:?}", h.notes);
+        assert_eq!(h.notes[0].0, "KeywordNotify");
+        assert!(h.notes[0].1.contains('1'), "{:?}", h.notes[0]);
+    }
+
+    /// Follow-up of PR #295 (ruling 2026-12-05): a keyword that does not compile as a regex is
+    /// reported once, by count, the same as BlockKeywords' `notifyInvalidRegex`, instead of
+    /// being silently dropped.
+    #[test]
+    fn an_invalid_regex_is_reported_once_per_change_not_per_message() {
+        let p = KeywordNotify::new();
+        let mut h = host(&["/(unclosed/", "/also(bad/"]);
+        send(&p, &mut h, "MESSAGE_CREATE", &msg(1, 1, 2, "anything"));
+        send(&p, &mut h, "MESSAGE_CREATE", &msg(2, 1, 2, "anything else"));
+        assert_eq!(
+            h.notes,
+            vec![(
+                "KeywordNotify".to_string(),
+                "2 keyword(s) are not valid regular expressions and are skipped.".to_string()
+            )]
+        );
+    }
+
+    /// Follow-up of PR #295 (ruling 2026-12-05): a line that merely starts and later has a `/`
+    /// but is not meant as a regex (a subreddit name, a path) must still be kept, matched as its
+    /// own literal text, not silently dropped for looking like a regex with a bad flag.
+    #[test]
+    fn a_slash_delimited_entry_with_an_unknown_flag_is_kept_as_its_own_literal_text() {
+        let (kws, invalid) = parse(&["/r/rust".to_string()], true);
+        assert_eq!(kws.len(), 1);
+        assert_eq!(invalid, 0);
+        assert!(kws[0].matcher.is_match("check out /r/rust today"));
+        assert!(!kws[0].matcher.is_match("rust"));
+    }
+
+    /// Follow-up of PR #295 (ruling 2026-12-05): `keywords` typed as one string must split only
+    /// on newlines, never commas, since a comma can be part of an entry's own regex
+    /// (`/a{2,4}/`); splitting on it there breaks the entry into two invalid halves.
+    #[test]
+    fn keywords_given_as_one_string_split_only_on_newlines() {
+        let h = Rec::default().with("keywords", Val::Str("/a{2,4}/\ncat,dog".into()));
+        assert_eq!(
+            list_setting(&h, "keywords", &['\n']),
+            vec!["/a{2,4}/", "cat,dog"]
+        );
+        let (kws, invalid) = parse(&list_setting(&h, "keywords", &['\n']), true);
+        assert_eq!(kws.len(), 2);
+        assert_eq!(invalid, 0);
+        assert!(kws[0].matcher.is_match("aaaa"));
+        assert!(!kws[0].matcher.is_match("a"));
     }
 }

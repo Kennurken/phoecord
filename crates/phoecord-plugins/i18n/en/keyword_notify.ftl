@@ -1,4 +1,6 @@
 # KeywordNotify: the notification and `/phoecord keywords`.
+keyword_notify-plugin-title = KeywordNotify
+keyword_notify-invalid = { $count } keyword(s) are not valid regular expressions and are skipped.
 keyword_notify-title = "{ $text }" in { $place }
 keyword_notify-header = **Last keyword matches**
 keyword_notify-line = "{ $text }" in { $place }, { $author }: { $link }

@@ -1,4 +1,6 @@
 # KeywordNotify: the notification and `/phoecord keywords`.
+keyword_notify-plugin-title = KeywordNotify
+keyword_notify-invalid = Ключевых слов с ошибкой в регулярном выражении: { $count }; они пропущены.
 keyword_notify-title = «{ $text }» в { $place }
 keyword_notify-header = **Последние совпадения ключевых слов**
 keyword_notify-line = «{ $text }» в { $place }, { $author }: { $link }
