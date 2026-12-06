@@ -1879,6 +1879,37 @@ fn banner_probe_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Lo
     hooks.add(View::Profile, probe);
 }
 
+/// TEMPORARY, round 2 of the same banner lead (`hooks::banner_chain_probe`): raw detours on the
+/// banner chain's own first and last calls, by RVA (0.1.0.2208 only). Delete together with
+/// [`banner_probe_surface`] and `hooks::banner_chain_probe` once the live read is in.
+#[cfg(target_arch = "x86_64")]
+fn banner_chain_probe_surface(log: &Logger, base: usize) -> bool {
+    use crate::hooks::banner_chain_probe::{RVA_FIRST, RVA_LAST, prepare};
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let installed = match crate::hook::global().lock() {
+        // SAFETY: `base` is the running image's own base; both RVAs are static addresses read
+        // off the same 0.1.0.2208 image this is meant to run on only.
+        Ok(mut set) => unsafe { prepare(&mut set, base, out) }.and_then(|()| set.install_all()),
+        Err(_) => {
+            log.log("banner chain probe: off (hook set poisoned)");
+            return false;
+        }
+    };
+    match installed {
+        Ok(()) => {
+            log.log(&format!(
+                "banner chain probe: on (0x{RVA_FIRST:x}, 0x{RVA_LAST:x})"
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("banner chain probe: off ({e})"));
+            false
+        }
+    }
+}
+
 /// The profile's UI kit (2.4.9): with the style functions and their layout; buttons when the
 /// click functions are found, motion when the frame functions are.
 #[cfg(target_arch = "x86_64")]
@@ -3700,6 +3731,7 @@ fn install_view_wraps(
         let mut hooks = view_surfaces();
         profile_surface(&mut hooks, &scan, base, log);
         banner_probe_surface(&mut hooks, log);
+        banner_chain_probe_surface(log, base);
         // Before the overlay and the modals: the picture is the innermost layer.
         background_surface(&mut hooks, &scan, base, log);
         overlay_surface(&mut hooks, &scan, base, log);

@@ -29,6 +29,8 @@ pub mod attachment_size;
 pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
+/// TEMPORARY round 2 of the same banner lead: raw detours on the chain by RVA, not a feature.
+pub mod banner_chain_probe;
 /// TEMPORARY live probe for 2.4.16's open banner lead; not a feature, delete once answered.
 pub mod banner_probe;
 pub mod behaviour;
