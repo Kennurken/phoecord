@@ -77,24 +77,48 @@ mod install {
     use crate::hooks::detour::ProcessMemory;
     use crate::hooks::guard::LogFn;
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
     pub const RVA_FIRST: usize = 0x9b1704;
     pub const RVA_LAST: usize = 0xad7ba15;
-    /// Stop logging after this many calls of each, so two clicks don't flood the file if either
-    /// fires on every redraw rather than once per profile shown.
-    const MAX_LOGS: u32 = 8;
+    /// A hard stop regardless of dedup, so a genuinely pathological case (every call distinct)
+    /// still can't flood the file across a whole session.
+    const MAX_LOGS: u32 = 64;
 
     type Fn4 = unsafe extern "C" fn(usize, usize, usize, usize) -> usize;
+
+    /// A cheap, order-sensitive hash (FNV-1a), good enough to tell "the same bytes again" from
+    /// "something changed" — not a security hash, just a dedup key.
+    fn fingerprint(bytes: &[u8]) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
 
     static LOG: OnceLock<LogFn> = OnceLock::new();
     static ORIGINAL_FIRST: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL_LAST: AtomicUsize = AtomicUsize::new(0);
     static COUNT_FIRST: AtomicU32 = AtomicU32::new(0);
     static COUNT_LAST: AtomicU32 = AtomicU32::new(0);
+    /// The previous call's own argument fingerprint, so a redraw that repeats the exact same
+    /// call (same `rcx`/`rdx`/`r8`/`r9`) logs once, not once per frame; a real content change
+    /// (a different profile opened) always gets through.
+    static LAST_FIRST: AtomicU64 = AtomicU64::new(0);
+    static LAST_LAST: AtomicU64 = AtomicU64::new(0);
 
     unsafe extern "C" fn entry_first(rcx: usize, rdx: usize, r8: usize, r9: usize) -> usize {
-        if COUNT_FIRST.fetch_add(1, Ordering::Relaxed) < MAX_LOGS
+        let print = fingerprint(
+            [rcx, rdx, r8, r9]
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<u8>>()
+                .as_slice(),
+        );
+        if LAST_FIRST.swap(print, Ordering::Relaxed) != print
+            && COUNT_FIRST.fetch_add(1, Ordering::Relaxed) < MAX_LOGS
             && let Some(log) = LOG.get()
         {
             log(&format!(
@@ -110,12 +134,18 @@ mod install {
     }
 
     unsafe extern "C" fn entry_last(rcx: usize, rdx: usize, r8: usize, r9: usize) -> usize {
-        if COUNT_LAST.fetch_add(1, Ordering::Relaxed) < MAX_LOGS
+        let mem = ProcessMemory;
+        let mut bytes = vec![0u8; LAST_DUMP];
+        let readable = mem.read(rdx, &mut bytes);
+        // Fingerprint the pointed-at struct's own bytes, not the registers: `rdx` itself can
+        // differ (a different stack slot) while what it points at is identical, which is the
+        // common case across redraws of the same unchanged profile.
+        let print = fingerprint(&bytes);
+        if (!readable || LAST_LAST.swap(print, Ordering::Relaxed) != print)
+            && COUNT_LAST.fetch_add(1, Ordering::Relaxed) < MAX_LOGS
             && let Some(log) = LOG.get()
         {
-            let mem = ProcessMemory;
-            let mut bytes = vec![0u8; LAST_DUMP];
-            let dump = if mem.read(rdx, &mut bytes) {
+            let dump = if readable {
                 bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
             } else {
                 "unreadable".into()
