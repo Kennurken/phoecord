@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 3.1.3 (saving as a PhoeCord theme): the setup's themes tab has a "Save to PhoeCord" button next to the project actions. It writes a `theme.toml` straight into PhoeCord's own themes folder, so the theme shows up in PhoeCord's Themes page at once (pick it there to apply it), then asks where to save the matching CSS for Electron clients (Vencord, BetterDiscord). The accent, background and text colours map onto Phoenix's palette tokens (2.3.1), the same ones the Vencord importer (2.3.2) uses; a background picture has its blur and brightness baked into its own pixels first, since Phoenix cannot filter one at render time (3.1.4). Fonts, corner radius, button/avatar/message shape, the scrollbar style, animation and custom CSS have no Phoenix token at all and are listed under the button as Electron only. Not run on Phoenix (2.5.1).
+
 ## [0.9.1] - 2026-12-06
 
 PhoeCord's first on-screen features that survive a Phoenix update, and a batch of new plugins. The loader now finds its hook targets by how Discord's code flows instead of one build's bytes (`phoecord-sigs`), so it runs on Phoenix 0.1.0.2498 too; the app can download and install Discord's own supported build. Themes apply from the client's start, the app has a new sidebar look that fits down to 480 px, PinDMs and BetterFolders order the DM and server lists, CallTimer shows time in a voice call, the rest of PermissionsViewer and ViewIcons land, the setup gains PDSTheme's themes tab and editor, and thirteen new plugins arrive (2.4.23). Most of today's plugins are not yet run live on Phoenix (task 2.5.1).
