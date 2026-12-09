@@ -176,6 +176,8 @@ fn run() {
     #[cfg(target_arch = "x86_64")]
     configure_restart(&log);
     #[cfg(target_arch = "x86_64")]
+    configure_taskbar(&log);
+    #[cfg(target_arch = "x86_64")]
     configure_full_ready(&log);
     #[cfg(target_arch = "x86_64")]
     configure_access_gate(&log);
@@ -477,6 +479,20 @@ fn configure_restart(log: &Logger) {
         )),
         Err(e) => log.log(&format!("restart: off ({e})")),
     }
+}
+
+/// Pins made from the running Phoenix window start through `phoecord launch` (`taskbar`, #416).
+/// Only in a client a `phoecord launch` started and said where it is.
+#[cfg(target_arch = "x86_64")]
+fn configure_taskbar(log: &Logger) {
+    let Some(launcher) = std::env::var_os(crate::choice::ENV_LAUNCHER)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+    else {
+        return log.log("taskbar: off (not started by phoecord launch)");
+    };
+    // The window may not exist yet: the thread waits for it and logs the result itself.
+    crate::taskbar::start(launcher);
 }
 
 /// Logs what the early `access_gate` hook (2.4.26) did. Unlike `report_full_ready`, there is no
