@@ -27,24 +27,41 @@ use phoecord_transport::{
 };
 use std::sync::Arc;
 
-/// The engine of an in-process launch: every built-in plugin, the WASM packages in
-/// `<data>/plugins/`, enabled as `paths.config` says. A missing `config.toml` means the defaults
-/// (the loader never writes one); an unreadable one is an error, so a broken file does not
-/// silently turn every plugin off. A WASM runtime that does not start only turns packages off.
-pub fn engine_from(
-    paths: &Paths,
-    net: Arc<LoaderNet>,
-    log: &dyn Fn(&str),
-) -> Result<Arc<Engine>, String> {
-    let cfg = if paths.config.is_file() {
-        Config::load(&paths.config).map_err(|e| format!("{}: {e:#}", paths.config.display()))?
+/// `config.toml` as `paths.config` says. A missing file means the defaults (the loader never
+/// writes one); an unreadable one is an error, so a broken file does not silently turn every
+/// plugin off.
+fn read_config(paths: &Paths, log: &dyn Fn(&str)) -> Result<Config, String> {
+    if paths.config.is_file() {
+        Config::load(&paths.config).map_err(|e| format!("{}: {e:#}", paths.config.display()))
     } else {
         log(&format!(
             "{}: not found, the plugins run with their defaults",
             paths.config.display()
         ));
-        Config::default()
-    };
+        Ok(Config::default())
+    }
+}
+
+/// Logs which plugins an engine runs and where the list came from.
+fn log_enabled(engine: &Engine, paths: &Paths, log: &dyn Fn(&str)) {
+    let on = engine.chain.enabled_ids();
+    log(&format!(
+        "engine: {} plugin(s) on from {} ({})",
+        on.len(),
+        paths.config.display(),
+        on.join(", ")
+    ));
+}
+
+/// The engine of an in-process launch: every built-in plugin, the WASM packages in
+/// `<data>/plugins/`, enabled as `paths.config` says. A WASM runtime that does not start only
+/// turns packages off.
+pub fn engine_from(
+    paths: &Paths,
+    net: Arc<LoaderNet>,
+    log: &dyn Fn(&str),
+) -> Result<Arc<Engine>, String> {
+    let cfg = read_config(paths, log)?;
     // `Host::notify` also becomes a toast of the overlay (2.3.21).
     let notify = crate::hooks::overlay::notifier(crate::hooks::overlay::shared(), desktop_notify);
     let mut shared =
@@ -69,13 +86,7 @@ pub fn engine_from(
         }
         Err(e) => log(&format!("WASM plugins are off: {e:#}")),
     }
-    let on = engine.chain.enabled_ids();
-    log(&format!(
-        "engine: {} plugin(s) on from {} ({})",
-        on.len(),
-        paths.config.display(),
-        on.join(", ")
-    ));
+    log_enabled(&engine, paths, log);
     Ok(engine)
 }
 
