@@ -199,8 +199,8 @@ mod install {
             return;
         };
         // Switched off while running: the plugin no longer hears who leaves.
-        let enabled = crate::start::running()
-            .map(|t| t.engine().cfg().is_enabled(crate::ui::call_timer::ID))
+        let enabled = crate::start::engine()
+            .map(|e| e.cfg().is_enabled(crate::ui::call_timer::ID))
             .unwrap_or(true);
         if !enabled {
             return;

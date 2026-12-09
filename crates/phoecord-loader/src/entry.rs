@@ -3101,8 +3101,8 @@ fn call_timer_surface(
     // Switched off mid-call (the settings page, `/phoecord`): the plugin no longer hears the call
     // end, so the note is cleared here and the row goes with it.
     let enabled = || {
-        crate::start::running()
-            .map(|t| t.engine().cfg().is_enabled(crate::ui::call_timer::ID))
+        crate::start::engine()
+            .map(|e| e.cfg().is_enabled(crate::ui::call_timer::ID))
             .unwrap_or(true)
     };
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
@@ -3298,8 +3298,8 @@ fn spotify_player_surface(
     // Switched off mid-track (the settings page, `/phoecord`): the plugin hears nothing more, so
     // the note is cleared here and the card goes with it.
     let enabled = || {
-        crate::start::running()
-            .map(|t| t.engine().cfg().is_enabled(crate::ui::spotify_player::ID))
+        crate::start::engine()
+            .map(|e| e.cfg().is_enabled(crate::ui::spotify_player::ID))
             .unwrap_or(true)
     };
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
@@ -4062,8 +4062,8 @@ fn typing_row_surface(
     let rows = phoecord_plugins::typing_indicator::shared_rows();
     // Switched off mid-run: the plugin no longer hears messages, so nothing is shown.
     let enabled = || {
-        crate::start::running()
-            .map(|t| t.engine().cfg().is_enabled("typing_indicator"))
+        crate::start::engine()
+            .map(|e| e.cfg().is_enabled("typing_indicator"))
             .unwrap_or(true)
     };
     log.log("typing rows: TypingIndicator on");
