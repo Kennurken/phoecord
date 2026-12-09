@@ -182,6 +182,8 @@ impl RateLimiter {
 pub struct KvStore {
     dir: PathBuf,
     cache: HashMap<String, serde_json::Map<String, serde_json::Value>>,
+    /// `false` for a read-only host: [`KvStore::set`] then changes the memory copy only.
+    persist: bool,
 }
 
 impl KvStore {
@@ -189,6 +191,15 @@ impl KvStore {
         KvStore {
             dir: plugins_dir,
             cache: HashMap::new(),
+            persist: true,
+        }
+    }
+
+    /// A store that reads `kv.json` files but never writes one (see [`Shared::read_only`]).
+    pub fn memory_only(plugins_dir: PathBuf) -> KvStore {
+        KvStore {
+            persist: false,
+            ..KvStore::new(plugins_dir)
         }
     }
 
@@ -218,6 +229,9 @@ impl KvStore {
 
     pub fn set(&mut self, id: &str, key: &str, value: &Val) -> std::io::Result<()> {
         self.map(id).insert(key.to_string(), value.to_json());
+        if !self.persist {
+            return Ok(());
+        }
         let bytes = serde_json::to_vec_pretty(self.map(id))?;
         let path = self.file(id);
         std::fs::create_dir_all(path.parent().unwrap())?;
@@ -381,9 +395,17 @@ pub struct Shared {
     /// Where `Host::message_command` sends the client's own reply and edit commands (task
     /// 2.4.18): [`NoMessageCommands`] until a host that drives the client's UI puts its own here.
     pub message_commands: Arc<dyn MessageCommandSink>,
+    /// A host that only lets plugins learn (task 2.4.28): nothing is written to disk, nothing is
+    /// scheduled and no plugin is switched. Set by [`Shared::read_only`] alone.
+    read_only: bool,
 }
 
 impl Shared {
+    /// Whether this host is read-only (see [`Shared::read_only`]).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     /// Set the `--lang` value. `language` in the config and the OS language follow it.
     pub fn set_language_flag(&self, flag: Option<String>) {
         *self.lang_flag.write().unwrap() = flag;
@@ -422,6 +444,9 @@ impl Shared {
         &self,
         edit: impl FnOnce(&mut Config) -> Result<(), String>,
     ) -> Result<Config, String> {
+        if self.read_only {
+            return Err("this host is read-only".into());
+        }
         let path = &self.config_path;
         if path.as_os_str().is_empty() {
             return Err("no config file".into());
@@ -493,6 +518,24 @@ impl Shared {
         Shared::with_parts(plugins_dir, notifier, Box::new(desktop_speak), net)
     }
 
+    /// State for an observer that only lets plugins learn UI state from what the client decodes
+    /// (task 2.4.28): no network ([`NoNetwork`]), a silent notifier and speaker, and read-only.
+    /// `Host::kv_set` and `Host::append_data` succeed without touching the disk (the key/value
+    /// store keeps the value in memory), `Host::schedule` and `Host::set_plugin_enabled` fail,
+    /// and [`Shared::persist`] refuses, so the transport that owns the wire stays the only one
+    /// that writes, sends or tells the user anything.
+    pub fn read_only(plugins_dir: PathBuf) -> Shared {
+        let mut shared = Shared::with_parts(
+            plugins_dir.clone(),
+            Box::new(|_, _| {}),
+            Box::new(|_, _, _, _| Ok(())),
+            Arc::new(NoNetwork),
+        );
+        shared.kv = Mutex::new(KvStore::memory_only(plugins_dir));
+        shared.read_only = true;
+        shared
+    }
+
     fn with_parts(
         plugins_dir: PathBuf,
         notifier: Notifier,
@@ -522,6 +565,7 @@ impl Shared {
             os_lang: OnceLock::new(),
             modals: Arc::new(NoModals),
             message_commands: Arc::new(NoMessageCommands),
+            read_only: false,
         }
     }
 }
@@ -710,6 +754,9 @@ impl Host for ProxyHost<'_> {
     }
 
     fn schedule(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
+        if self.shared.read_only {
+            return Err("this host is read-only: nothing can be scheduled".into());
+        }
         self.shared
             .timers
             .schedule(&self.plugin, after_ms, tag, Instant::now())
@@ -724,6 +771,9 @@ impl Host for ProxyHost<'_> {
     }
 
     fn set_plugin_enabled(&mut self, id: &str, on: bool) -> Result<(), String> {
+        if self.shared.read_only {
+            return Err("this host is read-only: no plugin can be switched".into());
+        }
         self.shared.persist_enabled(id, on)
     }
 
@@ -752,6 +802,9 @@ impl Host for ProxyHost<'_> {
         use std::io::Write;
         if self.plugin.is_empty() || file.is_empty() || file.contains(['/', '\\']) || file == ".." {
             return Err(format!("invalid data file name {file:?}"));
+        }
+        if self.shared.read_only {
+            return Ok(());
         }
         let path = self.shared.plugins_dir.join(&self.plugin).join(file);
         let write = || -> std::io::Result<()> {
@@ -971,6 +1024,38 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
         assert_eq!(h2.kv_get("n"), Some(Val::Int(7)));
         assert!(dir.join("a").join("kv.json").exists());
         assert!(!dir.join("a").join("kv.json.tmp").exists());
+    }
+
+    #[test]
+    fn a_read_only_host_writes_nothing_and_schedules_nothing() {
+        let dir = temp("read-only");
+        let cfg_path = dir.join("config.toml");
+        let mut shared = Shared::read_only(dir.join("plugins"));
+        shared.config_path = cfg_path.clone();
+        assert!(shared.is_read_only());
+        let cfg = Config::default();
+        let mut h = ProxyHost::new(&shared, &cfg);
+        h.begin_plugin("p");
+        // The value is remembered for the session, so a plugin still reads back what it set.
+        h.kv_set("n", Val::Int(7));
+        assert_eq!(h.kv_get("n"), Some(Val::Int(7)));
+        h.append_data("log.jsonl", "{\"a\":1}").unwrap();
+        assert!(
+            h.append_data("../x", "l").is_err(),
+            "names are still checked"
+        );
+        assert!(h.schedule(10, "tag").is_err());
+        assert!(h.set_plugin_enabled("message_logger", true).is_err());
+        assert!(shared.persist_enabled("message_logger", true).is_err());
+        // Silent: no toast, no speech.
+        h.notify("title", "body");
+        assert_eq!(h.speak("hello", None, 1.0, 1.0), Ok(()));
+        assert!(h.rest("GET", "/users/@me", None).is_err());
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "nothing was written under the data dir"
+        );
+        assert!(!cfg_path.exists());
     }
 
     #[test]
