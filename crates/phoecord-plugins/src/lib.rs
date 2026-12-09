@@ -1116,6 +1116,54 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 }
 
 /// Every built-in plugin, in default run order.
+/// The built-in plugins the loader may run as an observer (task 2.4.28), by id.
+///
+/// On a proxy launch the proxy owns the wire and runs the whole chain; the loader, inside the
+/// client, only gets a read-only copy of each dispatch the client decodes, to fill the state its
+/// on-screen parts read. That copy is already what the proxy's chain produced, so a plugin may
+/// run in it only if all it does with a dispatch is record state for the loader's UI: no wire
+/// rewrite, nothing sent, nothing written, no network. Each one below was read for that:
+///
+/// - `blur_nsfw`: which channels are age-restricted and which messages carry media (the blur).
+/// - `call_timer`: when the user's own voice call began (the timer above the account panel).
+/// - `typing_indicator`: who is typing (the typing line).
+/// - `typing_tweaks`: the typing line's options, and the names model it shares.
+/// - `platform_indicators`: each user's status and platform (the dots on member rows).
+/// - `user_voice_show`: who is in which voice channel (the voice rows).
+/// - `server_list_indicators`: the unread and mention counts of the server list.
+/// - `force_owner_crown`: feeds the names model (its crown is drawn by the loader).
+/// - `reply_timestamp`: when a replied-to message was sent (the reply row).
+/// - `shiki_codeblocks`: the code blocks of each message (the highlight).
+/// - `show_timeout_duration`: each member's timeout end (the timeout line).
+/// - `user_messages_pronouns`: pronouns seen in messages (the line above a message).
+/// - `pin_dms`: the pinned direct messages, read once from `kv.json` on `READY` (the list order).
+///
+/// Left out on purpose:
+/// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
+///   second copy in the loader would read that update as an edit and corrupt its history.
+/// - `show_me_your_name`: it rewrites nicknames on the wire; behind the proxy they are already
+///   rewritten, so the loader's copy would take them for the real ones.
+/// - Everything whose loader UI acts through a click (the in-process transport only):
+///   `quick_reply`, `message_click_actions`, `spoiler_mode`, `silent_message_toggle`,
+///   `permissions_viewer`, `view_icons`, `show_connections`, `spotify_controls`.
+/// - Everything that needs the network (`translate`, `usrbg`, `decor`, ...) and every plugin that
+///   rewrites, drops or sends.
+pub const OBSERVER_PLUGINS: &[&str] = &[
+    "blur_nsfw",
+    "call_timer",
+    "typing_indicator",
+    "typing_tweaks",
+    "platform_indicators",
+    "user_voice_show",
+    "server_list_indicators",
+    "force_owner_crown",
+    "reply_timestamp",
+    "shiki_codeblocks",
+    "show_timeout_duration",
+    "user_messages_pronouns",
+    "pin_dms",
+];
+
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
     let silent = silent_message_toggle::SilentMessageToggle::with_armed(
         silent_message_toggle::shared_armed(),
@@ -1489,6 +1537,27 @@ impl Plugin for WithSettings {
 
 #[cfg(test)]
 mod tests {
+    /// The observer's allowlist names real built-in plugins, leaves MessageLogger out (the proxy
+    /// rewrites its delete), and holds nothing that reaches the network.
+    #[test]
+    fn the_observer_allowlist_is_sound() {
+        let plugins = super::builtin();
+        for id in super::OBSERVER_PLUGINS {
+            let p = plugins
+                .iter()
+                .find(|p| p.manifest().id == *id)
+                .unwrap_or_else(|| panic!("{id} is not a built-in plugin"));
+            assert!(p.manifest().fetch.is_empty(), "{id} declares fetch hosts");
+        }
+        let mut ids = super::OBSERVER_PLUGINS.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), super::OBSERVER_PLUGINS.len(), "an id twice");
+        for out in ["message_logger", "show_me_your_name", "translate"] {
+            assert!(!super::OBSERVER_PLUGINS.contains(&out), "{out} is in it");
+        }
+    }
+
     #[test]
     fn ids_are_unique() {
         let mut ids: Vec<_> = super::builtin()
