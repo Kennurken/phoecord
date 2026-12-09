@@ -17,6 +17,7 @@ use crate::{
         chat::PaneCommands,
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
+        mosaic::Mosaic,
         transport,
     },
 };
@@ -119,6 +120,9 @@ pub struct Targets {
     /// The server list's entry function and render (`locate::rail`); the plugin buttons under
     /// Home (2.4.24). Kept apart from [`Targets::report`] like `tweaks`.
     pub rail: Found<Rail>,
+    /// The message's media mosaic (`locate::mosaic::mosaic`), `func` and `child` as RVAs;
+    /// NoMosaic (2.4.15) detours `func`. Kept apart from [`Targets::report`] like `tweaks`.
+    pub mosaic: Found<Mosaic>,
 }
 
 /// The server list's entry function and render, with where its list state sits (RVAs and field
@@ -333,6 +337,7 @@ impl Targets {
                     pane_commands: Err(not_x86()),
                     user_menu: Err(not_x86()),
                     rail: Err(not_x86()),
+                    mosaic: Err(not_x86()),
                 };
             }
         };
@@ -413,10 +418,15 @@ impl Targets {
                     remeasure: rva(list.remeasure),
                 })
             }),
+            mosaic: crate::locate::mosaic::mosaic(ix).map(|m| Mosaic {
+                func: rva(m.func),
+                child: rva(m.child),
+                ..m
+            }),
         }
     }
 
-    /// `call_buttons`, `channel_sidebar`'s column and `pane_commands`, apart from [`Targets::report`] like
+    /// `call_buttons`, `channel_sidebar`'s column, `pane_commands` and `mosaic`, apart from [`Targets::report`] like
     /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
     pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
         vec![
@@ -465,6 +475,18 @@ impl Targets {
                 self.pane_commands
                     .as_ref()
                     .map(|p| format!("reply {:#010x}, edit {:#010x}", p.reply, p.edit))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "mosaic",
+                self.mosaic
+                    .as_ref()
+                    .map(|m| {
+                        format!(
+                            "{:#010x}, child {:#010x}, items +{:#x}/+{:#x}, stride {:#x}",
+                            m.func, m.child, m.items_ptr, m.items_len, m.stride
+                        )
+                    })
                     .map_err(Clone::clone),
             ),
         ]
