@@ -58,6 +58,10 @@ pub mod hooks;
 #[cfg(feature = "dll")]
 pub mod transport;
 
+/// The read-only gateway observer of a proxy launch: what the inflate hook feeds (task 2.4.28).
+#[cfg(feature = "dll")]
+pub mod observer;
+
 /// The in-process `Network` behind plugins' `rest` and `fetch` (task 2.2.7).
 #[cfg(feature = "dll")]
 pub mod net;
