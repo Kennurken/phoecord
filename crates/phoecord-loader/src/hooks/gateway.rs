@@ -123,11 +123,99 @@ pub fn dropped(s: Option<i64>) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// What the incoming gateway hook does to the frame once the sink has answered: the new frame
+/// text to write over the old one, or `None` to leave the frame as the client decoded it.
+///
+/// A `read_only` hook (the observer of a proxy launch, task 2.4.28) always leaves it: whatever
+/// the sink answered, the buffer is never changed. `Err` is why a changed frame could not be
+/// built (the frame then passes unchanged too).
+pub fn frame_after(
+    read_only: bool,
+    name: &str,
+    s: Option<i64>,
+    action: GatewayAction,
+) -> Result<Option<Vec<u8>>, String> {
+    if read_only {
+        return Ok(None);
+    }
+    match action {
+        GatewayAction::Pass => Ok(None),
+        GatewayAction::Drop => Ok(Some(dropped(s))),
+        GatewayAction::Replace(d) => rebuild(name, s, &d).map(Some),
+        GatewayAction::Rename { name: to, data } => rebuild(&to, s, &data)
+            .map(Some)
+            .map_err(|e| format!("{name} as {to}: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use phoecord_plugin_runtime::Chain;
     use phoecord_transport::{config::Config, host::Shared};
+
+    fn every_action() -> Vec<GatewayAction> {
+        vec![
+            GatewayAction::Pass,
+            GatewayAction::Drop,
+            GatewayAction::Replace(br#"{"id":"2"}"#.to_vec()),
+            GatewayAction::Rename {
+                name: "MESSAGE_UPDATE".into(),
+                data: br#"{"id":"2"}"#.to_vec(),
+            },
+            // Data that cannot be encoded: a read-only hook does not even look.
+            GatewayAction::Replace(b"not json".to_vec()),
+        ]
+    }
+
+    #[test]
+    fn a_read_only_hook_never_has_a_new_frame_whatever_the_sink_says() {
+        for action in every_action() {
+            assert_eq!(
+                frame_after(true, "MESSAGE_DELETE", Some(7), action),
+                Ok(None)
+            );
+        }
+    }
+
+    #[test]
+    fn a_writing_hook_builds_the_frame_the_sink_asked_for() {
+        assert_eq!(
+            frame_after(false, "T", Some(7), GatewayAction::Pass),
+            Ok(None)
+        );
+        let dropped = frame_after(false, "T", Some(7), GatewayAction::Drop)
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8(dropped).unwrap().contains(DROPPED_EVENT));
+        let renamed = frame_after(
+            false,
+            "MESSAGE_DELETE",
+            Some(7),
+            GatewayAction::Rename {
+                name: "MESSAGE_UPDATE".into(),
+                data: br#"{"id":"2"}"#.to_vec(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&renamed).unwrap();
+        assert_eq!(
+            (v["t"].as_str(), v["s"].as_i64()),
+            (Some("MESSAGE_UPDATE"), Some(7))
+        );
+        let err = frame_after(
+            false,
+            "A",
+            None,
+            GatewayAction::Rename {
+                name: "B".into(),
+                data: b"x".to_vec(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.starts_with("A as B: "), "{err}");
+    }
 
     fn engine(cfg: &str) -> Engine {
         let dir = std::env::temp_dir().join(format!("phoecord-test-gwsend-{}", std::process::id()));

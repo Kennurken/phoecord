@@ -26,7 +26,7 @@
 
 use super::abi::Memory;
 use super::detour::ProcessMemory;
-use super::gateway::{DROPPED_EVENT, GatewayAction, dropped, rebuild, split_dispatch};
+use super::gateway::{DROPPED_EVENT, GatewayAction, frame_after, split_dispatch};
 use super::guard::{Breaker, LogFn};
 use crate::hook::{HookError, HookSet};
 use phoecord_core::Val;
@@ -52,6 +52,9 @@ struct State {
     sink: Box<dyn DispatchSink>,
     log: LogFn,
     breaker: Breaker,
+    /// The observer of a proxy launch (task 2.4.28): the sink only learns from the frame. Nothing
+    /// is changed, dropped or stashed, and the buffer is never written.
+    read_only: bool,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -95,10 +98,40 @@ pub unsafe fn prepare(
     sink: Box<dyn DispatchSink>,
     log: LogFn,
 ) -> Result<(), HookError> {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { prepare_with(set, target, sink, log, false) }
+}
+
+/// [`prepare`] for the observer of a proxy launch (task 2.4.28): the same detour, read-only. The
+/// sink sees each dispatch the client decodes, whatever it answers is ignored, the frame buffer is
+/// never written and nothing is kept for the per-frame handler, so the proxy's wire is untouched.
+///
+/// # Safety
+/// The same as [`prepare`].
+pub unsafe fn prepare_read_only(
+    set: &mut HookSet,
+    target: usize,
+    sink: Box<dyn DispatchSink>,
+    log: LogFn,
+) -> Result<(), HookError> {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { prepare_with(set, target, sink, log, true) }
+}
+
+/// # Safety
+/// The same as [`prepare`].
+unsafe fn prepare_with(
+    set: &mut HookSet,
+    target: usize,
+    sink: Box<dyn DispatchSink>,
+    log: LogFn,
+    read_only: bool,
+) -> Result<(), HookError> {
     let state = State {
         sink,
         log,
         breaker: Breaker::new("gateway_dispatch"),
+        read_only,
     };
     if STATE.set(state).is_err() {
         return Err(HookError::Detour(
@@ -189,6 +222,10 @@ fn observe(state: &State, out: usize) {
         return;
     }
     let (action, before, after) = state.sink.dispatch(&name, &d);
+    if state.read_only {
+        // The sink has learned what it wanted; the frame goes to the client as it came.
+        return;
+    }
     if super::gateway_frame::active() {
         stash(before, after);
     } else if !before.is_empty() || !after.is_empty() {
@@ -199,25 +236,14 @@ fn observe(state: &State, out: usize) {
             )
         });
     }
-    let new = match action {
-        GatewayAction::Pass => return,
-        GatewayAction::Drop => dropped(s),
-        GatewayAction::Replace(d) => match rebuild(&name, s, &d) {
-            Ok(f) => f,
-            Err(e) => {
-                return once(state, LOG_ENCODE, || {
-                    format!("gateway_dispatch: {e}; event passes unchanged")
-                });
-            }
-        },
-        GatewayAction::Rename { name: to, data } => match rebuild(&to, s, &data) {
-            Ok(f) => f,
-            Err(e) => {
-                return once(state, LOG_ENCODE, || {
-                    format!("gateway_dispatch: {name} as {to}: {e}; event passes unchanged")
-                });
-            }
-        },
+    let new = match frame_after(state.read_only, &name, s, action) {
+        Ok(Some(f)) => f,
+        Ok(None) => return,
+        Err(e) => {
+            return once(state, LOG_ENCODE, || {
+                format!("gateway_dispatch: {e}; event passes unchanged")
+            });
+        }
     };
     if new.len() > cap {
         return once(state, LOG_TOO_BIG, || {
