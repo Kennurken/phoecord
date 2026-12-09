@@ -70,8 +70,17 @@ Run 2026-12-10 on a Windows machine with a Russian UI (`ru-RU`): Phoenix 0.1.0.2
 ### 14. ClientTheme after a reopen and a restart (2.3.22) — PASS for the log, colours not checked by eye
 A theme picked in PhoeCord's page stays after the settings close and after Ctrl+R (`theme: installed: N colours themed` again after the restart). `colour remap: on 1 copy of the colour builder, 0 entries` is still logged with High Contrast, so bug 4 stays open until the colours are checked on screen.
 
+### 15. Checks 1, 2, 3, 6 and 10 again, with the 2498 table — PASS
+PhoeCord 0.9.7 built from `main` at `79fbb912`, the fresh loader copied over `version.dll`.
+- 1. `phoecord check %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe`: signature table 0.1.0.2498, 80 of 80 found; typed locators 3 of 5; structural 16 of 16; exit 0 (batch 1: no table, exit error).
+- 2. With `--no-addresses`: the same counts, no addresses or offsets printed, exit 0.
+- 3. Typed locators: `settings_page` is now found; `gateway_registry` and `colour_builder` as before; `http_send` and `allocator` are still not found as typed locators and stay covered by the structural `http_send` and `rust_alloc`.
+- 6. `loader.log`: `client build: version 0.1.0.2498 .text sha256 150b5198… (detected in 430 ms)`, `using signature table 0.1.0.2498`; `launch.log`, same pid: `loader connected: build 0.1.0.2498, hash 150b5198…, UI layer on (loader 0.9.7, ...)`. Both say the UI layer is on: bug 2 does not reproduce with the table.
+- 10. `launched with transport proxy`, `network: through the proxy for this launch`, `ipc: reported to the proxy (attempt 1)`, loader 0.9.7. UI hooks still off: `view wrap: without the avatar and the text fields (layouts of build 0.1.0.2498 not adapted yet (2.5.1))`, and, from one missing locator `element_image_into_any` (no signature for 2498): `background: off (...)` and `typing rows: no avatars (...)`.
+
 ## Found in batch 2
 5. `phoecord setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `phoecord launch` (#434).
 6. `settings_page`'s modal test read English text while the page follows the system language, so `check.ps1` failed on a Russian UI (#431).
+7. `element_image_into_any` has no signature for 0.1.0.2498, so the chat background and the avatars in the typing rows stay off (check 15).
 
-Still not run: checks 1, 2, 3, 6, 10 again with the table; check 7 and the checks that need a write (SilentTyping, ClearURLs, MessageClickActions); the Install tab; bugs 1–3 as written.
+Bug 2 is closed by check 15 (it came from the missing table). Still not run: check 7 and the checks that need a write (SilentTyping, ClearURLs, MessageClickActions); the Install tab; bugs 1–3 as written.
