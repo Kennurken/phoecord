@@ -90,6 +90,26 @@ pub fn engine_from(
     Ok(engine)
 }
 
+/// The engine of a proxy launch (task 2.4.28): it only watches. The proxy owns the wire and runs
+/// the whole chain; this one is fed a read-only copy of each dispatch the client decodes and runs
+/// just [`phoecord_plugins::OBSERVER_PLUGINS`], the ones that record state for the loader's UI,
+/// enabled as `paths.config` says (the loader never writes it). Its host has no network, no
+/// toasts, no speech, no modals and no message commands, writes nothing to disk and schedules
+/// nothing ([`Shared::read_only`]). No WASM packages: a package is not known to be harmless.
+pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Result<Arc<Engine>, String> {
+    let cfg = read_config(paths, log)?;
+    let shared = Shared::read_only(paths.data.join("plugins"));
+    let engine = Arc::new(Engine::new_observer(
+        Chain::new(phoecord_plugins::builtin()),
+        shared,
+        cfg,
+        phoecord_plugins::OBSERVER_PLUGINS,
+    ));
+    phoecord_plugins::register_strings(&engine.shared.strings);
+    log_enabled(&engine, paths, log);
+    Ok(engine)
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use windows::{running, start};
 
@@ -350,6 +370,48 @@ mod tests {
         std::fs::write(&p.config, "[plugins.no_track]\nenabled = true\n").unwrap();
         let engine = engine_from(&p, Arc::new(LoaderNet::new()), &log).unwrap();
         assert!(engine.chain.enabled_ids().iter().any(|id| id == "no_track"));
+    }
+
+    #[test]
+    fn the_observer_runs_only_the_allowlist_from_the_config() {
+        let p = paths("observer");
+        std::fs::write(
+            &p.config,
+            "[plugins.blur_nsfw]\nenabled = true\n[plugins.message_logger]\nenabled = true\n\
+             [plugins.no_track]\nenabled = true\n",
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&p.config).unwrap();
+        let (_, log) = lines();
+        let engine = observer_engine_from(&p, &log).unwrap();
+        let on = engine.chain.enabled_ids();
+        assert!(on.iter().any(|id| id == "blur_nsfw"), "{on:?}");
+        assert!(!on.iter().any(|id| id == "message_logger"), "{on:?}");
+        assert!(!on.iter().any(|id| id == "no_track"), "{on:?}");
+        assert!(
+            on.iter()
+                .all(|id| phoecord_plugins::OBSERVER_PLUGINS.contains(&id.as_str())),
+            "{on:?}"
+        );
+        assert!(engine.shared.is_read_only());
+        assert!(!engine.shared.net.signed_in(), "no network");
+        assert_eq!(std::fs::read_to_string(&p.config).unwrap(), before);
+        assert!(!p.data.exists(), "nothing written under the data dir");
+    }
+
+    #[test]
+    fn the_observer_follows_a_switch_off_in_the_config() {
+        let p = paths("observer-off");
+        std::fs::write(&p.config, "[plugins.blur_nsfw]\nenabled = false\n").unwrap();
+        let (_, log) = lines();
+        let engine = observer_engine_from(&p, &log).unwrap();
+        assert!(
+            !engine
+                .chain
+                .enabled_ids()
+                .iter()
+                .any(|id| id == "blur_nsfw")
+        );
     }
 
     #[test]
