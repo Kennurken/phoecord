@@ -4829,69 +4829,91 @@ fn install_colour_remap(
 
 /// The live reload of `theme.toml` (2.3.1): a thread of our own polls the file and hands every
 /// change to the theme hook, which applies it at the next overlay render (the structural hook,
-/// 2.4.20) or the accessor's next call (its fallback).
+/// 2.4.20) or the accessor's next call (its fallback). The themes picker polls the same watcher
+/// right after it writes the file ([`crate::theme::RELOAD`]), so the theme just picked is the one
+/// its click's frame draws, not the one picked before it.
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn watch_theme(path: std::path::PathBuf) {
-    use crate::hooks::colour_remap::set_remap;
-    use crate::hooks::theme::{ID, set_theme};
-    use crate::theme::{Change, POLL_INTERVAL, Remap, Theme, ThemeWatcher};
-    let mut watcher = ThemeWatcher::new(&path);
+    use crate::hooks::theme::ID;
+    use crate::theme::{POLL_INTERVAL, ThemeWatcher};
+    use std::sync::{Arc, Mutex, PoisonError};
+    let watcher = Arc::new(Mutex::new(ThemeWatcher::new(&path)));
     // The file as `install_theme` just loaded it: only later changes count.
-    let _ = watcher.poll();
+    let _ = watcher
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .poll();
+    let picker = watcher.clone();
+    crate::theme::RELOAD.set(Box::new(move || {
+        let mut watcher = picker.lock().unwrap_or_else(PoisonError::into_inner);
+        poll_theme(&mut watcher, &Logger::from_env());
+    }));
     let spawned = std::thread::Builder::new()
         .name("phoecord-theme".into())
         .spawn(move || {
             let log = Logger::from_env();
             loop {
                 std::thread::sleep(POLL_INTERVAL);
-                match watcher.poll() {
-                    None => {}
-                    Some(Change::Loaded(Ok((theme, problems)))) => {
-                        for p in problems {
-                            log.log(&format!(
-                                "{ID}: {}: {}: {}",
-                                path.display(),
-                                p.key,
-                                p.reason
-                            ));
-                        }
-                        match crate::hooks::mana_theme::set_theme(&theme) {
-                            Some(unknown) => log_unknown_tokens(&log, &unknown),
-                            None => {
-                                set_theme(&theme);
-                            }
-                        }
-                        set_remap(&theme.remap);
-                        apply_background(&theme, &log);
-                        log.log(&format!(
-                            "{ID}: \"{}\" loaded ({} palette colours, {} [remap] entries)",
-                            theme.name,
-                            theme.colors.len(),
-                            theme.remap.len()
-                        ));
-                    }
-                    Some(Change::Loaded(Err(e))) => {
-                        log.log(&format!(
-                            "{ID}: {}: {e} (the current theme stays)",
-                            path.display()
-                        ));
-                    }
-                    Some(Change::Removed) => {
-                        if crate::hooks::mana_theme::set_theme(&Theme::default()).is_none() {
-                            set_theme(&Theme::default());
-                        }
-                        set_remap(&Remap::default());
-                        apply_background(&Theme::default(), &log);
-                        log.log(&format!(
-                            "{ID}: {} removed: the client's own colours",
-                            path.display()
-                        ));
-                    }
-                }
+                let mut watcher = watcher.lock().unwrap_or_else(PoisonError::into_inner);
+                poll_theme(&mut watcher, &log);
             }
         });
     if let Err(e) = spawned {
         Logger::from_env().log(&format!("{ID}: no live reload ({e})"));
+    }
+}
+
+/// Looks at the theme file once and applies what changed: by the live reload's thread, and by the
+/// themes picker on the client's UI thread.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn poll_theme(watcher: &mut crate::theme::ThemeWatcher, log: &Logger) {
+    use crate::hooks::colour_remap::set_remap;
+    use crate::hooks::theme::{ID, set_theme};
+    use crate::theme::{Change, Remap, Theme};
+    let path = watcher.path().to_path_buf();
+    match watcher.poll() {
+        None => {}
+        Some(Change::Loaded(Ok((theme, problems)))) => {
+            for p in problems {
+                log.log(&format!(
+                    "{ID}: {}: {}: {}",
+                    path.display(),
+                    p.key,
+                    p.reason
+                ));
+            }
+            match crate::hooks::mana_theme::set_theme(&theme) {
+                Some(unknown) => log_unknown_tokens(log, &unknown),
+                None => {
+                    set_theme(&theme);
+                }
+            }
+            set_remap(&theme.remap);
+            apply_background(&theme, log);
+            log.log(&format!(
+                "{ID}: \"{}\" loaded ({} palette colours, {} [remap] entries)",
+                theme.name,
+                theme.colors.len(),
+                theme.remap.len()
+            ));
+        }
+        Some(Change::Loaded(Err(e))) => {
+            log.log(&format!(
+                "{ID}: {}: {e} (the current theme stays)",
+                path.display()
+            ));
+        }
+        Some(Change::Removed) => {
+            if crate::hooks::mana_theme::set_theme(&Theme::default()).is_none() {
+                set_theme(&Theme::default());
+            }
+            set_remap(&Remap::default());
+            apply_background(&Theme::default(), log);
+            log.log(&format!(
+                "{ID}: {} removed: the client's own colours",
+                path.display()
+            ));
+        }
     }
 }
 
