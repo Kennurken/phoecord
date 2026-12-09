@@ -365,11 +365,13 @@ fn analyze(log: &Logger) -> Option<Report> {
     report_send_text(log, sigs);
     if kind == version::ClientKind::Phoenix {
         let found = report_network_plan(log, sigs, text, &v, image_len());
-        if let Some(l) = launched
+        match launched
             .as_ref()
             .filter(|l| l.mode == crate::choice::Mode::InProcess)
         {
-            start_in_process(l, found, &v.text_hash);
+            Some(l) => start_in_process(l, found, &v.text_hash),
+            // The proxy keeps the wire; the loader still learns from the dispatches (2.4.28).
+            None => install_gateway_observer(log, &found),
         }
         menu = install_context_menus(log, sigs, text, &v);
         patched = install_behaviour_patches(log, sigs, text, &v);
@@ -5306,6 +5308,66 @@ fn start_in_process(
     {
         let _ = (launched, found, text_hash);
         Logger::from_env().log("in-process: not on this architecture; nothing hooked");
+    }
+}
+
+/// A launch on the proxy transport (task 2.4.28): the gateway inflate hook goes in read-only, and
+/// the loader's own observer engine ([`crate::start::observer_engine_from`]) is handed each
+/// dispatch the client decodes, so the UI parts fed by plugin state have data on a build where the
+/// in-process transport cannot start. Nothing is changed, dropped, sent, written or notified: the
+/// proxy keeps the wire. No `send` or `poll` detour, never marks the build failed, and never runs
+/// when the in-process transport started (the caller only gets here for a launch that did not
+/// choose it).
+fn install_gateway_observer(log: &Logger, found: &crate::hooks::found::HookPlan) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let off = |why: &str| log.log(&format!("gateway observer: off ({why})"));
+        let inflate = match &found.inflate {
+            Ok(f) => f.rva,
+            Err(e) => return off(&e.to_string()),
+        };
+        let paths = phoecord_transport::config::Paths::resolve();
+        let out: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let engine = match crate::start::observer_engine_from(&paths, &*out) {
+            Ok(e) => e,
+            Err(e) => return off(&format!("cannot build the engine: {e}")),
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            return off("hook set poisoned");
+        };
+        let sink = crate::observer::ObserverSink::with_config(
+            engine.clone(),
+            paths.config.clone(),
+            out.clone(),
+        );
+        // SAFETY: `base + inflate` is the unique match of the `gateway_inflate` locator inside
+        // this image.
+        let prepared = unsafe {
+            crate::hooks::gateway_recv::prepare_read_only(
+                &mut set,
+                base + inflate as usize,
+                Box::new(sink),
+                out,
+            )
+        };
+        match prepared.and_then(|()| set.install_all()) {
+            Ok(()) => {
+                crate::start::set_observer(engine);
+                log.log(
+                    "gateway observer: read-only gateway inflate hook installed; the loader's plugins see dispatches, the proxy keeps the wire",
+                );
+            }
+            Err(e) => off(&e.to_string()),
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = found;
+        log.log("gateway observer: off (not on this architecture)");
     }
 }
 

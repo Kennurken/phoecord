@@ -19,8 +19,11 @@
 //! Two seams are left for other tasks, both documented here and not called yet:
 //!
 //! - [`Launched::from_env`]: the loader reads its mode. In `proxy` mode it must not install the
-//!   network hooks (the traffic would pass the plugin chain twice) and does the UI only; in
-//!   `in-process` mode it runs the `Engine` itself and reads `config.toml` (2.2.7).
+//!   network hooks (the traffic would pass the plugin chain twice) and does the UI only, with one
+//!   exception (2.4.28): the gateway inflate hook goes in read-only, feeding the loader's own
+//!   observer engine (the plugins that only record UI state), so the UI has data on a build where
+//!   in-process cannot start; it changes, drops, sends and writes nothing. In `in-process` mode
+//!   the loader runs the `Engine` itself and reads `config.toml` (2.2.7).
 //! - [`mark_failed`]: a hook that fails to install or panics during an in-process session marks
 //!   the build failed, so the next launch goes straight to the proxy until the signature folder
 //!   changes (ruling, 2026-11-26). Written from inside the loader once the detours exist (2.2.2,
