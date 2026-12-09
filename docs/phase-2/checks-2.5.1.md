@@ -1,4 +1,4 @@
-# Checks run for task 2.5.1 (batch 1)
+# Checks run for task 2.5.1 (batches 1 and 2)
 
 Run 2026-12-06 on the owner's machine: Windows 11, Phoenix 0.1.0.2498 (`.text` sha256 `150b5198…2eec82dadf`), PhoeCord 0.9.1 (CLI built from `main` at `a32930c1`). Nothing was written to the user's Discord account. The 2.5.1 row in `README.md` stays open; each check below is one item taken out of it. "No table" means `main` has no signature table for 2498 yet (PR #311 adds it).
 
@@ -53,3 +53,25 @@ Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" 
 2. `launch.log` reports `UI layer on` while the loader runs with the UI layer off on a build with no table (checks 6, 10).
 3. A worktree-built `phoecord.exe` starts Phoenix without the loader (check 10c): expected by design, but the message is the only hint.
 4. Theme `light` and `high-contrast` remap 0 colours on 2498 (checks 8, 9): to be looked at by eye.
+
+# Batch 2 (2026-12-10)
+
+Run 2026-12-10 on a Windows machine with a Russian UI (`ru-RU`): Phoenix 0.1.0.2498, PhoeCord 0.9.7 built from `main` with #428 (2.4.28, 2.4.29), proxy transport, `loader.log` says `using signature table 0.1.0.2498`. Nothing was written to the user's Discord account.
+
+### 11. Gateway observer on the proxy transport (2.4.28) — PASS
+`gateway observer: read-only gateway inflate hook installed; the loader's plugins see dispatches, the proxy keeps the wire`. A `config.toml` broken mid-run logs `...: TOML parse error ...; keeping the settings in force`; fixed, `config.toml changed, N plugin(s) on (...)` within about 20 s, no restart. With PlatformIndicators, CallTimer, TypingIndicator and ShowMeYourName on, after Ctrl+R: platform icons, the call timer, the typing line and the real names show; nothing doubled. Not done: the media probe's `messages-with-media-known`.
+
+### 12. Taskbar pin of a running Phoenix (2.4.29) — PASS
+`taskbar: pins of this window start through <phoecord.exe>`; a pin made from that window starts Phoenix with the loader and no access screen. A pin made earlier, or from a window running an older loader, starts plain `Discord.exe`. Phoenix started from Discord's own shortcut loads the system `version.dll` and writes nothing to `loader.log`, so `taskbar: off` and `restart: off` are not logged there.
+
+### 13. UI hooks with the 2498 table (PR #311) — PASS, one part open
+`settings page: hooked` and `PhoeCord's page drawn` (the page opens, a theme picked there applies); `member rows: platform indicators on`, `chat bar: on (plugin buttons)`, `typing rows: TypingIndicator on`, `call timer: hover card on`. Still open: `view wrap: without the avatar and the text fields (layouts of 2498 not adapted yet, 2.5.1)`. This replaces "All UI-hook checks" under "Not run"; checks 1, 2, 3, 6 and 10 ran before the table and are to be run again.
+
+### 14. ClientTheme after a reopen and a restart (2.3.22) — PASS for the log, colours not checked by eye
+A theme picked in PhoeCord's page stays after the settings close and after Ctrl+R (`theme: installed: N colours themed` again after the restart). `colour remap: on 1 copy of the colour builder, 0 entries` is still logged with High Contrast, so bug 4 stays open until the colours are checked on screen.
+
+## Found in batch 2
+5. `phoecord setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `phoecord launch` (#434).
+6. `settings_page`'s modal test read English text while the page follows the system language, so `check.ps1` failed on a Russian UI (#431).
+
+Still not run: checks 1, 2, 3, 6, 10 again with the table; check 7 and the checks that need a write (SilentTyping, ClearURLs, MessageClickActions); the Install tab; bugs 1–3 as written.
