@@ -4,6 +4,15 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 2.4.28: gateway dispatches reach the loader on the proxy transport. On Phoenix 0.1.0.2498 the in-process transport cannot start (REST answers are streamed), so launches run through the proxy, and nothing inside `Discord.exe` saw a dispatch: the parts drawn from plugin state had no data. On a Phoenix launch that is not in-process, the loader now installs the gateway inflate hook read-only and feeds a second, read-only engine that runs only the plugins that record UI state (BlurNSFW, CallTimer, TypingIndicator, TypingTweaks, PlatformIndicators, UserVoiceShow, ServerListIndicators, ForceOwnerCrown, ReplyTimestamp, ShikiCodeblocks, ShowTimeoutDuration, UserMessagesPronouns, PinDMs; `phoecord_plugins::OBSERVER_PLUGINS`). The proxy keeps the wire: the observer changes, drops, sends, writes and notifies nothing, has no network, and follows `config.toml` (at most once a second) so a plugin switched off in the settings is off in the loader too. MessageLogger is left out on purpose (the proxy rewrites its delete into a marked update). `loader.log` says `gateway observer: read-only gateway inflate hook installed; …` or `gateway observer: off (…)`. The live run (the media probe's `messages-with-media-known` on 0.1.0.2498) is in 2.5.1.
+
+### Fixed
+
+- PlatformIndicators and UserVoiceShow now say they read the gateway, so the client's frames are decoded for them when no other gateway plugin is on.
+- The call timer, the Spotify card and the typing rows (and the voice user card hook) now notice a plugin switched off on a proxy launch too.
+
 ### Changed
 
 - 2.3.18 (ImageZoom): on Phoenix 0.1.0.2498 the hook in Discord's own picture viewer is on. A live probe (v7) confirmed that the viewer keeps a zoom set from outside and where the mouse is, so with `saveZoomValues` a picture now opens at the zoom you last left with the viewer's button or Ctrl+wheel. The wheel zoom and the lens still need parts Phoenix does not give PhoeCord yet. No Plugin API change. Not run live (2.5.1).
