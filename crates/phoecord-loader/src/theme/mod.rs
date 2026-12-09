@@ -34,6 +34,7 @@ pub mod import;
 mod parse;
 pub mod remap;
 pub mod serve;
+pub mod tint;
 pub mod tokens;
 
 pub use parse::{ColorError, parse_color};
@@ -83,6 +84,10 @@ pub struct Theme {
     pub remap: Remap,
     /// `[background]`: a picture drawn behind the client (3.1.4).
     pub background: Option<Background>,
+    /// ClientTheme's colour (2.4.15, [`tint`]): not read from the file but set by the loader from
+    /// the plugin's setting. The client's grey shades are recoloured from it, and the file's own
+    /// `[colors]` still win over them.
+    pub tint: Option<tint::Tint>,
 }
 
 /// `[background]` of `theme.toml`:
@@ -267,6 +272,7 @@ impl Theme {
                 colors,
                 remap,
                 background,
+                tint: None,
             },
             problems,
         ))

@@ -57,7 +57,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | CallTimer | Timer in voice calls | 🎨 UI | v1.0 | done: 2.3.16: a timer above the account panel in an in-process launch on Phoenix (`[plugins.call_timer]`, off by default; not checked live) ; the hover card on a voice user (P.25, in-process, 0.1.0.2498; not run on Phoenix); 2.4.28: the timer and the hover card also on the proxy transport (the observer feeds `call_timer` the voice states) / 2 (other transports) |
 | CharacterCounter | Character counter in the chat input | 🎨 UI | 1.x | 3.2.1 |
 | ClearURLs | Strip tracking parameters from links you send | 🌐 Network | v1.0 | done |
-| ClientTheme | Custom client colour | 🖌️ Theme | v1.0 | 2.4.15 |
+| ClientTheme | Custom client colour | 🖌️ Theme | v1.0 | done: 2.4.15: `color` (Vencord's default `313338`); the loader recolours the client's grey palette tokens from it in the structural theme hook, keeping each one's lightness offset from the chat background, under `theme.toml`'s `[colors]`, live on a `config.toml` change; `resetColor` is the settings tab's reset; the palette accessor fallback (2.3.1) does not tint; the live run: 2.5.1 |
 | ColorSighted | Remove colourblind status icons | 🎨 UI | 1.x | 3.2.3 |
 | ConsoleJanitor | Silence console noise | ⛔ N/A | — | web console only |
 | ConsoleShortcuts | Console aliases | ⛔ N/A | — | web console only |
@@ -81,7 +81,8 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | FakeNitro | Fake emoji and stickers, Nitro themes, Nitro stream quality | 🌐 Network | v1.0 | done: emoji; stickers, stream 1.2.5 / 2.4.9: data for the on-screen part (your real tier, received fake emoji and sticker links by message: `fake_nitro_view`; `transformEmojis`, `transformStickers`, `transformCompoundSentence`); 2.4.11: the notice on a message with fake emoji or stickers; 2.4.10: on Phoenix the emoji and stickers are drawn as pictures over that line (the 2.4.12 image element), and then their image embeds and sticker GIFs are hidden; not checked live |
 | FakeProfileThemes | Profile themes hidden in the bio | 🌐 Network | v1.0 | done |
 | FavoriteEmojiFirst | Favourite emoji first in autocomplete | 🎨 UI | v1.0 | 2 |
-| FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | 2.4.15 |
+| FixCodeblockGap | Remove the gap under code blocks | 🖌️ Theme | v1.0 | done: 2.4.15: the line break after a code block's closing fence is taken out of messages (new, edited, forwarded, history) before the client parses them, as Vencord's `
+?` does to Discord's rule; pins and search results are not touched; the live run: 2.5.1 |
 | FixImagesQuality | Load images at original resolution | 🌐 Network | v1.0 | done: `originalImagesInChat` (image attachments, network layer); the default mode in-process on Phoenix (task 2.3.9, UI hook; not the image viewer); the live run is 2.5.1 (closed when the code is in, ruling 2026-12-04) |
 | FixSpotifyEmbeds | Volume for Spotify embeds | 🎨 UI | 1.x | done: P.50 (`fix_spotify_embeds`), a frame script (`Manifest::frames`, loader `hooks/frame_scripts.rs`) in `open.spotify.com/embed/` that sets each audio element's volume to `volume` percent (0 to 100, default 10) before it plays; a change reaches the next embed after a client restart; not run on Phoenix (2.5.1) |
 | ForceOwnerCrown | Owner crown on large servers | 🎨 UI | v1.0 | ✅ 2.3.13 (`force_owner_crown`, `hooks::name_icons`): 👑 pinned at the bottom-right of the server owner's row in the member list; the server is the one whose member list the client asks for (op 14, op 37 naming one server, or a `SYNC`); the live run is 2.5.1; 2.4.28: also on the proxy transport (the observer feeds the names model) |
@@ -119,7 +120,7 @@ The 29 🎨 plugins of v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 202
 | NoF1 | Disable the F1 help key | 🎨 UI | 1.x | 2.4.27 (merged, not run on Phoenix; the hook starts once a channel was shown) |
 | NoMaskedUrlPaste | No masked link on paste over text | 🎨 UI | 1.x | 3.2.1 |
 | NoMiddleClickPaste | No middle-click paste on Linux | 🎨 UI | 1.x | 3.2.1 |
-| NoMosaic | Remove the image mosaic | 🖌️ Theme | v1.0 | 2.4.15 |
+| NoMosaic | Remove the image mosaic | 🖌️ Theme | v1.0 | done: 2.4.15: the loader detours the client's media mosaic (structural `mosaic`) and lays out each item alone, at its own size, one under another; on from the client's start (a restart applies the switch); run on 0.1.0.2498; `inlineVideo` (Vencord's key, default on) is kept but does nothing yet and the full-width choice is not ported: 2.5.1 |
 | NoOnboardingDelay | Skip the onboarding delay | 🎨 UI | 1.x | 3.2.3 |
 | NoPendingCount | Hide pending request counts | 🎨 UI | 1.x | 2.4.27 (counts are computed on the client; hiding them on the wire would hide the requests too); friend requests count hidden (#338, merged, not run on Phoenix), message requests, premium offers and the Pending tab not yet |
 | NoAnimations | New and deleted messages show at once, with no fade (not a Vencord plugin) | 🎨 UI | 1.x | 2.4.27 (merged, not run on Phoenix) |
