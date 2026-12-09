@@ -87,16 +87,34 @@ pub struct Engine {
     config: RwLock<Arc<Config>>,
     /// Keeps the chain's dynamic segment in step with `data/plugins/` (WASM packages).
     pub(crate) packages: Mutex<Option<PackageSet>>,
+    /// An observer's allowlist (task 2.4.28): when set, only these plugins can ever run, whatever
+    /// the config enables, and every later [`Engine::apply`] keeps to it.
+    only: Option<Vec<String>>,
 }
 
 impl Engine {
     /// An engine for `chain` with `shared` host state, running `cfg`.
     pub fn new(chain: Chain, shared: Shared, cfg: Config) -> Engine {
+        Engine::build(chain, shared, cfg, None)
+    }
+
+    /// An engine that only observes (task 2.4.28): of the plugins `cfg` enables, only the ones
+    /// in `only` run. Meant for a [`Shared::read_only`] host and a transport that never acts on
+    /// what the chain says, so a plugin that acts on the wire is never run a second time beside
+    /// the transport that owns it. The allowlist outlives [`Engine::apply`] and
+    /// [`Engine::sync_packages`].
+    pub fn new_observer(chain: Chain, shared: Shared, cfg: Config, only: &[&str]) -> Engine {
+        let only = only.iter().map(|id| id.to_string()).collect();
+        Engine::build(chain, shared, cfg, Some(only))
+    }
+
+    fn build(chain: Chain, shared: Shared, cfg: Config, only: Option<Vec<String>>) -> Engine {
         let engine = Engine {
             shared,
             chain,
             config: RwLock::new(Arc::new(Config::default())),
             packages: Mutex::new(None),
+            only,
         };
         engine.apply(cfg);
         // The dev console (1.3.9) hears about every plugin run; with nobody attached this is a
@@ -124,6 +142,7 @@ impl Engine {
             .ids()
             .into_iter()
             .filter(|id| cfg.is_enabled(id))
+            .filter(|id| self.only.as_ref().is_none_or(|only| only.contains(id)))
             .collect();
         self.chain.set_enabled(enabled);
     }
@@ -505,6 +524,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("phoecord-test-engine-{}", std::process::id()));
         let chain = Chain::new(vec![Box::new(phoecord_plugins::no_track::NoTrack::new())]);
         Engine::new(chain, Shared::new(dir), Config::default())
+    }
+
+    #[test]
+    fn an_observer_runs_only_its_allowlist_and_keeps_to_it() {
+        let dir =
+            std::env::temp_dir().join(format!("phoecord-test-observer-{}", std::process::id()));
+        let chain = Chain::new(vec![
+            Box::new(phoecord_plugins::no_track::NoTrack::new()),
+            Box::new(phoecord_plugins::message_logger::MessageLogger::new()),
+        ]);
+        let mut cfg = Config::default();
+        cfg.set_enabled("no_track", true).unwrap();
+        cfg.set_enabled("message_logger", true).unwrap();
+        let e = Engine::new_observer(chain, Shared::read_only(dir), cfg.clone(), &["no_track"]);
+        assert_eq!(e.chain.enabled_ids(), vec!["no_track".to_string()]);
+        // A later config (the loader re-reads config.toml) cannot widen it.
+        e.apply(cfg);
+        assert_eq!(e.chain.enabled_ids(), vec!["no_track".to_string()]);
+        let mut off = Config::default();
+        off.set_enabled("no_track", false).unwrap();
+        off.set_enabled("message_logger", true).unwrap();
+        e.apply(off);
+        assert!(e.chain.enabled_ids().is_empty(), "a switch-off is followed");
     }
 
     #[test]
