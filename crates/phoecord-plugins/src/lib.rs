@@ -1136,13 +1136,14 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// - `shiki_codeblocks`: the code blocks of each message (the highlight).
 /// - `show_timeout_duration`: each member's timeout end (the timeout line).
 /// - `user_messages_pronouns`: pronouns seen in messages (the line above a message).
+/// - `show_me_your_name`: feeds the names model with the real nicknames. Behind the proxy the
+///   client sees the lines the proxy's copy wrote, so the observer's copy (`builtin_observer`)
+///   recovers the real nickname from each such line and rewrites nothing.
 /// - `pin_dms`: the pinned direct messages, read once from `kv.json` on `READY` (the list order).
 ///
 /// Left out on purpose:
 /// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
 ///   second copy in the loader would read that update as an edit and corrupt its history.
-/// - `show_me_your_name`: it rewrites nicknames on the wire; behind the proxy they are already
-///   rewritten, so the loader's copy would take them for the real ones.
 /// - Everything whose loader UI acts through a click (the in-process transport only):
 ///   `quick_reply`, `message_click_actions`, `spoiler_mode`, `silent_message_toggle`,
 ///   `permissions_viewer`, `view_icons`, `show_connections`, `spotify_controls`.
@@ -1157,6 +1158,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "user_voice_show",
     "server_list_indicators",
     "force_owner_crown",
+    "show_me_your_name",
     "reply_timestamp",
     "shiki_codeblocks",
     "show_timeout_duration",
@@ -1165,6 +1167,16 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
 ];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
+    build(false)
+}
+
+/// [`builtin`] for the loader's observer behind a proxy (task 2.4.28): the same plugins, but
+/// ShowMeYourName undoes its own nicknames in what the client sees instead of writing them.
+pub fn builtin_observer() -> Vec<Box<dyn Plugin>> {
+    build(true)
+}
+
+fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let silent = silent_message_toggle::SilentMessageToggle::with_armed(
         silent_message_toggle::shared_armed(),
     );
@@ -1407,7 +1419,11 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(pin_dms::PinDms::with_model(pin_dms::shared_pins())),
         Box::new(better_folders::BetterFolders::new()),
         // 2.3.13: the name plugins share one model, which the loader's name surfaces read.
-        Box::new(show_me_your_name::ShowMeYourName::new()),
+        Box::new(if observer {
+            show_me_your_name::ShowMeYourName::observer()
+        } else {
+            show_me_your_name::ShowMeYourName::new()
+        }),
         Box::new(force_owner_crown::ForceOwnerCrown::new()),
         Box::new(call_timer::CallTimer::with_call(call_timer::shared_call())),
         Box::new(spotify_controls::SpotifyControls::with_player(
@@ -1553,7 +1569,16 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), super::OBSERVER_PLUGINS.len(), "an id twice");
-        for out in ["message_logger", "show_me_your_name", "translate"] {
+        let all: Vec<String> = super::builtin()
+            .iter()
+            .map(|p| p.manifest().id.clone())
+            .collect();
+        let obs: Vec<String> = super::builtin_observer()
+            .iter()
+            .map(|p| p.manifest().id.clone())
+            .collect();
+        assert_eq!(all, obs, "the observer's set is the same plugins");
+        for out in ["message_logger", "translate"] {
             assert!(!super::OBSERVER_PLUGINS.contains(&out), "{out} is in it");
         }
     }

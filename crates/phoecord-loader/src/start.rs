@@ -105,7 +105,7 @@ pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Result<Arc<Eng
     let cfg = read_config(paths, log)?;
     let shared = Shared::read_only(paths.data.join("plugins"));
     let engine = Arc::new(Engine::new_observer(
-        Chain::new(phoecord_plugins::builtin()),
+        Chain::new(phoecord_plugins::builtin_observer()),
         shared,
         cfg,
         phoecord_plugins::OBSERVER_PLUGINS,
