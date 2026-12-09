@@ -749,6 +749,14 @@ On Phoenix 0.1.0.2498 the in-process transport cannot start: it is all or nothin
 
 **Done when:** on a proxy launch the loader's plugins see `MESSAGE_CREATE` and the other dispatches they want (tests on stand-ins; a `loader.log` line that says the read-only gateway hook is in), nothing is sent or changed twice, the media probe's `messages-with-media-known` rises on 0.1.0.2498 (live run, 2.5.1 if it cannot be run before), and `docs/PLUGINS.md`'s "in-process only" notes are updated where the parts now work on the proxy transport too.
 
+### 2.4.29. Taskbar pins of Phoenix start through PhoeCord (ken; ruling 2026-12-09)
+
+Desktop Phoenix gets the loader only when `phoecord launch --channel phoenix` starts it. If a user pins the running Phoenix window to the taskbar, Windows pins plain `Discord.exe`, and every start from that pin comes without the loader: the access gate's bypass (2.4.26) is lost and the new process shows Phoenix's access screen again (issue #416). Item 6 of 2.4 stays: Discord's own shortcuts are not touched and there is no IFEO.
+
+**Scope:** once the client's main window exists, the loader sets that window's AppUserModel properties (`RelaunchCommand`, `RelaunchDisplayNameResource`, `RelaunchIconResource`, then `ID`) through `SHGetPropertyStoreForWindow`, so a pin made from the running window runs `phoecord launch --channel phoenix` and shows the client's own icon (`crates/phoecord-loader/src/taskbar.rs`). Only in a client a `phoecord launch` started (`PHOECORD_LAUNCHER`). It runs on a thread of its own, polls up to 60 s for the window, and never unwinds into the client. Only pins made after the change are affected. Known gap: the properties are not cleared before the window is destroyed, because the loader does not subclass the client's window. Log lines in `docs/RUNBOOK.md`.
+
+**Done when:** the command and icon builders are tested on stand-ins, `loader.log` says `taskbar: pins of this window start through <phoecord.exe>`, and a live check on Windows confirms that a pin made from the running window starts Phoenix with the loader (2.5.1 if it cannot be run before).
+
 ## Stage 2.5. Checks after the release
 
 ### 2.5.1. Every check, after the release (Nanda, ken, buslan, matvee, jinjer)
