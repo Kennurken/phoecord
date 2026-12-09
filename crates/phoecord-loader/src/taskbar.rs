@@ -42,6 +42,238 @@ pub fn icon_resource(exe: &Path) -> Option<String> {
     Some(format!("{},0", exe.to_str()?))
 }
 
+/// `s` as a NUL-terminated UTF-16 buffer.
+#[cfg(any(test, all(windows, feature = "dll")))]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Sets the window's properties on a thread of our own (never the loader worker, never the
+/// client's). Logs one line either way.
+#[cfg(all(windows, feature = "dll"))]
+pub fn start(launcher: std::path::PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("phoecord-taskbar".into())
+        .spawn(move || {
+            // A panic must never unwind into the client's process.
+            let _ = std::panic::catch_unwind(move || {
+                let log = crate::log::Logger::from_env();
+                match win::run(&launcher) {
+                    Ok(()) => log.log(&format!(
+                        "taskbar: pins of this window start through {}",
+                        launcher.display()
+                    )),
+                    Err(e) => log.log(&format!("taskbar: off ({e})")),
+                }
+            });
+        });
+    if let Err(e) = spawned {
+        crate::log::Logger::from_env().log(&format!("taskbar: off (thread not started: {e})"));
+    }
+}
+
+#[cfg(all(windows, feature = "dll"))]
+mod win {
+    use super::{APP_ID, DISPLAY_NAME, icon_resource, relaunch_command, wide};
+    use std::ffi::c_void;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, PROPERTYKEY};
+    use windows_sys::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::System::Variant::VT_LPWSTR;
+    use windows_sys::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    use windows_sys::core::{GUID, HRESULT};
+
+    /// How long the main window is waited for, and how often it is looked for.
+    const WINDOW_WAIT: Duration = Duration::from_secs(60);
+    const POLL: Duration = Duration::from_millis(500);
+
+    /// `IID_IPropertyStore`.
+    const IID_IPROPERTY_STORE: GUID = GUID {
+        data1: 0x886D8EEB,
+        data2: 0x8CF2,
+        data3: 0x4446,
+        data4: [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99],
+    };
+
+    /// The format id of the `PKEY_AppUserModel_*` keys.
+    const APP_USER_MODEL: GUID = GUID {
+        data1: 0x9F4C2855,
+        data2: 0x9F79,
+        data3: 0x4B39,
+        data4: [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3],
+    };
+    const PID_RELAUNCH_COMMAND: u32 = 2;
+    const PID_RELAUNCH_ICON_RESOURCE: u32 = 3;
+    const PID_RELAUNCH_DISPLAY_NAME_RESOURCE: u32 = 4;
+    const PID_ID: u32 = 5;
+
+    /// `IPropertyStore`'s vtable (propsys.h); windows-sys has no COM interfaces. Only `release`
+    /// and `set_value` and `commit` are called; the rest keep the layout right.
+    #[repr(C)]
+    struct PropertyStoreVtbl {
+        query_interface:
+            unsafe extern "system" fn(*mut PropertyStore, *const GUID, *mut *mut c_void) -> HRESULT,
+        add_ref: unsafe extern "system" fn(*mut PropertyStore) -> u32,
+        release: unsafe extern "system" fn(*mut PropertyStore) -> u32,
+        get_count: unsafe extern "system" fn(*mut PropertyStore, *mut u32) -> HRESULT,
+        get_at: unsafe extern "system" fn(*mut PropertyStore, u32, *mut PROPERTYKEY) -> HRESULT,
+        get_value: unsafe extern "system" fn(
+            *mut PropertyStore,
+            *const PROPERTYKEY,
+            *mut PROPVARIANT,
+        ) -> HRESULT,
+        set_value: unsafe extern "system" fn(
+            *mut PropertyStore,
+            *const PROPERTYKEY,
+            *const PROPVARIANT,
+        ) -> HRESULT,
+        commit: unsafe extern "system" fn(*mut PropertyStore) -> HRESULT,
+    }
+
+    #[repr(C)]
+    struct PropertyStore {
+        vtbl: *const PropertyStoreVtbl,
+    }
+
+    /// An owned `IPropertyStore`, released on drop.
+    struct Store(*mut PropertyStore);
+
+    impl Drop for Store {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a live interface pointer we own one reference to.
+            unsafe { ((*(*self.0).vtbl).release)(self.0) };
+        }
+    }
+
+    impl Store {
+        /// Sets one string property. `SetValue` copies the value, so `text` only has to outlive
+        /// the call.
+        fn set_string(&self, pid: u32, text: &str) -> Result<(), String> {
+            let key = PROPERTYKEY {
+                fmtid: APP_USER_MODEL,
+                pid,
+            };
+            let mut buf = wide(text);
+            let mut value = PROPVARIANT::default();
+            // SAFETY: a zeroed PROPVARIANT is VT_EMPTY; we set the type and the pointer into
+            // `buf`, which stays alive and unmoved until after `SetValue` returns.
+            let hr = unsafe {
+                value.Anonymous.Anonymous.vt = VT_LPWSTR;
+                value.Anonymous.Anonymous.Anonymous.pwszVal = buf.as_mut_ptr();
+                ((*(*self.0).vtbl).set_value)(self.0, &key, &value)
+            };
+            check(hr, &format!("SetValue({pid})"))
+        }
+
+        fn commit(&self) -> Result<(), String> {
+            // SAFETY: `self.0` is a live interface pointer.
+            let hr = unsafe { ((*(*self.0).vtbl).commit)(self.0) };
+            check(hr, "Commit")
+        }
+    }
+
+    fn check(hr: HRESULT, what: &str) -> Result<(), String> {
+        if hr < 0 {
+            Err(format!("{what} failed: 0x{:08X}", hr as u32))
+        } else {
+            Ok(())
+        }
+    }
+
+    struct Search {
+        pid: u32,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> i32 {
+        // SAFETY: `lparam` is the `&mut Search` `find_window` passed to `EnumWindows`.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: plain Win32 calls on a window handle `EnumWindows` gave us.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == search.pid
+                && IsWindowVisible(hwnd) != 0
+                && GetWindow(hwnd, GW_OWNER).is_null()
+            {
+                search.found = hwnd;
+                return 0;
+            }
+        }
+        1
+    }
+
+    /// This process's visible top-level window without an owner, if there is one yet.
+    fn find_window(pid: u32) -> Option<HWND> {
+        let mut search = Search {
+            pid,
+            found: std::ptr::null_mut(),
+        };
+        // SAFETY: `visit` only uses `lparam` as the `Search` that outlives this call.
+        unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM) };
+        (!search.found.is_null()).then_some(search.found)
+    }
+
+    /// Polls for the main window, up to [`WINDOW_WAIT`].
+    fn wait_for_window() -> Option<HWND> {
+        // SAFETY: no arguments.
+        let pid = unsafe { GetCurrentProcessId() };
+        let started = Instant::now();
+        loop {
+            if let Some(hwnd) = find_window(pid) {
+                return Some(hwnd);
+            }
+            if started.elapsed() >= WINDOW_WAIT {
+                return None;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Finds the window and sets its relaunch properties. The first failure is the error.
+    pub fn run(launcher: &Path) -> Result<(), String> {
+        let command = relaunch_command(launcher).ok_or("launcher path cannot be quoted")?;
+        let exe = std::env::current_exe().map_err(|e| format!("client exe unknown: {e}"))?;
+        let icon = icon_resource(&exe).ok_or("client exe path is not Unicode")?;
+        let hwnd = wait_for_window().ok_or("no main window in 60 s")?;
+
+        // SAFETY: balanced with `CoUninitialize` below when it succeeds (S_OK or S_FALSE).
+        let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        let result = apply(hwnd, &command, &icon);
+        if init >= 0 {
+            // SAFETY: the matching call for the successful `CoInitializeEx` above; every COM
+            // pointer (the store) was released inside `apply`.
+            unsafe { CoUninitialize() };
+        }
+        result
+    }
+
+    fn apply(hwnd: HWND, command: &str, icon: &str) -> Result<(), String> {
+        let mut ptr: *mut c_void = std::ptr::null_mut();
+        // SAFETY: `ptr` receives an owned interface pointer on success.
+        let hr = unsafe { SHGetPropertyStoreForWindow(hwnd, &IID_IPROPERTY_STORE, &mut ptr) };
+        check(hr, "SHGetPropertyStoreForWindow")?;
+        if ptr.is_null() {
+            return Err("SHGetPropertyStoreForWindow returned no store".into());
+        }
+        let store = Store(ptr.cast());
+        store.set_string(PID_RELAUNCH_COMMAND, command)?;
+        store.set_string(PID_RELAUNCH_DISPLAY_NAME_RESOURCE, DISPLAY_NAME)?;
+        store.set_string(PID_RELAUNCH_ICON_RESOURCE, icon)?;
+        // Last: Windows ignores the relaunch values of a window without an ID.
+        store.set_string(PID_ID, APP_ID)?;
+        store.commit()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +309,12 @@ mod tests {
             icon_resource(&p).as_deref(),
             Some(r"C:\Users\me\AppData\Local\Discord Phoenix\Discord.exe,0")
         );
+    }
+
+    #[test]
+    fn wide_is_nul_terminated() {
+        assert_eq!(wide("aé"), vec![0x61, 0xe9, 0]);
+        assert_eq!(wide(""), vec![0]);
     }
 
     #[cfg(unix)]
