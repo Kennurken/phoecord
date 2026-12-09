@@ -727,7 +727,7 @@ mod observer_tests {
         for mode in [Mode::UserNick, Mode::NickUser] {
             let o = opts(mode, false);
             let line = written(&u, None, o);
-            assert_eq!(line.contains("Bob B"), true, "{line}");
+            assert!(line.contains("Bob B"), "{line}");
             assert_eq!(unrender(&u, o, &line), Some(None), "{mode:?}: {line}");
         }
     }
