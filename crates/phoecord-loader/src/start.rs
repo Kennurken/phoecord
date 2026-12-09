@@ -14,6 +14,11 @@
 //! check on disk passed), nothing is hooked, the build is marked failed in the launcher's cache so
 //! the next launch uses the proxy, and this launch runs without network plugins.
 //!
+//! A proxy launch has no transport of its own in the client, but its UI parts still read plugin
+//! state. There [`observer_engine_from`] builds a second, read-only engine (task 2.4.28) that
+//! only learns from the dispatches the client decodes ([`crate::observer`]); [`observer`] is that
+//! engine and [`engine`] the one that feeds the UI, whichever kind this launch has.
+//!
 //! [`InProcessTransport`]: crate::transport::InProcessTransport
 //! [`Clock`]: crate::transport::Clock
 //! [`SendSink`]: crate::transport::SendSink
@@ -25,7 +30,7 @@ use phoecord_transport::{
     config::{Config, Paths},
     host::{Shared, desktop_notify},
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// `config.toml` as `paths.config` says. A missing file means the defaults (the loader never
 /// writes one); an unreadable one is an error, so a broken file does not silently turn every
@@ -108,6 +113,32 @@ pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Result<Arc<Eng
     phoecord_plugins::register_strings(&engine.shared.strings);
     log_enabled(&engine, paths, log);
     Ok(engine)
+}
+
+static OBSERVER: OnceLock<Arc<Engine>> = OnceLock::new();
+
+/// Keeps `engine` as this launch's observer (task 2.4.28). The first one wins; `false` when one
+/// is already kept.
+pub fn set_observer(engine: Arc<Engine>) -> bool {
+    OBSERVER.set(engine).is_ok()
+}
+
+/// The observer engine of a proxy launch, once its hook is in. Plugin state for the UI only:
+/// clicks, menus, modals and the player go through [`running`], which a proxy launch does not
+/// have.
+pub fn observer() -> Option<Arc<Engine>> {
+    OBSERVER.get().cloned()
+}
+
+/// The engine whose plugins feed the UI in this launch: the in-process transport's when it runs,
+/// else the observer's. What a UI part reads to know whether a plugin is on (`None`: neither
+/// started, so nothing feeds it and a caller keeps its default).
+pub fn engine() -> Option<Arc<Engine>> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if let Some(t) = running() {
+        return Some(t.engine().clone());
+    }
+    observer()
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -412,6 +443,19 @@ mod tests {
                 .iter()
                 .any(|id| id == "blur_nsfw")
         );
+    }
+
+    #[test]
+    fn the_observer_is_kept_once_and_is_what_engine_answers_without_a_transport() {
+        assert!(observer().is_none() && engine().is_none());
+        let p = paths("kept");
+        let (_, log) = lines();
+        let first = observer_engine_from(&p, &log).unwrap();
+        assert!(set_observer(first.clone()));
+        let second = observer_engine_from(&p, &log).unwrap();
+        assert!(!set_observer(second), "the first one stays");
+        assert!(Arc::ptr_eq(&observer().unwrap(), &first));
+        assert!(Arc::ptr_eq(&engine().unwrap(), &first));
     }
 
     #[test]
