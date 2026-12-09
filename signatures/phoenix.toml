@@ -346,6 +346,12 @@ typing_render             = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 # statically on 2498; no 2208 entry. Not run on Phoenix.
 voice_user_row            = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? ?? ?? FE FF FF FF 48 89 95 ?? ?? ?? ?? 49 89 CF 4C 8B B5 ?? ?? ?? ?? 4C 89 85 ?? ?? ?? ?? 4C 89 8D ?? ?? ?? ??" }
 
+# The builder of a member list row, called by `member_row_render` (ForceOwnerCrown): the row item
+# it is given carries an "is owner" flag at +3, which Phoenix 0.1.0.2498 leaves 0 on every row
+# (seen live 2026-12-09, as was the crown it draws when the flag is set). Unique on 2498; no 2208
+# entry.
+member_row_build          = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 29 C4 48 8D AC 24 80 00 00 00 66 0F 7F B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 44 89 85" }
+
 # The avatar crop window's zoom slider (UnlockedAvatarZoom, P.56): the end of its builder, up to the call of the
 # generic range constructor (`movss xmm3, [rbx]` value, `movss xmm1` min 1.0, `movss xmm2` max 2.0, `call`). Written
 # from the 48 bytes probe v6 logged before the call (buslan, 2026-12-09; phoecord-recon

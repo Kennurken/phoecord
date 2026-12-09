@@ -317,6 +317,9 @@ impl ChatBar {
                 // draw.
                 unsafe { crate::hooks::frames::notify(app, entity) };
             }
+            // The plugin may open a window from its own thread or from the proxy.
+            // SAFETY: as above.
+            unsafe { crate::hooks::modal::watch(0) };
         })
     }
 }

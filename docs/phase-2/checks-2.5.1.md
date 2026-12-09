@@ -42,6 +42,15 @@ Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" 
 ### 10. Launch on 2498 with the installed loader — PASS with a finding
 `phoecord launch --channel phoenix` started Phoenix 0.1.0.2498 with the loader; `loader.log`: `network: through the proxy for this launch`, `ipc: reported to the proxy`. Findings: (a) `launch.log` says `UI layer on` where `loader.log` says the UI layer is off (no table): see check 6; (b) the UI-layer hooks log `off (… no signature for this build)`, as expected until PR #311; (c) a `phoecord.exe` built in a worktree finds no `version.dll` next to it and starts the client without the loader (`no loader at …\target\release\version.dll`): only the installed copy under `D:\PhoeCordTest` loads it.
 
+## Four plugins on Phoenix 0.1.0.2498 (2026-12-09, #425)
+
+| Plugin | State |
+|:---|:---|
+| ForceOwnerCrown | fixed; the crown on the owner's row only was seen live on an earlier build of the branch; final build: live check pending |
+| CallTimer | fixed, live check pending: the panel row drew with a made-up time; no real call tried |
+| ShowTimeoutDuration | fixed, live check pending: with a made-up timeout the history rows showed the line but overlapped; the wait that fixes it has not been run |
+| ValidUser | fixed, live check pending: mentions in embeds and components |
+
 ## Not run (reason)
 - Install tab "Discord build" row with 2498 (2.4.22 b): the installer GUI is not an installed app, computer use cannot open it by name. Next time.
 - SilentTyping, ClearURLs: need a write (typing indicator, sent message): needs a write, skipped.

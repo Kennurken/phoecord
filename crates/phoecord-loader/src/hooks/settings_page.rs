@@ -652,6 +652,8 @@ mod tests {
     #[test]
     fn an_open_modal_is_shown_in_the_pages_place_and_closed_by_its_x() {
         let dir = tempfile::tempdir().unwrap();
+        // The page's texts follow the system language without a config one: pin English.
+        std::fs::write(dir.path().join("config.toml"), "language = \"en\"\n").unwrap();
         let page = Page {
             host: host_in(dir.path()),
             ..page()

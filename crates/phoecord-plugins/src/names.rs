@@ -419,10 +419,12 @@ impl Names {
 
     /// Whether `user` owns server `guild`; `false` when the owner is not known.
     pub fn is_owner(&self, guild: u64, user: u64) -> bool {
-        self.lock()
-            .servers
-            .get(&guild)
-            .is_some_and(|s| s.owner == Some(user))
+        self.owner(guild) == Some(user)
+    }
+
+    /// Who owns server `guild`, when the gateway has said so.
+    pub fn owner(&self, guild: u64) -> Option<u64> {
+        self.lock().servers.get(&guild).and_then(|s| s.owner)
     }
 }
 

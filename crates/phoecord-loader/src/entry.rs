@@ -2905,11 +2905,6 @@ fn modal_surface(
     log: &Logger,
 ) {
     use crate::hooks::{click, element, frames, modal};
-    // Plugins run in the client only in an in-process launch; through the proxy they cannot open
-    // a modal (`Host::open_modal` says so).
-    if crate::start::running().is_none() {
-        return;
-    }
     let abs = |rva: u32| base + rva as usize;
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
@@ -2977,10 +2972,13 @@ fn modal_surface(
     }
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    // On the proxy transport the plugins run in the proxy: what the user does with their
+    // windows goes back over the pipe, and their windows come in over it.
     let deliver: modal::Deliver = std::sync::Arc::new(|said| match crate::start::running() {
         Some(transport) => transport.modal_said(said),
-        None => Logger::from_env().log("modal: no transport to tell the plugin"),
+        None => relay_said(said),
     });
+    relay_windows();
     let memory = || crate::hooks::detour::ProcessMemory;
     let modals = crate::ui::modal::shared();
     // SAFETY: the builders are the client's own, and the client is only given to the view-render
@@ -3219,6 +3217,71 @@ fn call_timer_surface(
         )
     };
     hooks.add(crate::found::View::AccountPanel, hook);
+}
+
+/// ShowTimeoutDuration on the proxy transport: the observer sees no REST responses, so the
+/// authors of the history's messages are known to the proxy's plugin only.
+#[cfg(target_arch = "x86_64")]
+fn ask_proxy_for_timeouts() {
+    use crate::hooks::{ask, row_ui};
+    let fetch = |message| {
+        let name = pipe::current_pipe_name().ok()?;
+        match pipe::request(&name, &Msg::TimeoutGet { id: 1, message }).ok()? {
+            Msg::TimeoutValue {
+                until_ms,
+                hover_only,
+                ..
+            } => Some(until_ms.map(|until_ms| row_ui::Timeout {
+                until_ms,
+                hover_only,
+            })),
+            _ => None,
+        }
+    };
+    let (stale, retry) = (Duration::from_secs(30), Duration::from_secs(5));
+    match ask::spawn("phoecord-timeout-ask", stale, retry, fetch) {
+        Ok(asked) => row_ui::set_remote_timeouts(Box::new(move |message| {
+            let on = crate::start::observer()
+                .is_some_and(|e| e.cfg().is_enabled("show_timeout_duration"));
+            let limit = Duration::from_millis(20);
+            on.then(|| asked.get_waiting(message, Instant::now(), limit))?
+        })),
+        Err(e) => Logger::from_env().log(&format!("message rows: no timeout thread ({e})")),
+    }
+}
+
+/// ForceOwnerCrown on the client's own crown: sets the "is owner" flag of the owner's member row
+/// before the row is built ([`crate::hooks::owner_crown`]). Whether the hook is in.
+#[cfg(target_arch = "x86_64")]
+fn owner_crown_hook(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) -> bool {
+    use crate::hooks::owner_crown;
+    let row = match scan.member_row_build() {
+        Ok(row) => row,
+        Err(e) => {
+            log.log(&format!("owner crown: no native crown ({e})"));
+            return false;
+        }
+    };
+    // Filled by this process's plugins: the observer's behind a proxy (task 2.4.28).
+    let owner = |guild| phoecord_plugins::names::shared_names().owner(guild);
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("owner crown: no native crown (hook set poisoned)");
+        return false;
+    };
+    // SAFETY: the target is the unique match of its locator in this image.
+    let placed =
+        unsafe { owner_crown::prepare(&mut set, base + row.rva as usize, Box::new(owner)) }
+            .and_then(|()| set.install_all());
+    match placed {
+        Ok(()) => {
+            log.log("owner crown: on the client's own crown");
+            true
+        }
+        Err(e) => {
+            log.log(&format!("owner crown: no native crown ({e})"));
+            false
+        }
+    }
 }
 
 /// CallTimer's hover card on a voice user's row (P.25): placed only when `[plugins.call_timer]`
@@ -3542,7 +3605,9 @@ fn message_row_surface(
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let veil = config.is_enabled("blur_nsfw");
-    if !config.is_enabled("message_logger") && !config.is_enabled("translate") && !veil {
+    let timeouts = config.is_enabled("show_timeout_duration");
+    if !config.is_enabled("message_logger") && !config.is_enabled("translate") && !veil && !timeouts
+    {
         return;
     }
     let found = match scan.element_builders() {
@@ -3705,8 +3770,9 @@ fn name_icons_surface(
         show_me_your_name: config.is_enabled("show_me_your_name"),
         force_owner_crown: config.is_enabled("force_owner_crown"),
     };
-    // The crown is the only mark drawn there yet.
-    if !on.force_owner_crown {
+    // The crown is the only mark drawn there yet. Where the row builder is found, the client
+    // draws its own crown and nothing is pinned.
+    if !on.force_owner_crown || owner_crown_hook(scan, base, log) {
         return;
     }
     let found = match scan.element_builders() {
@@ -4656,6 +4722,7 @@ fn row_ui_surface(
     // UserMessagesPronouns' pronouns after the name in the header (P.10) tell the header's
     // elements by their vtables, which are in the image.
     row_ui::set_image(base, image_len() as usize);
+    ask_proxy_for_timeouts();
     // SAFETY: the builders and frames are the client's own, and `add` puts the hook on
     // `RowView`'s render only.
     unsafe {
@@ -5268,6 +5335,65 @@ fn install_view_wraps(
     {
         let _ = (log, sigs, text, v);
         false
+    }
+}
+
+/// Sends the proxy what the user did with its plugins' windows, off the UI thread.
+#[cfg(target_arch = "x86_64")]
+fn relay_said(said: Vec<crate::ui::modal::Outgoing>) {
+    let spawned = std::thread::Builder::new()
+        .name("phoecord-modal-relay".into())
+        .spawn(move || {
+            let msgs: Vec<Msg> = said
+                .iter()
+                .filter_map(|one| ipc::modal_event(one.plugin(), &one.event()))
+                .collect();
+            let sent = pipe::current_pipe_name().and_then(|name| pipe::send_all(&name, &msgs));
+            if let Err(e) = sent {
+                Logger::from_env().log(&format!("modal: the proxy was not told ({e})"));
+            }
+        });
+    if let Err(e) = spawned {
+        Logger::from_env().log(&format!("modal: no thread to tell the proxy ({e})"));
+    }
+}
+
+/// Takes the windows the proxy's plugins open and close (`modal.poll`) and gives them to the
+/// modal surface. Ends when this process turns out to run the plugins itself.
+#[cfg(target_arch = "x86_64")]
+fn relay_windows() {
+    use phoecord_transport::modal::ModalSink;
+    let Ok(name) = pipe::current_pipe_name() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("phoecord-modal-poll".into())
+        .spawn(move || {
+            let sink = crate::ui::modal::SharedSink;
+            let mut id = 0;
+            while crate::start::running().is_none() {
+                id += 1;
+                match pipe::request(&name, &Msg::ModalPoll { id }) {
+                    Ok(Msg::ModalOp {
+                        op: Some(ipc::ModalOp::Open { plugin, modal }),
+                        ..
+                    }) => {
+                        if let Err(e) = sink.open(&plugin, modal.into()) {
+                            Logger::from_env().log(&format!("modal: {plugin}: {e}"));
+                        }
+                    }
+                    Ok(Msg::ModalOp {
+                        op: Some(ipc::ModalOp::Close { plugin, modal }),
+                        ..
+                    }) => sink.close(&plugin, &modal),
+                    Ok(_) => {}
+                    // No proxy (yet): ask again later.
+                    Err(_) => std::thread::sleep(Duration::from_secs(2)),
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        Logger::from_env().log(&format!("modal: no thread for the proxy's windows ({e})"));
     }
 }
 

@@ -19,11 +19,16 @@
 //! | `menu.get` | loader → proxy | `id` |
 //! | `menu.items` | proxy → loader | `id`, `items` ([`MenuItem`]: `plugin`, `entry`, `label`) |
 //! | `plugins.get` | loader → proxy | `id` |
+//! | `modal.poll` | loader → proxy | `id`; the proxy answers when it has something, or after a while |
+//! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed) |
+//! | `timeout.get` | loader → proxy | `id`, `message` |
+//! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
 //!
 //! A line longer than [`MAX_LINE`] bytes, invalid JSON, an unknown `type` or another `v` is an
 //! error, and the receiver drops the connection.
 
+use phoecord_core::{ButtonTone, CloseReason, Modal, ModalButton, ModalItem, UiEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, BufRead, Read};
@@ -83,6 +88,29 @@ pub enum Msg {
     /// The proxy's answer to `menu.get`: the entries of the plugins that run now.
     #[serde(rename = "menu.items")]
     MenuItems { id: u64, items: Vec<MenuItem> },
+    /// Wait for the next window a plugin of the proxy opens or closes: on the proxy transport
+    /// the plugins run in the proxy, and only the loader can draw.
+    #[serde(rename = "modal.poll")]
+    ModalPoll { id: u64 },
+    /// The proxy's answer to `modal.poll`; no `op` when nothing happened in time.
+    #[serde(rename = "modal.op")]
+    ModalOp {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<ModalOp>,
+    },
+    /// Ask about the timeout of a message's author (ShowTimeoutDuration).
+    #[serde(rename = "timeout.get")]
+    TimeoutGet { id: u64, message: u64 },
+    /// The proxy's answer to `timeout.get`; no `until_ms` when the author has no running timeout.
+    #[serde(rename = "timeout.value")]
+    TimeoutValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until_ms: Option<i64>,
+        #[serde(default)]
+        hover_only: bool,
+    },
     /// Ask for every plugin the settings tab lists (2.3.3, on the proxy transport, where the
     /// loader has no engine of its own).
     #[serde(rename = "plugins.get")]
@@ -235,6 +263,184 @@ pub fn parse_menu_action(payload: &Value) -> Option<(String, String, Click)> {
     Some((s("plugin")?, s("entry")?, click))
 }
 
+/// A plugin's window opening or closing, as the proxy tells the loader.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ModalOp {
+    Open { plugin: String, modal: WireModal },
+    Close { plugin: String, modal: String },
+}
+
+/// A [`Modal`] on the wire.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireModal {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: Vec<WireItem>,
+    #[serde(default)]
+    pub buttons: Vec<WireButton>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireItem {
+    Text {
+        text: String,
+    },
+    Muted {
+        text: String,
+    },
+    Alert {
+        text: String,
+    },
+    Field {
+        id: String,
+        label: String,
+    },
+    Image {
+        url: String,
+        width: u32,
+        height: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireButton {
+    pub id: String,
+    pub label: String,
+    /// `primary`, `danger`, else plain.
+    #[serde(default)]
+    pub tone: String,
+    #[serde(default)]
+    pub keep_open: bool,
+}
+
+impl From<&Modal> for WireModal {
+    fn from(m: &Modal) -> WireModal {
+        WireModal {
+            id: m.id.clone(),
+            title: m.title.clone(),
+            body: m
+                .body
+                .iter()
+                .filter_map(|item| {
+                    Some(match item {
+                        ModalItem::Text(t) => WireItem::Text { text: t.clone() },
+                        ModalItem::Muted(t) => WireItem::Muted { text: t.clone() },
+                        ModalItem::Alert(t) => WireItem::Alert { text: t.clone() },
+                        ModalItem::Field { id, label } => WireItem::Field {
+                            id: id.clone(),
+                            label: label.clone(),
+                        },
+                        ModalItem::Image { url, width, height } => WireItem::Image {
+                            url: url.clone(),
+                            width: *width,
+                            height: *height,
+                        },
+                        _ => return None,
+                    })
+                })
+                .collect(),
+            buttons: m
+                .buttons
+                .iter()
+                .map(|b| WireButton {
+                    id: b.id.clone(),
+                    label: b.label.clone(),
+                    tone: match b.tone {
+                        ButtonTone::Primary => "primary",
+                        ButtonTone::Danger => "danger",
+                        _ => "plain",
+                    }
+                    .into(),
+                    keep_open: b.keep_open,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<WireModal> for Modal {
+    fn from(w: WireModal) -> Modal {
+        let mut m = Modal::new(w.id, w.title);
+        for item in w.body {
+            m = m.with(match item {
+                WireItem::Text { text } => ModalItem::Text(text),
+                WireItem::Muted { text } => ModalItem::Muted(text),
+                WireItem::Alert { text } => ModalItem::Alert(text),
+                WireItem::Field { id, label } => ModalItem::Field { id, label },
+                WireItem::Image { url, width, height } => ModalItem::Image { url, width, height },
+            });
+        }
+        for b in w.buttons {
+            let tone = match b.tone.as_str() {
+                "primary" => ButtonTone::Primary,
+                "danger" => ButtonTone::Danger,
+                _ => ButtonTone::Plain,
+            };
+            let mut button = ModalButton::new(b.id, b.label).tone(tone);
+            if b.keep_open {
+                button = button.keep_open();
+            }
+            m = m.button(button);
+        }
+        m
+    }
+}
+
+/// What the user did with a window of a proxy plugin, as a `ui.event`: name `modal_event`.
+pub fn modal_event(plugin: &str, event: &UiEvent<'_>) -> Option<Msg> {
+    let mut p = serde_json::Map::new();
+    p.insert("plugin".into(), plugin.into());
+    p.insert("kind".into(), event.name().into());
+    match event {
+        UiEvent::ModalField {
+            modal,
+            field,
+            value,
+        } => {
+            p.insert("modal".into(), (*modal).into());
+            p.insert("field".into(), (*field).into());
+            p.insert("value".into(), (*value).into());
+        }
+        UiEvent::ModalAction { modal, action } => {
+            p.insert("modal".into(), (*modal).into());
+            p.insert("action".into(), (*action).into());
+        }
+        UiEvent::ModalClosed { modal, reason } => {
+            p.insert("modal".into(), (*modal).into());
+            p.insert("reason".into(), reason.name().into());
+        }
+        _ => return None,
+    }
+    Some(Msg::UiEvent {
+        name: "modal_event".into(),
+        payload: Value::Object(p),
+    })
+}
+
+/// The fields of a `modal_event` payload: the plugin and the event it gets.
+pub fn parse_modal_event(payload: &Value) -> Option<(&str, UiEvent<'_>)> {
+    let s = |k: &str| payload.get(k)?.as_str();
+    let plugin = s("plugin")?;
+    let modal = s("modal")?;
+    let event = match (s("field"), s("action"), s("reason")) {
+        (Some(field), _, _) => UiEvent::ModalField {
+            modal,
+            field,
+            value: s("value")?,
+        },
+        (None, Some(action), _) => UiEvent::ModalAction { modal, action },
+        (None, None, Some(reason)) => UiEvent::ModalClosed {
+            modal,
+            reason: CloseReason::ALL.into_iter().find(|r| r.name() == reason)?,
+        },
+        _ => return None,
+    };
+    Some((plugin, event))
+}
+
 /// A message on the wire.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
@@ -362,6 +568,60 @@ pub fn describe_connection(hello: &Msg, status: Option<&Msg>) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
+    use phoecord_core::{ButtonTone, CloseReason, Modal, ModalButton, UiEvent};
+
+    #[test]
+    fn a_window_and_what_is_done_with_it_survive_the_wire() {
+        let modal = Modal::new("m", "Title")
+            .text("body")
+            .field("note", "Note")
+            .image("https://example.org/a.png", 10, 20)
+            .button(ModalButton::new("ok", "OK").tone(ButtonTone::Primary))
+            .button(ModalButton::new("copy", "Copy").keep_open());
+        let msg = super::Msg::ModalOp {
+            id: 1,
+            op: Some(super::ModalOp::Open {
+                plugin: "p".into(),
+                modal: (&modal).into(),
+            }),
+        };
+        let line = super::encode_line(&msg).unwrap();
+        let back = super::decode_line(line.strip_suffix(b"\n").unwrap()).unwrap();
+        let super::Msg::ModalOp {
+            op: Some(super::ModalOp::Open { modal: wire, .. }),
+            ..
+        } = back
+        else {
+            panic!("{back:?}");
+        };
+        assert_eq!(Modal::from(wire), modal);
+
+        for event in [
+            UiEvent::ModalField {
+                modal: "m",
+                field: "note",
+                value: "hi",
+            },
+            UiEvent::ModalAction {
+                modal: "m",
+                action: "ok",
+            },
+            UiEvent::ModalClosed {
+                modal: "m",
+                reason: CloseReason::Escape,
+            },
+        ] {
+            let Some(super::Msg::UiEvent { name, payload }) = super::modal_event("p", &event)
+            else {
+                panic!("{event:?}");
+            };
+            assert_eq!(name, "modal_event");
+            let (plugin, parsed) = super::parse_modal_event(&payload).unwrap();
+            assert_eq!(plugin, "p");
+            assert_eq!(format!("{parsed:?}"), format!("{event:?}"));
+        }
+    }
+
     use super::*;
 
     fn info(id: &str, description_len: usize) -> PluginInfo {

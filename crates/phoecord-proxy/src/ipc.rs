@@ -34,6 +34,10 @@ pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 pub trait UiHost: Send + Sync {
     fn menu_items(&self) -> Vec<ipc::MenuItem>;
     fn menu_action(&self, plugin: &str, entry: &str, click: &ipc::Click) -> Result<(), String>;
+    /// What the user did with a window of one of the proxy's plugins.
+    fn modal_event(&self, _plugin: &str, _event: phoecord_core::UiEvent<'_>) -> Result<(), String> {
+        Err("no plugin chain here".into())
+    }
     /// Every plugin the settings tab lists (2.3.3), labels in the user's language.
     fn plugins(&self) -> Vec<ipc::PluginInfo> {
         Vec::new()
@@ -206,6 +210,16 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     (_, None) => tracing::debug!("loader menu_action, but no plugin chain here"),
                 }
             }
+            Msg::UiEvent { name, payload } if name == "modal_event" => {
+                match (ipc::parse_modal_event(&payload), UI.get()) {
+                    (Some((plugin, event)), Some(ui)) => {
+                        if let Err(e) = ui.modal_event(plugin, event) {
+                            tracing::debug!("loader modal_event {plugin}: {e}");
+                        }
+                    }
+                    _ => tracing::debug!("loader modal_event not run: {payload}"),
+                }
+            }
             Msg::UiEvent { name, payload } => {
                 let payload = payload.to_string();
                 let shown: String = payload.chars().take(200).collect();
@@ -217,7 +231,31 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
-            Msg::MenuItems { .. } | Msg::PluginsList { .. } => {
+            Msg::TimeoutGet { id, message } => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                let timeout = phoecord_plugins::show_timeout_duration::shared_timeouts()
+                    .of_message(message, now_ms);
+                let reply = Msg::TimeoutValue {
+                    id,
+                    until_ms: timeout.map(|t| t.until_ms),
+                    hover_only: timeout.is_some_and(|t| t.hover_only),
+                };
+                if let Err(e) = reply_to(&mut writer, &reply) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::ModalPoll { id } => {
+                let op = crate::modal_relay::shared().next(crate::modal_relay::WAIT);
+                if let Err(e) = reply_to(&mut writer, &Msg::ModalOp { id, op }) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::MenuItems { .. }
+            | Msg::PluginsList { .. }
+            | Msg::ModalOp { .. }
+            | Msg::TimeoutValue { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }
             Msg::PluginsGet { id } => {

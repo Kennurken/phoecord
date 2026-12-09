@@ -13,6 +13,7 @@ pub mod gateway;
 pub mod hostnet;
 pub mod ipc;
 pub mod live;
+pub mod modal_relay;
 pub mod multipart;
 pub mod process;
 pub mod record;
@@ -116,6 +117,7 @@ impl Proxy {
         let net = Arc::new(Net::new());
         let mut shared = Shared::with_network(paths.data.join("plugins"), net.clone());
         shared.config_path = paths.config.clone();
+        shared.modals = modal_relay::shared();
         let dev_token = dev::new_token()?;
         Ok(Arc::new(Proxy {
             paths,
@@ -386,6 +388,16 @@ impl ipc::UiHost for Proxy {
         click: &phoecord_loader::ipc::Click,
     ) -> std::result::Result<(), String> {
         Proxy::menu_action(self, plugin, entry, menu_click(click)?)
+    }
+
+    fn modal_event(
+        &self,
+        plugin: &str,
+        event: phoecord_core::UiEvent<'_>,
+    ) -> std::result::Result<(), String> {
+        let effects = self.engine.modal_event(plugin, event)?;
+        self.deliver(effects);
+        Ok(())
     }
 
     fn plugins(&self) -> Vec<phoecord_loader::ipc::PluginInfo> {

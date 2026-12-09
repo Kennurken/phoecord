@@ -4,7 +4,7 @@
 //! Vendicated and contributors; authors Ven, Dolfies). Vencord waits until you hover an unknown
 //! mention and then fetches `GET /users/{id}` and feeds the answer to the client's user store. Here
 //! the proxy does it before the client renders: when a message (a new one, an edit, or a page of
-//! history) mentions `<@id>` and that user is not in the message's `mentions` list and was never
+//! history) mentions `<@id>` in its text, an embed or a component and that user is not in the message's `mentions` list and was never
 //! seen before, the plugin asks `GET /users/{id}` through `Host::rest` and adds the user object to
 //! the message's `mentions`, which is where the client reads mention names from.
 //!
@@ -149,6 +149,35 @@ fn mention_ids(content: &str) -> Vec<u64> {
     out
 }
 
+/// Every text of a message that the client renders mentions in: the content, embed descriptions
+/// and field values, and the text of components (to the depth Discord allows), joined by spaces.
+fn mention_text(msg: &Val) -> String {
+    fn components(list: Option<&Val>, depth: u8, out: &mut String) {
+        for c in list.map(Val::as_list).unwrap_or(&[]) {
+            push(c.str_at(&["content"]), out);
+            if depth < 4 {
+                components(c.get("components"), depth + 1, out);
+            }
+        }
+    }
+    fn push(text: Option<&str>, out: &mut String) {
+        if let Some(t) = text.filter(|t| t.contains("<@")) {
+            out.push_str(t);
+            out.push(' ');
+        }
+    }
+    let mut out = String::new();
+    push(msg.str_at(&["content"]), &mut out);
+    for embed in msg.get("embeds").map(Val::as_list).unwrap_or(&[]) {
+        push(embed.str_at(&["description"]), &mut out);
+        for field in embed.get("fields").map(Val::as_list).unwrap_or(&[]) {
+            push(field.str_at(&["value"]), &mut out);
+        }
+    }
+    components(msg.get("components"), 0, &mut out);
+    out
+}
+
 /// A copy of a user object with only [`USER_FIELDS`].
 fn slim(user: &Val) -> Option<Val> {
     user.id_at(&["id"])?;
@@ -170,10 +199,7 @@ fn limit(host: &dyn Host, key: &str, default: i64) -> i64 {
 
 /// Adds the missing mentioned users to `msg["mentions"]`. `true` if the message changed.
 fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
-    let wanted: Vec<u64> = match msg.str_at(&["content"]) {
-        Some(c) if c.contains("<@") => mention_ids(c),
-        _ => Vec::new(),
-    };
+    let wanted = mention_ids(&mention_text(msg));
     if wanted.is_empty() {
         st.seen.observe("MESSAGE_CREATE", msg);
         return false;
@@ -315,6 +341,26 @@ mod tests {
 
     const USER: &str =
         r#"{"id":"55","username":"zed","global_name":"Zed","avatar":"abc","email":"secret@x"}"#;
+
+    #[test]
+    fn mentions_in_embeds_and_components_are_looked_up() {
+        let p = ValidUser::new();
+        let mut h = Rec::default().answer("GET", "/users/55", 200, USER);
+        for body in [
+            r#"{"d":{"content":"","embeds":[{"description":"joined <@55>"}]}}"#,
+            r#"{"d":{"content":"","embeds":[{"fields":[{"name":"who","value":"<@!55>"}]}]}}"#,
+            r#"{"d":{"content":"","components":[{"type":17,"components":[{"type":10,"content":"hi <@55>"}]}]}}"#,
+        ] {
+            let mut msg = j(body);
+            assert_eq!(
+                dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
+                Verdict::Changed,
+                "{body}"
+            );
+            let d = msg.get("d").unwrap();
+            assert_eq!(d.get("mentions").unwrap().as_list().len(), 1);
+        }
+    }
 
     #[test]
     fn parses_user_mentions_only() {

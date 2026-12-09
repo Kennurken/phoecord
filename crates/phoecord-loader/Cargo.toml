@@ -13,7 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-phoecord-core = { workspace = true, optional = true }
+phoecord-core.workspace = true
 phoecord-transport = { workspace = true, optional = true }
 phoecord-plugin-runtime = { workspace = true, optional = true }
 phoecord-plugins = { workspace = true, optional = true }
@@ -80,7 +80,6 @@ windows-sys = { version = "0.101", features = [
 default = ["dll"]
 dll = [
     "dep:retour",
-    "dep:phoecord-core",
     "dep:phoecord-transport",
     "dep:phoecord-plugin-runtime",
     "dep:phoecord-plugins",

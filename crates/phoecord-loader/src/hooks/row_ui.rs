@@ -83,6 +83,17 @@ pub trait RowSource: Send + Sync + 'static {
     }
 }
 
+pub use phoecord_plugins::show_timeout_duration::Timeout;
+
+type RemoteTimeouts = Box<dyn Fn(u64) -> Option<Timeout> + Send + Sync>;
+
+/// What the proxy knows of a message author's timeout.
+static REMOTE_TIMEOUTS: OnceLock<RemoteTimeouts> = OnceLock::new();
+
+pub fn set_remote_timeouts(timeouts: RemoteTimeouts) {
+    let _ = REMOTE_TIMEOUTS.set(timeouts);
+}
+
 /// The built-in plugins of this process.
 pub struct Plugins;
 
@@ -111,7 +122,11 @@ impl RowSource for Plugins {
         Extras {
             reply: phoecord_plugins::reply_timestamp::shared_replies().get(id),
             timeout: phoecord_plugins::show_timeout_duration::shared_timeouts()
-                .of_message(id, now_ms),
+                .of_message(id, now_ms)
+                .or_else(|| {
+                    let remote = REMOTE_TIMEOUTS.get()?(id)?;
+                    (remote.until_ms > now_ms).then_some(remote)
+                }),
             pronouns: phoecord_plugins::user_messages_pronouns::shared_pronouns().of_message(id),
             code: phoecord_plugins::shiki_codeblocks::shared_code().of_message(id),
             links: phoecord_plugins::message_link_embeds::shared_previews().of_message(id),

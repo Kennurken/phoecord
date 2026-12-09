@@ -23,9 +23,10 @@ pub mod abi;
 /// `ClientAccessGate`'s reader override (task 2.4.26); see its module doc for status.
 pub mod access_gate;
 pub mod account;
+/// ViewIcons' click on a profile picture, on `Avatar`'s render closure (task 2.4.16).
+pub mod ask;
 /// FixImagesQuality's default mode on Phoenix (task 2.3.9).
 pub mod attachment_size;
-/// ViewIcons' click on a profile picture, on `Avatar`'s render closure (task 2.4.16).
 pub mod avatar;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
@@ -110,6 +111,7 @@ pub mod name_icons;
 pub mod no_mosaic;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
+pub mod owner_crown;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
 pub mod patched_entry;
 pub mod profile;

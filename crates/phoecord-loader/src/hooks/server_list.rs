@@ -189,7 +189,12 @@ impl RailButtons {
     /// Routes the buttons' clicks here.
     pub fn route(self: &Arc<RailButtons>) -> bool {
         let me = self.clone();
-        crate::hooks::click::route(RAIL_KEYS, move |key, _app| me.press(key))
+        crate::hooks::click::route(RAIL_KEYS, move |key, _app| {
+            me.press(key);
+            // The plugin may open a window from its own thread or from the proxy.
+            // SAFETY: a click runs on the client's UI thread, outside a draw.
+            unsafe { crate::hooks::modal::watch(0) };
+        })
     }
 }
 

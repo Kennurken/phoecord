@@ -31,6 +31,7 @@
 //! | `reaction_add` | entry of the call that builds and sends `PUT /channels/{c}/messages/{m}/reactions/{e}/@me`: `(out, channel, message, emoji, …)` (inline hook, calls through) | MessageLogger's `+:emoji:` patch (2.4.11) |
 //! | `reaction_command_step` | entry of a step of the composer command's future that adds a `+:emoji:` reaction; a reaction from a click on a reaction never goes through it (inline hook, calls through; live probe, ken, 2026-12-03) | MessageLogger's `+:emoji:` patch (2.4.11) |
 //! | `rail_items_clone` | entry of the `to_vec` the rail's sync makes of the shared rail items, `(out, ptr, len)` (inline hook, calls through with a reordered copy; live probe, `re-2-3-19-list-ids-2026-12-05.md`) | rail order (2.3.19) |
+//! | `member_row_build` | entry of the builder of a member list row (inline hook, sets the row's "is owner" flag, calls through; 0.1.0.2498) | ForceOwnerCrown |
 //! | `voice_user_row` | entry of the builder of a voice user's row under a voice channel (inline hook, calls through, then draws over the element in `out`; static on 0.1.0.2498) | CallTimer's hover card (P.25) |
 //! | `dm_list_ids` | entry of the function that returns the DM list's channel ids as a `&[u64]` (inline hook, calls through and may return a reordered copy) | DM list order (2.3.19) |
 //! | `<view>_render` ([`View`]) | entry of a view's `Render::render` (no hook yet) | UI surfaces 2.3.4, 2.3.14, 2.3.15, 2.3.17–2.3.19, 2.3.21, 2.3.23 |
@@ -90,6 +91,7 @@ pub const REACTION_COMMAND_STEP_TWIN: &str = "reaction_command_step_twin";
 pub const RAIL_ITEMS_CLONE: &str = "rail_items_clone";
 pub const DM_LIST_IDS: &str = "dm_list_ids";
 pub const VOICE_USER_ROW: &str = "voice_user_row";
+pub const MEMBER_ROW_BUILD: &str = "member_row_build";
 /// Not a signature: the name [`Scan::menu_item_drop`] reports its misses under.
 pub const MENU_ITEM_DROP: &str = "message_menu_item_drop";
 
@@ -308,6 +310,9 @@ pub struct DmListIds;
 /// The builder of a voice user's row in the channel list (P.25).
 #[derive(Debug, PartialEq, Eq)]
 pub struct VoiceUserRow;
+/// The builder of a member list row (ForceOwnerCrown).
+#[derive(Debug, PartialEq, Eq)]
+pub struct MemberRowBuild;
 /// The `+:emoji:` patch's two functions (2.4.11): the reaction call and the command's step that
 /// leads to it.
 #[derive(Debug, PartialEq, Eq)]
@@ -963,6 +968,13 @@ impl Scan<'_> {
         Ok(Found {
             rva: self.rva(DM_LIST_IDS)?,
             target: DmListIds,
+        })
+    }
+
+    pub fn member_row_build(&self) -> Result<Found<MemberRowBuild>, LocatorError> {
+        Ok(Found {
+            rva: self.rva(MEMBER_ROW_BUILD)?,
+            target: MemberRowBuild,
         })
     }
 
