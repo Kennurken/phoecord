@@ -125,14 +125,60 @@ pub fn text(who: &Who, options: Options) -> NameText {
     }
 }
 
+/// The inverse of [`text`] for one user: whether `line` is a nickname this plugin writes for
+/// them under `options`, and if so the member's real nickname (`Some(None)`: they have none).
+/// `None` when `line` is not one of ours, so it is the member's own nickname as it stands.
+///
+/// A line only counts when writing the recovered name again gives exactly `line`, so a real
+/// nickname that merely looks similar is left alone. Modes 0 and 1 are parsed back. Mode 3 writes
+/// nothing, so there is nothing to undo. Mode 2 writes the username alone and loses the real
+/// nickname: that line stands for "no nickname".
+pub fn unrender(user: &User, options: Options, line: &str) -> Option<Option<String>> {
+    let name = if options.display_names {
+        user.global_name.as_deref().unwrap_or(&user.username)
+    } else {
+        &user.username
+    };
+    let inner = match options.mode {
+        Mode::Nick => return None,
+        Mode::User => return (line == name).then_some(None),
+        Mode::UserNick => line.strip_prefix(&format!("{name} ("))?.strip_suffix(')')?,
+        Mode::NickUser => line.strip_suffix(&format!(" ({name})"))?,
+    };
+    if inner.is_empty() {
+        return None;
+    }
+    // No nickname first: the inner name may just as well be the display name.
+    [None, Some(inner.to_string())].into_iter().find(|real| {
+        let who = Who {
+            user: user.clone(),
+            nick: real.clone(),
+        };
+        text(&who, options).line() == line
+    })
+}
+
 pub struct ShowMeYourName {
     manifest: Manifest,
     names: Arc<Names>,
+    /// Running in the loader behind a proxy that already rewrote the traffic (task 2.4.28): the
+    /// plugin undoes its own lines for the names model and never rewrites.
+    observing: bool,
 }
 
 impl ShowMeYourName {
     pub fn new() -> ShowMeYourName {
         ShowMeYourName::with_model(shared_names())
+    }
+
+    /// The plugin as the loader's observer runs it behind a proxy (task 2.4.28). The client's
+    /// traffic already has the plugin's lines in it, so it recovers the real nicknames (in the
+    /// payload, for the plugins after it, and in the model) and rewrites nothing.
+    pub fn observer() -> ShowMeYourName {
+        ShowMeYourName {
+            observing: true,
+            ..ShowMeYourName::new()
+        }
     }
 
     /// The plugin, keeping what it learns in `names`.
@@ -145,7 +191,11 @@ impl ShowMeYourName {
         );
         m.authors = vec!["Rini".into(), "TheKodeToad".into(), "rae".into()];
         m.vencord = Some("ShowMeYourName".into());
-        ShowMeYourName { manifest: m, names }
+        ShowMeYourName {
+            manifest: m,
+            names,
+            observing: false,
+        }
     }
 }
 
@@ -181,7 +231,7 @@ impl Plugin for ShowMeYourName {
                 method,
                 route,
                 body: Some(body),
-            } => {
+            } if !self.observing => {
                 return match member_patch(method, route) {
                     Some((guild, user)) if self.unwrite(guild, user, body) => Verdict::Changed,
                     _ => Verdict::Pass,
@@ -191,6 +241,12 @@ impl Plugin for ShowMeYourName {
         };
         let options = Options::read(host);
         self.names.set_show_me_your_name(options);
+        if self.observing {
+            self.restore(name, payload, options, host.self_id());
+            self.names.observe(name, payload);
+            // The verdict is thrown away by the observer; nothing is rewritten.
+            return Verdict::Pass;
+        }
         // The real names first: the model must not learn the lines written below.
         self.names.observe(name, payload);
         if self.rename(name, payload, options, host.self_id()) {
@@ -233,6 +289,40 @@ impl ShowMeYourName {
             }
         }
         true
+    }
+
+    /// Puts the real nickname back in every member of the dispatch whose nickname is a line this
+    /// plugin wrote ([`unrender`]), the inverse of [`ShowMeYourName::rename`]. Your own member was
+    /// never written.
+    fn restore(&self, name: &str, payload: &mut Val, options: Options, me: Option<u64>) {
+        Members::each_mut(name, dispatch_data_mut(payload), |_, owner, member| {
+            let user = member.get("user").or(owner);
+            let id = user
+                .and_then(|u| u.id_at(&["id"]))
+                .or_else(|| member.id_at(&["user_id"]));
+            let Some(id) = id.filter(|&id| Some(id) != me) else {
+                return;
+            };
+            let known = user
+                .and_then(|u| u.str_at(&["username"]))
+                .filter(|s| !s.is_empty())
+                .map(|username| User {
+                    username: username.to_string(),
+                    global_name: user
+                        .and_then(|u| u.str_at(&["global_name"]))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                });
+            let Some(user) = known.or_else(|| self.names.who(None, id).map(|w| w.user)) else {
+                return;
+            };
+            let Some(line) = member.str_at(&["nick"]).filter(|s| !s.is_empty()) else {
+                return;
+            };
+            if let Some(real) = unrender(&user, options, line) {
+                member.set("nick", real.map_or(Val::Null, Val::Str));
+            }
+        });
     }
 
     /// Writes the line [`text`] gives as the nickname of every member in the dispatch, but `me`.
@@ -577,5 +667,183 @@ mod tests {
         );
         assert_eq!(body.get("nick"), None);
         assert_eq!(body.get("mute").and_then(Val::as_bool), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod observer_tests {
+    use super::*;
+    use crate::testutil::{Cfg, j};
+
+    const G: u64 = 100_000_000_000_000_001;
+    const ME: u64 = 200_000_000_000_000_001;
+    const BOB: u64 = 200_000_000_000_000_002;
+
+    fn user(username: &str, global: Option<&str>) -> User {
+        User {
+            username: username.into(),
+            global_name: global.map(str::to_string),
+        }
+    }
+
+    fn opts(mode: Mode, display_names: bool) -> Options {
+        Options {
+            mode,
+            display_names,
+        }
+    }
+
+    /// What the proxy's copy writes for this member.
+    fn written(u: &User, nick: Option<&str>, o: Options) -> String {
+        let who = Who {
+            user: u.clone(),
+            nick: nick.map(str::to_string),
+        };
+        text(&who, o).line()
+    }
+
+    #[test]
+    fn every_line_the_plugin_writes_is_recovered() {
+        let u = user("bob", Some("Bob B"));
+        for (mode, display) in [
+            (Mode::UserNick, false),
+            (Mode::UserNick, true),
+            (Mode::NickUser, false),
+            (Mode::NickUser, true),
+        ] {
+            let o = opts(mode, display);
+            let line = written(&u, Some("Bobby"), o);
+            assert_eq!(
+                unrender(&u, o, &line),
+                Some(Some("Bobby".to_string())),
+                "{mode:?} {display}: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_user_with_no_nickname_and_another_display_name_has_none_back() {
+        let u = user("bob", Some("Bob B"));
+        for mode in [Mode::UserNick, Mode::NickUser] {
+            let o = opts(mode, false);
+            let line = written(&u, None, o);
+            assert_eq!(line.contains("Bob B"), true, "{line}");
+            assert_eq!(unrender(&u, o, &line), Some(None), "{mode:?}: {line}");
+        }
+    }
+
+    #[test]
+    fn mode_two_has_lost_the_nickname_and_mode_three_wrote_nothing() {
+        let u = user("bob", Some("Bob B"));
+        let o = opts(Mode::User, false);
+        let line = written(&u, Some("Bobby"), o);
+        assert_eq!(line, "bob");
+        assert_eq!(unrender(&u, o, &line), Some(None));
+        assert_eq!(unrender(&u, o, "Bobby"), None, "not the username");
+        // Display names stand for the username in this mode too.
+        let o = opts(Mode::User, true);
+        assert_eq!(unrender(&u, o, "Bob B"), Some(None));
+        // Mode 3 leaves every nickname as it is, whatever it looks like.
+        let o = opts(Mode::Nick, false);
+        assert_eq!(unrender(&u, o, "bob (Bobby)"), None);
+        assert_eq!(unrender(&u, o, "Bobby"), None);
+    }
+
+    #[test]
+    fn a_nickname_that_only_looks_similar_is_left_alone() {
+        let u = user("bob", None);
+        let o = opts(Mode::UserNick, false);
+        for line in [
+            "Bobby",
+            "Bob (Bobby)",  // another case of the username
+            "bob (Bobby",   // no closing bracket
+            "bob ()",       // nothing inside
+            "bob (Bobby) ", // trailing space
+            "xbob (Bobby)",
+        ] {
+            assert_eq!(unrender(&u, o, line), None, "{line:?}");
+        }
+        // The names are the same case aside, so the plugin writes one name: no two-part line.
+        assert_eq!(unrender(&u, o, "bob (bob)"), None);
+        let o = opts(Mode::NickUser, false);
+        for line in [
+            "Bobby",
+            "Bobby (Bob)",
+            "Bobby (bob",
+            "(bob)",
+            "Bobby  (bob)x",
+        ] {
+            assert_eq!(unrender(&u, o, line), None, "{line:?}");
+        }
+        assert_eq!(unrender(&u, o, "Bobby (bob)"), Some(Some("Bobby".into())));
+    }
+
+    #[test]
+    fn the_observer_gets_the_real_names_from_what_the_proxy_wrote_and_rewrites_nothing() {
+        let proxy_names = Arc::new(Names::default());
+        let proxy = ShowMeYourName::with_model(proxy_names);
+        let observer_names = Arc::new(Names::default());
+        let observer = ShowMeYourName::observer();
+        let observer = ShowMeYourName {
+            names: observer_names.clone(),
+            ..observer
+        };
+        let mut host = Cfg {
+            me: Some(ME),
+            ..Default::default()
+        };
+        // What the server sends, then what the proxy's copy turns it into.
+        let server = format!(
+            r#"{{"guild_id":"{G}","members":[
+               {{"user":{{"id":"{BOB}","username":"bob","global_name":"Bob B"}},"nick":"Bobby","roles":[]}},
+               {{"user":{{"id":"{ME}","username":"me"}},"nick":"Mine","roles":[]}}]}}"#
+        );
+        let mut seen = j(&server);
+        let mut extra = Vec::new();
+        proxy.on_event(
+            &mut host,
+            Event::Dispatch {
+                name: "GUILD_MEMBERS_CHUNK",
+                payload: &mut seen,
+                extra: &mut extra,
+            },
+        );
+        let members = seen.get("members").unwrap().as_list().to_vec();
+        assert_eq!(members[0].str_at(&["nick"]), Some("bob (Bobby)"));
+        assert_eq!(
+            members[1].str_at(&["nick"]),
+            Some("Mine"),
+            "mine is untouched"
+        );
+
+        let verdict = observer.on_event(
+            &mut host,
+            Event::Dispatch {
+                name: "GUILD_MEMBERS_CHUNK",
+                payload: &mut seen,
+                extra: &mut extra,
+            },
+        );
+        assert_eq!(verdict, Verdict::Pass);
+        assert_eq!(
+            observer_names.who(Some(G), BOB).unwrap().nick.as_deref(),
+            Some("Bobby")
+        );
+        assert_eq!(
+            observer_names.who(Some(G), ME).unwrap().nick.as_deref(),
+            Some("Mine")
+        );
+        // A moderator's PATCH is not the observer's business.
+        let mut body = j(r#"{"nick":"bob (Bobby)"}"#);
+        let v = observer.on_event(
+            &mut host,
+            Event::RestRequest {
+                method: "PATCH",
+                route: &format!("/guilds/{G}/members/{BOB}"),
+                body: Some(&mut body),
+            },
+        );
+        assert_eq!(v, Verdict::Pass);
+        assert_eq!(body.str_at(&["nick"]), Some("bob (Bobby)"));
     }
 }
