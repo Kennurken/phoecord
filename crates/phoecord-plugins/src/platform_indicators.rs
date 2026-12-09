@@ -429,6 +429,11 @@ impl Plugin for PlatformIndicators {
         matches!(event, EventKind::Dispatch { name } if is_one_of(name, EVENTS))
     }
 
+    /// Without this the gateway is not decoded for these dispatches when no other plugin asks.
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Dispatch { name, payload, .. } = event
             && is_one_of(name, EVENTS)

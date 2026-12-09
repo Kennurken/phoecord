@@ -260,6 +260,11 @@ impl Plugin for UserVoiceShow {
         matches!(event, EventKind::Dispatch { name } if wanted(name))
     }
 
+    /// Without this the gateway is not decoded for these dispatches when no other plugin asks.
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn on_event(&self, _host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Dispatch { name, payload, .. } = event
             && wanted(name)
