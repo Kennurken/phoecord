@@ -108,7 +108,7 @@ fn parse_hex(hex: &str) -> Option<Hsla> {
 }
 
 /// RGB (each `0..=1`) to HSL, the standard conversion GPUI's `Rgba → Hsla` also uses.
-fn rgb_to_hsla(r: f32, g: f32, b: f32, a: f32) -> Hsla {
+pub(super) fn rgb_to_hsla(r: f32, g: f32, b: f32, a: f32) -> Hsla {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let l = (max + min) / 2.0;

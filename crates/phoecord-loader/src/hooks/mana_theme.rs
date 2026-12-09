@@ -32,6 +32,8 @@
 //! `LICENSES/`), reused under its GPL-3.0 compatibility clause.
 
 use crate::theme::Theme;
+use crate::theme::tint::{self, Tint};
+use crate::theme::tokens::token_names;
 use phoecord_sigs::locate::mana_theme::{ManaTheme, ManaThemeLayout};
 use std::collections::BTreeMap;
 
@@ -190,6 +192,17 @@ pub struct Palette {
     slots: Vec<(usize, u32)>,
     /// Names of the theme this build's table has no slot for (skipped).
     pub unknown: Vec<String>,
+    /// ClientTheme (2.4.15): the colour, the slot of [`tint::BASE_TOKEN`] and the slot of every
+    /// palette token, by offset. The client's own greys are recoloured before [`Self::slots`].
+    tint: Option<TintSlots>,
+}
+
+/// What [`Palette::paint`] needs to recolour the client's greys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TintSlots {
+    tint: Tint,
+    base: usize,
+    all: Vec<usize>,
 }
 
 impl Palette {
@@ -201,11 +214,41 @@ impl Palette {
         self.slots.is_empty()
     }
 
-    /// Writes every slot into `table`; returns how many landed.
+    /// Recolours the client's greys from the ClientTheme colour, then writes every slot into
+    /// `table`; returns how many colours changed or landed.
     fn paint(&self, table: &mut Buf) -> usize {
-        self.slots
+        let tinted = self.tint.as_ref().map_or(0, |t| t.paint(table));
+        tinted
+            + self
+                .slots
+                .iter()
+                .filter(|&&(at, value)| table.set_u32(at, value))
+                .count()
+    }
+
+    /// Whether ClientTheme's colour is part of this palette.
+    pub fn tinted(&self) -> bool {
+        self.tint.is_some()
+    }
+}
+
+impl TintSlots {
+    /// The client's own colours of every token (the table holds them before anything is
+    /// written), recoloured against the client's own base; 0 when the base is not a grey.
+    fn paint(&self, table: &mut Buf) -> usize {
+        let Some(base) = table.u32_at(self.base) else {
+            return 0;
+        };
+        let mut colours: Vec<u32> = self.all.iter().filter_map(|&at| table.u32_at(at)).collect();
+        if colours.len() != self.all.len()
+            || tint::tint_all(&mut colours, self.tint, base).is_none()
+        {
+            return 0;
+        }
+        self.all
             .iter()
-            .filter(|&&(at, value)| table.set_u32(at, value))
+            .zip(colours)
+            .filter(|&(&at, value)| table.u32_at(at) != Some(value) && table.set_u32(at, value))
             .count()
     }
 }
@@ -277,9 +320,20 @@ impl Tokens {
                 None => unknown.push(name.clone()),
             }
         }
+        let tint = theme.tint.and_then(|tint| {
+            let base = self.offset_in(&mut scratch, tint::BASE_TOKEN)?;
+            let mut all: Vec<usize> = token_names()
+                .iter()
+                .filter_map(|name| self.offset_in(&mut scratch, name))
+                .collect();
+            all.sort_unstable();
+            all.dedup();
+            Some(TintSlots { tint, base, all })
+        });
         Palette {
             slots: slots.into_iter().collect(),
             unknown,
+            tint,
         }
     }
 }
@@ -1160,6 +1214,45 @@ mod tests {
         let p = unsafe { Tokens::new(no_link, 0xbb8) }.unwrap().resolve(&t);
         assert_eq!(p.len(), 1);
         assert_eq!(p.unknown, vec!["text-link".to_string()]);
+    }
+
+    #[test]
+    fn client_theme_recolours_the_clients_greys_and_the_file_still_wins() {
+        let mut t = theme(
+            "[colors]
+background-base-lowest = \"#ff0000\"
+",
+        );
+        t.tint = crate::theme::tint::Tint::parse("1a2b4c");
+        let p = tokens().resolve(&t);
+        assert!(p.tinted());
+        let mut table = Buf::filled(SHAPE.colors_size, 0);
+        table.set_u32(at("chat-background"), 0x313338ff);
+        table.set_u32(at("background-base-lower"), 0x2b2d31ff);
+        table.set_u32(at("background-base-lowest"), 0x1e1f22ff);
+        table.set_u32(at("background-brand"), 0x5865f2ff);
+        assert!(p.paint(&mut table) > 0);
+        // The base becomes the picked colour, a grey keeps its distance, an accent stays, and
+        // the file's own colour is written over the tint.
+        assert_eq!(table.u32_at(at("chat-background")), Some(0x1a2b4cff));
+        let lower = table.u32_at(at("background-base-lower")).unwrap();
+        assert_ne!(lower, 0x2b2d31ff);
+        assert!(crate::theme::tint::lightness(lower) < crate::theme::tint::lightness(0x1a2b4cff));
+        assert_eq!(table.u32_at(at("background-brand")), Some(0x5865f2ff));
+        assert_eq!(table.u32_at(at("background-base-lowest")), Some(0xff0000ff));
+
+        // A client theme whose base is no grey is left as it is.
+        let mut odd = Buf::filled(SHAPE.colors_size, 0);
+        odd.set_u32(at("chat-background"), 0x5865f2ff);
+        odd.set_u32(at("background-base-lower"), 0x2b2d31ff);
+        let no_file = Theme {
+            tint: t.tint,
+            ..Theme::default()
+        };
+        assert_eq!(tokens().resolve(&no_file).paint(&mut odd), 0);
+        assert_eq!(odd.u32_at(at("background-base-lower")), Some(0x2b2d31ff));
+        // Without ClientTheme nothing but the file's colours is written.
+        assert!(!tokens().resolve(&theme("")).tinted());
     }
 
     /// The client over real buffers of this test: `Arc`s are `[strong, weak, data..]`, the

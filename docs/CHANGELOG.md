@@ -4,6 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 2.4.15: ClientTheme (built-in plugin `client_theme`, off by default, Vencord's `color`, default `313338`): the client's grey palette tokens take the colour's hue and saturation and keep their own lightness offset from the chat background, as Vencord does with Discord's neutral shades; the loader recolours the client's own colour table in the structural theme hook (2.4.20), under `theme.toml`'s `[colors]`, and follows the switch and the colour in `config.toml` while the client runs. The fallback palette accessor (2.3.1) does not tint. Tested on stand-ins; the live run is 2.5.1.
+- 2.4.15: FixCodeblockGap (built-in plugin `fix_codeblock_gap`, off by default): no empty line under a code block. Phoenix parses markdown natively, so the line break after each closing fence is taken out of the content of new, edited and forwarded messages and of loaded history, the blocks found as Discord's rule finds them. Tested on stand-ins; the live run is 2.5.1.
+- 2.4.15: NoMosaic (built-in plugin `no_mosaic`, off by default, needs a client restart): a message's pictures one under another, each at its own size, instead of the grid. A new structural locator `mosaic` finds the client's media mosaic function, its child function and the model's item list (0.1.0.2208 and 0.1.0.2498); the loader's detour calls it once per item and stacks the results with the client's own `child`. Run on 0.1.0.2498. Vencord's `inlineVideo` is kept but does nothing yet; the full-width choice is not ported.
+
 ### Changed
 
 - Taskbar (loader, Phoenix on Windows; issue #416): a pin made from the running Discord Phoenix window now starts `phoecord launch --channel phoenix`, so a start from that pin keeps PhoeCord (and the access gate's bypass). The loader sets the window's AppUserModel relaunch properties; Discord's own files and shortcuts are not touched. Only pins made after the update are affected: unpin and pin again. Not run on Phoenix yet (2.5.1).
