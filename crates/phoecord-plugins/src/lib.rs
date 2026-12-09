@@ -94,6 +94,7 @@ pub mod override_forum_defaults;
 pub mod pause_invites_forever;
 pub mod permissions_viewer;
 pub mod petpet;
+pub mod picture_in_picture;
 pub mod picture_overrides;
 pub mod pin_dms;
 pub mod platform_indicators;
@@ -356,6 +357,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "image_zoom",
         "ru",
         include_str!("../i18n/ru/image_zoom.ftl"),
+    ),
+    (
+        "picture_in_picture",
+        "en",
+        include_str!("../i18n/en/picture_in_picture.ftl"),
+    ),
+    (
+        "picture_in_picture",
+        "ru",
+        include_str!("../i18n/ru/picture_in_picture.ftl"),
     ),
     (
         "image_filename",
@@ -1286,6 +1297,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(copy_user_urls::CopyUserUrls::new()),
         Box::new(reverse_image_search::ReverseImageSearch::new()),
         Box::new(image_zoom::ImageZoom::new()),
+        Box::new(picture_in_picture::PictureInPicture::new()),
         Box::new(better_role_context::BetterRoleContext::new()),
         Box::new(image_filename::ImageFilename::new()),
         Box::new(hide_media::HideMedia::new()),

@@ -3,3 +3,5 @@ setting-list-mode = How the id list works
 setting-id-list = Server or channel ids, comma-separated
 setting-max-links = Links per message
 setting-max-per-minute = Lookups per minute
+setting-message-background = The linked message on a panel of its own
+setting-automod-embeds = The smaller look without the avatar (never, prefer, always)

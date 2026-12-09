@@ -12,8 +12,11 @@
 //! (`GET /users/{id}/profile`, with its `guild_id`), which is when Vencord's profile store has
 //! them too, and which author wrote each message ([`shared_pronouns`]). It fetches no profile of
 //! its own: one request per author in a busy channel would look like what it is. A UI hook in
-//! the same process (task 2.4.13) draws "• pronouns" on the message's row; Phoenix's header
-//! cannot be reached, so it stands as a muted line under the message.
+//! the same process (task 2.4.13, P.10) draws "• pronouns" after the author's name in the
+//! message's header: it finds the element with that name in the row ([`Pronouns::header_of`]
+//! gives the names the author may be shown under, as the messages carried them). Where no such
+//! element is found (a build that draws the header otherwise) it stays a muted line under the
+//! message.
 
 use crate::bounded::Bounded;
 use phoecord_core::route::query_pairs;
@@ -36,6 +39,10 @@ struct Notes {
     authors: Bounded<u64, (u64, u64)>,
     global: Bounded<u64, String>,
     guild: Bounded<(u64, u64), String>,
+    /// user -> (username, display name), as the messages carried them.
+    names: Bounded<u64, (String, Option<String>)>,
+    /// (guild, user) -> the nickname a message's `member` carried.
+    nicks: Bounded<(u64, u64), String>,
     capitalized: bool,
     show_self: bool,
     me: Option<u64>,
@@ -52,12 +59,26 @@ impl Default for Pronouns {
                 authors: Bounded::new(MAX_MESSAGES),
                 global: Bounded::new(MAX_USERS),
                 guild: Bounded::new(MAX_USERS),
+                names: Bounded::new(MAX_USERS),
+                nicks: Bounded::new(MAX_USERS),
                 capitalized: false,
                 show_self: true,
                 me: None,
             }),
         }
     }
+}
+
+/// What the header of a message gets: the pronouns, after the author's name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Header {
+    pub pronouns: String,
+    /// The guild (0 outside one) and the author.
+    pub guild: u64,
+    pub author: u64,
+    /// The names the client may show the author under: the nickname first, then the display
+    /// name, then the username; each once.
+    pub names: Vec<String>,
 }
 
 /// Vencord's `useFormattedPronouns`: newlines gone, then the format.
@@ -99,6 +120,52 @@ impl Pronouns {
                 .get(&author)
                 .and_then(|p| format(p, notes.capitalized))
         })
+    }
+
+    /// What `message`'s header gets; `None` when it shows no pronouns.
+    pub fn header_of(&self, message: u64) -> Option<Header> {
+        let pronouns = self.of_message(message)?;
+        let notes = self.lock();
+        let (guild, author) = *notes.authors.get(&message)?;
+        let mut names: Vec<String> = Vec::new();
+        let nick = (guild != 0)
+            .then(|| notes.nicks.get(&(guild, author)))
+            .flatten();
+        let (user, global) = notes
+            .names
+            .get(&author)
+            .map(|(u, g)| (Some(u), g.as_ref()))
+            .unwrap_or((None, None));
+        for name in [nick, global, user].into_iter().flatten() {
+            if !name.is_empty() && !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        Some(Header {
+            pronouns,
+            guild,
+            author,
+            names,
+        })
+    }
+
+    fn named(
+        &self,
+        guild: u64,
+        user: u64,
+        username: &str,
+        global: Option<&str>,
+        nick: Option<&str>,
+    ) {
+        let mut notes = self.lock();
+        if !username.is_empty() {
+            notes
+                .names
+                .insert(user, (username.to_string(), global.map(str::to_string)));
+        }
+        if let (true, Some(nick)) = (guild != 0, nick) {
+            notes.nicks.insert((guild, user), nick.to_string());
+        }
     }
 
     fn configure(&self, capitalized: bool, show_self: bool, me: Option<u64>) {
@@ -184,6 +251,15 @@ impl UserMessagesPronouns {
             })
             .unwrap_or(0);
         self.pronouns.message(id, guild, author, shown);
+        if let Some(username) = message.str_at(&["author", "username"]) {
+            self.pronouns.named(
+                guild,
+                author,
+                username,
+                message.str_at(&["author", "global_name"]),
+                message.str_at(&["member", "nick"]),
+            );
+        }
     }
 
     fn known(&self, id: u64) -> bool {
@@ -341,6 +417,32 @@ mod tests {
         assert_eq!(store.of_message(10), None);
         profile(&p, &mut h, 7, r#"{"user_profile":{"pronouns":"He/Him\n"}}"#);
         assert_eq!(store.of_message(10).as_deref(), Some("he/him"));
+    }
+
+    #[test]
+    fn the_header_gets_the_names_the_author_may_be_shown_under() {
+        let (p, store) = plugin();
+        let mut h = Cfg::default();
+        dispatch(
+            &p,
+            &mut h,
+            "MESSAGE_CREATE",
+            r#"{"id":"10","guild_id":"1","author":{"id":"7","username":"bob","global_name":"Bob"},"member":{"nick":"Bobby"}}"#,
+        );
+        assert_eq!(store.header_of(10), None, "no pronouns yet");
+        profile(&p, &mut h, 7, r#"{"user_profile":{"pronouns":"he/him"}}"#);
+        let header = store.header_of(10).unwrap();
+        assert_eq!(header.pronouns, "he/him");
+        assert_eq!((header.guild, header.author), (1, 7));
+        assert_eq!(header.names, ["Bobby", "Bob", "bob"]);
+        // In a DM there is no nickname; a username equal to the display name is listed once.
+        dispatch(
+            &p,
+            &mut h,
+            "MESSAGE_CREATE",
+            r#"{"id":"11","author":{"id":"7","username":"bob","global_name":"bob"}}"#,
+        );
+        assert_eq!(store.header_of(11).unwrap().names, ["bob"]);
     }
 
     #[test]

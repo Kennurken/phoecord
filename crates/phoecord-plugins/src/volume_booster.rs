@@ -218,8 +218,8 @@ impl Plugin for VolumeBooster {
     }
 }
 
-/// Standard base64 with padding.
-mod base64 {
+/// Standard base64 with padding (also BetterFolders').
+pub(crate) mod base64 {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
     pub fn encode(data: &[u8]) -> String {
@@ -261,20 +261,20 @@ mod base64 {
     }
 }
 
-/// As much of the protobuf wire format as the volumes need.
-mod proto {
+/// As much of the protobuf wire format as the volumes (and BetterFolders' folders) need.
+pub(crate) mod proto {
     const VARINT: u64 = 0;
     const FIXED64: u64 = 1;
-    const LEN: u64 = 2;
+    pub(crate) const LEN: u64 = 2;
     const FIXED32: u64 = 5;
 
-    struct Field<'a> {
-        number: u64,
-        wire: u64,
+    pub(crate) struct Field<'a> {
+        pub(crate) number: u64,
+        pub(crate) wire: u64,
         /// Tag and value, as they were.
-        raw: &'a [u8],
+        pub(crate) raw: &'a [u8],
         /// The value (for a length-delimited field, without its length).
-        data: &'a [u8],
+        pub(crate) data: &'a [u8],
     }
 
     fn varint(buf: &[u8], at: &mut usize) -> Option<u64> {
@@ -291,7 +291,7 @@ mod proto {
     }
 
     /// The fields of a message; `None` if it is cut short or uses groups.
-    fn fields(buf: &[u8]) -> Option<Vec<Field<'_>>> {
+    pub(crate) fn fields(buf: &[u8]) -> Option<Vec<Field<'_>>> {
         let mut at = 0;
         let mut out = Vec::new();
         while at < buf.len() {
@@ -331,17 +331,17 @@ mod proto {
         out.push(value as u8);
     }
 
-    fn put_message(out: &mut Vec<u8>, number: u64, data: &[u8]) {
+    pub(crate) fn put_message(out: &mut Vec<u8>, number: u64, data: &[u8]) {
         put_varint(out, (number << 3) | LEN);
         put_varint(out, data.len() as u64);
         out.extend_from_slice(data);
     }
 
     /// What a sub-message becomes, given its field number; `None` if it does not parse.
-    type Replace<'a> = dyn FnMut(u64, &[u8]) -> Option<Vec<u8>> + 'a;
+    pub(crate) type Replace<'a> = dyn FnMut(u64, &[u8]) -> Option<Vec<u8>> + 'a;
 
     /// Rebuilds a message, replacing each sub-message `number` accepts with what it returns.
-    fn map_messages(
+    pub(crate) fn map_messages(
         buf: &[u8],
         number: impl Fn(u64) -> bool,
         replace: &mut Replace<'_>,

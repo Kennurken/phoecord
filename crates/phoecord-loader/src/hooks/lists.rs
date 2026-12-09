@@ -17,15 +17,18 @@
 //! signatures and turns them on ([`enable`]). Through the proxy they are placed by the worker and
 //! the rail's order shows from its next change. Dragging a server while the rail is reordered
 //! may save the order as shown to the account (seen live), so BetterFolders is off by default
-//! and its description says so.
+//! and its description says so. Since P.5 the plugin also gives the client its settings with
+//! the folders first and puts the account's own mix back into the settings PATCH
+//! (`phoecord_plugins::better_folders`), so this reorder finds nothing to move; the warning
+//! stays until that is checked live (2.5.1).
 //!
 //! # The DM list
 //!
 //! A detour on the function that returns the DM list's channel ids
 //! ([`crate::hooks::found::DmListIds`], `(state, cx) -> &[u64]`, returned in `rax:rdx`): it calls
 //! the original and returns a reordered copy, kept alive in a [`DmCache`]. Every row reads its id
-//! from that slice by index, so the rows follow it. A naked exit stub carries the 16-byte return,
-//! which a Rust function cannot declare.
+//! from that slice by index, so the rows follow it. An exit stub in module assembly, with its own
+//! unwind info, carries the 16-byte return, which a Rust function cannot declare.
 //!
 //! # The pin
 //!
@@ -140,7 +143,7 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use install::{
     early_dm, early_install, early_rail, early_status, enable, prepare_dm_order,
-    prepare_rail_order, same_as_placed,
+    prepare_rail_order, same_as_placed, settle,
 };
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -179,12 +182,31 @@ mod install {
         }
     }
 
-    /// Sets which lists are reordered, exactly: the early install turns on the ones the config
-    /// asks for, and the worker confirms them or turns one off (its signature is not this
-    /// build's), once it has checked where the detours are.
-    pub fn enable(on: On) {
+    /// Whether the worker has set [`ON`] through [`enable`] after checking the build.
+    static CONFIRMED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn set_on(on: On) {
         let bits = u8::from(on.pin_dms) | (u8::from(on.better_folders) << 1);
         ON.store(bits, Ordering::Relaxed);
+    }
+
+    /// Sets which lists are reordered, exactly, once the worker has checked where the detours
+    /// are: it confirms the ones the early install turned on or turns one off (its signature is
+    /// not this build's).
+    pub fn enable(on: On) {
+        set_on(on);
+        CONFIRMED.store(true, Ordering::Release);
+    }
+
+    /// Called when the worker is done, whichever way it went: an early order the worker never
+    /// confirmed (an unknown build, a client it could not read, a failed install, a panic) is
+    /// turned off. Returns whether it turned one off.
+    pub fn settle() -> bool {
+        if CONFIRMED.load(Ordering::Acquire) || ON.load(Ordering::Relaxed) == 0 {
+            return false;
+        }
+        set_on(On::default());
+        true
     }
 
     /// Places both detours from `DllMain` in an in-process launch and turns on the lists the
@@ -204,7 +226,8 @@ mod install {
         }
         let line = match std::panic::catch_unwind(try_early) {
             Ok(Ok(placed)) => {
-                enable(On {
+                // Not confirmed yet: [`settle`] turns it off if the worker never does.
+                set_on(On {
                     pin_dms: on.pin_dms && early_dm(),
                     better_folders: on.better_folders && early_rail(),
                 });
@@ -244,35 +267,50 @@ mod install {
             let mut set = crate::hook::global()
                 .lock()
                 .map_err(|_| "the hook set is poisoned")?;
-            let mut placed = Vec::new();
-            let mut names = Vec::new();
-            if let Ok(found) = scan.rail_items_clone() {
-                // SAFETY: the unique match of the `rail_items_clone` locator in this image, the
-                // entry of that `to_vec` (pushes, `sub rsp`, `lea rbp`: no RIP-relative operand).
-                unsafe { prepare_rail_order(&mut set, base + found.rva as usize) }
-                    .map_err(|e| e.to_string())?;
-                placed.extend(
-                    early::placed_by(scan, RAIL_ITEMS_CLONE).map(|p| (RAIL_ITEMS_CLONE, p)),
-                );
-                names.push("rail");
+            // Whatever goes wrong below, the set is left as it was: a hook prepared here and not
+            // installed would be prepared again by the worker on the same target.
+            let before = set.len();
+            let result = place_early(&mut set, base, scan);
+            if let Err(e) = &result
+                && let Err(undo) = set.roll_back(before)
+            {
+                return Err(format!("{e}; and not rolled back ({undo})"));
             }
-            if let Ok(found) = scan.dm_list_ids() {
-                // SAFETY: the unique match of the `dm_list_ids` locator in this image, the entry
-                // of that function (`sub rsp`, `add rcx`, then a call: relocatable).
-                unsafe { prepare_dm_order(&mut set, base + found.rva as usize) }
-                    .map_err(|e| e.to_string())?;
-                placed.extend(early::placed_by(scan, DM_LIST_IDS).map(|p| (DM_LIST_IDS, p)));
-                names.push("DM list");
-            }
-            if names.is_empty() {
-                return Err("neither locator matched".into());
-            }
-            set.install_all().map_err(|e| e.to_string())?;
-            EARLY_RAIL.store(names.contains(&"rail"), Ordering::Release);
-            EARLY_DM.store(names.contains(&"DM list"), Ordering::Release);
-            let _ = PLACED.set(placed);
-            Ok(names.join(" and "))
+            result
         })
+    }
+
+    fn place_early(
+        set: &mut HookSet,
+        base: usize,
+        scan: &crate::hooks::found::Scan<'_>,
+    ) -> Result<String, String> {
+        let mut placed = Vec::new();
+        let mut names = Vec::new();
+        if let Ok(found) = scan.rail_items_clone() {
+            // SAFETY: the unique match of the `rail_items_clone` locator in this image, the
+            // entry of that `to_vec` (pushes, `sub rsp`, `lea rbp`: no RIP-relative operand).
+            unsafe { prepare_rail_order(set, base + found.rva as usize) }
+                .map_err(|e| e.to_string())?;
+            placed.extend(early::placed_by(scan, RAIL_ITEMS_CLONE).map(|p| (RAIL_ITEMS_CLONE, p)));
+            names.push("rail");
+        }
+        if let Ok(found) = scan.dm_list_ids() {
+            // SAFETY: the unique match of the `dm_list_ids` locator in this image, the entry
+            // of that function (`sub rsp`, `add rcx`, then a call: relocatable).
+            unsafe { prepare_dm_order(set, base + found.rva as usize) }
+                .map_err(|e| e.to_string())?;
+            placed.extend(early::placed_by(scan, DM_LIST_IDS).map(|p| (DM_LIST_IDS, p)));
+            names.push("DM list");
+        }
+        if names.is_empty() {
+            return Err("neither locator matched".into());
+        }
+        set.install_all().map_err(|e| e.to_string())?;
+        EARLY_RAIL.store(names.contains(&"rail"), Ordering::Release);
+        EARLY_DM.store(names.contains(&"DM list"), Ordering::Release);
+        let _ = PLACED.set(placed);
+        Ok(names.join(" and "))
     }
 
     /// Whether the rail's detour went in from `DllMain`.
@@ -325,9 +363,9 @@ mod install {
     /// `target` must be the entry of that function, located by its signature, with enough
     /// relocatable bytes at its start.
     pub unsafe fn prepare_dm_order(set: &mut HookSet, target: usize) -> Result<(), HookError> {
-        // SAFETY: forwarded from the caller's contract; `dm_ids_exit` calls the original with the
-        // registers it was entered with and returns its 16 bytes, maybe replaced.
-        let hook = unsafe { set.add(target as *const (), dm_ids_exit as *const ()) }?;
+        // SAFETY: forwarded from the caller's contract; `phoecord_dm_ids_exit` calls the original
+        // with the registers it was entered with and returns its 16 bytes, maybe replaced.
+        let hook = unsafe { set.add(target as *const (), phoecord_dm_ids_exit as *const ()) }?;
         DM_ORIGINAL.store(hook.original() as usize, Ordering::Release);
         Ok(())
     }
@@ -355,26 +393,41 @@ mod install {
         }
     }
 
-    /// Calls the original with the registers it was entered with, then lets [`on_dm_ids`]
-    /// replace the returned `(rax, rdx)` pair.
-    #[unsafe(naked)]
-    unsafe extern "C" fn dm_ids_exit() {
-        std::arch::naked_asm!(
-            // Entry: rsp = 8 mod 16. 0x38 keeps the calls aligned, with 0x20 of shadow space
-            // and the pair at +0x20.
-            "sub rsp, 0x38",
-            "call qword ptr [rip + {original}]",
-            "mov qword ptr [rsp + 0x20], rax",
-            "mov qword ptr [rsp + 0x28], rdx",
-            "lea rcx, [rsp + 0x20]",
-            "call {hook}",
-            "mov rax, qword ptr [rsp + 0x20]",
-            "mov rdx, qword ptr [rsp + 0x28]",
-            "add rsp, 0x38",
-            "ret",
-            hook = sym on_dm_ids,
-            original = sym DM_ORIGINAL,
-        );
+    // `phoecord_dm_ids_exit`: calls the original with the registers it was entered with, then
+    // lets [`on_dm_ids`] replace the returned `(rax, rdx)` pair. Written as module assembly, not
+    // a naked function, so it carries its own unwind info (`.seh_*`): a panic or exception that
+    // unwinds through it from the client's original reads its frame right.
+    std::arch::global_asm!(
+        ".pushsection .text",
+        ".p2align 4",
+        ".globl phoecord_dm_ids_exit",
+        ".def phoecord_dm_ids_exit; .scl 2; .type 32; .endef",
+        "phoecord_dm_ids_exit:",
+        ".seh_proc phoecord_dm_ids_exit",
+        // Entry: rsp = 8 mod 16. 0x38 keeps the calls aligned, with 0x20 of shadow space and the
+        // pair at +0x20.
+        "sub rsp, 0x38",
+        ".seh_stackalloc 0x38",
+        ".seh_endprologue",
+        "call qword ptr [rip + {original}]",
+        "mov qword ptr [rsp + 0x20], rax",
+        "mov qword ptr [rsp + 0x28], rdx",
+        "lea rcx, [rsp + 0x20]",
+        "call {hook}",
+        "mov rax, qword ptr [rsp + 0x20]",
+        "mov rdx, qword ptr [rsp + 0x28]",
+        "add rsp, 0x38",
+        "ret",
+        ".seh_endproc",
+        ".popsection",
+        hook = sym on_dm_ids,
+        original = sym DM_ORIGINAL,
+    );
+
+    // SAFETY: the symbol is defined by the module assembly above, with this (empty) signature as
+    // its entry; it is only ever used as a detour address, never called from Rust.
+    unsafe extern "C" {
+        fn phoecord_dm_ids_exit();
     }
 
     extern "C" fn on_dm_ids(pair: *mut [usize; 2]) {
@@ -396,6 +449,53 @@ mod install {
                 unsafe { *pair = [out.as_ptr() as usize, out.len()] };
             }
         });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        std::arch::global_asm!(
+            ".pushsection .text",
+            ".globl phoecord_test_pair",
+            "phoecord_test_pair:",
+            "mov rax, 0x1111",
+            "mov rdx, 0x2222",
+            "ret",
+            ".popsection",
+        );
+        // SAFETY: defined by the module assembly above; only its address is used.
+        unsafe extern "C" {
+            fn phoecord_test_pair();
+        }
+
+        /// 2.4.25: the exit stub has unwind info, and passes the original's `(rax, rdx)` through
+        /// while the DM order is off.
+        #[test]
+        fn the_dm_exit_stub_unwinds_and_returns_the_pair() {
+            use windows_sys::Win32::System::Diagnostics::Debug::RtlLookupFunctionEntry;
+            let stub = phoecord_dm_ids_exit as *const () as usize;
+            let mut base = 0u64;
+            // SAFETY: a lookup in this process's own function tables; no history table.
+            let entry =
+                unsafe { RtlLookupFunctionEntry(stub as u64 + 4, &mut base, std::ptr::null_mut()) };
+            assert!(!entry.is_null(), "the stub has a runtime function entry");
+
+            DM_ORIGINAL.store(phoecord_test_pair as *const () as usize, Ordering::Release);
+            let (rax, rdx): (usize, usize);
+            // SAFETY: the stub calls `phoecord_test_pair` (two register moves) and `on_dm_ids`,
+            // which leaves the pair alone while `ON` is 0; it follows the C ABI.
+            unsafe {
+                std::arch::asm!(
+                    "call {stub}",
+                    stub = in(reg) stub,
+                    out("rax") rax,
+                    out("rdx") rdx,
+                    clobber_abi("C"),
+                );
+            }
+            assert_eq!((rax, rdx), (0x1111, 0x2222));
+        }
     }
 }
 
@@ -533,5 +633,18 @@ mod tests {
             assert_eq!(out, ORIGINAL);
             assert!(glyphs.is_empty());
         }
+    }
+
+    /// 2.4.25: an order the early install turned on stays on only once the worker confirmed it.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn an_early_order_the_worker_never_confirmed_is_turned_off() {
+        use super::install::{enable, set_on, settle};
+        set_on(PINS);
+        assert!(settle(), "not confirmed: turned off");
+        assert!(!settle(), "already off");
+        enable(PINS);
+        assert!(!settle(), "confirmed: kept");
+        enable(On::default());
     }
 }

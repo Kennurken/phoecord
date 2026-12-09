@@ -112,7 +112,7 @@ plugin-desc-relationship_notifier = Notify you when you're unfriended or removed
 plugin-desc-silent_typing = Your typing indicator is never sent
 plugin-desc-clear_urls = Strip tracking parameters from links you send
 plugin-desc-unindent = Strip shared indentation from code blocks you send
-plugin-desc-voice_messages = Send an .ogg file as a voice message with /phoecord voicemessage
+plugin-desc-voice_messages = Record a voice message, or send an .ogg file as one, with /phoecord voicemessage
 plugin-desc-voice_download = Download voice messages from the message menu
 plugin-desc-bigger_stream_preview = Opens a stream's preview at a large size from the user menu (Phoenix)
 plugin-desc-blur_nsfw = Hides pictures in NSFW channels until hovered (Phoenix)
@@ -145,6 +145,7 @@ plugin-desc-view_icons = Full-size links to avatars, banners and server icons
 plugin-desc-copy_user_urls = "Copy User URL" in a user's context menu
 plugin-desc-reverse_image_search = Search a message's image with a reverse image search engine
 plugin-desc-image_zoom = Zoom an image of a message in a window (+ / − / reset)
+plugin-desc-picture_in_picture = Play a video of a message in a small window over the others (Phoenix)
 plugin-desc-better_role_context = Copy a role's colour or id and view its icon (no role menu on Phoenix yet)
 plugin-desc-image_filename = Show the file names of a message's images
 plugin-desc-hide_media = Hide a message's attachments and embeds from its menu
@@ -990,7 +991,29 @@ phoenix-row-sent = sent { $time }
 # Phoenix: the message-row plugins (task 2.4.13)
 phoenix-row-reply-time = replying to the message from { $time }
 phoenix-row-timeout = { $time } timeout remaining
+phoenix-row-rickroll-known = ⚠️ This link is a known rickroll.
+phoenix-row-rickroll-custom = ⚠️ This link is matching one of your filters for rickrolls.
+phoenix-row-rickroll-details = Details
 phoenix-row-code-more = … { $count } more lines
+phoenix-row-link-dm = Direct Message
+phoenix-row-link-server = Server
+phoenix-row-link-channel = Server · #{ $channel }
+phoenix-row-link-server-channel = { $server } · #{ $channel }
+phoenix-row-link-no-files = [no content, { $files ->
+        [one] { $files } attachment
+       *[other] { $files } attachments
+    }]
+phoenix-row-link-no-embeds = [no content, { $embeds ->
+        [one] { $embeds } embed
+       *[other] { $embeds } embeds
+    }]
+phoenix-row-link-no-both = [no content, { $files ->
+        [one] { $files } attachment
+       *[other] { $files } attachments
+    } and { $embeds ->
+        [one] { $embeds } embed
+       *[other] { $embeds } embeds
+    }]
 
 # Phoenix: PhoeCord's settings section, the PhoeCord page (task 2.3.24)
 phoenix-pc-title = PhoeCord

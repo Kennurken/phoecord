@@ -42,10 +42,48 @@ pub use remap::Remap;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 /// How often [`ThemeWatcher`] looks at the file.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Looks at the theme file now instead of at the watcher's next poll.
+///
+/// The themes picker writes `theme.toml` and the page is drawn again at once, but the watcher saw
+/// the file up to [`POLL_INTERVAL`] later and asked for no frame: the theme went in at the
+/// *next* draw, usually the next click, so the picker showed the theme picked before the current
+/// one. The live reload registers its own poll here ([`Reload::set`]); the picker calls
+/// [`Reload::now`] after it writes the file, so the theme is waiting before the frame the click
+/// draws. The watcher shares that poll, so it does not apply the same file a second time.
+pub struct Reload(OnceLock<Box<dyn Fn() + Send + Sync>>);
+
+impl Reload {
+    pub const fn new() -> Reload {
+        Reload(OnceLock::new())
+    }
+
+    /// Registers the poll; `false` when one is registered already (the first one stays).
+    pub fn set(&self, poll: Box<dyn Fn() + Send + Sync>) -> bool {
+        self.0.set(poll).is_ok()
+    }
+
+    /// Runs the registered poll; nothing without one (no live reload, or not on Windows).
+    pub fn now(&self) {
+        if let Some(poll) = self.0.get() {
+            poll();
+        }
+    }
+}
+
+impl Default for Reload {
+    fn default() -> Reload {
+        Reload::new()
+    }
+}
+
+/// The live reload's [`Reload`], registered by `entry.rs`'s `watch_theme`.
+pub static RELOAD: Reload = Reload::new();
 
 /// The user's theme file: `theme.toml` next to `config.toml`. The themes picker (2.3.22) chooses
 /// what is in it. The hook is put on whether or not the file exists ([`Theme::at_start`]), so a
@@ -472,6 +510,39 @@ mod tests {
         assert!(theme.colors.is_empty() && problems.is_empty());
         assert!(Theme::from_toml("colors = 5", "x").is_err());
         assert!(Theme::from_toml("not toml [", "x").is_err());
+    }
+
+    #[test]
+    fn reload_runs_the_registered_poll_and_nothing_without_one() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let reload = Reload::new();
+        reload.now();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counted = polls.clone();
+        assert!(reload.set(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        })));
+        assert!(!reload.set(Box::new(|| panic!("a second poll is never run"))));
+        reload.now();
+        reload.now();
+        assert_eq!(polls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_shared_watcher_applies_a_picked_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        let mut watcher = ThemeWatcher::new(&path);
+        assert!(watcher.poll().is_none());
+        std::fs::write(&path, "name = \"Light\"\n").unwrap();
+        // The picker's poll right after it wrote the file loads it...
+        assert!(matches!(
+            watcher.poll(),
+            Some(Change::Loaded(Ok((ref t, _)))) if t.name == "Light"
+        ));
+        // ...so the background poll that shares the watcher does not load it again.
+        assert!(watcher.poll().is_none());
     }
 
     #[test]

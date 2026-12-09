@@ -11,6 +11,10 @@
 //! appears fades in and slides up into place, a pill pops in, the overlay's tint eases in, and
 //! "Translating…" pulses until the answer is drawn.
 //!
+//! AntiRickroll (task P.8): a message with a rickroll link gets the script's red line under it
+//! ("⚠️ This link is a known rickroll."), and, where clicks reach PhoeCord, a "Details" link
+//! that opens the plugin's Rickroll Check window.
+//!
 //! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
 //! ([`phoecord_plugins::fake_nitro_view`]) gets a line under it naming them, with Vencord's notice
 //! ("renders like a real emoji only for you") at its end, shown while the row is hovered. Vencord puts that
@@ -23,6 +27,7 @@ use super::labels::{FAKE_EMOJI_NOTICE, FAKE_STICKER_NOTICE};
 use super::motion::{Ease, Key, Motions, POP, TINT, mix};
 use super::translation;
 use phoecord_i18n::{Args, Localizer};
+use phoecord_plugins::anti_rickroll::Rickroll;
 use phoecord_plugins::fake_nitro_view::Transformed;
 use phoecord_plugins::message_logger::Mark;
 use phoecord_plugins::translate::MessageTranslation;
@@ -46,6 +51,9 @@ pub const KEYS: &[&str] = &[
     "phoenix-row-sent",
     "phoenix-translate-dismiss",
     "phoenix-translate-button",
+    "phoenix-row-rickroll-known",
+    "phoenix-row-rickroll-custom",
+    "phoenix-row-rickroll-details",
 ];
 
 /// Vencord's `deleteStyle`.
@@ -100,6 +108,11 @@ pub enum RowAction {
     History(u64),
     /// Show or fold a collapsed deleted message.
     Reveal(u64),
+    /// Open AntiRickroll's window for a message.
+    Rickroll {
+        message: u64,
+        channel: u64,
+    },
 }
 
 /// What the user opened, by message.
@@ -137,6 +150,8 @@ pub struct Row<'a> {
     pub channel: Option<u64>,
     /// Its links FakeNitro draws as emoji or stickers.
     pub fake: Option<&'a Transformed>,
+    /// Its rickroll link, as AntiRickroll found it.
+    pub rickroll: Option<&'a Rickroll>,
 }
 
 /// What a plan is made with, for one draw.
@@ -238,6 +253,11 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
         out.below.push(fake_nitro(row.id, fake, ctx));
         out.reveals = true;
     }
+    if let Some(hit) = row.rickroll
+        && !out.hide
+    {
+        out.below.push(rickroll(row.id, hit, ctx));
+    }
     match row.translation {
         Some(shown) => out.below.push(translated(row.id, shown, ctx)),
         None => {
@@ -260,6 +280,30 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
         }
     }
     out
+}
+
+/// AntiRickroll's line: the script's warning in red, and a "Details" link to its window when
+/// clicks reach PhoeCord.
+fn rickroll(id: u64, hit: &Rickroll, ctx: &mut Ctx<'_>) -> Node {
+    let key = if hit.custom {
+        "phoenix-row-rickroll-custom"
+    } else {
+        "phoenix-row-rickroll-known"
+    };
+    let warning = Node::text(ctx.t(key), Tone::Danger, Size::Small);
+    if !ctx.clickable {
+        return warning;
+    }
+    let press = ctx.press(
+        "rickroll",
+        id,
+        RowAction::Rickroll {
+            message: id,
+            channel: hit.channel,
+        },
+    );
+    let details = Node::link(ctx.t("phoenix-row-rickroll-details"), Tone::Accent, press);
+    Node::row(6.0, vec![warning, details]).wrap_children()
 }
 
 /// FakeNitro's pictures (2.4.10): the emoji, then the stickers, over its line. Where the client's
@@ -582,6 +626,7 @@ mod tests {
             translation: tr,
             channel: None,
             fake: None,
+            rickroll: None,
         }
     }
 
@@ -618,6 +663,7 @@ mod tests {
         let fake = fake(&["wave", "cat"], &[]);
         let r = Row {
             fake: Some(&fake),
+            rickroll: None,
             ..row(None, None)
         };
         let out = f.plan(&r, &RowSettings::default(), &RowState::default());
@@ -662,6 +708,7 @@ mod tests {
         let stickers = fake(&[], &["Wumpus"]);
         let r = Row {
             fake: Some(&stickers),
+            rickroll: None,
             ..row(None, None)
         };
         let out = f.plan(&r, &RowSettings::default(), &RowState::default());
@@ -674,6 +721,7 @@ mod tests {
         let many = fake(&["a", "b", "c", "d", "e", "f", "g", "h"], &[]);
         let r = Row {
             fake: Some(&many),
+            rickroll: None,
             ..row(None, None)
         };
         let out = f.plan(&r, &RowSettings::default(), &RowState::default());
@@ -682,6 +730,7 @@ mod tests {
         let none = fake(&[], &[]);
         let r = Row {
             fake: Some(&none),
+            rickroll: None,
             ..row(None, None)
         };
         assert!(
@@ -697,6 +746,7 @@ mod tests {
         let fake = fake(&["wave"], &[]);
         let r = Row {
             fake: Some(&fake),
+            rickroll: None,
             ..row(Some(&mark), None)
         };
         let s = RowSettings {
@@ -983,5 +1033,53 @@ mod tests {
                 assert!(tr.try_t(key).is_some(), "{lang}: {key}");
             }
         }
+    }
+
+    /// P.8: the script's red line under a rickroll, by kind, with "Details" only where clicks
+    /// reach PhoeCord.
+    #[test]
+    fn a_rickroll_gets_the_warning_and_a_details_link() {
+        let known = Rickroll {
+            channel: 9,
+            url: "https://youtu.be/dQw4w9WgXcQ".into(),
+            custom: false,
+        };
+        let mut f = Fixture::new(true);
+        let r = Row {
+            rickroll: Some(&known),
+            ..row(None, None)
+        };
+        let out = f.plan(&r, &RowSettings::default(), &RowState::default());
+        let texts = out.below[0].texts();
+        assert_eq!(
+            texts,
+            ["⚠️ This link is a known rickroll.", "Details"],
+            "{texts:?}"
+        );
+        let press = out.below[0].presses()[0].clone();
+        assert_eq!(
+            f.actions.get(press.key),
+            Some(&RowAction::Rickroll {
+                message: ID,
+                channel: 9
+            })
+        );
+
+        let custom = Rickroll {
+            custom: true,
+            ..known
+        };
+        let mut f = Fixture::new(true);
+        f.clickable = false;
+        let r = Row {
+            rickroll: Some(&custom),
+            ..row(None, None)
+        };
+        let out = f.plan(&r, &RowSettings::default(), &RowState::default());
+        assert_eq!(
+            out.below[0].texts(),
+            ["⚠️ This link is matching one of your filters for rickrolls."]
+        );
+        assert!(out.below[0].presses().is_empty(), "no clicks: no link");
     }
 }

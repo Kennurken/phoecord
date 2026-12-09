@@ -60,6 +60,9 @@ pub fn engine_from(
         cfg,
     ));
     phoecord_plugins::register_strings(&engine.shared.strings);
+    // VoiceMessages records from the default input device (P.14).
+    #[cfg(windows)]
+    phoecord_plugins::voice_messages::set_microphone(Arc::new(crate::microphone::WaveIn::new()));
     match WasmRuntime::new() {
         Ok(rt) => {
             engine.watch_packages(

@@ -21,12 +21,12 @@
 //! zoomSpeed = 0.5           # how far one wheel notch zooms, 0.1 to 5
 //! ```
 //!
+//! The **wheel** comes from a message hook on the client's window thread
+//! (`hooks::image_zoom`): while the viewer renders, a `WM_MOUSEWHEEL` goes to [`WheelInbox`]
+//! instead of the client (whose own wheel would pan a zoomed picture, and Ctrl+wheel zoom up to
+//! 2.5), and the next render zooms by it.
+//!
 //! **Not wired yet** (what the decisions are ready for):
-//! - the **wheel**: no event source reaches the loader in the viewer, so the hook passes no
-//!   [`Wheel`] and the zoom never moves by it. The client's own wheel pans a zoomed picture (60
-//!   logical px a notch, vertically) and its Ctrl+wheel zooms (up to 2.5), both left as they are.
-//!   An event source must also swallow a wheel turn [`Decision::wheel_taken`] says was used, or
-//!   the client pans as well;
 //! - **holding the mouse**: whether `Viewer`'s drag fields say a button is down now (they stay
 //!   set after a release) is not known, so the hook passes `held: false` and no lens is asked for;
 //! - the **lens**: drawing it needs an element of PhoeCord's own over the viewer, holding the
@@ -145,6 +145,70 @@ impl Rect {
             width: side,
             height: side,
         }
+    }
+}
+
+/// Windows' wheel notch (`WHEEL_DELTA`): `WM_MOUSEWHEEL` counts in these, positive away from
+/// the user (up).
+pub const WIN_NOTCH: f32 = 120.0;
+/// How long after a render of the viewer a wheel turn is taken as meant for it, ms. The viewer
+/// renders while the mouse moves over it; after this the wheel is the client's again.
+pub const VIEWER_WINDOW_MS: u64 = 1000;
+
+/// The wheel turns a message hook took for the viewer, until its next render reads them.
+///
+/// The hook asks [`WheelInbox::offer`] on every `WM_MOUSEWHEEL` and keeps the message from the
+/// client when it says so (the client would pan as well); the render asks [`WheelInbox::take`].
+/// With a mouse button held the wheel stays the client's: Vencord sizes the lens then, and no
+/// lens is drawn yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WheelInbox {
+    /// When the viewer last rendered, ms on the caller's clock.
+    last_render: Option<u64>,
+    /// The turns taken since the last render, as a browser's `deltaY`.
+    delta_y: f32,
+    /// When the last one was taken.
+    taken_at: Option<u64>,
+}
+
+impl WheelInbox {
+    pub const fn new() -> WheelInbox {
+        WheelInbox {
+            last_render: None,
+            delta_y: 0.0,
+            taken_at: None,
+        }
+    }
+
+    /// The viewer rendered at `now`.
+    pub fn rendered(&mut self, now: u64) {
+        self.last_render = Some(now);
+    }
+
+    /// A wheel message at `now`, `raw` as `WM_MOUSEWHEEL` gives it: whether it is the viewer's
+    /// (and so kept from the client).
+    pub fn offer(&mut self, now: u64, raw: i16, button_held: bool) -> bool {
+        if raw == 0 || button_held {
+            return false;
+        }
+        if !self
+            .last_render
+            .is_some_and(|t| now.saturating_sub(t) <= VIEWER_WINDOW_MS)
+        {
+            return false;
+        }
+        // Up (positive) is a negative `deltaY`.
+        self.delta_y -= f32::from(raw) / WIN_NOTCH * NOTCH;
+        self.taken_at = Some(now);
+        true
+    }
+
+    /// The turns taken since the last call, unless they are older than the viewer's window
+    /// (taken for a viewer that has closed since).
+    pub fn take(&mut self, now: u64) -> Option<Wheel> {
+        let at = self.taken_at.take()?;
+        let delta_y = std::mem::take(&mut self.delta_y);
+        (now.saturating_sub(at) <= VIEWER_WINDOW_MS && delta_y != 0.0).then_some(Wheel { delta_y })
     }
 }
 
@@ -306,6 +370,69 @@ impl Session {
             });
         }
         decision
+    }
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+
+    #[test]
+    fn a_wheel_is_taken_only_near_a_render_of_the_viewer_and_not_with_a_button_held() {
+        let mut inbox = WheelInbox::new();
+        assert!(!inbox.offer(0, 120, false), "no viewer seen yet");
+        inbox.rendered(1_000);
+        assert!(inbox.offer(1_500, 120, false));
+        assert!(
+            !inbox.offer(1_500, 120, true),
+            "a held button keeps it the client's"
+        );
+        assert!(!inbox.offer(1_500, 0, false));
+        assert!(
+            !inbox.offer(1_000 + VIEWER_WINDOW_MS + 1, 120, false),
+            "the viewer is gone"
+        );
+    }
+
+    #[test]
+    fn turns_add_up_as_a_browsers_delta_y_until_the_render_takes_them() {
+        let mut inbox = WheelInbox::new();
+        inbox.rendered(0);
+        assert!(inbox.offer(10, 120, false));
+        assert!(inbox.offer(20, 240, false));
+        assert!(inbox.offer(30, -120, false));
+        // Two notches up in all: a `deltaY` of -200.
+        assert_eq!(inbox.take(40), Some(Wheel { delta_y: -200.0 }));
+        assert_eq!(inbox.take(50), None, "taken once");
+    }
+
+    #[test]
+    fn turns_left_for_a_viewer_that_closed_are_dropped() {
+        let mut inbox = WheelInbox::new();
+        inbox.rendered(0);
+        assert!(inbox.offer(500, -120, false));
+        assert_eq!(inbox.take(500 + VIEWER_WINDOW_MS + 1), None);
+        assert_eq!(inbox.take(500 + VIEWER_WINDOW_MS + 2), None);
+    }
+
+    #[test]
+    fn a_taken_notch_zooms_the_viewer_by_zoom_speed() {
+        let mut inbox = WheelInbox::new();
+        let settings = Settings::default();
+        let mut session = Session::new();
+        inbox.rendered(0);
+        assert!(inbox.offer(10, 120, false));
+        let seen = Seen {
+            zoom: FIT,
+            pan: (0.0, 0.0),
+            mouse: None,
+            wheel: inbox.take(20),
+            held: false,
+        };
+        let d = session.step(&settings, 1, &seen);
+        assert!(d.wheel_taken);
+        // `invertScroll` on: up zooms in, by `zoomSpeed` a notch.
+        assert_eq!(d.zoom, Some(FIT + settings.zoom_speed));
     }
 }
 

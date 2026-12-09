@@ -10,12 +10,49 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - 2.4.15: FixCodeblockGap (built-in plugin `fix_codeblock_gap`, off by default): no empty line under a code block. Phoenix parses markdown natively, so the line break after each closing fence is taken out of the content of new, edited and forwarded messages and of loaded history, the blocks found as Discord's rule finds them. Tested on stand-ins; the live run is 2.5.1.
 - 2.4.15: NoMosaic (built-in plugin `no_mosaic`, off by default, needs a client restart): a message's pictures one under another, each at its own size, instead of the grid. A new structural locator `mosaic` finds the client's media mosaic function, its child function and the model's item list (0.1.0.2208 and 0.1.0.2498); the loader's detour calls it once per item and stacks the results with the client's own `child`. Run on 0.1.0.2498. Vencord's `inlineVideo` is kept but does nothing yet; the full-width choice is not ported.
 
+### Added
+
+- P.8: AntiRickroll warns under the message. A message with a known rickroll link, or one matching your `customLinks` / `customVideoIds`, gets Vencord's red line ("This link is a known rickroll." or "...matching one of your filters for rickrolls.") with a **Details** link; **Rickroll Check** in the message menu opens the same window: the link, why it matched, Close. Phoenix's own link click has no hook, so the window stands in for a dialog on the click.
+
+### Added
+
+- P.10: UserMessagesPronouns shows the pronouns in the message header, right after the author's name ("Bob • he/him"), as Vencord does, instead of a line under the message. PhoeCord finds the name's element in the row by the names the author may be shown under, so no build address is needed; where it is not found, the line under the message stays.
+
+### Added
+
+- P.6: MessageLinkEmbeds draws the linked message under the message, as Vencord does: where it is ("Server · #channel" or "Direct Message"), the author's avatar, name and time, the text and the pictures. Vencord's `messageBackgroundColor` and `automodEmbeds` settings work. Where PhoeCord does not draw the message rows, the plugin still adds its rich embed.
+
+### Added
+
+- P.7: WhoReacted shows who reacted: under a message, each reaction with the avatars of up to five people and "+N" for the rest, as Vencord's avatars next to the count. They are fetched only for the messages on screen, a few at a time, and follow reactions added or removed live.
+
+### Added
+
+- P.5: BetterFolders keeps the account's own order. Dragging servers or folders while it is on no longer saves the order with all folders on top; the account keeps its own mix, with what you moved. Not checked on Phoenix yet, so the warning stays in its description.
+
+### Added
+
+- P.14: VoiceMessages records. Type `/phoecord voicemessage` without a link: a window opens where you record from your microphone, see how long it is, and send it to the channel as a voice message with its waveform, like on mobile. Escape throws it away. Works when PhoeCord runs inside Phoenix.
+
+### Added
+
+- 2.3.18: PictureInPicture (built-in plugin `picture_in_picture`, off by default; setting `loop`, on; Vencord: PictureInPicture): "Picture in Picture" in the message menu plays the message's first video (an attachment, or a GIF or video embed through Discord's media proxy) in a small window over the others, which you can move and resize, with the usual video controls. Phoenix draws its videos itself, so instead of the browser's picture-in-picture the loader opens a window of its own with the WebView2 runtime Phoenix already uses (its own data folder, only Discord's video hosts). The video starts from the beginning and Discord's own player keeps playing; there is no button on the video yet. The window opens on both transports: in-process from the loader, through the proxy from `phoecord.exe` (on 0.1.0.2498, where the in-process transport does not start, this is the only way). Without WebView2 the video's link opens in the browser. Strings in English and Russian, tested on stand-ins; not run on Phoenix (2.5.1).
+
 ### Changed
 
+- 2.3.18 (ImageZoom): the mouse wheel zooms Discord's own picture viewer on Phoenix 0.1.0.2498, as in Vencord: each notch by `zoomSpeed`, up zooms in with `invertScroll`, between fit and 8× (the client's own button stops at 2.5). While the viewer is open the wheel goes to ImageZoom instead of the client, which would otherwise move the zoomed picture; with a mouse button held it stays the client's. Tested on stand-ins; not run on Phoenix (2.5.1).
 - Taskbar (loader, Phoenix on Windows; issue #416): a pin made from the running Discord Phoenix window now starts `phoecord launch --channel phoenix`, so a start from that pin keeps PhoeCord (and the access gate's bypass). The loader sets the window's AppUserModel relaunch properties; Discord's own files and shortcuts are not touched. Only pins made after the update are affected: unpin and pin again. Not run on Phoenix yet (2.5.1).
 - 2.3.18 (ImageZoom): on Phoenix 0.1.0.2498 the hook in Discord's own picture viewer is on. A live probe (v7) confirmed that the viewer keeps a zoom set from outside and where the mouse is, so with `saveZoomValues` a picture now opens at the zoom you last left with the viewer's button or Ctrl+wheel. The wheel zoom and the lens still need parts Phoenix does not give PhoeCord yet. No Plugin API change. Not run live (2.5.1).
 - The site's FAQ and wiki (English and Russian) answer the questions people ask on Discord: Sunbird is not needed (PhoeCord gets past Phoenix's access screen itself), how to update an **Older** Discord build from the app, why **Choose folder…** says "No Discord" for Sunbird's folder, the access screen after a start without PhoeCord, the console window, the 403 on updates and the locked `version.dll` in the setup.
 - Website (phoecord.dev) redesigned (3.3.2): the installer's palette (read from its `theme.rs` when the site is built) and the logo's flame, the Onest font (self-hosted, no third-party requests), a hero with fig. 1, a live diagram of what the local proxy does with four real requests, and a new About page (`/about`, `/ru/about`) that explains PhoeCord in six steps. The catalogue has a filter sidebar with counts on desktop and a sticky search bar with Filters on phones; phones get a bottom tab bar (Home, Plugins, Download, Wiki), and the wiki a reading-progress line. Motion is CSS only and stops under reduced motion. All texts in English and Russian.
+
+### Fixed
+
+- 2.4.25 (review of #293, PinDMs and BetterFolders): after a restart in an in-process launch the pinned DMs are first at once, not only after the first menu click (the loader reads the saved pins when its list hook goes in). With PinDMs on and no pin out of place, the DM list no longer keeps one more empty copy for every list change. The lists' early order, turned on from the client's start, is turned off when the worker cannot confirm it on this build (an unknown build, a failed install); a failed early placement leaves no half-prepared hook behind. The DM list's exit stub has unwind info. "Unpin DM" opened outside a DM says so in its own words. `rail_items_clone`'s signature is masked on its stack size and frame slot.
+
+### Fixed
+
+- Themes picker (settings → PhoeCord → Themes, and a theme's entry in the settings menu): the theme you pick now shows at once. Before, the file the picker wrote was read up to two seconds later and nothing asked for a new frame, so the theme went in at the next redraw, usually your next click, and Discord showed the theme picked before the one you just chose. A backup restore that brings a theme back shows it at once too. Not run live on Phoenix (2.5.1).
 
 ## [0.9.7] - 2026-12-09
 

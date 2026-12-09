@@ -350,8 +350,10 @@ impl Host {
             Effect::Install => self.background(|host| host.install()),
             Effect::Remove { id, name } => self.background(move |host| host.remove(&id, &name)),
             Effect::SelectTheme(id) => {
-                if let Err(e) = themes::select(&self.themes_dir(), &id, &self.theme_file()) {
-                    self.tell(true, vec![e.to_string()]);
+                match themes::select(&self.themes_dir(), &id, &self.theme_file()) {
+                    // Before the frame this click draws, not at the watcher's next poll.
+                    Ok(()) => crate::theme::RELOAD.now(),
+                    Err(e) => self.tell(true, vec![e.to_string()]),
                 }
             }
             Effect::ThemeAction(action) => self.theme_action(action),
@@ -552,6 +554,8 @@ impl Host {
         let tr = self.strings();
         match restored {
             Ok(()) => {
+                // A restored theme shows at once too; an unchanged file is left alone.
+                crate::theme::RELOAD.now();
                 let mut lines = vec![tr.t("phoenix-backup-restored")];
                 if plan.needs_restart {
                     lines.push(tr.t("phoenix-backup-needs-restart"));
@@ -584,8 +588,12 @@ impl Host {
         }
         if let Action::Theme { id } = &action {
             // Turning the active theme off leaves it active: the page is drawn again as it is.
-            if on && let Err(e) = themes::select(&self.themes_dir(), id, &self.theme_file()) {
-                self.report_theme_failure(&e);
+            if on {
+                match themes::select(&self.themes_dir(), id, &self.theme_file()) {
+                    // Before the frame this click draws, not at the watcher's next poll.
+                    Ok(()) => crate::theme::RELOAD.now(),
+                    Err(e) => self.report_theme_failure(&e),
+                }
             }
             lock(&self.cache).items = None;
             return;

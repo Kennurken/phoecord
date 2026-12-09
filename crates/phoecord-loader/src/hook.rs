@@ -300,6 +300,33 @@ impl HookSet {
     pub fn uninstall_all(&self) -> Result<(), HookError> {
         self.set_all(false)
     }
+
+    /// Takes out the hooks added after the set held `len`, so a caller whose install failed half
+    /// way leaves the set as it found it: the ones already enabled are disabled first, then all
+    /// of them are dropped. On an error they stay in the set (a detour that may still be
+    /// active is never dropped).
+    pub fn roll_back(&mut self, len: usize) -> Result<(), HookError> {
+        if len >= self.hooks.len() {
+            return Ok(());
+        }
+        let added = &self.hooks[len..];
+        let sites: Vec<usize> = added
+            .iter()
+            .filter(|h| h.is_enabled())
+            .map(|h| h.target)
+            .collect();
+        if !sites.is_empty() {
+            while_suspended(&sites, || {
+                for h in added.iter().filter(|h| h.is_enabled()) {
+                    // SAFETY: other threads are suspended and none is inside a patch site.
+                    unsafe { h.set_enabled(false)? };
+                }
+                Ok::<(), HookError>(())
+            })??;
+        }
+        self.hooks.truncate(len);
+        Ok(())
+    }
 }
 
 /// The hooks of this process, so that unloading the DLL can remove them.
@@ -342,6 +369,47 @@ mod tests {
             set.uninstall_all().unwrap();
             assert_eq!(target(3), 7); // restored
         }
+    }
+
+    #[inline(never)]
+    extern "C" fn kept(x: i32) -> i32 {
+        std::hint::black_box(x) + 10
+    }
+
+    #[inline(never)]
+    extern "C" fn rolled(x: i32) -> i32 {
+        std::hint::black_box(x) + 20
+    }
+
+    extern "C" fn plus_1000(x: i32) -> i32 {
+        std::hint::black_box(x) + 1000
+    }
+
+    /// A failed install takes out only what it added, enabled or not; the rest stays as it was.
+    #[test]
+    fn roll_back_takes_out_only_the_hooks_added_after() {
+        let f = |f: extern "C" fn(i32) -> i32| f as *const ();
+        let mut set = HookSet::new();
+        // SAFETY: all three functions share the signature `extern "C" fn(i32) -> i32`.
+        unsafe { set.add(f(kept), f(plus_1000)) }.unwrap();
+        set.install_all().unwrap();
+        let before = set.len();
+        // SAFETY: as above.
+        unsafe { set.add(f(rolled), f(plus_1000)) }.unwrap();
+        set.install_all().unwrap();
+        assert_eq!(rolled(1), 1001);
+        set.roll_back(before).unwrap();
+        assert_eq!(set.len(), before);
+        assert_eq!(rolled(1), 21, "the rolled back detour is gone");
+        assert_eq!(kept(1), 1001, "the earlier one stays installed");
+        // Added and never installed: taken out the same way.
+        // SAFETY: as above.
+        unsafe { set.add(f(rolled), f(plus_1000)) }.unwrap();
+        set.roll_back(before).unwrap();
+        assert_eq!(set.len(), before);
+        set.roll_back(before + 5).unwrap();
+        set.uninstall_all().unwrap();
+        assert_eq!(kept(1), 11);
     }
 
     #[test]

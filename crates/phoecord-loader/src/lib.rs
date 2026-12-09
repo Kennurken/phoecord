@@ -67,6 +67,11 @@ pub mod net;
 #[cfg(feature = "dll")]
 pub mod download;
 
+/// PictureInPicture's window: a message's video in a small window over the others (2.3.18).
+/// In the DLL for the in-process transport, and with `player` in the CLI for the proxy's.
+#[cfg(any(feature = "dll", feature = "player"))]
+pub mod video_window;
+
 /// Starting the in-process transport in a launch that chose it: the engine from `config.toml`,
 /// the transport, the clock and the `send` detour (task 2.2.7).
 #[cfg(feature = "dll")]
@@ -76,5 +81,8 @@ pub mod start;
 pub mod entry;
 #[cfg(all(windows, feature = "dll"))]
 pub mod hook;
+/// The microphone VoiceMessages records from (P.14).
+#[cfg(all(windows, feature = "dll"))]
+pub mod microphone;
 #[cfg(all(windows, feature = "dll"))]
 pub mod proxy_dll;

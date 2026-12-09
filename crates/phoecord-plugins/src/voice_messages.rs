@@ -6,8 +6,17 @@
 //! `voice-message.ogg` and posts a message with flag `1 << 13` (`IS_VOICE_MESSAGE`) and the
 //! attachment's `waveform` and `duration_secs`.
 //!
-//! The proxy has no microphone, so recording waits for Phase 2. The data part:
-//! `/phoecord voicemessage url:<link to an .ogg>` loads an Ogg Opus file from Discord's own hosts
+//! **Recording (P.14).** `/phoecord voicemessage` with no link opens a PhoeCord window for the
+//! channel it was typed in: Record, then Stop (the time recorded is shown while it records), then
+//! Send, Record again or Cancel. The microphone is the loader's ([`set_microphone`]: the default
+//! input device, mono at [`RATE`]); the plugin encodes the take as Ogg Opus with `opus-pure`
+//! (pure Rust, BSD-3-Clause; speech settings, [`BITRATE`]) and, like Vencord, works out the
+//! waveform from the recorded samples: the root mean square of each bin. A take stops by itself
+//! at [`MAX_MS`]. Escape or a click outside the window throws the take away. Without the loader
+//! (the proxy) there is no microphone, and the command says so. Vencord's button in the chat
+//! input is not here: the chat input is not hooked on Phoenix.
+//!
+//! **A file.** `/phoecord voicemessage url:<link to an .ogg>` loads an Ogg Opus file from Discord's own hosts
 //! (`cdn.discordapp.com`, `media.discordapp.net`, the only ones `Host::fetch` may reach, for
 //! example a file you uploaded before), and sends it with `Host::rest_files` as a voice message
 //! to the channel the command was typed in.
@@ -18,8 +27,12 @@
 //! Vencord's bin count and normalization. That is an approximation of the shape, not the RMS.
 
 use crate::commands::{Kept, Subcommand, invocation, is_interaction, kept_answer};
-use phoecord_core::plugin::{FilePart, HostResponse};
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use phoecord_core::plugin::{FilePart, HostResponse, TIMER_EVENT};
+use phoecord_core::{
+    ButtonTone, CloseReason, Event, EventKind, Host, Manifest, Modal, ModalButton, Plugin, UiEvent,
+    Val, Verdict,
+};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 const PLUGIN_ID: &str = "voice_messages";
 const SUB: &str = "voicemessage";
@@ -28,10 +41,60 @@ const MEDIA: &str = "media.discordapp.net";
 /// Message flag `IS_VOICE_MESSAGE`.
 const VOICE_MESSAGE: i64 = 1 << 13;
 const FILENAME: &str = "voice-message.ogg";
+/// The rate the microphone records at and the take is encoded at (Opus' super-wideband).
+pub const RATE: u32 = 24_000;
+/// The encoder's bitrate, in bits per second.
+pub const BITRATE: i32 = 32_000;
+/// The longest take, in milliseconds (Vencord has no limit; this one bounds the memory).
+pub const MAX_MS: u64 = 10 * 60 * 1000;
+/// The recording window's id.
+const WINDOW: &str = "record";
+/// The timer that shows the time recorded.
+const TICK: &str = "tick";
+const TICK_MS: u64 = 1000;
+
+/// The microphone the loader lends the plugin (an in-process launch on Windows).
+pub trait Microphone: Send + Sync {
+    /// Start recording from the default input device, mono at [`RATE`]; `Err` says why not.
+    fn start(&self) -> Result<(), String>;
+    /// How much has been recorded since [`Microphone::start`], in milliseconds.
+    fn recorded_ms(&self) -> u64;
+    /// Stop, and give what was recorded: samples from -1 to 1 at [`RATE`]. Nothing recording:
+    /// nothing.
+    fn stop(&self) -> Vec<f32>;
+}
+
+static MICROPHONE: OnceLock<Arc<dyn Microphone>> = OnceLock::new();
+
+/// The loader lends its microphone once, before the plugin runs.
+pub fn set_microphone(microphone: Arc<dyn Microphone>) {
+    let _ = MICROPHONE.set(microphone);
+}
+
+/// Where a take is.
+enum Take {
+    /// The window is open, nothing recorded yet.
+    Ready,
+    Recording,
+    Recorded {
+        ogg: Vec<u8>,
+        duration_secs: f64,
+        waveform: String,
+    },
+}
+
+/// The open recording window: the channel it sends to and the take.
+struct Session {
+    channel: u64,
+    take: Take,
+}
 
 pub struct VoiceMessages {
     manifest: Manifest,
     kept: Kept,
+    /// The microphone, when not the loader's ([`set_microphone`]); for tests.
+    microphone: Option<Arc<dyn Microphone>>,
+    session: Mutex<Option<Session>>,
 }
 
 impl VoiceMessages {
@@ -42,7 +105,7 @@ impl VoiceMessages {
                     PLUGIN_ID,
                     "VoiceMessages",
                     env!("CARGO_PKG_VERSION"),
-                    "Send an .ogg file as a voice message with /phoecord voicemessage",
+                    "Record a voice message, or send an .ogg file as one, with /phoecord voicemessage",
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("VoiceMessages".into());
@@ -50,7 +113,207 @@ impl VoiceMessages {
                 m
             },
             kept: Kept::default(),
+            microphone: None,
+            session: Mutex::new(None),
         }
+    }
+
+    /// With its own microphone instead of the loader's.
+    pub fn with_microphone(microphone: Arc<dyn Microphone>) -> VoiceMessages {
+        VoiceMessages {
+            microphone: Some(microphone),
+            ..VoiceMessages::new()
+        }
+    }
+
+    fn microphone(&self) -> Option<Arc<dyn Microphone>> {
+        self.microphone
+            .clone()
+            .or_else(|| MICROPHONE.get().cloned())
+    }
+
+    fn session(&self) -> MutexGuard<'_, Option<Session>> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `/phoecord voicemessage` with no link: open the window for `channel`.
+    fn open(&self, host: &mut dyn Host, channel: u64) -> String {
+        let Some(microphone) = self.microphone() else {
+            return host.t("voice_messages-no-microphone", &[]);
+        };
+        // A take still recording for another window is thrown away.
+        if let Some(Session {
+            take: Take::Recording,
+            ..
+        }) = self.session().take()
+        {
+            microphone.stop();
+        }
+        *self.session() = Some(Session {
+            channel,
+            take: Take::Ready,
+        });
+        match self.show(host) {
+            Ok(()) => host.t("voice_messages-opened", &[]),
+            Err(e) => {
+                *self.session() = None;
+                host.t("voice_messages-failed", &[("error", &e)])
+            }
+        }
+    }
+
+    /// Draw the window for where the take is (opening it again replaces it).
+    fn show(&self, host: &mut dyn Host) -> Result<(), String> {
+        let recorded = self.microphone().map_or(0, |m| m.recorded_ms());
+        let (text, buttons) = match self.session().as_ref().map(|s| &s.take) {
+            None => return Ok(()),
+            Some(Take::Ready) => (
+                host.t("voice_messages-ready", &[]),
+                vec![
+                    button(host, "record", ButtonTone::Primary).keep_open(),
+                    button(host, "cancel", ButtonTone::Plain),
+                ],
+            ),
+            Some(Take::Recording) => (
+                host.t("voice_messages-recording", &[("time", &clock(recorded))]),
+                vec![
+                    button(host, "stop", ButtonTone::Primary).keep_open(),
+                    button(host, "cancel", ButtonTone::Danger),
+                ],
+            ),
+            Some(Take::Recorded { duration_secs, .. }) => (
+                host.t(
+                    "voice_messages-recorded",
+                    &[("time", &clock((duration_secs * 1000.0) as u64))],
+                ),
+                vec![
+                    button(host, "send", ButtonTone::Primary),
+                    button(host, "again", ButtonTone::Plain).keep_open(),
+                    button(host, "cancel", ButtonTone::Danger),
+                ],
+            ),
+        };
+        let mut window = Modal::new(WINDOW, host.t("voice_messages-window", &[])).text(text);
+        for b in buttons {
+            window = window.button(b);
+        }
+        host.open_modal(window)
+    }
+
+    /// Start a take; if the microphone will not, the window says why.
+    fn record(&self, host: &mut dyn Host) {
+        let Some(microphone) = self.microphone() else {
+            return;
+        };
+        if let Err(e) = microphone.start() {
+            self.fail(host, &e);
+            return;
+        }
+        if let Some(s) = self.session().as_mut() {
+            s.take = Take::Recording;
+        }
+        let _ = self.show(host);
+        let _ = host.schedule(TICK_MS, TICK);
+    }
+
+    /// Stop the take and encode it.
+    fn stop(&self, host: &mut dyn Host) {
+        let Some(microphone) = self.microphone() else {
+            return;
+        };
+        let samples = microphone.stop();
+        if samples.is_empty() {
+            let empty = host.t("voice_messages-empty", &[]);
+            self.fail(host, &empty);
+            return;
+        }
+        let ogg = match encode(&samples) {
+            Ok(ogg) => ogg,
+            Err(e) => return self.fail(host, &e),
+        };
+        let take = Take::Recorded {
+            duration_secs: samples.len() as f64 / f64::from(RATE),
+            waveform: waveform_of(&samples),
+            ogg,
+        };
+        if let Some(s) = self.session().as_mut() {
+            s.take = take;
+        }
+        let _ = self.show(host);
+    }
+
+    /// Say what went wrong and go back to the start.
+    fn fail(&self, host: &mut dyn Host, error: &str) {
+        if let Some(s) = self.session().as_mut() {
+            s.take = Take::Ready;
+        }
+        let title = host.t("voice_messages-window", &[]);
+        host.notify(
+            &title,
+            &host.t("voice_messages-record-failed", &[("error", error)]),
+        );
+        let _ = self.show(host);
+    }
+
+    fn action(&self, host: &mut dyn Host, action: &str) {
+        // A click from a window drawn for an earlier step (or one already gone) does nothing.
+        let recording = match self.session().as_ref().map(|s| &s.take) {
+            None => return,
+            Some(take) => matches!(take, Take::Recording),
+        };
+        match action {
+            "record" | "again" if !recording => self.record(host),
+            "stop" if recording => self.stop(host),
+            "send" => {
+                let Some(Session {
+                    channel,
+                    take:
+                        Take::Recorded {
+                            ogg,
+                            duration_secs,
+                            waveform,
+                        },
+                }) = self.session().take()
+                else {
+                    return;
+                };
+                let error = upload(host, channel, ogg, duration_secs, waveform);
+                if !error.is_empty() {
+                    let title = host.t("voice_messages-window", &[]);
+                    host.notify(&title, &error);
+                }
+            }
+            "cancel" => self.cancel(),
+            _ => {}
+        }
+    }
+
+    /// The window is gone: throw the take away.
+    fn cancel(&self) {
+        if let Some(Session {
+            take: Take::Recording,
+            ..
+        }) = self.session().take()
+            && let Some(microphone) = self.microphone()
+        {
+            microphone.stop();
+        }
+    }
+
+    /// The timer: the time recorded, and the stop at [`MAX_MS`].
+    fn tick(&self, host: &mut dyn Host) {
+        if !matches!(
+            self.session().as_ref().map(|s| &s.take),
+            Some(Take::Recording)
+        ) {
+            return;
+        }
+        if self.microphone().is_some_and(|m| m.recorded_ms() >= MAX_MS) {
+            self.stop(host);
+            return;
+        }
+        let _ = self.show(host);
+        let _ = host.schedule(TICK_MS, TICK);
     }
 
     /// `/phoecord voicemessage`.
@@ -63,8 +326,8 @@ impl VoiceMessages {
         )
         .option(
             "url",
-            "Link to an Ogg Opus file on cdn.discordapp.com or media.discordapp.net",
-            true,
+            "Link to an Ogg Opus file on cdn.discordapp.com or media.discordapp.net (none: record one)",
+            false,
         )
         .boxed()
     }
@@ -197,6 +460,75 @@ pub fn waveform(audio: &Audio) -> String {
     base64(&bins)
 }
 
+/// Vencord's waveform from the samples themselves: the same bin count, each bin the root mean
+/// square of its samples, then the same easing normalization; base64.
+pub fn waveform_of(samples: &[f32]) -> String {
+    let secs = samples.len() as f64 / f64::from(RATE);
+    let n = ((secs * 10.0).floor() as usize)
+        .clamp(samples.len().min(32), 256)
+        .max(1);
+    let per_bin = (samples.len() / n).max(1);
+    let mut bins: Vec<u8> = (0..n)
+        .map(|i| {
+            let part = samples.get(i * per_bin..(i + 1) * per_bin).unwrap_or(&[]);
+            let squares: f64 = part.iter().map(|s| f64::from(*s).powi(2)).sum();
+            ((squares / per_bin as f64).sqrt() * 255.0).min(255.0) as u8
+        })
+        .collect();
+    let max = f64::from(bins.iter().copied().max().unwrap_or(0));
+    if max > 0.0 {
+        let ratio = 1.0 + (255.0 / max - 1.0) * (100.0 * (max / 255.0).powi(3)).min(1.0);
+        for b in &mut bins {
+            *b = (f64::from(*b) * ratio).min(255.0) as u8;
+        }
+    }
+    base64(&bins)
+}
+
+/// The take as an Ogg Opus file that plays back exactly these samples (the encoder's delay
+/// flushed with silence and trimmed by the last page's granule position).
+pub fn encode(samples: &[f32]) -> Result<Vec<u8>, String> {
+    use opus_pure::{Application, MAX_PACKET_BYTES, OggOpusWriter, OpusEncoder, OpusHead};
+    let fail = |e: opus_pure::Error| e.to_string();
+    let rate = RATE as i32;
+    let frame = (RATE / 50) as usize;
+    let mut encoder = OpusEncoder::new(rate, 1, Application::Voip).map_err(fail)?;
+    encoder.bitrate_bps = BITRATE;
+    let head = OpusHead::for_encoder(&encoder, RATE);
+    let ticks = (48_000 / RATE) as usize;
+    let frames = (samples.len() + usize::from(head.pre_skip).div_ceil(ticks)).div_ceil(frame);
+    let end = u64::from(head.pre_skip) + (samples.len() * ticks) as u64;
+    let mut writer = OggOpusWriter::new(Vec::new(), head).map_err(fail)?;
+    let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut block = vec![0.0f32; frame];
+    for i in 0..frames {
+        let from = (i * frame).min(samples.len());
+        let to = (from + frame).min(samples.len());
+        block[..to - from].copy_from_slice(&samples[from..to]);
+        block[to - from..].fill(0.0);
+        let n = encoder.encode(&block, frame, &mut packet).map_err(fail)?;
+        if i + 1 == frames {
+            let left = end.saturating_sub(writer.granule().max(0) as u64);
+            writer
+                .write_packet_with_duration(&packet[..n], left as u32)
+                .map_err(fail)?;
+        } else {
+            writer.write_packet(&packet[..n]).map_err(fail)?;
+        }
+    }
+    writer.finish().map_err(fail)
+}
+
+/// `m:ss`.
+fn clock(ms: u64) -> String {
+    let secs = ms / 1000;
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+fn button(host: &dyn Host, id: &str, tone: ButtonTone) -> ModalButton {
+    ModalButton::new(id, host.t(&format!("voice_messages-{id}"), &[])).tone(tone)
+}
+
 pub(crate) fn base64(data: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -244,11 +576,23 @@ fn send(host: &mut dyn Host, channel: u64, url: &str) -> String {
         Ok(a) => a,
         Err(e) => return host.t("voice_messages-not-opus", &[("error", e)]),
     };
+    let waveform = waveform(&audio);
+    upload(host, channel, data, audio.duration_secs, waveform)
+}
+
+/// Post `data` (Ogg Opus) to `channel` as a voice message. Empty on success, else what failed.
+fn upload(
+    host: &mut dyn Host,
+    channel: u64,
+    data: Vec<u8>,
+    duration_secs: f64,
+    waveform: String,
+) -> String {
     let mut attachment = Val::map();
     attachment.set("id", Val::Str("0".into()));
     attachment.set("filename", Val::Str(FILENAME.into()));
-    attachment.set("waveform", Val::Str(waveform(&audio)));
-    attachment.set("duration_secs", Val::Float(audio.duration_secs.max(0.1)));
+    attachment.set("waveform", Val::Str(waveform));
+    attachment.set("duration_secs", Val::Float(duration_secs.max(0.1)));
     let mut payload = Val::map();
     payload.set("flags", Val::Int(VOICE_MESSAGE));
     payload.set("content", Val::Str(String::new()));
@@ -281,24 +625,47 @@ impl Plugin for VoiceMessages {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::RestRequest { method, route } if is_interaction(method, route))
+        match event {
+            EventKind::RestRequest { method, route } => is_interaction(method, route),
+            EventKind::Dispatch { name } => *name == TIMER_EVENT,
+            EventKind::Ui { name } => matches!(*name, "modal_action" | "modal_closed"),
+            _ => false,
+        }
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        if let Event::RestRequest {
-            method,
-            route,
-            body: Some(body),
-        } = event
-            && is_interaction(method, route)
-            && let Some(inv) = invocation(body)
-            && inv.sub == SUB
-        {
-            let answer = match (inv.channel_id, inv.get("url")) {
-                (Some(channel), Some(url)) => send(host, channel, url),
-                _ => host.t("voice_messages-bad-url", &[]),
-            };
-            *self.kept.lock() = Some(answer);
+        match event {
+            Event::RestRequest {
+                method,
+                route,
+                body: Some(body),
+            } if is_interaction(method, route) => {
+                if let Some(inv) = invocation(body)
+                    && inv.sub == SUB
+                {
+                    let answer = match (inv.channel_id, inv.get("url")) {
+                        (Some(channel), Some(url)) => send(host, channel, url),
+                        (Some(channel), None) => self.open(host, channel),
+                        _ => host.t("voice_messages-bad-url", &[]),
+                    };
+                    *self.kept.lock() = Some(answer);
+                }
+            }
+            Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
+                if payload.str_at(&["d", "tag"]) == Some(TICK) {
+                    self.tick(host);
+                }
+            }
+            Event::Ui(UiEvent::ModalAction {
+                modal: WINDOW,
+                action,
+            }) => self.action(host, action),
+            // A window drawn again, or closed by its own button, is not the user leaving it.
+            Event::Ui(UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason,
+            }) if !matches!(reason, CloseReason::Replaced | CloseReason::Button) => self.cancel(),
+            _ => {}
         }
         Verdict::Pass
     }
@@ -398,6 +765,9 @@ mod tests {
     struct Files {
         files: HashMap<String, Vec<u8>>,
         uploads: Vec<(String, Option<Val>, Vec<FilePart>)>,
+        windows: Vec<Modal>,
+        timers: usize,
+        notes: Vec<String>,
     }
 
     impl Host for Files {
@@ -411,10 +781,21 @@ mod tests {
         fn self_id(&self) -> Option<u64> {
             None
         }
-        fn notify(&mut self, _: &str, _: &str) {}
+        fn notify(&mut self, _: &str, body: &str) {
+            self.notes.push(body.into());
+        }
         fn log(&mut self, _: &str) {}
         fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
             crate::testutil::tr("", key, args)
+        }
+        fn open_modal(&mut self, modal: Modal) -> Result<(), String> {
+            self.windows.push(modal);
+            Ok(())
+        }
+        fn schedule(&mut self, _: u64, tag: &str) -> Result<(), String> {
+            assert_eq!(tag, TICK);
+            self.timers += 1;
+            Ok(())
         }
         fn emit_send(&mut self, _: i64, _: Val) {}
         fn guild_emojis(&self, _: u64) -> Vec<u64> {
@@ -450,9 +831,15 @@ mod tests {
 
     impl phoecord_core::ChainHost for Files {}
 
+    /// The command; an empty `url` leaves the option out.
     fn run(p: &VoiceMessages, h: &mut Files, url: &str) -> String {
+        let options = if url.is_empty() {
+            String::new()
+        } else {
+            format!(r#"{{"type":3,"name":"url","value":"{url}"}}"#)
+        };
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"voicemessage","options":[{{"type":3,"name":"url","value":"{url}"}}]}}]}}}}"#
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"voicemessage","options":[{options}]}}]}}}}"#
         ));
         p.on_event(
             h,
@@ -494,5 +881,214 @@ mod tests {
         assert!(run(&p, &mut h, url).contains("Ogg Opus"));
         assert!(run(&p, &mut h, "https://cdn.discordapp.com/none.ogg").contains("HTTP 404"));
         assert!(h.uploads.is_empty());
+    }
+
+    /// `secs` of a 440 Hz tone, loud in the middle third.
+    fn tone(secs: f64) -> Vec<f32> {
+        let n = (secs * f64::from(RATE)) as usize;
+        (0..n)
+            .map(|i| {
+                let loud = if (n / 3..2 * n / 3).contains(&i) {
+                    0.8
+                } else {
+                    0.05
+                };
+                let t = i as f32 / RATE as f32;
+                loud * (t * 440.0 * std::f32::consts::TAU).sin()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_take_is_encoded_to_ogg_opus_of_its_own_length() {
+        let ogg = encode(&tone(1.5)).unwrap();
+        let audio = parse_ogg_opus(&ogg).unwrap();
+        assert_eq!(audio.duration_secs, 1.5);
+        assert!(audio.packets.iter().all(|(ms, _)| *ms == 20.0));
+        // Speech settings: about BITRATE, far below the raw samples.
+        assert!(
+            ogg.len() < (1.5 * f64::from(BITRATE) / 8.0 * 2.0) as usize,
+            "{}",
+            ogg.len()
+        );
+        // Read back by the codec itself.
+        let mut reader = opus_pure::OggOpusReader::new(std::io::Cursor::new(ogg)).unwrap();
+        assert_eq!(reader.head().channel_count, 1);
+        let mut read = 0;
+        while reader.read_packet().unwrap().is_some() {
+            read += 1;
+        }
+        assert_eq!(read, audio.packets.len());
+    }
+
+    #[test]
+    fn the_waveform_of_a_take_is_vencords_rms() {
+        let w = decode64(&waveform_of(&tone(4.0)));
+        assert_eq!(w.len(), 40, "4 s: 40 bins");
+        assert_eq!(w.iter().copied().max(), Some(255));
+        assert!(w[20] > 200 && w[0] < w[20] / 4, "{w:?}");
+        assert_eq!(decode64(&waveform_of(&[0.0; 100])), vec![0; 32]);
+        assert_eq!(clock(61_999), "1:01");
+    }
+
+    #[derive(Default)]
+    struct Mic {
+        on: std::sync::atomic::AtomicBool,
+        starts: std::sync::atomic::AtomicUsize,
+        stops: std::sync::atomic::AtomicUsize,
+        ms: std::sync::atomic::AtomicU64,
+        /// The device gave nothing.
+        silent: std::sync::atomic::AtomicBool,
+    }
+
+    impl Microphone for Mic {
+        fn start(&self) -> Result<(), String> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.on.store(true, SeqCst);
+            self.starts.fetch_add(1, SeqCst);
+            Ok(())
+        }
+        fn recorded_ms(&self) -> u64 {
+            self.ms.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn stop(&self) -> Vec<f32> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.stops.fetch_add(1, SeqCst);
+            if self.on.swap(false, SeqCst) && !self.silent.load(SeqCst) {
+                tone(1.0)
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn ui(p: &VoiceMessages, h: &mut Files, event: UiEvent<'_>) {
+        assert!(p.wants(&EventKind::Ui { name: event.name() }));
+        p.on_event(h, Event::Ui(event));
+    }
+
+    fn click(p: &VoiceMessages, h: &mut Files, action: &str) {
+        ui(
+            p,
+            h,
+            UiEvent::ModalAction {
+                modal: WINDOW,
+                action,
+            },
+        );
+    }
+
+    fn last(h: &Files) -> (String, Vec<String>) {
+        let w = h.windows.last().unwrap();
+        let text = match &w.body[0] {
+            phoecord_core::ModalItem::Text(t) => t.clone(),
+            other => panic!("{other:?}"),
+        };
+        (text, w.buttons.iter().map(|b| b.id.clone()).collect())
+    }
+
+    #[test]
+    fn the_window_records_and_sends_a_voice_message() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mic = Arc::new(Mic::default());
+        let p = VoiceMessages::with_microphone(mic.clone());
+        let mut h = Files::default();
+        assert!(run(&p, &mut h, "").contains("recording window"));
+        assert_eq!(last(&h).1, ["record", "cancel"]);
+        click(&p, &mut h, "record");
+        assert!(mic.on.load(SeqCst));
+        assert_eq!(
+            last(&h),
+            (
+                "Recording… 0:00".into(),
+                vec!["stop".into(), "cancel".into()]
+            )
+        );
+        // The timer shows the time; Opening the window again replaces it, which is not a cancel.
+        mic.ms.store(2_500, SeqCst);
+        let mut timer = j(r#"{"op":0,"t":"PHOECORD_TIMER","d":{"tag":"tick"}}"#);
+        assert!(p.wants(&EventKind::Dispatch { name: TIMER_EVENT }));
+        p.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: TIMER_EVENT,
+                payload: &mut timer,
+                extra: &mut Vec::new(),
+            },
+        );
+        assert_eq!(last(&h).0, "Recording… 0:02");
+        assert_eq!(h.timers, 2);
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason: CloseReason::Replaced,
+            },
+        );
+        click(&p, &mut h, "stop");
+        assert_eq!(
+            last(&h),
+            (
+                "Recorded 0:01. Send it to this channel?".into(),
+                vec!["send".into(), "again".into(), "cancel".into()]
+            )
+        );
+        click(&p, &mut h, "send");
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason: CloseReason::Button,
+            },
+        );
+        let (route, payload, files) = &h.uploads[0];
+        assert_eq!(route, "/channels/9/messages");
+        let payload = payload.as_ref().unwrap();
+        assert_eq!(payload.get("flags"), Some(&Val::Int(8192)));
+        let a = &payload.get("attachments").unwrap().as_list()[0];
+        assert_eq!(a.get("duration_secs"), Some(&Val::Float(1.0)));
+        assert_eq!(a.str_at(&["waveform"]).unwrap().len(), 44, "1 s: 32 bins");
+        assert_eq!(parse_ogg_opus(&files[0].data).unwrap().duration_secs, 1.0);
+        assert!(h.notes.is_empty(), "{:?}", h.notes);
+        // Sent once: the window is gone.
+        click(&p, &mut h, "send");
+        assert_eq!(h.uploads.len(), 1);
+    }
+
+    #[test]
+    fn escape_throws_the_take_away_and_no_microphone_is_said() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mic = Arc::new(Mic::default());
+        let p = VoiceMessages::with_microphone(mic.clone());
+        let mut h = Files::default();
+        run(&p, &mut h, "");
+        click(&p, &mut h, "record");
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason: CloseReason::Escape,
+            },
+        );
+        assert!(!mic.on.load(SeqCst));
+        assert_eq!(mic.stops.load(SeqCst), 1);
+        click(&p, &mut h, "stop");
+        assert!(h.uploads.is_empty());
+        // A click from an earlier step does nothing.
+        run(&p, &mut h, "");
+        click(&p, &mut h, "stop");
+        assert!(h.notes.is_empty());
+        // Nothing recorded: said, and back to the start.
+        mic.silent.store(true, SeqCst);
+        click(&p, &mut h, "record");
+        click(&p, &mut h, "stop");
+        assert_eq!(h.notes, ["Could not record: nothing was recorded"]);
+        assert_eq!(last(&h).1, ["record", "cancel"]);
+        // The proxy lends no microphone.
+        let p = VoiceMessages::new();
+        assert!(run(&p, &mut Files::default(), "").contains("inside Phoenix"));
     }
 }

@@ -1,4 +1,4 @@
-//! MessageLinkEmbeds: previews of linked Discord messages (data part).
+//! MessageLinkEmbeds: previews of linked Discord messages.
 //!
 //! Ported from Vencord `src/plugins/messageLinkEmbeds/index.tsx` (GPL-3.0-or-later, Copyright (c)
 //! 2022 Vendicated and contributors; authors TheSun, Ven, RyanCaoDev). Vencord renders the linked
@@ -7,8 +7,18 @@
 //! the link: author name and avatar, the text (cut to 600 characters, or "[no content, N
 //! attachments]"), the first image attachment, the original timestamp, and a footer with the
 //! channel and message ids. Every client draws that without changes. It is the same thing Vencord's
-//! "automod embed" mode shows. The richer look (message background colour, the real message
-//! component) comes in Phase 2.
+//! "automod embed" mode shows.
+//!
+//! **Under the message (P.6).** Where PhoeCord draws the message rows in this process (the
+//! loader's row UI, [`Previews::show_in_rows`]), no embed is added: the plugin keeps a
+//! [`Preview`] per link ([`Previews::of_message`]) and the row draws it under the message the
+//! way Vencord's accessory does: a panel with the place ("Server · #channel", "Direct Message"),
+//! then the linked message, its author's avatar, name and time, its text and its pictures (at
+//! most 400 by 300 pixels). `messageBackgroundColor` gives the linked message its own panel;
+//! `automodEmbeds` (`never`, the default, `prefer`, `always`) picks Vencord's smaller look
+//! without the avatar (with `prefer` only when the message has nothing but text and pictures).
+//! The plugin learns server and channel names from the gateway (`READY`, `GUILD_*`,
+//! `CHANNEL_*`).
 //!
 //! How it works: a message (new, edited, or a page of history) is scanned for
 //! `https://discord.com/channels/{guild|@me}/{channel}/{message}` links (also `ptb.`, `canary.`
@@ -19,16 +29,18 @@
 //! total (default 20), 200 embeds cached in memory.
 //!
 //! Settings (`[plugins.message_link_embeds]`), names as in Vencord: `listMode` (`blacklist`, the
-//! default, or `whitelist`) and `idList` (comma-separated guild, channel or author ids). Not ported
-//! settings: `messageBackgroundColor`, `automodEmbeds` (both about the Phase 2 renderer).
+//! default, or `whitelist`) and `idList` (comma-separated guild, channel or author ids);
+//! `messageBackgroundColor` and `automodEmbeds` for the previews under the message.
 //!
 //! `/phoecord linkembeds [clear]` shows how many linked messages are cached; `clear` empties the
 //! cache (Vencord's "Clear the linked message cache" button).
 
 use crate::commands::{FnCmd, Subcommand};
-use crate::state::{Shared, dispatch_data_mut};
+use crate::state::{Bounded, Guilds, Shared, dispatch_data, dispatch_data_mut, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 const PLUGIN_ID: &str = "message_link_embeds";
@@ -37,6 +49,104 @@ const DEFAULT_PER_MINUTE: i64 = 20;
 const CACHE_CAP: usize = 200;
 const MAX_TEXT: usize = 600;
 const EMBED_COLOR: i64 = 0x2b2d31;
+/// The most messages whose previews are kept for the rows.
+const MAX_MESSAGES: usize = 2000;
+/// Vencord's largest picture in a preview.
+const MAX_WIDTH: u32 = 400;
+const MAX_HEIGHT: u32 = 300;
+/// Vencord's at most five previews under one message.
+const MAX_PREVIEWS: usize = 5;
+
+/// Where the linked message is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A server channel: the names when the plugin has seen them.
+    Server {
+        guild: Option<String>,
+        channel: Option<String>,
+    },
+    DirectMessage,
+}
+
+/// One picture of a preview, sized as Vencord's `computeWidthAndHeight`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What the row draws for one linked message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub url: String,
+    pub place: Place,
+    pub author: String,
+    /// The author's avatar, 64 pixels (the default one when they have none).
+    pub avatar: String,
+    /// The linked message's time, as Discord sends it (ISO 8601).
+    pub time: Option<String>,
+    /// Its text, cut to 600 characters; empty when it has none.
+    pub text: String,
+    /// With no text: how many attachments and embeds it has (Vencord's "[no content, …]").
+    pub attachments: usize,
+    pub embeds: usize,
+    pub pictures: Vec<Picture>,
+    /// Vencord's automod look: no avatar, smaller.
+    pub compact: bool,
+    /// `messageBackgroundColor`: the linked message on a panel of its own.
+    pub background: bool,
+}
+
+/// The previews the row UI draws, per message that links others.
+pub struct Previews {
+    in_rows: AtomicBool,
+    messages: Mutex<Bounded<u64, Vec<Preview>>>,
+}
+
+impl Default for Previews {
+    fn default() -> Self {
+        Previews {
+            in_rows: AtomicBool::new(false),
+            messages: Mutex::new(Bounded::new(MAX_MESSAGES)),
+        }
+    }
+}
+
+impl Previews {
+    /// The message rows draw the previews: no embed is added to the messages from now on.
+    pub fn show_in_rows(&self) {
+        self.in_rows.store(true, Ordering::Release);
+    }
+
+    fn in_rows(&self) -> bool {
+        self.in_rows.load(Ordering::Acquire)
+    }
+
+    /// The previews under message `id`, in the order of its links.
+    pub fn of_message(&self, id: u64) -> Vec<Preview> {
+        self.lock().get(&id).cloned().unwrap_or_default()
+    }
+
+    fn set(&self, id: u64, previews: Vec<Preview>) {
+        let mut messages = self.lock();
+        if previews.is_empty() {
+            messages.remove(&id);
+        } else {
+            messages.insert(id, previews);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Bounded<u64, Vec<Preview>>> {
+        self.messages.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The previews of the built-in plugin, which the row UI in the same process reads.
+pub fn shared_previews() -> Arc<Previews> {
+    static SHARED: OnceLock<Arc<Previews>> = OnceLock::new();
+    SHARED.get_or_init(Arc::default).clone()
+}
 
 #[derive(Default)]
 struct Budget {
@@ -62,17 +172,18 @@ impl Budget {
     }
 }
 
-/// Link -> the finished embed (`None`: not readable, do not ask again).
+/// Link -> the linked message (`None`: not readable, do not ask again).
 #[derive(Default)]
 struct State {
     cache: HashMap<(u64, u64), Option<Val>>,
     order: VecDeque<(u64, u64)>,
     budget: Budget,
+    guilds: Guilds,
 }
 
 impl State {
-    fn remember(&mut self, key: (u64, u64), embed: Option<Val>) {
-        if self.cache.insert(key, embed).is_none() {
+    fn remember(&mut self, key: (u64, u64), linked: Option<Val>) {
+        if self.cache.insert(key, linked).is_none() {
             self.order.push_back(key);
             while self.order.len() > CACHE_CAP {
                 if let Some(old) = self.order.pop_front() {
@@ -86,10 +197,16 @@ impl State {
 pub struct MessageLinkEmbeds {
     manifest: Manifest,
     state: Shared<State>,
+    previews: Arc<Previews>,
 }
 
 impl MessageLinkEmbeds {
     pub fn new() -> MessageLinkEmbeds {
+        MessageLinkEmbeds::with_previews(shared_previews())
+    }
+
+    /// A plugin that keeps its previews in `previews`.
+    pub fn with_previews(previews: Arc<Previews>) -> MessageLinkEmbeds {
         MessageLinkEmbeds {
             manifest: {
                 let mut m = Manifest::new(
@@ -103,6 +220,7 @@ impl MessageLinkEmbeds {
                 m
             },
             state: Shared::default(),
+            previews,
         }
     }
 
@@ -332,8 +450,132 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
-/// Fetch (or recall) the embed for a link. `Err(())`: stop looking up for this message.
-fn embed_for(
+/// Vencord's `computeWidthAndHeight`: at most 400 wide and 300 high, the shape kept.
+fn fit(width: u32, height: u32) -> (u32, u32) {
+    let ratio = |a: u32, b: u32, c: u32| {
+        ((u64::from(a) * u64::from(c)) as f64 / f64::from(b.max(1))).round() as u32
+    };
+    if width > height {
+        let w = width.min(MAX_WIDTH);
+        (w, ratio(height, width, w))
+    } else {
+        let h = height.min(MAX_HEIGHT);
+        (ratio(width, height, h), h)
+    }
+}
+
+fn is_tenor(url: &str) -> bool {
+    url.starts_with("https://tenor.com/") || url.starts_with("https://www.tenor.com/")
+}
+
+/// Vencord's `getImages`: the image attachments and image embeds, sized.
+fn pictures(linked: &Val) -> Vec<Picture> {
+    let mut out = Vec::new();
+    let mut push = |o: &Val| {
+        let (Some(url), Some(w), Some(h)) = (
+            o.str_at(&["proxy_url"]).or_else(|| o.str_at(&["url"])),
+            o.get("width").and_then(Val::as_i64),
+            o.get("height").and_then(Val::as_i64),
+        ) else {
+            return;
+        };
+        if w <= 0 || h <= 0 || !url.starts_with("https://") {
+            return;
+        }
+        let (width, height) = fit(w as u32, h as u32);
+        out.push(Picture {
+            url: url.to_string(),
+            width,
+            height,
+        });
+    };
+    for a in linked.get("attachments").map(Val::as_list).unwrap_or(&[]) {
+        if a.str_at(&["content_type"])
+            .is_some_and(|t| t.starts_with("image/"))
+        {
+            push(a);
+        }
+    }
+    for e in linked.get("embeds").map(Val::as_list).unwrap_or(&[]) {
+        if e.str_at(&["type"]) == Some("image")
+            && let Some(o) = e.get("image").or_else(|| e.get("thumbnail"))
+        {
+            push(o);
+        }
+    }
+    out
+}
+
+/// Vencord's `requiresRichEmbed`: components, a file that is not a picture, or an embed that is
+/// not a picture or a GIF.
+fn requires_rich(linked: &Val) -> bool {
+    let list = |k| linked.get(k).map(Val::as_list).unwrap_or(&[]);
+    !list("components").is_empty()
+        || list("attachments").iter().any(|a| {
+            !a.str_at(&["content_type"])
+                .is_some_and(|t| t.starts_with("image/"))
+        })
+        || list("embeds").iter().any(|e| match e.str_at(&["type"]) {
+            Some("image") => false,
+            Some("gifv") => e.str_at(&["url"]).is_none_or(is_tenor),
+            _ => true,
+        })
+}
+
+/// The preview of `linked` behind `link`.
+fn build_preview(host: &dyn Host, guilds: &Guilds, link: &Link, linked: &Val) -> Preview {
+    let place = match link.guild {
+        None => Place::DirectMessage,
+        Some(guild) => Place::Server {
+            guild: guilds
+                .guild(guild)
+                .map(|g| g.name.clone())
+                .filter(|n| !n.is_empty()),
+            channel: guilds
+                .channel(link.channel)
+                .map(|c| c.name.clone())
+                .filter(|n| !n.is_empty()),
+        },
+    };
+    let author = linked
+        .str_at(&["author", "global_name"])
+        .filter(|s| !s.is_empty())
+        .or_else(|| linked.str_at(&["author", "username"]))
+        .unwrap_or("Unknown user")
+        .to_string();
+    let uid = linked.id_at(&["author", "id"]).unwrap_or(0);
+    let avatar = match linked.str_at(&["author", "avatar"]) {
+        Some(hash) => format!("https://cdn.discordapp.com/avatars/{uid}/{hash}.png?size=64"),
+        None => format!(
+            "https://cdn.discordapp.com/embed/avatars/{}.png",
+            (uid >> 22) % 6
+        ),
+    };
+    let count = |k| linked.get(k).map(Val::as_list).unwrap_or(&[]).len();
+    let mode = host
+        .setting("automodEmbeds")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
+    Preview {
+        url: link.url.clone(),
+        place,
+        author,
+        avatar,
+        time: linked.str_at(&["timestamp"]).map(str::to_string),
+        text: truncate(linked.str_at(&["content"]).unwrap_or(""), MAX_TEXT),
+        attachments: count("attachments"),
+        embeds: count("embeds"),
+        pictures: pictures(linked),
+        compact: mode == "always" || (mode == "prefer" && !requires_rich(linked)),
+        background: host
+            .setting("messageBackgroundColor")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    }
+}
+
+/// Fetch (or recall) the linked message. `Err(())`: stop looking up for this message.
+fn linked_for(
     host: &mut dyn Host,
     st: &mut State,
     link: &Link,
@@ -353,11 +595,9 @@ fn embed_for(
     match host.rest("GET", &route, None) {
         Ok(r) if r.status == 200 => {
             let first = r.body.as_ref().and_then(|b| b.as_list().first().cloned());
-            let embed = first
-                .filter(|m| m.id_at(&["id"]) == Some(link.message))
-                .map(|m| build_embed(link, &m));
-            st.remember(key, embed.clone());
-            Ok(embed)
+            let linked = first.filter(|m| m.id_at(&["id"]) == Some(link.message));
+            st.remember(key, linked.clone());
+            Ok(linked)
         }
         Ok(r) if r.status == 403 || r.status == 404 => {
             st.remember(key, None);
@@ -371,13 +611,21 @@ fn embed_for(
     }
 }
 
-fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
-    let Some(content) = msg
-        .str_at(&["content"])
-        .filter(|c| c.contains("/channels/"))
-    else {
+/// Adds the embeds of `msg`'s links, or, when the rows draw them, keeps their previews.
+/// Whether `msg` changed.
+fn fix_message(host: &mut dyn Host, st: &mut State, previews: &Previews, msg: &mut Val) -> bool {
+    let rows = previews.in_rows();
+    let id = msg.id_at(&["id"]);
+    let Some(content) = msg.str_at(&["content"]) else {
         return false;
     };
+    if !content.contains("/channels/") {
+        if rows && let Some(id) = id {
+            // An edit that took the links out.
+            previews.set(id, Vec::new());
+        }
+        return false;
+    }
     let max = host
         .setting("max_links")
         .and_then(|v| v.as_i64())
@@ -388,6 +636,7 @@ fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
         .and_then(|v| v.as_i64())
         .filter(|n| *n >= 0)
         .unwrap_or(DEFAULT_PER_MINUTE);
+    let max = if rows { max.min(MAX_PREVIEWS) } else { max };
     let links = find_links(content, max);
     let author = msg.id_at(&["author", "id"]);
     let have: Vec<String> = msg
@@ -399,15 +648,23 @@ fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
         .filter_map(|e| e.str_at(&["url"]).map(str::to_string))
         .collect();
     let mut add = Vec::new();
+    let mut shown = Vec::new();
     for link in links {
-        if have.contains(&link.url) || !allowed(host, &link, author) {
+        if (!rows && have.contains(&link.url)) || !allowed(host, &link, author) {
             continue;
         }
-        match embed_for(host, st, &link, per_minute) {
-            Ok(Some(e)) => add.push(e),
+        match linked_for(host, st, &link, per_minute) {
+            Ok(Some(m)) if rows => shown.push(build_preview(&*host, &st.guilds, &link, &m)),
+            Ok(Some(m)) => add.push(build_embed(&link, &m)),
             Ok(None) => {}
             Err(()) => break,
         }
+    }
+    if rows {
+        if let Some(id) = id {
+            previews.set(id, shown);
+        }
+        return false;
     }
     if add.is_empty() {
         return false;
@@ -427,7 +684,9 @@ impl Plugin for MessageLinkEmbeds {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
-            EventKind::Dispatch { name } => is_message_event(name),
+            EventKind::Dispatch { name } => {
+                is_message_event(name) || is_one_of(name, Guilds::EVENTS)
+            }
             EventKind::RestResponse { method, route } => is_history(method, route),
             _ => false,
         }
@@ -439,9 +698,16 @@ impl Plugin for MessageLinkEmbeds {
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
+            Event::Dispatch { name, payload, .. } if is_one_of(name, Guilds::EVENTS) => {
+                self.state
+                    .lock()
+                    .guilds
+                    .observe(name, dispatch_data(payload));
+                Verdict::Pass
+            }
             Event::Dispatch { name, payload, .. } if is_message_event(name) => {
                 let mut st = self.state.lock();
-                if fix_message(host, &mut st, dispatch_data_mut(payload)) {
+                if fix_message(host, &mut st, &self.previews, dispatch_data_mut(payload)) {
                     Verdict::Changed
                 } else {
                     Verdict::Pass
@@ -459,7 +725,7 @@ impl Plugin for MessageLinkEmbeds {
                 let mut st = self.state.lock();
                 let mut changed = false;
                 for msg in list.iter_mut() {
-                    changed |= fix_message(host, &mut st, msg);
+                    changed |= fix_message(host, &mut st, &self.previews, msg);
                 }
                 if changed {
                     Verdict::Changed
@@ -484,6 +750,10 @@ mod tests {
     const LINKED: &str = r#"[{"id":"333333333333333333","content":"hello world","timestamp":"2026-01-01T00:00:00.000000+00:00",
         "author":{"id":"5","username":"zed","global_name":"Zed","avatar":"abc"},
         "attachments":[{"url":"https://cdn/x.png","content_type":"image/png"}]}]"#;
+
+    const LINKED_PICTURE: &str = r#"[{"id":"333333333333333333","content":"hello world","timestamp":"2026-01-01T00:00:00.000000+00:00",
+        "author":{"id":"5","username":"zed","global_name":"Zed","avatar":"abc"},
+        "attachments":[{"url":"https://cdn/x.png","proxy_url":"https://media/x.png","content_type":"image/png","width":800,"height":400}]}]"#;
 
     fn create(p: &MessageLinkEmbeds, h: &mut Rec, payload: &mut Val) -> Verdict {
         let mut extra = Vec::new();
@@ -578,6 +848,128 @@ mod tests {
         // Content that is not text.
         let mut odd = j(r#"{"content":5,"embeds":"x"}"#);
         assert_eq!(create(&p, &mut h, &mut odd), Verdict::Pass);
+    }
+
+    fn dispatch(
+        p: &MessageLinkEmbeds,
+        h: &mut Rec,
+        name: &str,
+        mut payload: Val,
+    ) -> (Verdict, Val) {
+        let mut frame = Val::map();
+        frame.set("op", Val::Int(0));
+        frame.set("t", Val::Str(name.into()));
+        payload = {
+            frame.set("d", payload);
+            frame
+        };
+        let verdict = p.on_event(
+            h,
+            Event::Dispatch {
+                name,
+                payload: &mut payload,
+                extra: &mut Vec::new(),
+            },
+        );
+        (verdict, payload)
+    }
+
+    #[test]
+    fn with_the_rows_on_a_preview_is_kept_instead_of_an_embed() {
+        let previews = Arc::new(Previews::default());
+        previews.show_in_rows();
+        let p = MessageLinkEmbeds::with_previews(previews.clone());
+        let mut h = Rec::default().answer("GET", ROUTE, 200, LINKED_PICTURE);
+        let guild = j(
+            r#"{"id":"111111111111111111","name":"Dev","channels":[{"id":"222222222222222222","name":"general","type":0}]}"#,
+        );
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "GUILD_CREATE"
+        }));
+        dispatch(&p, &mut h, "GUILD_CREATE", guild);
+        let (verdict, frame) = dispatch(&p, &mut h, "MESSAGE_CREATE", msg(&format!("look {LINK}")));
+        assert_eq!(verdict, Verdict::Pass, "the message is left as it is");
+        assert!(frame.at(&["d", "embeds"]).unwrap().as_list().is_empty());
+        let shown = previews.of_message(1);
+        assert_eq!(shown.len(), 1);
+        let preview = &shown[0];
+        assert_eq!(
+            preview.place,
+            Place::Server {
+                guild: Some("Dev".into()),
+                channel: Some("general".into())
+            }
+        );
+        assert_eq!(preview.author, "Zed");
+        assert_eq!(
+            preview.avatar,
+            "https://cdn.discordapp.com/avatars/5/abc.png?size=64"
+        );
+        assert_eq!(preview.text, "hello world");
+        assert_eq!(
+            preview.time.as_deref(),
+            Some("2026-01-01T00:00:00.000000+00:00")
+        );
+        assert_eq!(
+            preview.pictures,
+            [Picture {
+                url: "https://media/x.png".into(),
+                width: 400,
+                height: 200
+            }]
+        );
+        assert!(!preview.compact && !preview.background);
+        // Settings: the automod look when only pictures, and the panel.
+        let mut h = h
+            .with("automodEmbeds", Val::Str("prefer".into()))
+            .with("messageBackgroundColor", Val::Bool(true));
+        dispatch(&p, &mut h, "MESSAGE_UPDATE", msg(&format!("edited {LINK}")));
+        let preview = &previews.of_message(1)[0];
+        assert!(preview.compact && preview.background);
+        assert_eq!(h.rest_calls.len(), 1, "the linked message is cached");
+        // An edit that takes the link out takes the preview away.
+        dispatch(&p, &mut h, "MESSAGE_UPDATE", msg("no link now"));
+        assert!(previews.of_message(1).is_empty());
+    }
+
+    #[test]
+    fn pictures_fit_in_400_by_300_and_only_text_and_pictures_take_the_small_look() {
+        assert_eq!(fit(800, 400), (400, 200));
+        assert_eq!(fit(300, 100), (300, 100));
+        assert_eq!(fit(600, 900), (200, 300));
+        assert_eq!(fit(50, 50), (50, 50));
+        assert!(!requires_rich(&j(
+            r#"{"attachments":[{"content_type":"image/png"}],"embeds":[{"type":"image"}]}"#
+        )));
+        assert!(requires_rich(&j(
+            r#"{"attachments":[{"content_type":"text/plain"}]}"#
+        )));
+        assert!(requires_rich(&j(r#"{"embeds":[{"type":"rich"}]}"#)));
+        assert!(requires_rich(&j(
+            r#"{"embeds":[{"type":"gifv","url":"https://tenor.com/x"}]}"#
+        )));
+        assert!(!requires_rich(&j(
+            r#"{"embeds":[{"type":"gifv","url":"https://example.com/x.gif"}]}"#
+        )));
+        assert!(requires_rich(&j(r#"{"components":[{"type":1}]}"#)));
+        // A DM link, an author with no avatar.
+        let link = &find_links(
+            "https://discord.com/channels/@me/444444444444444444/555555555555555555",
+            1,
+        )[0];
+        let linked = j(
+            r#"{"author":{"id":"4194304","username":"amy"},"content":"","attachments":[{"content_type":"text/plain"}]}"#,
+        );
+        let preview = build_preview(&Rec::default(), &Guilds::default(), link, &linked);
+        assert_eq!(preview.place, Place::DirectMessage);
+        assert_eq!(
+            preview.avatar,
+            "https://cdn.discordapp.com/embed/avatars/1.png"
+        );
+        assert_eq!(
+            (preview.text.as_str(), preview.attachments, preview.embeds),
+            ("", 1, 0)
+        );
     }
 
     #[test]

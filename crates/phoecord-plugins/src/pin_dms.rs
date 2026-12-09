@@ -18,13 +18,13 @@ use phoecord_core::{
 };
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-const PLUGIN_ID: &str = "pin_dms";
+pub const PLUGIN_ID: &str = "pin_dms";
 const MENU_PIN: &str = "pin_dm";
 const MENU_UNPIN: &str = "unpin_dm";
 /// The key/value store's key of the pinned channels, a list of ids as strings.
-const KV_PINNED: &str = "pinned";
+pub const KV_PINNED: &str = "pinned";
 /// Vencord's older setting: the pinned channel ids, comma separated.
-const SETTING_PINNED: &str = "pinnedDMs";
+pub const SETTING_PINNED: &str = "pinnedDMs";
 /// The most channels pinned.
 const MAX_PINNED: usize = 100;
 
@@ -58,6 +58,19 @@ impl Pins {
     /// Changes each time the pins do: a reader keeps what it built for one version.
     pub fn version(&self) -> u64 {
         self.lock().version
+    }
+
+    /// Takes the saved pins, the store's `pinned` (else Vencord's `pinnedDMs` setting), unless
+    /// they were read already. The plugin reads them on its first event; the loader (2.3.19)
+    /// also does when it puts its list hook in, since in an in-process launch `READY` goes past
+    /// before the plugin sees any event. Returns whether it took them.
+    pub fn load_saved(&self, kv: Option<Val>, setting: Option<Val>) -> bool {
+        if self.lock().loaded {
+            return false;
+        }
+        let ids = kv.or(setting).map(|v| ids_of(&v)).unwrap_or_default();
+        self.set(ids);
+        true
     }
 
     fn set(&self, ids: Vec<u64>) {
@@ -144,12 +157,8 @@ impl PinDms {
         if self.pins.lock().loaded {
             return;
         }
-        let ids = host
-            .kv_get(KV_PINNED)
-            .or_else(|| host.setting(SETTING_PINNED))
-            .map(|v| ids_of(&v))
-            .unwrap_or_default();
-        self.pins.set(ids);
+        self.pins
+            .load_saved(host.kv_get(KV_PINNED), host.setting(SETTING_PINNED));
     }
 
     fn save(&self, host: &mut dyn Host, ids: Vec<u64>) {
@@ -200,8 +209,12 @@ impl Plugin for PinDms {
         }
         // A DM's menu: no server, and the channel it was opened in.
         let (None, Some(channel)) = (guild_id, channel_id) else {
-            let title = host.t("menu-pin-dm", &[]);
-            let body = host.t("pin-dms-not-a-dm", &[]);
+            let (title, body) = if entry == MENU_PIN {
+                ("menu-pin-dm", "pin-dms-not-a-dm")
+            } else {
+                ("menu-unpin-dm", "pin-dms-not-a-dm-unpin")
+            };
+            let (title, body) = (host.t(title, &[]), host.t(body, &[]));
             host.notify(&title, &body);
             return Verdict::Pass;
         };
@@ -280,6 +293,13 @@ mod tests {
         click(&p, &mut h, MENU_PIN, None, None);
         assert!(pins.pinned().is_empty());
         assert_eq!(h.notes.len(), 2, "told why");
+        click(&p, &mut h, MENU_UNPIN, Some(5), Some(30));
+        assert_eq!(
+            h.notes[2].0,
+            h.t("menu-unpin-dm", &[]),
+            "titled by the entry clicked"
+        );
+        h.notes.truncate(2);
         click(&p, &mut h, "copy_user_url", None, Some(30));
         assert!(pins.pinned().is_empty());
         assert_eq!(h.notes.len(), 2);
@@ -310,5 +330,24 @@ mod tests {
         h.kv_set(KV_PINNED, j(r#"["56"]"#));
         ready(&p, &mut h);
         assert_eq!(pins.pinned(), [56], "the store wins");
+    }
+
+    #[test]
+    fn saved_pins_are_taken_once_before_any_event() {
+        let pins = Pins::default();
+        assert!(pins.load_saved(Some(j(r#"["56","78"]"#)), Some(Val::Str("12".into()))));
+        assert_eq!(pins.pinned(), [56, 78], "the store wins");
+        let version = pins.version();
+        assert!(!pins.load_saved(Some(j(r#"["90"]"#)), None), "read once");
+        assert_eq!(pins.version(), version);
+
+        let pins = Arc::new(Pins::default());
+        assert!(pins.load_saved(None, Some(Val::Str("12".into()))));
+        // The plugin's own first read then keeps them, whatever its host says.
+        let p = PinDms::with_model(pins.clone());
+        let mut h = Rec::default();
+        h.kv_set(KV_PINNED, j(r#"["34"]"#));
+        click(&p, &mut h, "copy_user_url", None, Some(30));
+        assert_eq!(pins.pinned(), [12]);
     }
 }
