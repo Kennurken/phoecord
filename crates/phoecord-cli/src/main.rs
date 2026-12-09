@@ -539,6 +539,9 @@ async fn run(
     proxy.publish_dev_token()?;
     proxy.shared.set_language_flag(lang_flag);
     phoecord_plugins::register_strings(&proxy.shared.strings);
+    // 2.3.18: on the proxy transport the client's message menu runs plugins here, so
+    // PictureInPicture's window is opened by this process (on Windows; elsewhere it says no).
+    phoecord_plugins::outside::set_player(phoecord_loader::video_window::open);
     if let Some(w) = ca_warning(&proxy.paths.data.join("ca.pem"), l10n) {
         eprintln!("{w}");
     }

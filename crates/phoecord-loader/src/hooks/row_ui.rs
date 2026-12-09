@@ -9,6 +9,10 @@
 //! acts (dismisses, opens, translates) and notifies the row's view, whose entity the last draw
 //! of that message noted, so the change shows at once.
 //!
+//! UserMessagesPronouns' pronouns go after the author's name in the header (P.10,
+//! [`super::header_name`]): once that worked in this run, the muted line under the message is
+//! not drawn; until then (a build whose header is not found) it stays.
+//!
 //! This replaces the 2.3.4 marks and the unstyled translation lines (`super::message_row`) when
 //! the style functions are found: without them PhoeCord cannot colour, hide or pin anything, and
 //! the loader keeps the older hooks. Not run on Phoenix (2.5.1).
@@ -16,6 +20,7 @@
 use super::abi::Memory;
 use super::element::{Builders, Child, Composed, Placement};
 use super::frames::{self, Frames};
+use super::header_name::{self, Image};
 use super::kit_draw::KitDraw;
 use super::message_row::row_message;
 use super::style::{Hsla, Style};
@@ -23,15 +28,19 @@ use super::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::found::View;
 use crate::ui::actions::Actions;
 use crate::ui::clock;
+use crate::ui::kit::{Node, Size, Tone};
 use crate::ui::motion::Motions;
 use crate::ui::row_extras::{self, Extras};
 use crate::ui::row_ui::{self, Ctx, ROW_GROUP, Row, RowAction, RowSettings, RowState};
 use phoecord_i18n::Localizer;
+use phoecord_plugins::anti_rickroll::Rickroll;
 use phoecord_plugins::fake_nitro_view::Transformed;
 use phoecord_plugins::message_logger::Mark;
 use phoecord_plugins::translate::MessageTranslation;
+use phoecord_plugins::user_messages_pronouns::Header;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 /// The click keys of the message rows: [`crate::hooks::click::ROUTED_KEYS`] and up.
@@ -59,10 +68,18 @@ pub trait RowSource: Send + Sync + 'static {
     fn fake_nitro(&self, _id: u64) -> Option<Transformed> {
         None
     }
+    /// Its rickroll link, as AntiRickroll found it.
+    fn rickroll(&self, _id: u64) -> Option<Rickroll> {
+        None
+    }
     /// What the message-row plugins of task 2.4.13 keep about it, `now_ms` being now in
     /// milliseconds since the Unix epoch.
     fn extras(&self, _id: u64, _now_ms: i64) -> Extras {
         Extras::default()
+    }
+    /// What UserMessagesPronouns puts after the author's name in the header (P.10).
+    fn header(&self, _id: u64) -> Option<Header> {
+        None
     }
 }
 
@@ -86,6 +103,10 @@ impl RowSource for Plugins {
         phoecord_plugins::fake_nitro_view::shared_view().message(id)
     }
 
+    fn rickroll(&self, id: u64) -> Option<Rickroll> {
+        phoecord_plugins::anti_rickroll::rickroll_of(id)
+    }
+
     fn extras(&self, id: u64, now_ms: i64) -> Extras {
         Extras {
             reply: phoecord_plugins::reply_timestamp::shared_replies().get(id),
@@ -93,7 +114,43 @@ impl RowSource for Plugins {
                 .of_message(id, now_ms),
             pronouns: phoecord_plugins::user_messages_pronouns::shared_pronouns().of_message(id),
             code: phoecord_plugins::shiki_codeblocks::shared_code().of_message(id),
+            links: phoecord_plugins::message_link_embeds::shared_previews().of_message(id),
+            reactions: phoecord_plugins::who_reacted::shared_reactors().show(id),
         }
+    }
+
+    fn header(&self, id: u64) -> Option<Header> {
+        let mut header =
+            phoecord_plugins::user_messages_pronouns::shared_pronouns().header_of(id)?;
+        // The name model, when a name plugin keeps it, knows nicknames the history did not carry.
+        let guild = (header.guild != 0).then_some(header.guild);
+        if let Some(who) = phoecord_plugins::names::shared_names().who(guild, header.author) {
+            let shown = who.shown().to_string();
+            if !shown.is_empty() && !header.names.contains(&shown) {
+                header.names.insert(0, shown);
+            }
+        }
+        Some(header)
+    }
+}
+
+/// The client's image, for [`header_name::find`]; set once the row hook is installed.
+static IMAGE: OnceLock<Image> = OnceLock::new();
+/// The pronouns were put after a name in this run: the line under the message is not drawn.
+static HEADER_WORKS: AtomicBool = AtomicBool::new(false);
+/// What was logged about the header: bit 0 a placement, bit 1 a miss, bit 2 a refusal.
+static HEADER_LOGGED: AtomicU8 = AtomicU8::new(0);
+
+/// Where the client's image is, so the header's elements can be told by their vtables.
+pub fn set_image(base: usize, len: usize) {
+    let _ = IMAGE.set(Image { base, len });
+}
+
+/// Logs `line` once for `bit`.
+fn header_log(bit: u8, line: impl FnOnce() -> String) {
+    // Tests do not write to the user's log.
+    if !cfg!(test) && HEADER_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        crate::log::Logger::from_env().log(&line());
     }
 }
 
@@ -179,6 +236,57 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     }
 }
 
+impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
+    /// Puts "• pronouns" after the author's name in `id`'s header, in the element at `out`;
+    /// whether it did.
+    fn place_header(&self, id: u64, out: usize) -> bool {
+        let (Some(header), Some(&image)) = (self.source.header(id), IMAGE.get()) else {
+            return false;
+        };
+        let names: Vec<&str> = header.names.iter().map(String::as_str).collect();
+        let Some(found) = header_name::find(&self.memory, image, out, &names) else {
+            header_log(2, || {
+                "message rows: pronouns: a row with pronouns had no name to put them after (a message under another of its author's, or a header drawn otherwise)"
+                    .into()
+            });
+            return false;
+        };
+        let kit = KitDraw {
+            builders: &self.builders,
+            key_base: ROW_KEYS,
+        };
+        let node = Node::text(format!("• {}", header.pronouns), Tone::Muted, Size::Small);
+        // SAFETY: what `new` requires of the builders and of when this runs; `found` was found
+        // in the element this render just made, and the drawn child is used once.
+        let placed = unsafe {
+            kit.draw(&node)
+                .map(|child| header_name::place(&self.builders, &self.memory, found, &[child]))
+        };
+        match placed {
+            Some(Ok(true)) => {
+                HEADER_WORKS.store(true, Ordering::Relaxed);
+                header_log(1, || {
+                    format!(
+                        "message rows: pronouns: after the name (depth {}, parent vt+{:#x} @{:#x}, string +{:#x})",
+                        found.depth, found.parent_rva, found.offset, found.at
+                    )
+                });
+                true
+            }
+            Some(Ok(false)) | None => {
+                header_log(4, || {
+                    "message rows: pronouns: the name was found, but no row could be styled".into()
+                });
+                false
+            }
+            Some(Err(e)) => {
+                header_log(4, || format!("message rows: pronouns: not placed ({e:?})"));
+                false
+            }
+        }
+    }
+}
+
 /// The wrapper's style for [`row_ui::Around`].
 fn around_style(around: row_ui::Around) -> Style {
     let wash = around
@@ -203,8 +311,17 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let mark = self.source.mark(id);
         let translation = self.source.translation(id);
         let fake = self.source.fake_nitro(id);
+        let rickroll = self.source.rickroll(id);
         let now_ms = clock::now() * 1000;
-        let extras = self.source.extras(id, now_ms);
+        let mut extras = self.source.extras(id, now_ms);
+        // The pronouns go after the name in the header; once that worked, a row whose header
+        // is not found (a message under another of the same author) gets no line either, as in
+        // Vencord.
+        if extras.pronouns.is_some()
+            && (self.place_header(id, call.out) || HEADER_WORKS.load(Ordering::Relaxed))
+        {
+            extras.pronouns = None;
+        }
         let channel = self
             .source
             .channel(id)
@@ -236,6 +353,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
                 translation: translation.as_ref(),
                 channel,
                 fake: fake.as_ref(),
+                rickroll: rickroll.as_ref(),
             };
             let mut plan = row_ui::plan(&row, &self.settings, state, &mut ctx);
             if !extras.is_empty() {
@@ -293,6 +411,9 @@ pub struct RowClicks {
     /// the UI thread, so it must hand the work to another thread.
     translate: Box<dyn Fn(u64, u64) + Send + Sync>,
     dismiss: Box<dyn Fn(u64) + Send + Sync>,
+    /// Opens AntiRickroll's window for a message (channel, message); called on the UI thread,
+    /// so it must hand the work to another thread.
+    rickroll: Box<dyn Fn(u64, u64) + Send + Sync>,
 }
 
 impl RowClicks {
@@ -305,7 +426,14 @@ impl RowClicks {
             shared,
             translate: Box::new(translate),
             dismiss: Box::new(dismiss),
+            rickroll: Box::new(|_, _| {}),
         }
+    }
+
+    /// Where the "Details" link under a rickroll goes (channel, message).
+    pub fn with_rickroll(mut self, open: impl Fn(u64, u64) + Send + Sync + 'static) -> RowClicks {
+        self.rickroll = Box::new(open);
+        self
     }
 
     /// The click of `key` (less [`ROW_KEYS`]). Returns the view entity to notify, if the message
@@ -318,17 +446,20 @@ impl RowClicks {
                 RowAction::History(id) => inner.state.toggle_history(id),
                 RowAction::Reveal(id) => inner.state.toggle_revealed(id),
                 RowAction::Dismiss(id) => inner.motions.forget("tr", id),
-                RowAction::Translate { .. } => {}
+                RowAction::Translate { .. } | RowAction::Rickroll { .. } => {}
             }
             let id = match action {
                 RowAction::History(id) | RowAction::Reveal(id) | RowAction::Dismiss(id) => id,
-                RowAction::Translate { message, .. } => message,
+                RowAction::Translate { message, .. } | RowAction::Rickroll { message, .. } => {
+                    message
+                }
             };
             (action, inner.entities.get(&id).copied())
         };
         match action {
             RowAction::Dismiss(id) => (self.dismiss)(id),
             RowAction::Translate { message, channel } => (self.translate)(channel, message),
+            RowAction::Rickroll { message, channel } => (self.rickroll)(channel, message),
             RowAction::History(_) | RowAction::Reveal(_) => {}
         }
         entity
@@ -479,6 +610,126 @@ mod tests {
         assert_eq!(*dismissed.lock().unwrap(), [ID]);
     }
 
+    /// Memory of this test: the words of `Words`, and real buffers read as they are.
+    struct Mixed {
+        words: Words,
+        buffers: Vec<(usize, usize)>,
+    }
+
+    impl Memory for Mixed {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            let inside = self
+                .buffers
+                .iter()
+                .any(|&(at, len)| addr >= at && addr + buf.len() <= at + len);
+            if !inside {
+                return self.words.read(addr, buf);
+            }
+            // SAFETY: the range lies inside one of this test's live buffers.
+            unsafe {
+                std::ptr::copy_nonoverlapping(addr as *const u8, buf.as_mut_ptr(), buf.len())
+            };
+            true
+        }
+    }
+
+    struct Pronounced;
+    impl RowSource for Pronounced {
+        fn mark(&self, _: u64) -> Option<Mark> {
+            None
+        }
+        fn translation(&self, _: u64) -> Option<MessageTranslation> {
+            None
+        }
+        fn channel(&self, _: u64) -> Option<u64> {
+            None
+        }
+        fn extras(&self, _: u64, _: i64) -> Extras {
+            Extras {
+                pronouns: Some("he/him".into()),
+                ..Extras::default()
+            }
+        }
+        fn header(&self, id: u64) -> Option<Header> {
+            (id == ID).then(|| Header {
+                pronouns: "he/him".into(),
+                guild: 1,
+                author: 7,
+                names: vec!["Bobby".into()],
+            })
+        }
+    }
+
+    #[test]
+    fn pronouns_go_after_the_name_and_the_line_under_is_left_out() {
+        // The image: one vtable each for a `div` and a text leaf, as `[drop, size, align]`.
+        let mut image = [0u64; 16];
+        image[1] = 0x108;
+        image[2] = 8;
+        image[9] = 0x40;
+        image[10] = 8;
+        let base = image.as_ptr() as usize;
+        let (div_vt, leaf_vt) = (base as u64, base as u64 + 0x40);
+        set_image(base, 16 * 8);
+        // The row: a root `div` whose second inline child is the name's leaf.
+        let mut leaf = [0u64; 8];
+        let name = b"Bobby";
+        let mut s = [0u8; 24];
+        s[0] = name.len() as u8;
+        s[1..6].copy_from_slice(name);
+        for (i, w) in s.chunks(8).enumerate() {
+            leaf[2 + i] = u64::from_le_bytes(w.try_into().unwrap());
+        }
+        let mut root = vec![0u64; 0x108 / 8];
+        let leaf_words = [0x77, leaf.as_ptr() as u64, leaf_vt, 0];
+        root[0xe0 / 8..0xe0 / 8 + 4].copy_from_slice(&leaf_words);
+        let mut out = [0x77, root.as_ptr() as u64, div_vt, 0];
+        let at = (&raw mut out) as usize;
+        let mut words = Words::default();
+        words.0.insert(STATE + ROW_MESSAGE_ID, ID);
+        let memory = Mixed {
+            words,
+            buffers: vec![
+                (base, 16 * 8),
+                (leaf.as_ptr() as usize, 8 * 8),
+                (root.as_ptr() as usize, 0x108),
+                (at, 32),
+            ],
+        };
+        stand_in::take();
+        // SAFETY: the stand-in builders over buffers of this test; no frames.
+        let hook = unsafe {
+            RowUiHook::new(
+                memory,
+                stand_in::BUILDERS.with_styling(stand_in::STYLING),
+                None,
+                Localizer::new("en"),
+                RowSettings::default(),
+                Pronounced,
+                Shared::new(false),
+            )
+        };
+        hook.after(&RenderCall {
+            view: View::MessageRow,
+            out: at,
+            state: STATE,
+            window: 0,
+            cx: CX,
+        });
+        let calls = stand_in::take();
+        assert_eq!(written(&calls), ["• he/him"]);
+        // The leaf went into a new `div`, which took its slot.
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, stand_in::Call::Push { child, .. } if *child == leaf_words))
+        );
+        assert_ne!(root[0xe0 / 8..0xe0 / 8 + 4], leaf_words);
+        // Nothing else to draw: the row itself is left as it was.
+        assert_eq!(out, [0x77, root.as_ptr() as u64, div_vt, 0]);
+        assert!(HEADER_WORKS.load(Ordering::Relaxed));
+    }
+
     #[test]
     fn a_history_click_opens_the_history_for_the_next_draw() {
         let shared = Shared::new(false);
@@ -487,5 +738,25 @@ mod tests {
         assert_eq!(clicks.press(key), None, "never drawn: nothing to notify");
         assert!(shared.lock().state.open_history_contains(ID));
         assert_eq!(clicks.press(usize::MAX), None);
+    }
+
+    /// P.8: the "Details" link under a rickroll opens AntiRickroll's window for that message.
+    #[test]
+    fn a_rickroll_details_click_goes_to_the_plugin() {
+        let shared = Shared::new(false);
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        let clicks = RowClicks::new(
+            shared.clone(),
+            |_, _| panic!("not a translate click"),
+            |_| panic!("not a dismiss click"),
+        )
+        .with_rickroll(move |channel, message| seen.lock().unwrap().push((channel, message)));
+        let key = shared.lock().actions.key(&RowAction::Rickroll {
+            message: ID,
+            channel: 9,
+        });
+        clicks.press(key);
+        assert_eq!(*opened.lock().unwrap(), [(9, ID)]);
     }
 }

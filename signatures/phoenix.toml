@@ -52,8 +52,9 @@ window_chrome_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 # rail items before it builds its rows; the item size (0x48) and alignment (8) it passes on are left
 # unmasked on purpose: PhoeCord hands it a reordered copy of those items, so a build that changes
 # them has to miss. `dm_list_ids` returns the DM list's channel ids, read from the selectors model
-# at `+0xb40` of the list's state (unmasked for the same reason).
-rail_items_clone          = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 30 FE FF FF FF 4C 89 C6 48 89 D3 48 89 4D 10 6A 08 5A 6A 48 41 58 48 89 F1 E8 ?? ?? ?? ??" }
+# at `+0xb40` of the list's state (unmasked for the same reason). `rail_items_clone`'s stack size and
+# frame slot are masked (2.4.25); the masked pattern is still unique on 0.1.0.2208.
+rail_items_clone          = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 4C 89 C6 48 89 D3 48 89 4D 10 6A 08 5A 6A 48 41 58 48 89 F1 E8 ?? ?? ?? ??" }
 dm_list_ids               = { aob = "48 83 EC 28 48 81 C1 40 0B 00 00 E8 ?? ?? ?? ?? 48 8B 40 20 48 85 C0 74 0E" }
 # `chat::typing::TypingIndicator`'s render (2.3.15): the head reads the view's two flags at
 # +0x408/+0x409. Unique on 0.1.0.2208 (RVA 0x5914e8b), hit live by the 2.3.15 probe.

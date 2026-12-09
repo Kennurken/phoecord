@@ -67,6 +67,7 @@ pub const KNOWN: &[&str] = &[
     "volume_booster",
     "unlocked_avatar_zoom",
     "image_zoom",
+    "picture_in_picture",
     "voice_download",
     "blur_nsfw",
     "call_timer",
@@ -602,6 +603,22 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Int(20),
                 "setting-max-per-minute",
             ),
+            SettingSpec::new(
+                "messageBackgroundColor",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-message-background",
+            ),
+            SettingSpec::choice(
+                "automodEmbeds",
+                vec![
+                    Val::Str("never".into()),
+                    Val::Str("prefer".into()),
+                    Val::Str("always".into()),
+                ],
+                Val::Str("never".into()),
+                "setting-automod-embeds",
+            ),
         ],
         "message_logger" => vec![
             SettingSpec::choice(
@@ -945,6 +962,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-zoom-speed",
             ),
         ],
+        "picture_in_picture" => vec![SettingSpec::new(
+            "loop",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-loop",
+        )],
         "volume_booster" => vec![SettingSpec::new(
             "multiplier",
             SettingKind::Number,

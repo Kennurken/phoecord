@@ -14,15 +14,24 @@
 //!   (1.5 written before a render stayed for the 30 renders after it). `false` writes nothing.
 //!
 //! With `zoom_writable` off the callback can change nothing, so the loader does not register it
-//! ([`wanted`]). Today the write is the kept zoom of `saveZoomValues`: a new opening at fit starts
-//! at the zoom the client's own button or Ctrl+wheel last left (the client's ceiling is 2.5). What [`crate::ui::image_zoom`] lists as not wired (the wheel, a held button, the
-//! lens) stays so here: the callback passes no wheel turn and `held: false`, and a lens asked for
-//! is not drawn.
+//! ([`wanted`]). The writes are the kept zoom of `saveZoomValues` (a new opening at fit starts at
+//! the zoom last left) and the wheel's zoom.
+//!
+//! The wheel: on the first render the callback puts a `WH_GETMESSAGE` hook on its own thread,
+//! the client's window thread ([`message_hook`]). Each `WM_MOUSEWHEEL` the client takes off its
+//! queue is offered to [`WHEEL`]; one it takes (the viewer rendered within the last second, no
+//! button held) is turned into a mouse move at the same point, so the client neither pans nor
+//! zooms by it but still renders, and that render zooms by the turn. Not run live yet: whether
+//! the client's queue is read by `GetMessage`/`PeekMessage` (so the hook sees it) and whether a
+//! mouse move makes the viewer render are the two things to confirm.
+//!
+//! What [`crate::ui::image_zoom`] lists as not wired (a held button, the lens) stays so: the
+//! callback passes `held: false`, and a lens asked for is not drawn.
 
 use crate::hooks::guard::LogFn;
 use crate::hooks::theme::MemoryWrite;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
-use crate::ui::image_zoom::{Decision, Point, Seen, Session, Settings};
+use crate::ui::image_zoom::{Decision, Point, Seen, Session, Settings, WheelInbox};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -65,9 +74,23 @@ pub fn wanted(layout: &ViewerLayout) -> bool {
     layout.zoom_writable
 }
 
+/// The wheel turns the message hook took, for the viewer's next render.
+pub static WHEEL: Mutex<WheelInbox> = Mutex::new(WheelInbox::new());
+
+/// Milliseconds on one process-wide clock, for [`WheelInbox`].
+pub fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The callback on `Viewer`'s render.
 pub struct ViewerZoom<M> {
     mem: M,
+    /// Where the wheel's turns wait ([`WHEEL`]; a test's own in tests).
+    inbox: &'static Mutex<WheelInbox>,
+    /// Whether the render puts the message hook on its thread (off in tests).
+    hook_messages: bool,
     layout: ViewerLayout,
     settings: Settings,
     session: Mutex<Session>,
@@ -80,12 +103,21 @@ impl<M: MemoryWrite> ViewerZoom<M> {
     pub fn new(mem: M, layout: ViewerLayout, settings: Settings, log: LogFn) -> ViewerZoom<M> {
         ViewerZoom {
             mem,
+            inbox: &WHEEL,
+            hook_messages: true,
             layout,
             settings,
             session: Mutex::new(Session::new()),
             writes: AtomicBool::new(layout.zoom_writable),
             log,
         }
+    }
+
+    /// Reads its wheel turns from `inbox` and puts no message hook (tests).
+    pub fn with_inbox(mut self, inbox: &'static Mutex<WheelInbox>) -> ViewerZoom<M> {
+        self.inbox = inbox;
+        self.hook_messages = false;
+        self
     }
 
     fn f32_at(&self, addr: usize) -> Option<f32> {
@@ -110,7 +142,7 @@ impl<M: MemoryWrite> ViewerZoom<M> {
             zoom,
             pan,
             mouse,
-            // No event source yet (`ui::image_zoom`, "Not wired yet").
+            // Filled from the inbox by the render (`before`).
             wheel: None,
             held: false,
         })
@@ -147,9 +179,18 @@ impl<M: MemoryWrite> ViewerZoom<M> {
 
 impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
     fn before(&self, call: &RenderCall) {
-        let Some(seen) = self.read(call) else {
+        if self.hook_messages {
+            message_hook::install_once(&self.log);
+        }
+        let Some(mut seen) = self.read(call) else {
             return;
         };
+        {
+            let now = now_ms();
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            seen.wheel = inbox.take(now);
+            inbox.rendered(now);
+        }
         let decision = self.session.lock().unwrap_or_else(|e| e.into_inner()).step(
             &self.settings,
             call.state,
@@ -157,6 +198,92 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
         );
         // `decision.lens` is not drawn: no element of PhoeCord's own over the viewer yet.
         self.apply(call, &decision);
+    }
+}
+
+/// The `WH_GETMESSAGE` hook that hands the viewer its wheel turns (Windows only).
+pub mod message_hook {
+    use crate::hooks::guard::LogFn;
+
+    /// Puts the hook on the calling thread, once per process; logs a failure once.
+    pub fn install_once(log: &LogFn) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            if let Err(e) = install() {
+                log(&format!("image zoom: no wheel ({e})"));
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    fn install() -> Result<(), String> {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_GETMESSAGE};
+        // SAFETY: a thread hook of this process's own code on this thread: no module handle.
+        let hook = unsafe {
+            SetWindowsHookExW(
+                WH_GETMESSAGE,
+                Some(get_message),
+                std::ptr::null_mut(),
+                GetCurrentThreadId(),
+            )
+        };
+        if hook.is_null() {
+            return Err(format!(
+                "the message hook was refused: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn install() -> Result<(), String> {
+        Err("not Windows".into())
+    }
+
+    /// Offers each removed `WM_MOUSEWHEEL` to [`super::WHEEL`]; a taken one becomes a mouse
+    /// move at the same point.
+    #[cfg(windows)]
+    unsafe extern "system" fn get_message(
+        code: i32,
+        wparam: windows_sys::Win32::Foundation::WPARAM,
+        lparam: windows_sys::Win32::Foundation::LPARAM,
+    ) -> windows_sys::Win32::Foundation::LRESULT {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CallNextHookEx, HC_ACTION, MSG, PM_REMOVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        };
+        // MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2.
+        const BUTTONS: usize = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
+        let removed = wparam == PM_REMOVE as usize;
+        if code == HC_ACTION as i32 && removed && lparam != 0 {
+            let msg = lparam as *mut MSG;
+            // SAFETY: for `HC_ACTION` the system passes the message about to be returned.
+            let m = unsafe { &mut *msg };
+            if m.message == WM_MOUSEWHEEL {
+                let keys = m.wParam & 0xffff;
+                let raw = ((m.wParam >> 16) & 0xffff) as u16 as i16;
+                let taken = super::WHEEL
+                    .try_lock()
+                    .is_ok_and(|mut inbox| inbox.offer(super::now_ms(), raw, keys & BUTTONS != 0));
+                if taken {
+                    // The wheel's point is on the screen; a mouse move's is in the client area.
+                    let mut p = POINT {
+                        x: i32::from((m.lParam & 0xffff) as u16 as i16),
+                        y: i32::from(((m.lParam >> 16) & 0xffff) as u16 as i16),
+                    };
+                    // SAFETY: `m.hwnd` is the message's window; `p` is a local.
+                    unsafe { ScreenToClient(m.hwnd, &mut p) };
+                    m.message = WM_MOUSEMOVE;
+                    m.wParam = keys;
+                    m.lParam = ((p.y as u16 as isize) << 16) | (p.x as u16 as isize);
+                }
+            }
+        }
+        // SAFETY: passing the hook's own arguments on.
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
     }
 }
 
@@ -252,7 +379,8 @@ mod tests {
         layout: ViewerLayout,
         journal: &Journal,
     ) -> ViewerZoom<&'static Words> {
-        ViewerZoom::new(mem, layout, Settings::default(), logger(journal))
+        let inbox: &'static Mutex<WheelInbox> = Box::leak(Box::new(Mutex::new(WheelInbox::new())));
+        ViewerZoom::new(mem, layout, Settings::default(), logger(journal)).with_inbox(inbox)
     }
 
     const CONFIRMED: ViewerLayout = LAYOUT_2498;
@@ -351,5 +479,22 @@ mod tests {
         // Off for the rest of the run, and logged once.
         assert!(!zoom.apply(&call(), &fit));
         assert_eq!(journal.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_wheel_turn_in_the_inbox_zooms_the_next_render() {
+        let mem = viewer(1.0, (0.0, 0.0), vec![]);
+        let journal = Journal::default();
+        let h = hook(mem, LAYOUT_2498, &journal);
+        let c = call();
+        h.before(&c);
+        // One notch up, while the viewer renders.
+        assert!(h.inbox.lock().unwrap().offer(now_ms(), 120, false));
+        h.before(&c);
+        let zoom = mem.get(c.state + LAYOUT_2498.zoom);
+        assert_eq!(zoom, 1.0 + Settings::default().zoom_speed);
+        // Taken once: the next render keeps it.
+        h.before(&c);
+        assert_eq!(mem.get(c.state + LAYOUT_2498.zoom), zoom);
     }
 }

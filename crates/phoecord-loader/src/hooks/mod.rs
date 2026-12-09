@@ -66,6 +66,8 @@ pub mod gateway_recv;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_send;
 pub mod gateway_send_text;
+/// The author's name in a message's header, to draw after it (P.10).
+pub mod header_name;
 /// A card shown while the pointer is over a view's element (task P.25).
 pub mod hover_card;
 /// A picture from an `https` URL, built by the client's own functions (task 2.4.12).

@@ -104,14 +104,15 @@ impl DmCache {
             self.input = ids.to_vec();
             self.version = version;
             match reorder(ids) {
-                Some(new) => {
-                    self.out.push(new.into_boxed_slice());
-                    if self.out.len() > KEEP {
-                        self.out.remove(0);
-                    }
-                }
-                // Nothing to change: no copy is current, the old ones stay alive.
+                Some(new) => self.out.push(new.into_boxed_slice()),
+                // Nothing to change: no copy is current (an empty one marks that, once), the old
+                // ones stay alive.
+                None if self.out.last().is_some_and(|b| b.is_empty()) => {}
                 None => self.out.push(Box::default()),
+            }
+            // Trimmed after every push, so the list stays bounded whatever the changes are.
+            if self.out.len() > KEEP {
+                self.out.drain(..self.out.len() - KEEP);
             }
         }
         self.out.last().filter(|b| !b.is_empty()).map(|b| &b[..])
@@ -197,6 +198,23 @@ mod tests {
             cache.answer(&[1, 2], v, |_| Some(vec![2, 1]));
         }
         assert!(cache.out.iter().any(|b| b.as_ptr() == first));
+        assert!(cache.out.len() <= KEEP);
+    }
+
+    #[test]
+    fn the_dm_cache_stays_bounded_when_nothing_is_to_move() {
+        // PinDMs on, no pin out of place: every list or pin change answers `None`.
+        let mut cache = DmCache::default();
+        for v in 0..100 {
+            assert_eq!(cache.answer(&[1, 2, v], v, |_| None), None);
+        }
+        assert!(cache.out.len() <= 1, "one empty marker, not one per change");
+        for v in 100..200 {
+            let moved = v % 2 == 0;
+            cache.answer(&[1, 2, v], v, |ids| {
+                moved.then(|| ids.iter().rev().copied().collect())
+            });
+        }
         assert!(cache.out.len() <= KEEP);
     }
 }

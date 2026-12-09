@@ -33,17 +33,28 @@
 //! `youtube.com` or `youtu.be` with a video id of the built-in list (or of `customVideoIds`;
 //! `v` or `V` for youtube.com, the path for youtu.be), or the host is in the built-in host list.
 //!
-//! Not ported: the warning line under the message (Phase 2). The URL is parsed by hand to follow
+//! On Phoenix (task P.8) the loader draws the script's red line under every such message
+//! ([`rickroll_of`], read by `ui::row_ui`), with a "Details" link. The link, and the message
+//! menu's "Rickroll Check" ([`MENU_CHECK`]), open a window naming the link and why it matched:
+//! the script has no such window, and Phoenix's link clicks are not reached, so this is where the
+//! user checks a link before opening it. The URL is parsed by hand to follow
 //! the WHATWG parser for `http`/`https`; internationalised host names are compared as typed (not
 //! converted to punycode) and numeric IPv4 shorthands are not normalised.
 
 use crate::commands::{Args, FnCmd, Subcommand};
 use crate::state::Shared;
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, Modal, ModalButton, ModalItem, Plugin, UiEvent,
+    Val, Verdict,
+};
 use regex::Regex;
 use std::sync::OnceLock;
 
-const PLUGIN_ID: &str = "anti_rickroll";
+pub const PLUGIN_ID: &str = "anti_rickroll";
+/// The message menu's entry, also what the "Details" link under a message clicks.
+pub const MENU_CHECK: &str = "rickroll_check";
+/// The window it opens.
+const WINDOW: &str = "rickroll";
 /// Messages with a rickroll link kept for the command, at most.
 const HITS_CAP: usize = 200;
 
@@ -931,6 +942,27 @@ fn check(rules: &Rules, content: &str) -> Option<(String, bool)> {
     None
 }
 
+/// What the check found in one message: its first matching link, and whether one of the user's
+/// own filters matched it (else it is on the built-in lists).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rickroll {
+    /// The message's channel (0 when the payload had none).
+    pub channel: u64,
+    pub url: String,
+    pub custom: bool,
+}
+
+/// The messages with a rickroll link the built-in plugin has seen, shared with the loader.
+fn shared_state() -> Shared<State> {
+    static SHARED: OnceLock<Shared<State>> = OnceLock::new();
+    SHARED.get_or_init(Shared::default).clone()
+}
+
+/// What the built-in plugin found in message `id`, if it has a rickroll link.
+pub fn rickroll_of(id: u64) -> Option<Rickroll> {
+    shared_state().lock().of(id)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Hit {
     message: u64,
@@ -965,6 +997,18 @@ impl State {
                 self.hits.remove(0);
             }
         }
+    }
+
+    fn of(&self, id: u64) -> Option<Rickroll> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| h.message == id)
+            .map(|h| Rickroll {
+                channel: h.channel,
+                url: h.url.clone(),
+                custom: h.custom,
+            })
     }
 
     fn deleted(&mut self, d: &Val) {
@@ -1035,6 +1079,11 @@ pub struct AntiRickroll {
 
 impl AntiRickroll {
     pub fn new() -> AntiRickroll {
+        AntiRickroll::with_state(shared_state())
+    }
+
+    /// The plugin, keeping what it found in `state`.
+    fn with_state(state: Shared<State>) -> AntiRickroll {
         AntiRickroll {
             manifest: {
                 let mut m = Manifest::new(
@@ -1045,10 +1094,36 @@ impl AntiRickroll {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("AntiRickroll".into());
+                m.menu = vec![MenuEntry::new(MENU_CHECK, "menu-rickroll-check")];
                 m
             },
-            state: Shared::default(),
+            state,
         }
+    }
+
+    /// The window for message `message`: the script's warning, the link and why it matched; or
+    /// that no rickroll link was seen in it.
+    fn window(&self, host: &dyn Host, message: u64) -> Modal {
+        let title = host.t("menu-rickroll-check", &[]);
+        let modal = match self.state.lock().of(message) {
+            Some(hit) => {
+                let key = if hit.custom {
+                    "rickroll-warning-custom"
+                } else {
+                    "rickroll-warning-known"
+                };
+                Modal::new(WINDOW, title)
+                    .with(ModalItem::Alert(host.t(key, &[])))
+                    .text(hit.url)
+                    .with(ModalItem::Muted(host.t("rickroll-window-why", &[])))
+            }
+            None => Modal::new(WINDOW, title)
+                .with(ModalItem::Muted(host.t("rickroll-window-none", &[]))),
+        };
+        modal.button(ModalButton::new(
+            "close",
+            host.t("rickroll-window-close", &[]),
+        ))
     }
 
     /// The `/phoecord rickrolls` command. Register it with `Commands::with`.
@@ -1079,6 +1154,7 @@ impl Plugin for AntiRickroll {
         match event {
             EventKind::Dispatch { name } => wanted(name),
             EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::Ui { name } => *name == "menu_action",
             _ => false,
         }
     }
@@ -1109,6 +1185,16 @@ impl Plugin for AntiRickroll {
                 let mut st = self.state.lock();
                 for m in body.as_list() {
                     st.message(&rules, m);
+                }
+            }
+            Event::Ui(UiEvent::MenuAction {
+                entry: MENU_CHECK,
+                message_id,
+                ..
+            }) => {
+                let window = self.window(host, message_id);
+                if let Err(e) = host.open_modal(window) {
+                    host.log(&format!("anti_rickroll: no window ({e})"));
                 }
             }
             _ => {}
@@ -1195,7 +1281,7 @@ mod tests {
 
     #[test]
     fn messages_and_history_are_remembered_until_deleted() {
-        let p = AntiRickroll::new();
+        let p = AntiRickroll::with_state(Shared::default());
         let cmd = p.command();
         let chain = Chain::new(vec![Box::new(p)]);
         let mut h = Rec::default();
@@ -1234,7 +1320,7 @@ mod tests {
 
     #[test]
     fn real_gateway_frames_are_read_from_d() {
-        let p = AntiRickroll::new();
+        let p = AntiRickroll::with_state(Shared::default());
         let cmd = p.command();
         let chain = Chain::new(vec![Box::new(p)]);
         let mut h = Rec::default();
@@ -1255,7 +1341,7 @@ mod tests {
 
     #[test]
     fn custom_matches_are_labelled() {
-        let p = AntiRickroll::new();
+        let p = AntiRickroll::with_state(Shared::default());
         let cmd = p.command();
         let chain = Chain::new(vec![Box::new(p)]);
         let mut h = Rec::default().with("customLinks", Val::Str("bad.example".into()));
@@ -1269,7 +1355,7 @@ mod tests {
 
     #[test]
     fn malformed_payloads_do_not_panic() {
-        let chain = Chain::new(vec![Box::new(AntiRickroll::new())]);
+        let chain = Chain::new(vec![Box::new(AntiRickroll::with_state(Shared::default()))]);
         let mut h = Rec::default();
         for d in [
             "{}",
@@ -1310,5 +1396,75 @@ mod tests {
             parse_url("https://a.com:8080/x").unwrap().href,
             "https://a.com:8080/x"
         );
+    }
+
+    /// P.8: the finding is read by message id, and "Rickroll Check" opens a window with the
+    /// script's warning and the link, or says none was seen.
+    #[test]
+    fn the_check_window_names_the_link_and_why() {
+        let state = Shared::default();
+        let p = AntiRickroll::with_state(state.clone());
+        let mut h = Rec::default().with("customLinks", Val::Str("evil.example".into()));
+        h.draws_modals = true;
+        for (id, content) in [
+            (1u64, "look https://youtu.be/dQw4w9WgXcQ"),
+            (2, "mine https://evil.example/x"),
+            (3, "nothing here"),
+        ] {
+            let mut payload = j(&format!(
+                r#"{{"op":0,"t":"MESSAGE_CREATE","d":{{"id":"{id}","channel_id":"9","content":"{content}"}}}}"#
+            ));
+            p.on_event(
+                &mut h,
+                Event::Dispatch {
+                    name: "MESSAGE_CREATE",
+                    payload: &mut payload,
+                    extra: &mut Vec::new(),
+                },
+            );
+        }
+        assert_eq!(
+            state.lock().of(1),
+            Some(Rickroll {
+                channel: 9,
+                url: "https://youtu.be/dQw4w9WgXcQ".into(),
+                custom: false
+            })
+        );
+        assert!(state.lock().of(2).is_some_and(|r| r.custom));
+        assert_eq!(state.lock().of(3), None);
+
+        let check = |h: &mut Rec, message_id: u64| {
+            p.on_event(
+                h,
+                Event::Ui(UiEvent::MenuAction {
+                    entry: MENU_CHECK,
+                    channel_id: 9,
+                    message_id,
+                }),
+            );
+            h.modals.pop().expect("a window")
+        };
+        let w = check(&mut h, 1);
+        assert_eq!(w.title, h.t("menu-rickroll-check", &[]));
+        assert!(
+            w.body
+                .contains(&ModalItem::Alert(h.t("rickroll-warning-known", &[])))
+        );
+        assert!(
+            w.body
+                .contains(&ModalItem::Text("https://youtu.be/dQw4w9WgXcQ".into()))
+        );
+        let w = check(&mut h, 2);
+        assert!(
+            w.body
+                .contains(&ModalItem::Alert(h.t("rickroll-warning-custom", &[])))
+        );
+        let w = check(&mut h, 3);
+        assert_eq!(w.body, [ModalItem::Muted(h.t("rickroll-window-none", &[]))]);
+        assert!(p.wants(&EventKind::Ui {
+            name: "menu_action"
+        }));
+        assert_eq!(p.manifest().menu[0].id, MENU_CHECK);
     }
 }

@@ -34,8 +34,15 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 retour = { version = "0.3", default-features = false, optional = true }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    # A window class's background brush type; PictureInPicture's window (2.3.18).
+    "Win32_Graphics_Gdi",
+    # `ScreenToClient`: ImageZoom's wheel hook turns a taken wheel into a mouse move (2.3.18).
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
+    # The microphone for VoiceMessages' recording (P.14): winmm's waveIn.
+    "Win32_Media",
+    "Win32_Media_Audio",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Environment",
@@ -48,6 +55,8 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Pipes",
+    # Finding the WebView2 runtime for PictureInPicture's window (2.3.18).
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
@@ -55,6 +64,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Controls_Dialogs",
     # Opening a picture's link in the browser (ViewIcons, 2.4.9).
     "Win32_UI_Shell",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -74,6 +84,9 @@ dll = [
     "dep:phoecord-catalog",
     "dep:ureq",
 ]
+# PictureInPicture's window (`video_window`, 2.3.18) without the DLL: the CLI's proxy opens it
+# when the client's menu runs on the proxy transport.
+player = ["dep:phoecord-plugins", "dep:phoecord-transport"]
 
 [dev-dependencies]
 phoecord-plugin-runtime.workspace = true

@@ -117,7 +117,7 @@ plugin-desc-relationship_notifier = Сообщает, когда вас убра
 plugin-desc-silent_typing = Индикатор набора текста никогда не отправляется
 plugin-desc-clear_urls = Убирает параметры отслеживания из ссылок, которые вы отправляете
 plugin-desc-unindent = Убирает общий отступ в блоках кода, которые вы отправляете
-plugin-desc-voice_messages = Отправляет файл .ogg как голосовое сообщение: /phoecord voicemessage
+plugin-desc-voice_messages = Записывает голосовое сообщение или отправляет файл .ogg как голосовое: /phoecord voicemessage
 plugin-desc-voice_download = Скачивает голосовые сообщения из меню сообщения
 plugin-desc-bigger_stream_preview = Открывает превью стрима крупно из меню пользователя (Phoenix)
 plugin-desc-blur_nsfw = Скрывает картинки в NSFW-каналах до наведения (Phoenix)
@@ -150,6 +150,7 @@ plugin-desc-view_icons = Ссылки на аватары, баннеры и з�
 plugin-desc-copy_user_urls = «Копировать ссылку на пользователя» в контекстном меню пользователя
 plugin-desc-reverse_image_search = Поиск изображения из сообщения в поисковиках по картинкам
 plugin-desc-image_zoom = Увеличение изображения из сообщения в окне (+ / − / сброс)
+plugin-desc-picture_in_picture = Воспроизводит видео из сообщения в маленьком окне поверх остальных (Phoenix)
 plugin-desc-better_role_context = Копирование цвета и ID роли, просмотр её значка (в Phoenix пока нет меню ролей)
 plugin-desc-image_filename = Показ имён файлов изображений из сообщения
 plugin-desc-hide_media = Скрытие вложений и встраиваний сообщения из его меню
@@ -997,7 +998,17 @@ phoenix-row-sent = отправлено { $time }
 # Phoenix: плагины строки сообщения (задача 2.4.13)
 phoenix-row-reply-time = ответ на сообщение от { $time }
 phoenix-row-timeout = до конца тайм-аута: { $time }
+phoenix-row-rickroll-known = ⚠️ Эта ссылка — известный рикролл.
+phoenix-row-rickroll-custom = ⚠️ Эта ссылка подходит под один из ваших фильтров рикроллов.
+phoenix-row-rickroll-details = Подробнее
 phoenix-row-code-more = … ещё строк: { $count }
+phoenix-row-link-dm = Личные сообщения
+phoenix-row-link-server = Сервер
+phoenix-row-link-channel = Сервер · #{ $channel }
+phoenix-row-link-server-channel = { $server } · #{ $channel }
+phoenix-row-link-no-files = [без текста, вложений: { $files }]
+phoenix-row-link-no-embeds = [без текста, встраиваний: { $embeds }]
+phoenix-row-link-no-both = [без текста, вложений: { $files }, встраиваний: { $embeds }]
 
 # Phoenix: раздел настроек PhoeCord, страница PhoeCord (задача 2.3.24)
 phoenix-pc-title = PhoeCord

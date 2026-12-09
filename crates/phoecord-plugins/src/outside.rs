@@ -1,5 +1,6 @@
 //! What a plugin's menu entry does outside the client (task 2.4.14): open a link in the browser,
-//! copy a text to the clipboard; and (P.49) save a file to the Downloads folder. A UI in the same process sets how ([`set_opener`],
+//! copy a text to the clipboard; (P.49) save a file to the Downloads folder; and (2.3.18) play a
+//! video in a window of its own. A UI in the same process sets how ([`set_opener`],
 //! [`set_copier`]: the loader in an in-process launch on Phoenix); with none, or when it refuses,
 //! [`open_or_tell`] and [`copy_or_tell`] show the text as a notification instead, so the user can
 //! still take it.
@@ -14,11 +15,28 @@ pub type Copier = fn(&str) -> bool;
 /// Starts saving the file at a link under a name (P.49); the path it gets, or `None` when the
 /// link was refused.
 pub type Downloader = fn(&str, &str) -> Option<String>;
+/// Plays a video in a small window over the others (PictureInPicture, 2.3.18); `false` when no
+/// window was opened.
+pub type Player = fn(&Video) -> bool;
+
+/// A video for [`Player`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Video {
+    /// Its link (`https`).
+    pub url: String,
+    /// `(width, height)` in pixels, when Discord gave them.
+    pub size: Option<(u32, u32)>,
+    /// Start again at the end (PictureInPicture's `loop`).
+    pub looping: bool,
+    /// The window's title.
+    pub title: String,
+}
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
 static APP_OPENER: OnceLock<Opener> = OnceLock::new();
 static COPIER: OnceLock<Copier> = OnceLock::new();
 static DOWNLOADER: OnceLock<Downloader> = OnceLock::new();
+static PLAYER: OnceLock<Player> = OnceLock::new();
 
 /// How links are opened. The first one set stays.
 pub fn set_opener(open: Opener) {
@@ -39,6 +57,16 @@ pub fn set_copier(copy: Copier) {
 /// How files are saved. The first one set stays.
 pub fn set_downloader(download: Downloader) {
     let _ = DOWNLOADER.set(download);
+}
+
+/// How videos are played in a window. The first one set stays.
+pub fn set_player(play: Player) {
+    let _ = PLAYER.set(play);
+}
+
+/// Plays `video` in a window; `false` when there is no player or it refused.
+pub fn play(video: &Video) -> bool {
+    PLAYER.get().is_some_and(|play| play(video))
 }
 
 /// Starts saving `url` as `name`; the path, or `None` when there is no downloader or it refused.
