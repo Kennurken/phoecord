@@ -50,6 +50,8 @@ pub mod message_fade;
 #[cfg(desktop_locators)]
 pub mod modal;
 #[cfg(desktop_locators)]
+pub mod mosaic;
+#[cfg(desktop_locators)]
 pub mod profile_roles;
 #[cfg(desktop_locators)]
 pub mod rail;
@@ -603,6 +605,12 @@ pub const LOCATORS: &[Locator] = &[
         name: "menu submenu",
         families: DESKTOP,
         run: |ix| menu::submenu(ix).map(|layout| format!("{layout:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "mosaic",
+        families: DESKTOP,
+        run: |ix| mosaic::mosaic(ix).map(|found| format!("{found:x?}")),
     },
     #[cfg(desktop_locators)]
     Locator {

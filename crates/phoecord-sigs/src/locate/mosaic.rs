@@ -1,0 +1,155 @@
+//! The message's media mosaic (NoMosaic, task 2.4.15): the function that lays a message's
+//! pictures and videos out as one grid, and what a detour needs to call it once per item.
+//!
+//! `phoecord-recon` (`re-2-4-15-theme-plugins-2026-12-07.md`, a live probe on 0.1.0.2498) reads
+//! the chain from the chat model's `mosaic.rs`, innermost first:
+//!
+//! ```text
+//! height:  the one function with a panic location in `mosaic.rs` (a row's height)
+//! caller:  its one caller
+//! rows:    its one caller, the grid's rows: `imul r, len, STRIDE` over the items
+//! mosaic:  `fn(this, model, cx) -> *Div`, null for no element: the caller of `rows` that loads
+//!          the model's item count from its second argument and compares it with 1 (one item
+//!          has a path of its own, the item at its natural size)
+//! child:   the callee `mosaic` calls most, `fn(parent: *Div, child: *Div) -> *Div`, which adds
+//!          each tile and row to the mosaic's own column
+//! ```
+
+use crate::{
+    Found,
+    index::{Func, Index, Native, Op},
+};
+use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
+
+/// What the NoMosaic detour reads and calls, as addresses (the caller makes them RVAs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mosaic {
+    /// `mosaic(this, model: &MosaicModel, cx) -> *mut Div`.
+    pub func: usize,
+    /// `child(parent: *mut Div, child: *mut Div) -> *mut Div`.
+    pub child: usize,
+    /// In the model: the items' pointer and count (a `Vec`'s second and third words).
+    pub items_ptr: usize,
+    pub items_len: usize,
+    /// Bytes per item.
+    pub stride: usize,
+}
+
+/// The most steps of `mosaic`'s head searched for the count's load and its compare with 1.
+const HEAD: usize = 80;
+
+pub fn mosaic(ix: &Index<'_>) -> Found<Mosaic> {
+    let height = ix.source("mosaic.rs").one("mosaic.rs height")?;
+    let caller = height.callers().one("caller of the mosaic height")?;
+    let rows = caller.callers().one("mosaic rows")?;
+    let stride = stride(ix, &rows)?;
+    let model = ix.isa.arg(1).ok_or("no second argument register")?;
+    let found = rows
+        .callers()
+        .iter()
+        .filter_map(|func| count_field(func, model).map(|len| (*func, len)))
+        .collect::<Vec<_>>();
+    let [(func, items_len)] = found.as_slice() else {
+        return Err(format!(
+            "mosaic elements among the rows' callers: {found:x?}"
+        ));
+    };
+    let child = child(ix, func)?;
+    Ok(Mosaic {
+        func: func.start,
+        child,
+        items_ptr: items_len - 8,
+        items_len: *items_len,
+        stride,
+    })
+}
+
+/// The `imul r, r, STRIDE` of the rows' function: one stride, of an item larger than 0x100 bytes.
+fn stride(ix: &Index<'_>, rows: &Func<'_>) -> Found<usize> {
+    let mut found = Vec::new();
+    for step in rows.steps() {
+        if !matches!(step.native, Native::X86(Mnemonic::Imul)) {
+            continue;
+        }
+        let Some(code) = ix.image.read(step.at, usize::from(step.len)) else {
+            continue;
+        };
+        let insn = Decoder::with_ip(64, code, step.at as u64, DecoderOptions::NONE).decode();
+        if insn.op_count() == 3
+            && matches!(
+                insn.op2_kind(),
+                OpKind::Immediate32 | OpKind::Immediate32to64 | OpKind::Immediate8to64
+            )
+        {
+            let imm = insn.immediate(2) as usize;
+            if (0x100..0x10_000).contains(&imm) && !found.contains(&imm) {
+                found.push(imm);
+            }
+        }
+    }
+    match found[..] {
+        [stride] => Ok(stride),
+        _ => Err(format!("mosaic item strides in {rows:?}: {found:x?}")),
+    }
+}
+
+/// The offset of the item count `func` loads from its `model` argument and compares with 1 in its
+/// head, when it does; its pointer is the word before it (a `Vec`'s `ptr, len`).
+fn count_field(func: &Func<'_>, model: u8) -> Option<usize> {
+    let head = func.head(HEAD);
+    let (reg, offset) = head.iter().find_map(|step| match step.op {
+        Op::Load {
+            reg,
+            base,
+            offset,
+            size: 8,
+        } if base == model && offset >= 8 => Some((reg, offset)),
+        _ => None,
+    })?;
+    let compares = head
+        .iter()
+        .any(|step| matches!(step.op, Op::Cmp { reg: r, value: 1 } if r == reg));
+    let loads_ptr = head
+        .iter()
+        .any(|step| matches!(step.op, Op::Load { offset: o, size: 8, .. } if o == offset - 8));
+    (compares && loads_ptr).then_some(offset.unsigned_abs())
+}
+
+/// The callee `func` calls most often (at least three times) among the short ones that box their
+/// second argument as a child element: `[slot] = 0; [slot + 8] = arg 1; r8 = &vtable; call push`.
+/// Thunks (`jmp`) to the builders `func` also calls a lot have no body of their own and are
+/// skipped.
+fn child(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
+    let arg = ix.isa.arg(1).ok_or("no second argument register")?;
+    let vtable = ix.isa.arg(2).ok_or("no third argument register")?;
+    let boxes = |callee: usize| {
+        let Some(f) = ix.function(callee) else {
+            return false;
+        };
+        if f.start != callee || f.size() > 0x40 {
+            return false;
+        }
+        let steps = f.steps();
+        let stores_arg = steps.iter().any(|s| {
+            matches!(s.op, Op::Store { value: crate::index::Value::Reg(r), offset: 8, size: 8, .. } if r == arg)
+        });
+        let passes_vtable = steps
+            .iter()
+            .any(|s| matches!(s.op, Op::Addr { reg, .. } if reg == vtable));
+        let calls = steps.iter().filter(|s| matches!(s.op, Op::Call(_))).count();
+        stores_arg && passes_vtable && calls == 1
+    };
+    let mut counted: Vec<(usize, usize)> = Vec::new();
+    for callee in func.calls() {
+        match counted.iter_mut().find(|(c, _)| *c == callee) {
+            Some((_, n)) => *n += 1,
+            None => counted.push((callee, 1)),
+        }
+    }
+    counted.retain(|&(callee, n)| n >= 3 && boxes(callee));
+    counted.sort_by_key(|a| std::cmp::Reverse(a.1));
+    match counted[..] {
+        [(callee, n), ..] if counted.get(1).is_none_or(|&(_, next)| next < n) => Ok(callee),
+        _ => Err(format!("child functions in {func:?}: {counted:x?}")),
+    }
+}

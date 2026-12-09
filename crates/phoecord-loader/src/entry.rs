@@ -391,6 +391,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_sound_volume(log);
         patched |= install_font_changer(log);
         patched |= install_frame_scripts(log);
+        patched |= install_no_mosaic(log);
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -1569,6 +1570,73 @@ fn install_collapse_channels(log: &Logger) -> bool {
         }
     }
     #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// NoMosaic (2.4.15), if the user switched it on, from the structural `mosaic` target. Returns
+/// whether it is in place.
+fn install_no_mosaic(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::no_mosaic;
+        use phoecord_transport::config::{Config, Paths};
+        let id = no_mosaic::ID;
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        if !Config::load(&paths.config).is_ok_and(|cfg| no_mosaic::wanted(&cfg)) {
+            return false;
+        }
+        let Some(found) = structural().map(|s| &s.targets.mosaic) else {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
+            return false;
+        };
+        let m = match found {
+            Ok(v) => *v,
+            Err(e) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+        };
+        let layout = no_mosaic::Layout {
+            items_ptr: m.items_ptr,
+            items_len: m.items_len,
+            stride: m.stride,
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the mosaic function and its child function are the unique matches of the
+            // structural locator in this image, and the layout is what it read for them.
+            Ok(mut set) => {
+                unsafe { no_mosaic::prepare(&mut set, base + m.func, base + m.child, layout) }
+                    .and_then(|()| set.install_all())
+            }
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: patched (items +{:#x}/+{:#x}, stride {:#x})",
+                    m.items_ptr, m.items_len, m.stride
+                ));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = log;
         false
@@ -4558,7 +4626,7 @@ fn install_theme(log: &Logger) -> bool {
             log.log(&format!("{ID}: shipped themes not written ({e})"));
         }
         let path = crate::theme::user_theme_path(&paths.config);
-        let theme = match crate::theme::Theme::at_start(&path) {
+        let mut theme = match crate::theme::Theme::at_start(&path) {
             Ok((theme, problems)) => {
                 for p in problems {
                     log.log(&format!(
@@ -4575,6 +4643,7 @@ fn install_theme(log: &Logger) -> bool {
                 return false;
             }
         };
+        theme.tint = client_tint(&paths.config, log);
         if !path.is_file() {
             log.log(&format!(
                 "{ID}: no {} yet; the client keeps its own colours until a theme is picked",
@@ -4612,7 +4681,7 @@ fn install_theme(log: &Logger) -> bool {
         apply_background(&theme, log);
         let background = BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed);
         if palette || remap || background {
-            watch_theme(path);
+            watch_theme(path, paths.config.clone(), theme);
         }
         palette || remap
     }
@@ -4647,6 +4716,13 @@ fn install_palette(
         None => log.log(&format!("{ID}: no structural locators on this build")),
     }
     log.log(&format!("{ID}: falling back to the palette accessor"));
+    if theme.tint.is_some() {
+        log.log(&format!(
+            "{}: off (the palette accessor does not recolour the client's own colours; the \
+             structural theme hook does)",
+            phoecord_plugins::client_theme::PLUGIN_ID
+        ));
+    }
     install_palette_accessor(log, image, base, theme)
 }
 
@@ -4829,24 +4905,29 @@ fn install_colour_remap(
 
 /// The live reload of `theme.toml` (2.3.1): a thread of our own polls the file and hands every
 /// change to the theme hook, which applies it at the next overlay render (the structural hook,
-/// 2.4.20) or the accessor's next call (its fallback). The themes picker polls the same watcher
-/// right after it writes the file ([`crate::theme::RELOAD`]), so the theme just picked is the one
-/// its click's frame draws, not the one picked before it.
+/// 2.4.20) or the accessor's next call (its fallback). It also watches `config.toml` for
+/// ClientTheme's switch and colour (2.4.15), which go with the file's theme. The themes picker
+/// polls the same state right after it writes the file ([`crate::theme::RELOAD`]), so the theme
+/// just picked is the one its click's frame draws, not the one picked before it.
 #[cfg(all(windows, target_arch = "x86_64"))]
-fn watch_theme(path: std::path::PathBuf) {
+fn watch_theme(path: std::path::PathBuf, config: std::path::PathBuf, theme: crate::theme::Theme) {
     use crate::hooks::theme::ID;
     use crate::theme::{POLL_INTERVAL, ThemeWatcher};
     use std::sync::{Arc, Mutex, PoisonError};
-    let watcher = Arc::new(Mutex::new(ThemeWatcher::new(&path)));
+    let mut watcher = ThemeWatcher::new(&path);
     // The file as `install_theme` just loaded it: only later changes count.
-    let _ = watcher
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .poll();
-    let picker = watcher.clone();
+    let _ = watcher.poll();
+    let config_seen = config_stamp(&config);
+    let live = Arc::new(Mutex::new(LiveTheme {
+        watcher,
+        theme,
+        config,
+        config_seen,
+    }));
+    let picker = live.clone();
     crate::theme::RELOAD.set(Box::new(move || {
-        let mut watcher = picker.lock().unwrap_or_else(PoisonError::into_inner);
-        poll_theme(&mut watcher, &Logger::from_env());
+        let mut live = picker.lock().unwrap_or_else(PoisonError::into_inner);
+        poll_theme(&mut live, &Logger::from_env());
     }));
     let spawned = std::thread::Builder::new()
         .name("phoecord-theme".into())
@@ -4854,8 +4935,8 @@ fn watch_theme(path: std::path::PathBuf) {
             let log = Logger::from_env();
             loop {
                 std::thread::sleep(POLL_INTERVAL);
-                let mut watcher = watcher.lock().unwrap_or_else(PoisonError::into_inner);
-                poll_theme(&mut watcher, &log);
+                let mut live = live.lock().unwrap_or_else(PoisonError::into_inner);
+                poll_theme(&mut live, &log);
             }
         });
     if let Err(e) = spawned {
@@ -4863,17 +4944,33 @@ fn watch_theme(path: std::path::PathBuf) {
     }
 }
 
-/// Looks at the theme file once and applies what changed: by the live reload's thread, and by the
-/// themes picker on the client's UI thread.
+/// What the live reload keeps between polls: the theme file's watcher, the theme it applied last,
+/// and `config.toml`'s modified time, for ClientTheme's tint.
 #[cfg(all(windows, target_arch = "x86_64"))]
-fn poll_theme(watcher: &mut crate::theme::ThemeWatcher, log: &Logger) {
+struct LiveTheme {
+    watcher: crate::theme::ThemeWatcher,
+    theme: crate::theme::Theme,
+    config: std::path::PathBuf,
+    config_seen: Option<std::time::SystemTime>,
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn config_stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Looks at the theme file and `config.toml` once and applies what changed: by the live reload's
+/// thread, and by the themes picker on the client's UI thread.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn poll_theme(live: &mut LiveTheme, log: &Logger) {
     use crate::hooks::colour_remap::set_remap;
     use crate::hooks::theme::{ID, set_theme};
-    use crate::theme::{Change, Remap, Theme};
-    let path = watcher.path().to_path_buf();
-    match watcher.poll() {
+    use crate::theme::{Change, Theme};
+    let path = live.watcher.path().to_path_buf();
+    let mut changed = false;
+    match live.watcher.poll() {
         None => {}
-        Some(Change::Loaded(Ok((theme, problems)))) => {
+        Some(Change::Loaded(Ok((loaded, problems)))) => {
             for p in problems {
                 log.log(&format!(
                     "{ID}: {}: {}: {}",
@@ -4882,19 +4979,16 @@ fn poll_theme(watcher: &mut crate::theme::ThemeWatcher, log: &Logger) {
                     p.reason
                 ));
             }
-            match crate::hooks::mana_theme::set_theme(&theme) {
-                Some(unknown) => log_unknown_tokens(log, &unknown),
-                None => {
-                    set_theme(&theme);
-                }
-            }
-            set_remap(&theme.remap);
-            apply_background(&theme, log);
+            live.theme = Theme {
+                tint: live.theme.tint,
+                ..loaded
+            };
+            changed = true;
             log.log(&format!(
                 "{ID}: \"{}\" loaded ({} palette colours, {} [remap] entries)",
-                theme.name,
-                theme.colors.len(),
-                theme.remap.len()
+                live.theme.name,
+                live.theme.colors.len(),
+                live.theme.remap.len()
             ));
         }
         Some(Change::Loaded(Err(e))) => {
@@ -4904,17 +4998,64 @@ fn poll_theme(watcher: &mut crate::theme::ThemeWatcher, log: &Logger) {
             ));
         }
         Some(Change::Removed) => {
-            if crate::hooks::mana_theme::set_theme(&Theme::default()).is_none() {
-                set_theme(&Theme::default());
-            }
-            set_remap(&Remap::default());
-            apply_background(&Theme::default(), log);
+            live.theme = Theme {
+                tint: live.theme.tint,
+                ..Theme::default()
+            };
+            changed = true;
             log.log(&format!(
                 "{ID}: {} removed: the client's own colours",
                 path.display()
             ));
         }
     }
+    // ClientTheme's switch and colour live in `config.toml` (2.4.15).
+    let seen = config_stamp(&live.config);
+    if seen != live.config_seen {
+        live.config_seen = seen;
+        let tint = client_tint(&live.config, log);
+        if tint != live.theme.tint {
+            live.theme.tint = tint;
+            changed = true;
+        }
+    }
+    if changed {
+        let theme = &live.theme;
+        match crate::hooks::mana_theme::set_theme(theme) {
+            Some(unknown) => log_unknown_tokens(log, &unknown),
+            None => {
+                set_theme(theme);
+            }
+        }
+        set_remap(&theme.remap);
+        apply_background(theme, log);
+    }
+}
+
+/// ClientTheme's colour (2.4.15) when the plugin is on: its `color` setting, or Vencord's default
+/// when that is not six hex digits (logged).
+fn client_tint(config: &std::path::Path, log: &Logger) -> Option<crate::theme::tint::Tint> {
+    use crate::theme::tint::{DEFAULT_COLOR, Tint};
+    use phoecord_plugins::client_theme::PLUGIN_ID;
+    use phoecord_transport::config::Config;
+    let cfg = Config::load(config).ok()?;
+    if !cfg.is_enabled(PLUGIN_ID) {
+        return None;
+    }
+    let text = cfg
+        .plugins
+        .get(PLUGIN_ID)
+        .and_then(|t| t.get("color"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(DEFAULT_COLOR);
+    let tint = Tint::parse(text);
+    match tint {
+        Some(_) => log.log(&format!("{PLUGIN_ID}: colour {text}")),
+        None => log.log(&format!(
+            "{PLUGIN_ID}: colour {text:?} is not six hex digits; {DEFAULT_COLOR} instead"
+        )),
+    }
+    tint.or_else(|| Tint::parse(DEFAULT_COLOR))
 }
 
 /// The view-render wrap: one detour for each view a surface hooks, each located on its own.

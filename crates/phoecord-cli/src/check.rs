@@ -276,6 +276,7 @@ mod tests {
             pane_commands: Err("x".into()),
             user_menu: Err("x".into()),
             rail: Err("x".into()),
+            mosaic: Err("x".into()),
         };
         let mut r = report(
             Some("1.0.0.1"),

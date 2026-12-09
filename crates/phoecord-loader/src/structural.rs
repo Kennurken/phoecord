@@ -359,6 +359,7 @@ mod tests {
             pane_commands: miss(),
             user_menu: miss(),
             rail: miss(),
+            mosaic: miss(),
         }
     }
 
