@@ -5329,10 +5329,7 @@ fn install_gateway_observer(log: &Logger, found: &crate::hooks::found::HookPlan)
         let paths = phoecord_transport::config::Paths::resolve();
         let out: crate::hooks::guard::LogFn =
             std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
-        let engine = match crate::start::observer_engine_from(&paths, &*out) {
-            Ok(e) => e,
-            Err(e) => return off(&format!("cannot build the engine: {e}")),
-        };
+        let engine = crate::start::observer_engine_from(&paths, &*out);
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;

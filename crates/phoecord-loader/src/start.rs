@@ -101,8 +101,22 @@ pub fn engine_from(
 /// enabled as `paths.config` says (the loader never writes it). Its host has no network, no
 /// toasts, no speech, no modals and no message commands, writes nothing to disk and schedules
 /// nothing ([`Shared::read_only`]). No WASM packages: a package is not known to be harmless.
-pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Result<Arc<Engine>, String> {
-    let cfg = read_config(paths, log)?;
+///
+/// A `config.toml` that cannot be read does not turn the observer off: every plugin starts off
+/// (said once in `log`), and [`crate::observer::ObserverSink::with_config`] applies the file as
+/// soon as it parses, in the same launch.
+pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Arc<Engine> {
+    let cfg = read_config(paths, log).unwrap_or_else(|e| {
+        log(&format!(
+            "gateway observer: config.toml cannot be read ({e}); every plugin is off until it is fixed"
+        ));
+        let mut off = Config::default();
+        for id in phoecord_plugins::OBSERVER_PLUGINS {
+            // The ids are plain; setting one cannot fail.
+            let _ = off.set_enabled(id, false);
+        }
+        off
+    });
     let shared = Shared::read_only(paths.data.join("plugins"));
     let engine = Arc::new(Engine::new_observer(
         Chain::new(phoecord_plugins::builtin_observer()),
@@ -112,7 +126,7 @@ pub fn observer_engine_from(paths: &Paths, log: &dyn Fn(&str)) -> Result<Arc<Eng
     ));
     phoecord_plugins::register_strings(&engine.shared.strings);
     log_enabled(&engine, paths, log);
-    Ok(engine)
+    engine
 }
 
 static OBSERVER: OnceLock<Arc<Engine>> = OnceLock::new();
@@ -414,7 +428,7 @@ mod tests {
         .unwrap();
         let before = std::fs::read_to_string(&p.config).unwrap();
         let (_, log) = lines();
-        let engine = observer_engine_from(&p, &log).unwrap();
+        let engine = observer_engine_from(&p, &log);
         let on = engine.chain.enabled_ids();
         assert!(on.iter().any(|id| id == "blur_nsfw"), "{on:?}");
         assert!(!on.iter().any(|id| id == "message_logger"), "{on:?}");
@@ -431,11 +445,47 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_config_starts_the_observer_with_every_plugin_off_until_it_is_fixed() {
+        use crate::observer::ObserverSink;
+        let p = paths("observer-broken");
+        std::fs::write(&p.config, "this is = = not toml").unwrap();
+        let (got, log) = lines();
+        let engine = observer_engine_from(&p, &log);
+        assert!(engine.chain.enabled_ids().is_empty(), "nothing is on");
+        let said = got.lock().unwrap().clone();
+        let broken: Vec<_> = said
+            .iter()
+            .filter(|l| l.starts_with("gateway observer: config.toml cannot be read ("))
+            .collect();
+        assert_eq!(broken.len(), 1, "{said:?}");
+        assert!(broken[0].ends_with("); every plugin is off until it is fixed"));
+
+        // Still broken, and then fixed: the plugins come on in the same launch.
+        let out: crate::hooks::guard::LogFn = Arc::new(|_| {});
+        let sink = ObserverSink::with_config(engine.clone(), p.config.clone(), out);
+        let t0 = std::time::Instant::now();
+        sink.refresh(t0);
+        assert!(engine.chain.enabled_ids().is_empty());
+        std::fs::write(
+            &p.config,
+            "[plugins.blur_nsfw]\nenabled = true\n[plugins.typing_indicator]\nenabled = true\n",
+        )
+        .unwrap();
+        sink.refresh(t0 + 2 * crate::observer::CONFIG_CHECK_EVERY);
+        let on = engine.chain.enabled_ids();
+        assert!(on.iter().any(|id| id == "blur_nsfw"), "{on:?}");
+        // Broken again: the last good config stays in force.
+        std::fs::write(&p.config, "[plugins.blur_nsfw\nenabled = ").unwrap();
+        sink.refresh(t0 + 4 * crate::observer::CONFIG_CHECK_EVERY);
+        assert_eq!(engine.chain.enabled_ids(), on);
+    }
+
+    #[test]
     fn the_observer_follows_a_switch_off_in_the_config() {
         let p = paths("observer-off");
         std::fs::write(&p.config, "[plugins.blur_nsfw]\nenabled = false\n").unwrap();
         let (_, log) = lines();
-        let engine = observer_engine_from(&p, &log).unwrap();
+        let engine = observer_engine_from(&p, &log);
         assert!(
             !engine
                 .chain
@@ -450,9 +500,9 @@ mod tests {
         assert!(observer().is_none() && engine().is_none());
         let p = paths("kept");
         let (_, log) = lines();
-        let first = observer_engine_from(&p, &log).unwrap();
+        let first = observer_engine_from(&p, &log);
         assert!(set_observer(first.clone()));
-        let second = observer_engine_from(&p, &log).unwrap();
+        let second = observer_engine_from(&p, &log);
         assert!(!set_observer(second), "the first one stays");
         assert!(Arc::ptr_eq(&observer().unwrap(), &first));
         assert!(Arc::ptr_eq(&engine().unwrap(), &first));
