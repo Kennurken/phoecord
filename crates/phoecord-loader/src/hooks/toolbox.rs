@@ -53,8 +53,8 @@ pub fn redraw(app: usize) {
 /// The space between the switches of the row.
 const GAP: f32 = 12.0;
 
-/// The click keys of the toolbox's button: past the chat bar's.
-pub const TOOLBOX_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (4 << 20);
+/// The click keys of the toolbox's button: a base of their own (`4 << 20` is the avatars').
+pub const TOOLBOX_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (10 << 20);
 /// The button's key (less [`TOOLBOX_KEYS`]).
 const KEY_BUTTON: usize = 0;
 /// The menu's panel colours, as the account panel's card.
