@@ -113,7 +113,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 head: ["System", "Supported", "Package"],
                 rows: [
                   ["Windows", "Windows 10 and 11, x64", "`PhoeCord_<version>_x64-setup.exe`"],
-                  ["macOS", "macOS 13 Ventura or later; Apple Silicon and Intel", "`..._aarch64.dmg`, `..._x64.dmg`"],
+                  ["macOS", "macOS 13 Ventura or later; Apple Silicon only (Intel Macs build from source since 0.10.1)", "`..._aarch64.dmg`"],
                   ["Linux", "x86_64", "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE), or the CLI archive"],
                 ],
               },
@@ -134,7 +134,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "install",
           title: "Installing and updating",
           blocks: [
-            { p: "**Which file:** Windows `PhoeCord_<version>_x64-setup.exe`; Apple Silicon `PhoeCord_<version>_aarch64.dmg`; Intel Mac `PhoeCord_<version>_x64.dmg`; Debian-family `PhoeCord_<version>_amd64.deb` (`sudo apt install ./<file>`); Fedora-family `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./<file>`). The `phoecord-*` archives are the command-line tool only." },
+            { p: "**Which file:** Windows `PhoeCord_<version>_x64-setup.exe`; Apple Silicon `PhoeCord_<version>_aarch64.dmg`; Intel Mac: no installer since 0.10.1, see [Building from source](#build); Debian-family `PhoeCord_<version>_amd64.deb` (`sudo apt install ./<file>`); Fedora-family `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./<file>`). The `phoecord-*` archives are the command-line tool only." },
             { p: "**Check before you run.** Releases have no publisher certificate. Compare the file with `SHA256SUMS` from the same release:" },
             { code: "# Windows\nGet-FileHash .\\<file> -Algorithm SHA256\n# macOS\nshasum -a 256 <file>\n# Linux\nsha256sum -c SHA256SUMS --ignore-missing" },
             { p: "`SHA256SUMS` itself is signed with the owner's minisign key: `minisign -Vm SHA256SUMS -p update-key.pub` must print \"Signature and comment signature verified\"." },
@@ -456,6 +456,7 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Building from source",
           blocks: [
             { code: "git clone https://github.com/nanda070/phoecord && cd phoecord\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # all checks\n# Windows: powershell -File scripts/check.ps1" },
+            { p: "**Intel Mac:** releases since 0.10.1 have no Intel build. Build it yourself with the commands above; the `x86_64-apple-darwin` target still compiles." },
             { p: "The website is an Astro project in `site/`: `npm ci`, `npm test`, `npm run build` there." },
           ],
         },
@@ -479,7 +480,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ol: [
               "The owner bumps `[workspace.package] version` in `Cargo.toml` and adds a `## [<version>]` section to `docs/CHANGELOG.md`; it becomes the release notes.",
               "The owner pushes a tag `v<version>`. A tag with a `-` (for example `v0.5.0-rc.1`) is a prerelease. Contributors never push `v*` tags.",
-              "CI builds the CLI for Linux, Windows and macOS (Intel and Apple Silicon), the Windows loader and the installers (`.exe`, `.dmg`, `.deb`, `.rpm`), writes one `SHA256SUMS` and leaves a **draft** release.",
+              "CI builds the CLI for Linux, Windows and macOS (Apple Silicon only since 0.10.1), the Windows loader and the installers (`.exe`, `.dmg`, `.deb`, `.rpm`), writes one `SHA256SUMS` and leaves a **draft** release.",
               "The owner runs `scripts/sign-release.ps1 -Tag v<version>`: it verifies every file, signs `SHA256SUMS` with the offline minisign key, uploads `SHA256SUMS.minisig` and publishes.",
               "Publishing a release posts a short update to the community Discord with what changed and the download link.",
               "Installed copies pick up the signed release within a day.",
@@ -562,7 +563,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 head: ["Система", "Поддерживается", "Пакет"],
                 rows: [
                   ["Windows", "Windows 10 и 11, x64", "`PhoeCord_<версия>_x64-setup.exe`"],
-                  ["macOS", "macOS 13 Ventura и новее; Apple Silicon и Intel", "`..._aarch64.dmg`, `..._x64.dmg`"],
+                  ["macOS", "macOS 13 Ventura и новее; только Apple Silicon (на Intel Mac с 0.10.1 сборка из исходников)", "`..._aarch64.dmg`"],
                   ["Linux", "x86_64", "`..._amd64.deb` (Debian, Ubuntu, Mint), `..._x86_64.rpm` (Fedora, openSUSE) или архив CLI"],
                 ],
               },
@@ -583,7 +584,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "install",
           title: "Установка и обновление",
           blocks: [
-            { p: "**Какой файл:** Windows — `PhoeCord_<версия>_x64-setup.exe`; Apple Silicon — `PhoeCord_<версия>_aarch64.dmg`; Intel Mac — `PhoeCord_<версия>_x64.dmg`; семейство Debian — `PhoeCord_<версия>_amd64.deb` (`sudo apt install ./<файл>`); семейство Fedora — `PhoeCord_<версия>_x86_64.rpm` (`sudo dnf install ./<файл>`). Архивы `phoecord-*` — только консольная утилита." },
+            { p: "**Какой файл:** Windows — `PhoeCord_<версия>_x64-setup.exe`; Apple Silicon — `PhoeCord_<версия>_aarch64.dmg`; Intel Mac: установщика с 0.10.1 нет, см. [Сборка из исходников](#build); семейство Debian — `PhoeCord_<версия>_amd64.deb` (`sudo apt install ./<файл>`); семейство Fedora — `PhoeCord_<версия>_x86_64.rpm` (`sudo dnf install ./<файл>`). Архивы `phoecord-*` — только консольная утилита." },
             { p: "**Проверьте перед запуском.** У релизов нет сертификата издателя. Сверьте файл с `SHA256SUMS` из того же релиза:" },
             { code: "# Windows\nGet-FileHash .\\<файл> -Algorithm SHA256\n# macOS\nshasum -a 256 <файл>\n# Linux\nsha256sum -c SHA256SUMS --ignore-missing" },
             { p: "Сам `SHA256SUMS` подписан ключом minisign владельца: `minisign -Vm SHA256SUMS -p update-key.pub` должен вывести «Signature and comment signature verified»." },
@@ -905,6 +906,7 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Сборка из исходников",
           blocks: [
             { code: "git clone https://github.com/nanda070/phoecord && cd phoecord\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # все проверки\n# Windows: powershell -File scripts/check.ps1" },
+            { p: "**Intel Mac:** в релизах с 0.10.1 нет сборки для Intel. Соберите сами командами выше; цель `x86_64-apple-darwin` по-прежнему компилируется." },
             { p: "Сайт — проект Astro в `site/`: там `npm ci`, `npm test`, `npm run build`." },
           ],
         },
@@ -928,7 +930,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ol: [
               "Владелец повышает `[workspace.package] version` в `Cargo.toml` и добавляет раздел `## [<версия>]` в `docs/CHANGELOG.md`; он становится описанием релиза.",
               "Владелец пушит тег `v<версия>`. Тег с `-` (например, `v0.5.0-rc.1`) — пре-релиз. Участники теги `v*` не пушат.",
-              "CI собирает CLI для Linux, Windows и macOS (Intel и Apple Silicon), загрузчик для Windows и установщики (`.exe`, `.dmg`, `.deb`, `.rpm`), пишет один `SHA256SUMS` и оставляет **черновик** релиза.",
+              "CI собирает CLI для Linux, Windows и macOS (с 0.10.1 только Apple Silicon), загрузчик для Windows и установщики (`.exe`, `.dmg`, `.deb`, `.rpm`), пишет один `SHA256SUMS` и оставляет **черновик** релиза.",
               "Владелец запускает `scripts/sign-release.ps1 -Tag v<версия>`: он проверяет каждый файл, подписывает `SHA256SUMS` офлайн-ключом minisign, загружает `SHA256SUMS.minisig` и публикует.",
               "При публикации релиза в Discord сообщества уходит короткое обновление: что изменилось и ссылка на скачивание.",
               "Установленные копии подхватывают подписанный релиз в течение суток.",

@@ -25,7 +25,7 @@ const r = await getRelease();
       <h2>{s.os.macos.name}</h2>
       <p class="note">{s.os.macos.note}</p>
       <a class="btn btn-primary" href={r.assets.macosArm}>{s.os.macos.arm}</a>
-      <a class="btn btn-ghost" href={r.assets.macosIntel}>{s.os.macos.intel}</a>
+      <p class="note">{s.os.macos.intel} <a href={`${s.prefix}/wiki#build`}>{s.os.macos.intelLink}</a></p>
     </div>
     <div class="os" data-os="linux">
       <h2>{s.os.linux.name}</h2>

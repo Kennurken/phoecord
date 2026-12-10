@@ -114,7 +114,7 @@ const en = {
     allFiles: "All files and checksums",
     os: {
       windows: { name: "Windows", note: "Windows 10 and 11, x64", button: "Download installer (.exe)" },
-      macos: { name: "macOS", note: "Apple Silicon and Intel", arm: "Apple Silicon (.dmg)", intel: "Intel (.dmg)" },
+      macos: { name: "macOS", note: "Apple Silicon (M series)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: no download since 0.10.1, build from source.", intelLink: "How" },
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
     stepsTitle: "After installing",
@@ -269,7 +269,7 @@ const ru: typeof en = {
     allFiles: "Все файлы и контрольные суммы",
     os: {
       windows: { name: "Windows", note: "Windows 10 и 11, x64", button: "Скачать установщик (.exe)" },
-      macos: { name: "macOS", note: "Apple Silicon и Intel", arm: "Apple Silicon (.dmg)", intel: "Intel (.dmg)" },
+      macos: { name: "macOS", note: "Apple Silicon (серия M)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: с 0.10.1 готовой сборки нет, соберите из исходников.", intelLink: "Как" },
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
     stepsTitle: "После установки",
