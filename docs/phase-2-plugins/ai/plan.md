@@ -36,7 +36,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** the warning under the message and the click dialog (the data is done). **Where:** message row. **From:** PLUGINS.md.
 
-### P.9. ShikiCodeblocks (owner: matvee; v1.0)
+### P.9. ShikiCodeblocks (owner: meeeooooowwwwwww (from matvee, 2026-12-10); v1.0)
 
 **Left:** the colours inside the client's own code block (today a line under the message). **Where:** message row. **From:** PLUGINS.md.
 
@@ -44,15 +44,15 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** the pronouns in the message header (today a line under the message). **Where:** message header. **From:** PLUGINS.md.
 
-### P.11. FavoriteEmojiFirst (owner: matvee; v1.0)
+### P.11. FavoriteEmojiFirst (owner: meeeooooowwwwwww (from matvee, 2026-12-10); v1.0)
 
 **Left:** everything. **Where:** emoji picker, autocomplete. **From:** PLUGINS.md.
 
-### P.12. GifProviderSwitcher (owner: matvee; v1.0)
+### P.12. GifProviderSwitcher (owner: buslan (from matvee, 2026-12-10); v1.0)
 
 **Left:** the selector in the GIF picker (the provider switch is done). **Where:** GIF picker. **From:** PLUGINS.md.
 
-### P.13. AnonymiseFileNames (owner: matvee; v1.0)
+### P.13. AnonymiseFileNames (owner: buslan (from matvee, 2026-12-10); v1.0)
 
 **Left:** the per-file toggle button (the cloud uploads part is done). **Where:** upload. **From:** PLUGINS.md.
 
@@ -244,9 +244,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
-### P.61. KeepCurrentChannel (owner: not assigned; 1.x)
+### P.61. KeepCurrentChannel (owner: ken; 1.x)
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+**Done:** nothing to port. Vencord's plugin saves the channel on `CHANNEL_SELECT` and goes back to it after a reload or an account switch; Phoenix keeps its place natively in its local store: the keys `libdiscord.last_selected_guild`, `libdiscord.selected_channels` (per server) and `libdiscord.navigation_history` are in 0.1.0.2498 (static).
+
+**Left:** the live confirmation (2.5.1): restart the client in a server's channel, then switch servers and come back; if Phoenix does not come back, the plugin is reopened.
 
 ### P.62. MutedServersActivityBadge (owner: not assigned; 1.x)
 

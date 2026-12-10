@@ -1072,6 +1072,22 @@ pub fn user_menu_builder(ix: &Index<'_>) -> Found<usize> {
 
 #[cfg(desktop_locators)]
 pub fn target_menus(ix: &Index<'_>, item_size: usize) -> Found<TargetMenus> {
+    let [user, channel, guild] = menu_builders(ix)?;
+    Ok(TargetMenus {
+        user,
+        channel,
+        guild,
+        rows: [
+            menu_rows(ix, user, item_size)?,
+            menu_rows(ix, channel, item_size)?,
+            menu_rows(ix, guild, item_size)?,
+        ],
+    })
+}
+
+/// The user, channel and server menu builders, without [`TargetMenus::rows`].
+#[cfg(desktop_locators)]
+pub fn menu_builders(ix: &Index<'_>) -> Found<[usize; 3]> {
     if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
         return Err("target context menus are x86-64 only".to_owned());
     }
@@ -1094,16 +1110,7 @@ pub fn target_menus(ix: &Index<'_>, item_size: usize) -> Found<TargetMenus> {
             b"REPORT_SERVER_NO_NAME",
         ],
     )?;
-    Ok(TargetMenus {
-        user,
-        channel,
-        guild,
-        rows: [
-            menu_rows(ix, user, item_size)?,
-            menu_rows(ix, channel, item_size)?,
-            menu_rows(ix, guild, item_size)?,
-        ],
-    })
+    Ok([user, channel, guild])
 }
 
 /// Mana's icon names in id order: a `MenuItem`'s icon is the index of its

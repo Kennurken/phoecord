@@ -32,26 +32,52 @@ use crate::hooks::abi::Memory;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering, fence};
 
-/// The most bytes of element any checked build's constructor writes: the buffer's size.
-const BAR_MAX: usize = 0x2f8;
+/// The most bytes of element any checked build's constructor writes: the buffer's size
+/// (`TextInput` on 2.0.101321 and 2.0.101329).
+const BAR_MAX: usize = 0x310;
 /// `TextInput`'s size (0.1.0.2498). Its constructor takes the same two arguments as the search
 /// bar's, and it has no id to set.
 const TEXT_INPUT_LEN: usize = 0x2f8;
-/// In a `TextInput`: its placeholder, an `Option<SharedString>`.
+/// In a `TextInput`: its placeholder, an `Option<SharedString>` (0.1.0.2498).
 const PLACEHOLDER: usize = 0x1e0;
-/// In a `FieldState`: `pending_value`, an `Option<SharedString>`.
+/// In a `FieldState`: `pending_value`, an `Option<SharedString>` (0.1.0.2498).
 const PENDING_VALUE: usize = 0x40;
+/// The search bar's size on 0.1.0.2208, the one build whose field is not a `TextInput`.
+const SEARCH_BAR_LEN: usize = 0xe8;
 
 /// Size of the search bar the client's constructor writes, per build: its last store is at
 /// `+0xe0` (a byte) on 0.1.0.2208, whose `into_any` copies `0xe8` bytes of it, and at `+0xe8` on
 /// 0.1.0.2498, whose `into_any` copies `0xf0` (2.4.21, read from both). `BAR_ID` and the other
-/// words PhoeCord reads sit at the same offsets on both. `None` for a build nobody read.
+/// words PhoeCord reads sit at the same offsets on both. Any other build: the `TextInput` size
+/// decoded from its code ([`structural_text_field`]; 0x310 on 2.0.101321 and 2.0.101329), else
+/// `None`.
 pub fn bar_len_for_build(file_version: Option<&str>) -> Option<usize> {
     match file_version? {
-        "0.1.0.2208" => Some(0xe8),
+        "0.1.0.2208" => Some(SEARCH_BAR_LEN),
         "0.1.0.2498" => Some(TEXT_INPUT_LEN),
-        _ => None,
+        _ => structural_text_field().map(|field| field.bar_len),
     }
+}
+
+/// The text field decoded from the running build's code (2.0.x Stable and Canary), when it fits
+/// the buffer and its placeholder fits in it.
+fn structural_text_field() -> Option<phoecord_sigs::table::TextField> {
+    let field = *crate::structural::layouts()?.text_field.as_ref().ok()?;
+    (field.bar_len <= BAR_MAX
+        && field.placeholder + 24 <= field.bar_len
+        && field.pending_value < 0x100)
+        .then_some(field)
+}
+
+/// `(placeholder, pending_value)` of a `TextInput` of `bar_len` bytes: 0.1.0.2498's, or the ones
+/// decoded for the running build when its size is that. `None` for the search bar.
+fn text_input_offsets(bar_len: usize) -> Option<(usize, usize)> {
+    if bar_len == TEXT_INPUT_LEN {
+        return Some((PLACEHOLDER, PENDING_VALUE));
+    }
+    structural_text_field()
+        .filter(|field| field.bar_len == bar_len)
+        .map(|field| (field.placeholder, field.pending_value))
 }
 /// In the bar: its `Option<ElementId>`, `0xff` for `None`. The client names the bar of its own
 /// settings search; the name is `ElementId::Name`, tag 2, with its `SharedString` at 8.
@@ -177,7 +203,7 @@ impl Inputs {
 
     /// Whether a new field holds the value it is given (and takes a placeholder).
     pub fn holds_value(&self) -> bool {
-        self.bar_len == TEXT_INPUT_LEN
+        text_input_offsets(self.bar_len).is_some()
     }
 
     /// The field `key` as an `AnyElement`, holding `value` when it is new and
@@ -261,7 +287,8 @@ impl Inputs {
         unsafe {
             (self.bar)(address(&mut bar), address(&mut { field.entity }));
             // The search bar is named, as the client names its own; `TextInput` is not.
-            if self.bar_len != TEXT_INPUT_LEN {
+            let offsets = text_input_offsets(self.bar_len);
+            if offsets.is_none() {
                 if bar.0[BAR_ID] != 0xff {
                     return None;
                 }
@@ -272,14 +299,14 @@ impl Inputs {
                     .cast::<crate::hooks::element::SharedString>()
                     .write(crate::hooks::element::SharedString::of(id));
             }
-            if self.holds_value()
+            if let Some((at, _)) = offsets
                 && !placeholder.is_empty()
-                && bar.0[PLACEHOLDER] == 0xff
+                && bar.0[at] == 0xff
                 && let Some(text) = crate::hooks::element::intern(placeholder)
             {
                 bar.0
                     .as_mut_ptr()
-                    .add(PLACEHOLDER)
+                    .add(at)
                     .cast::<crate::hooks::element::SharedString>()
                     .write_unaligned(crate::hooks::element::SharedString::of(text));
             }
@@ -293,6 +320,7 @@ impl Inputs {
     /// # Safety
     /// As [`Inputs::draw`], on a build where [`Inputs::holds_value`]; `entity` was just made.
     unsafe fn set_value(&self, entity: &Entity, app: usize, value: &str) -> Option<()> {
+        let (_, pending) = text_input_offsets(self.bar_len)?;
         let mut entity = *entity;
         // SAFETY: the caller's contract.
         let state = unsafe { (self.read)(address(&mut entity), app) };
@@ -304,7 +332,7 @@ impl Inputs {
         // SAFETY: the state is a live `FieldState` whose `pending_value` is `None` while new,
         // which owns nothing.
         unsafe {
-            ((state + PENDING_VALUE) as *mut crate::hooks::element::SharedString)
+            ((state + pending) as *mut crate::hooks::element::SharedString)
                 .write_unaligned(crate::hooks::element::SharedString::of(text));
         }
         Some(())

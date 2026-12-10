@@ -8,10 +8,10 @@
 //! plugin adds the user object to `mentions`, which is where the client reads mention names from.
 //!
 //! The user object comes from what already passed by (authors, mentions, member events) or else from
-//! `GET /users/{id}/profile` through `Host::rest`. The profile route, as Sunbird's
-//! `plugins/valid-user/src/lib.rs` (sunbird-tools/sunbird @ d4ea59d, EUPL-1.2) does it: Discord
-//! answers `GET /users/{id}` with 403 to user accounts. As there, your own id is never added (a name
-//! in an embed would become a ping).
+//! `Host::rest`: first `GET /users/{id}/profile`, the route Sunbird's `plugins/valid-user/src/lib.rs`
+//! (sunbird-tools/sunbird @ d4ea59d, EUPL-1.2) uses, and when that answers 403 or 404 (someone who
+//! left the server) Vencord's `GET /users/{id}`. As in Sunbird, your own id is never added (a name
+//! in an embed would become a ping). Pages of history and search results are both fixed.
 //!
 //! Limits: at most `max_per_message` lookups per message (default 3), at most `max_per_minute`
 //! lookups in total (default 20); the host allows 5 Discord calls per 5 s per plugin, and the
@@ -37,6 +37,7 @@ const USER_EVENTS: &[&str] = &[
     "READY",
     "GUILD_MEMBER_ADD",
     "GUILD_MEMBER_UPDATE",
+    "GUILD_MEMBER_REMOVE",
     "GUILD_MEMBERS_CHUNK",
     "PRESENCE_UPDATE",
     "TYPING_START",
@@ -160,11 +161,48 @@ impl Default for ValidUser {
     }
 }
 
-/// `GET /channels/{id}/messages` (a page of history).
-fn is_history(method: &str, route: &str) -> bool {
+/// A REST answer that carries messages: a page of history (`GET /channels/{id}/messages`) or a
+/// message search (`GET …/messages/search`, `POST …/messages/search/tabs`).
+fn has_messages(method: &str, route: &str) -> bool {
     let path = route.split('?').next().unwrap_or("");
     let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
-    method == "GET" && matches!(seg.as_slice(), ["channels", _, "messages"])
+    matches!(
+        (method, seg.as_slice()),
+        ("GET", ["channels", _, "messages"])
+            | ("GET", ["channels" | "guilds", _, "messages", "search"])
+            | (
+                "POST",
+                ["channels" | "guilds", _, "messages", "search", "tabs"]
+            )
+    )
+}
+
+/// The tabs of a tabbed search answer.
+const SEARCH_TABS: &[&str] = &["messages", "links", "files", "media", "pins"];
+
+/// The messages of such an answer: history is a list of them, a search groups its hits in
+/// `messages` (per tab in the tabbed form).
+fn each_message(body: &mut Val, f: &mut dyn FnMut(&mut Val)) {
+    fn walk(v: &mut Val, depth: u8, f: &mut dyn FnMut(&mut Val)) {
+        match v.as_list_mut() {
+            Some(list) if depth < 2 => list.iter_mut().for_each(|v| walk(v, depth + 1, f)),
+            Some(_) => {}
+            None => f(v),
+        }
+    }
+    if body.as_list_mut().is_some() {
+        return walk(body, 0, f);
+    }
+    if let Some(list) = body.get_mut("messages") {
+        walk(list, 0, f);
+    }
+    if let Some(tabs) = body.get_mut("tabs") {
+        for tab in SEARCH_TABS {
+            if let Some(list) = tabs.get_mut(tab).and_then(|t| t.get_mut("messages")) {
+                walk(list, 0, f);
+            }
+        }
+    }
 }
 
 fn is_message_event(name: &str) -> bool {
@@ -278,12 +316,22 @@ fn fix_message(host: &mut dyn Host, st: &mut State, msg: &mut Val) -> bool {
             break;
         }
         lookups += 1;
-        let route =
+        let mut route =
             format!("/users/{id}/profile?with_mutual_guilds=false&with_mutual_friends=false");
-        match host.rest("GET", &route, None) {
+        let mut answer = host.rest("GET", &route, None);
+        // The profile is refused for some users, such as one who left the server: then Vencord's
+        // route, whose answer is the user itself.
+        if matches!(&answer, Ok(r) if r.status == 404 || r.status == 403) {
+            route = format!("/users/{id}");
+            answer = host.rest("GET", &route, None);
+        }
+        match answer {
             Ok(r) if r.status == 200 => {
-                let user = r.body.as_ref().and_then(|b| b.get("user"));
-                if let Some(u) = user.and_then(slim) {
+                let user = r.body.as_ref().and_then(|b| b.get("user").or(Some(b)));
+                if let Some(u) = user
+                    .filter(|u| u.str_at(&["username"]).is_some())
+                    .and_then(slim)
+                {
                     // The id only, no name: the live check reads this line.
                     host.log(&format!("looked up unknown user {id}"));
                     st.remember(id, u.clone());
@@ -327,7 +375,7 @@ impl Plugin for ValidUser {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => is_message_event(name) || is_one_of(name, USER_EVENTS),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => has_messages(method, route),
             _ => false,
         }
     }
@@ -355,19 +403,12 @@ impl Plugin for ValidUser {
                 route,
                 status: 200,
                 body,
-            } if is_history(method, route) => {
-                let Some(list) = body.as_list_mut() else {
-                    return Verdict::Pass;
-                };
+            } if has_messages(method, route) => {
                 let mut st = self.state.lock();
                 // Authors first: a message often mentions someone who wrote on the same page.
-                for msg in list.iter() {
-                    st.learn_message(msg);
-                }
+                each_message(body, &mut |msg| st.learn_message(msg));
                 let mut changed = false;
-                for msg in list.iter_mut() {
-                    changed |= fix_message(host, &mut st, msg);
-                }
+                each_message(body, &mut |msg| changed |= fix_message(host, &mut st, msg));
                 if changed {
                     Verdict::Changed
                 } else {
@@ -534,16 +575,21 @@ mod tests {
                 404,
                 "{}",
             )
+            .answer("GET", "/users/7", 403, "{}")
             .with("max_per_message", Val::Int(1));
         let mut m = j(r#"{"content":"<@7> <@8> <@9>"}"#);
         assert_eq!(
             dispatch(&p, &mut h, "MESSAGE_CREATE", &mut m),
             Verdict::Pass
         );
-        assert_eq!(h.rest_calls.len(), 1, "max_per_message");
+        assert_eq!(
+            h.rest_calls.len(),
+            2,
+            "max_per_message: one user, both routes"
+        );
         let mut m = j(r#"{"content":"<@7>"}"#);
         dispatch(&p, &mut h, "MESSAGE_CREATE", &mut m);
-        assert_eq!(h.rest_calls.len(), 1, "404 is not asked again");
+        assert_eq!(h.rest_calls.len(), 2, "a refused user is not asked again");
     }
 
     /// The join log of the live report: a bot's embed in loaded history.
@@ -570,6 +616,81 @@ mod tests {
         assert_eq!(mentions.len(), 1);
         assert_eq!(mentions[0].str_at(&["id"]), Some("55"));
         assert_eq!(h.rest_calls.len(), 1);
+    }
+
+    /// The leave log of the live report: the member profile route answers 404 for someone who
+    /// left the server.
+    #[test]
+    fn a_user_who_left_is_looked_up_on_the_user_route() {
+        let p = ValidUser::new();
+        let mut h = Rec::default().answer("GET", ROUTE, 404, "{}").answer(
+            "GET",
+            "/users/55",
+            200,
+            r#"{"id":"55","username":"zed","email":"secret@x"}"#,
+        );
+        let mut msg = j(r#"{"content":"","embeds":[{"description":"<@55> (zed) left"}]}"#);
+        assert_eq!(
+            dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
+            Verdict::Changed
+        );
+        let m = &msg.get("mentions").unwrap().as_list()[0];
+        assert_eq!(m.str_at(&["username"]), Some("zed"));
+        assert!(m.get("email").is_none());
+        assert_eq!(h.rest_calls.len(), 2);
+    }
+
+    #[test]
+    fn a_member_who_is_removed_is_remembered() {
+        let p = ValidUser::new();
+        let mut h = Rec::default();
+        let mut gone = j(r#"{"d":{"guild_id":"3","user":{"id":"55","username":"zed"}}}"#);
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "GUILD_MEMBER_REMOVE"
+        }));
+        dispatch(&p, &mut h, "GUILD_MEMBER_REMOVE", &mut gone);
+        let mut msg = j(r#"{"content":"<@55>"}"#);
+        assert_eq!(
+            dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
+            Verdict::Changed
+        );
+        assert!(h.rest_calls.is_empty());
+    }
+
+    #[test]
+    fn search_results_are_fixed() {
+        let p = ValidUser::new();
+        for (method, route, text) in [
+            (
+                "GET",
+                "/guilds/1/messages/search?content=x",
+                r#"{"messages":[[{"content":"<@55>"}]]}"#,
+            ),
+            (
+                "POST",
+                "/channels/1/messages/search/tabs",
+                r#"{"tabs":{"messages":{"messages":[[{"content":"<@55>"}]]}}}"#,
+            ),
+        ] {
+            let mut h = Rec::default().answer("GET", ROUTE, 200, PROFILE);
+            let mut body = j(text);
+            let v = p.on_event(
+                &mut h,
+                Event::RestResponse {
+                    method,
+                    route,
+                    status: 200,
+                    body: &mut body,
+                },
+            );
+            assert_eq!(v, Verdict::Changed, "{route}");
+            let list = body
+                .at(&["tabs", "messages", "messages"])
+                .or_else(|| body.get("messages"))
+                .unwrap();
+            let msg = &list.as_list()[0].as_list()[0];
+            assert_eq!(msg.get("mentions").unwrap().as_list().len(), 1, "{route}");
+        }
     }
 
     #[test]

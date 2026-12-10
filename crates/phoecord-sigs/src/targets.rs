@@ -18,6 +18,7 @@ use crate::{
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         mosaic::Mosaic,
+        settings_page::SettingsPageFns,
         transport,
     },
 };
@@ -134,6 +135,20 @@ pub struct Targets {
     /// (2.4.30): the loader's `*_render` targets in place of per-build signatures.
     #[serde(default)]
     pub view_renders: Vec<(String, Found<usize>)>,
+    /// The names of the signature table that a structural locator also finds
+    /// ([`crate::table`]), for builds without a table of their own.
+    #[serde(default)]
+    pub table: Vec<(String, Found<usize>)>,
+    /// The struct layouts the hooks read ([`crate::table::Layouts`]).
+    pub layouts: crate::table::Layouts,
+    /// What PhoeCord's settings page hooks and calls, as RVAs
+    /// ([`crate::locate::settings_page`]), where the loader's own AOBs miss (Discord 2.0.x).
+    #[serde(default = "settings_page_not_run")]
+    pub settings_page: Found<SettingsPageFns>,
+}
+
+fn settings_page_not_run() -> Found<SettingsPageFns> {
+    Err("not located by this locator code".to_owned())
 }
 
 /// The server list's entry function and render, with where its list state sits (RVAs and field
@@ -340,6 +355,23 @@ impl Tweaks {
 }
 
 impl Targets {
+    /// Whether everything a full start rests on was found: the transport (`send`, the allocator,
+    /// the gateway's frames and `send_text`, the frame requests, `ClientState`) and the struct
+    /// layouts the settings surface reads. A build where this holds starts with every hook
+    /// (`[phoenix] gate_only = "auto"`), each of which still turns off alone when its own target
+    /// misses.
+    #[must_use]
+    pub fn core_found(&self) -> bool {
+        self.http.is_ok()
+            && self.allocator.is_ok()
+            && self.gateway_frames.is_ok()
+            && self.gateway_send_text.is_ok()
+            && self.frames.is_ok()
+            && self.client_state.is_ok()
+            && self.layouts.switch_row.is_ok()
+            && self.layouts.settings_page_byte.is_ok()
+    }
+
     /// Runs every target's locator on `ix`, an x86-64 Windows image whose function table carries
     /// its image base.
     pub fn locate(ix: &Index<'_>) -> Targets {
@@ -370,6 +402,9 @@ impl Targets {
                     mosaic: Err(not_x86()),
                     image_into_any: Err(not_x86()),
                     view_renders: Vec::new(),
+                    table: Vec::new(),
+                    layouts: crate::table::Layouts::missed(&not_x86()),
+                    settings_page: Err(not_x86()),
                 };
             }
         };
@@ -459,6 +494,16 @@ impl Targets {
             image_into_any: crate::locate::image::image_into_any(ix)
                 .map(|(f, size)| (rva(f), size)),
             view_renders: view_renders(ix, rva),
+            table: crate::table::locate(ix, &rva),
+            settings_page: crate::locate::settings_page::settings_page(ix).map(|s| {
+                SettingsPageFns {
+                    render: rva(s.render),
+                    switch_row: rva(s.switch_row),
+                    switch_label: rva(s.switch_label),
+                    switch_into_any: rva(s.switch_into_any),
+                }
+            }),
+            layouts: crate::table::Layouts::locate(ix, &rva),
         }
     }
 

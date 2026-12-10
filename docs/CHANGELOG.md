@@ -6,6 +6,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- Discord Phoenix Stable 2.0.101321 and Canary 2.0.101329 (#461, #462, #463): the transport's structural locators (http transport and layouts, host allocator, `gateway_send`, `frame_schedule`, `app_notify`, access enforced, build expiry) find their targets on both, from the newer upstream locator code merged into `phoecord-sigs`; and the loader's own typed locators `colour_builder` (theme `[remap]`), `gateway_registry` and `settings_page` get a second route for 2.0.x (`phoecord check` finds all three on both builds). Not run live yet (2.5.1).
+
+### Added
+
 - MutualGroupDMs: on Phoenix each mutual group on a profile shows its icon before its name (P.2, now that the client's image element is found on 0.1.0.2498, #438).
 - Questify (built-in plugin `questify`, off by default, from Sunbird): a notification when a quest shows up or is ready to claim (`notify`), and claimed or all quests left off the quests page (`hide`).
 - BiggerStreamPreview also sees streams started in servers that are not open (passive and batch voice events).
@@ -22,6 +26,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - The Sessions settings page no longer stays on "Loading…". On the proxy transport two requests at once (the left page's window closing, the new one opening) lost one on a busy named pipe; the loader now waits for the pipe, the page keeps drawing while it waits, and after 20 s without an answer it says so.
 - UserVoiceShow is back from the archive and shows who is in voice: it now reads the voice states Discord sends in `READY_SUPPLEMENTAL`, `PASSIVE_UPDATE_V2`, batch and call events. Muted and deafened people get their own icon, message headers get the icon too, and Vencord's `showInMemberList`, `showInMessages` and `showInUserProfileModal` switch each place.
 - MessageLatency marks a slow message's header with a coloured clock and the delay (as Sunbird's plugin does). The text line under the message (`markSlow`) is now off by default.
+- ShowConnections: the accounts are a row of service icons inside the profile card, above its footer, with no heading and no text buttons, instead of a separate "CONNECTIONS" panel below the popout. The profile surface now builds the client's image element, and PhoeCord's other profile sections move into the card too.
+- Discord Phoenix Stable 2.0.101321 and Canary 2.0.101329 (#461, #462, #463): the structural locators find their targets on both (`phoecord sigs`; see `signatures/builds.md` for each build's result and what is still missing), the newer upstream locator code merged in, and a second route for each locator 2.0.x broke (pending counts, the user panel, profile roles, the gateway encoder, the composer's gift button, build expiry, settings visibility, the message body, selectable text, stream quality, the mosaic, the avatar viewer). Signature-table names a structural locator also finds are taken from it on a build without a table (`phoecord_sigs::table`), and the struct layouts the hooks read are decoded from the code (`table::Layouts`: the settings page byte differs between Stable and Canary), so the hooks' per-build tables work there too. With `[phoenix] gate_only = "auto"` such a build now starts with every hook when the transport and the settings layouts are found, instead of gate-only. `phoecord sigs` also prints the layouts and how many table names resolve. Not run live yet (2.5.1).
 
 ### Changed
 
@@ -40,6 +46,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - CallTimer: the time was drawn over the video button of the voice panel. It is now on the "Voice Connected" line, after that text, and the other account-panel cards no longer leave an empty row for it. A live run showed it a little above that line, and it is 9 pixels lower now; that last step is not yet checked live.
 - ValidUser: mentions in bot embeds stayed "@unknown-user": `GET /users/{id}` answers user accounts with 403, and a user seen in a member event was assumed known to the client. Users are now looked up by their profile (as Sunbird's `valid-user` does) and added from what already passed by; your own id is never added. Not yet checked live.
+- ValidUser: users who left the server are now looked up too, and mentions in search results are fixed without opening the channel first. Tested on stand-ins; not yet checked live.
 
 ## [0.9.8] - 2026-12-10
 

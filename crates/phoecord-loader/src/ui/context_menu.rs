@@ -13,9 +13,9 @@
 //! element id and handler ([`build_record`]). This module has the layout and the pure steps, tested
 //! on plain bytes.
 
-/// The largest entry record of any build ([`MenuLayout::item_size`] is the build's own), for the
-/// buffers that hold one.
-pub const ITEM_MAX: usize = 0x210;
+/// The largest entry record of any build and menu ([`RecordShape::size`]), for the buffers that
+/// hold one: Discord 2.0.x's server menu records are 0x488 bytes.
+pub const ITEM_MAX: usize = 0x488;
 /// The handler: `Rc<dyn Fn>` data pointer (to the `RcBox`) and vtable.
 pub const HANDLER_RC: usize = 0x10;
 pub const HANDLER_VTABLE: usize = 0x18;
@@ -104,7 +104,13 @@ pub fn for_build(file_version: Option<&str>) -> Option<MenuLayout> {
     match file_version? {
         "0.1.0.2208" => Some(LAYOUT_2208),
         "0.1.0.2498" => Some(LAYOUT_2498),
-        _ => None,
+        // Other builds: 0.1.0.2498's layout where the record decoded from the menu builder has its
+        // size (2.0.101321 and 2.0.101329: 0x210, the same props at +0x20). The closures' ids are
+        // read the same way; a menu whose own targets miss stays off.
+        _ => {
+            let size = crate::structural::layouts()?.menu_item_size.as_ref().ok()?;
+            (*size == LAYOUT_2498.item_size).then_some(LAYOUT_2498)
+        }
     }
 }
 
@@ -199,13 +205,115 @@ pub const HIDDEN_WHEN_DELETED: &[&str] = &[
 /// ("Block") is drawn red.
 pub const PLAIN_USER_ENTRIES: &[&str] = &["close-dm", "message-user", "user-profile"];
 
+/// The element id of the message menu's anchor entry, "Copy Message Link" (`with_id("copy-link")`
+/// on 0.1.0.2498 and 2.0.x).
+pub const MESSAGE_ANCHOR_ID: &str = "copy-link";
+
 /// The element id of a record, when it is an inline one of valid UTF-8.
 pub fn record_id(record: &[u8]) -> Option<&str> {
-    let len = record[ELEMENT_ID] as usize;
-    if len == 0 || len > ID_MAX {
-        return None;
+    RecordShape::ITEM.id_of(record)
+}
+
+/// Where one menu's entry records keep what PhoeCord writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordShape {
+    /// The record's size (what the menu's push helper copies).
+    pub size: usize,
+    /// The click handler's `Rc<dyn Fn>` (data, vtable); `None` where entries have no handler of
+    /// their own and a click goes to the menu's id dispatcher by the entry's element id.
+    pub handler: Option<(usize, usize)>,
+    /// The label `SharedString`'s pointer and length (its tag word before them is the template's).
+    pub label_ptr: usize,
+    pub label_len: usize,
+    /// The inline element id: a length byte, then the bytes.
+    pub element_id: usize,
+}
+
+impl RecordShape {
+    /// Every menu on 0.1.0.2208 and 0.1.0.2498, and the message, user and channel menus on 2.0.x
+    /// (with [`MenuLayout::item_size`] as the size).
+    pub const ITEM: RecordShape = RecordShape {
+        size: 0x210,
+        handler: Some((HANDLER_RC, HANDLER_VTABLE)),
+        label_ptr: LABEL_PTR,
+        label_len: LABEL_LEN,
+        element_id: ELEMENT_ID,
+    };
+
+    /// Discord 2.0.x's server menu (2.0.101321, 2.0.101329): the record its item constructor
+    /// writes (label `SharedString` copied whole to `+0x1b8`, the element id built from a `&str`
+    /// to `+0x1a0`, inline while shorter than 24 bytes), with no handler: a click is handed to the
+    /// menu's id dispatcher.
+    pub const SERVER_2_0: RecordShape = RecordShape {
+        size: 0x488,
+        handler: None,
+        label_ptr: 0x1c0,
+        label_len: 0x1c8,
+        element_id: 0x1a0,
+    };
+
+    /// This shape with `size` (the build's own item size).
+    #[must_use]
+    pub const fn sized(self, size: usize) -> RecordShape {
+        RecordShape { size, ..self }
     }
-    std::str::from_utf8(&record[ELEMENT_ID + 1..=ELEMENT_ID + len]).ok()
+
+    /// The record's inline element id, when it is one of valid UTF-8 of at most [`ID_MAX`] bytes.
+    #[must_use]
+    pub fn id_of<'a>(&self, record: &'a [u8]) -> Option<&'a str> {
+        let len = *record.get(self.element_id)? as usize;
+        if len == 0 || len > ID_MAX {
+            return None;
+        }
+        std::str::from_utf8(record.get(self.element_id + 1..=self.element_id + len)?).ok()
+    }
+
+    /// PhoeCord's record: `template` with its label, element id and (where records have one) its
+    /// handler; everything else of the native record is kept as it is.
+    #[must_use]
+    pub fn build(
+        &self,
+        template: &[u8],
+        handler: (usize, usize),
+        label_ptr: usize,
+        label_len: usize,
+        id: &[u8; 16],
+    ) -> Vec<u8> {
+        let mut r = template[..self.size].to_vec();
+        let put = |r: &mut [u8], at: usize, v: usize| {
+            r[at..at + 8].copy_from_slice(&(v as u64).to_le_bytes());
+        };
+        if let Some((rc, vtable)) = self.handler {
+            put(&mut r, rc, handler.0);
+            put(&mut r, vtable, handler.1);
+        }
+        put(&mut r, self.label_ptr, label_ptr);
+        put(&mut r, self.label_len, label_len);
+        r[self.element_id..self.element_id + 16].copy_from_slice(id);
+        r
+    }
+}
+
+/// Whether `record`'s label is a borrowed string (`ArcCow::Borrowed`, a tag word of 0 before the
+/// pointer), so a copy holding PhoeCord's static label is dropped without freeing anything.
+pub fn borrowed_label(shape: &RecordShape, record: &[u8]) -> bool {
+    shape
+        .label_ptr
+        .checked_sub(8)
+        .and_then(|at| record.get(at..at + 8))
+        .is_some_and(|tag| tag.iter().all(|b| *b == 0))
+}
+
+/// The element id of the server menu's anchor entry on Discord 2.0.x, "Mark As Read".
+pub const SERVER_ANCHOR_ID: &str = "mark-guild-read";
+
+/// Whether `id` (the element id a menu's id dispatcher was handed) is the one of PhoeCord's
+/// entries in `ids`; its index there.
+pub fn phoecord_entry(id: &[u8], ids: &[[u8; 16]]) -> Option<usize> {
+    ids.iter().position(|inline| {
+        let len = inline[0] as usize;
+        len != 0 && id == &inline[1..=len]
+    })
 }
 
 /// Whether the record is one of the entries a deleted message's menu leaves out.
@@ -229,16 +337,9 @@ pub fn build_record(
     label_len: usize,
     id: &[u8; 16],
 ) -> Vec<u8> {
-    let mut r = template.to_vec();
-    let put = |r: &mut [u8], at: usize, v: usize| {
-        r[at..at + 8].copy_from_slice(&(v as u64).to_le_bytes());
-    };
-    put(&mut r, HANDLER_RC, rc);
-    put(&mut r, HANDLER_VTABLE, vtable);
-    put(&mut r, LABEL_PTR, label_ptr);
-    put(&mut r, LABEL_LEN, label_len);
-    r[ELEMENT_ID..ELEMENT_ID + 16].copy_from_slice(id);
-    r
+    RecordShape::ITEM
+        .sized(template.len())
+        .build(template, (rc, vtable), label_ptr, label_len, id)
 }
 
 #[cfg(test)]
@@ -279,6 +380,48 @@ mod tests {
         assert_eq!(r[..HANDLER_RC], template[..HANDLER_RC]);
         assert_eq!(r[0xb0..LABEL_PTR], template[0xb0..LABEL_PTR]);
         assert_eq!(r[ELEMENT_ID + 16..], template[ELEMENT_ID + 16..]);
+    }
+
+    #[test]
+    fn a_server_record_of_2_0_gets_our_label_and_id_and_no_handler() {
+        let shape = RecordShape::SERVER_2_0;
+        let mut template = vec![0u8; shape.size];
+        for (i, b) in template.iter_mut().enumerate() {
+            *b = (i * 7) as u8;
+        }
+        // The anchor's own id, inline as the item constructor writes it.
+        let anchor = inline_id(SERVER_ANCHOR_ID).unwrap();
+        template[0x1a0..0x1b0].copy_from_slice(&anchor);
+        assert_eq!(shape.id_of(&template), Some(SERVER_ANCHOR_ID));
+        let id = inline_id("phoecord-3").unwrap();
+        let r = shape.build(&template, (0x1000, 0x2000), 0x3000, 9, &id);
+        assert_eq!(r.len(), 0x488);
+        assert_eq!(word_at(&r, 0x1c0), 0x3000);
+        assert_eq!(word_at(&r, 0x1c8), 9);
+        assert_eq!(shape.id_of(&r), Some("phoecord-3"));
+        // No handler is written: the words where 0x210 records keep it are the template's.
+        assert_eq!(r[..0x1a0], template[..0x1a0]);
+        // The label's tag word and everything past the label are the template's.
+        assert_eq!(r[0x1b0..0x1c0], template[0x1b0..0x1c0]);
+        assert_eq!(r[0x1d0..], template[0x1d0..]);
+        // Copied only under a borrowed label: tag word 0 at +0x1b8.
+        assert!(!borrowed_label(&shape, &template));
+        template[0x1b8..0x1c0].fill(0);
+        assert!(borrowed_label(&shape, &template));
+    }
+
+    #[test]
+    fn the_dispatcher_tells_phoecords_ids_from_discords() {
+        let ids = [
+            inline_id(&element_id(0)).unwrap(),
+            inline_id(&element_id(1)).unwrap(),
+        ];
+        assert_eq!(phoecord_entry(b"phoecord-1", &ids), Some(1));
+        assert_eq!(phoecord_entry(b"phoecord-0", &ids), Some(0));
+        assert_eq!(phoecord_entry(b"mark-guild-read", &ids), None);
+        assert_eq!(phoecord_entry(b"phoecord-", &ids), None);
+        assert_eq!(phoecord_entry(b"phoecord-10", &ids), None);
+        assert_eq!(phoecord_entry(b"", &[[0u8; 16]]), None);
     }
 
     #[test]
@@ -389,7 +532,8 @@ mod tests {
         assert_eq!(for_build(Some("0.1.0.2208")).unwrap().item_size, 0x1f8);
         let l = for_build(Some("0.1.0.2498")).unwrap();
         assert_eq!(l.item_size, 0x210);
-        assert_eq!(l.item_size, ITEM_MAX);
+        assert_eq!(l.item_size, RecordShape::ITEM.size);
+        const { assert!(RecordShape::SERVER_2_0.size <= ITEM_MAX) };
         assert_eq!(l.channel.channel, Some(0x38));
         assert!(l.user.is_none(), "the user menu has no closure on 2498");
         assert_eq!(for_build(Some("0.1.0.9999")), None);

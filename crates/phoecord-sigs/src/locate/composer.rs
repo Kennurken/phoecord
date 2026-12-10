@@ -116,7 +116,7 @@ pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
 /// `Some` branch's jump target `after`.
 fn none_store(ix: &Index<'_>, steps: &[Step], regs: &[Regs], after: usize) -> Found<usize> {
     /// How many loads may sit between the store and the jump's target, where
-    /// Windows 2.0.100825 reloads a register.
+    /// Windows 2.0.100825 reloads a register (2.0.101321 zeroes one there).
     const RELOADS: usize = 2;
     let end = steps
         .iter()
@@ -128,7 +128,7 @@ fn none_store(ix: &Index<'_>, steps: &[Step], regs: &[Regs], after: usize) -> Fo
             index == end
                 || steps[index + 1..=end]
                     .iter()
-                    .all(|step| matches!(step.op, Op::Load { .. }))
+                    .all(|step| matches!(step.op, Op::Load { .. } | Op::Imm { value: 0, .. }))
         })
         .find(|&index| {
             let (base, size) = match steps[index].op {

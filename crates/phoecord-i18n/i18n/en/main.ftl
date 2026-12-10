@@ -726,7 +726,11 @@ cmd-sigs = Run the structural locators on a client exe and show which targets th
 cli-sigs-head = Structural locators:
 cli-sigs-err-parse = cannot read { $path } as an executable
 cli-sigs-not-windows = { $path } is not a Windows x86-64 executable with a function table
+cli-phoenix-structural-ready = This Discord build has no signature table: its hook targets were found from the code (cached for the next start).
+cli-phoenix-structural-partial = This Discord build has no signature table, and some of its core hook targets were not found from the code: the hooks that need them stay off.
 cli-sigs-failed = a structural locator missed this build
+cli-sigs-layouts = Struct layouts the hooks read:
+cli-sigs-table = Signature-table names found structurally: { $found } of { $total }
 
 # phoecord signatures (task 2.2.10)
 cmd-signatures = Update the signature files the loader reads (hot-fix, Windows)

@@ -49,7 +49,9 @@ pub fn find(image: &Image<'_>) -> Result<Found<GatewayRegistry>, LocatorError> {
         .find_all(image.text.bytes)
         .map(|off| image.text.rva + off as u32)
         .collect();
-    let seed_rva = image.find_str(SEED_BLOB)?;
+    let Ok(seed_rva) = image.find_str(SEED_BLOB) else {
+        return by_pool(image, &prologue_matches);
+    };
     let index = CallIndex::build(image);
     let loaders = index.loaders(image, seed_rva);
     let rva = exactly_one(
@@ -60,6 +62,45 @@ pub fn find(image: &Image<'_>) -> Result<Found<GatewayRegistry>, LocatorError> {
         GatewayRegistry { rva },
         "masked AOB on the registry builder's prologue, confirmed by a reference to its \
          event-name seed blob (phoecord-recon, Gateway dispatcher ABI; dumps/transport_dump.txt)",
+    ))
+}
+
+/// The start of the name pool the builder hands on (Discord 2.0.x keeps the first names of
+/// [`SEED_BLOB`] but not the rest of it).
+const POOL_START: &[u8] = b"GUILD_CREATEGUILD_UPDATE";
+/// `lock cmpxchg byte [..], r8`: the builder's once-guard.
+const ONCE_GUARD: [u8; 3] = [0xF0, 0x0F, 0xB0];
+
+/// Second route (Discord 2.0.x, where [`SEED_BLOB`] is gone): the one function that loads the pool
+/// starting [`POOL_START`] (`lea rdx, [rip + disp32]`) after a once-guard. On 2.0.101321 that is
+/// the builder the prologue AOB also matches (one of two matches there); 2.0.101329 inlines the
+/// builder into its caller, which is then the function found. Nothing hooks this target: it is
+/// checked, not used.
+fn by_pool(image: &Image<'_>, _matches: &[u32]) -> Result<Found<GatewayRegistry>, LocatorError> {
+    let pools: Vec<u32> = memchr::memmem::find_iter(image.rdata.bytes, POOL_START)
+        .map(|off| image.rdata.rva + off as u32)
+        .collect();
+    let text = image.text.bytes;
+    let mut found: Vec<u32> = memchr::memmem::find_iter(text, &[0x48, 0x8D, 0x15])
+        .filter_map(|off| {
+            let disp = i32::from_le_bytes(text.get(off + 3..off + 7)?.try_into().ok()?);
+            let site = image.text.rva + off as u32;
+            let target = (i64::from(site) + 7 + i64::from(disp)) as u32;
+            if !pools.contains(&target) {
+                return None;
+            }
+            let (start, _) = image.function_of(site)?;
+            let head = &text[(start - image.text.rva) as usize..off];
+            memchr::memmem::find(head, &ONCE_GUARD).map(|_| start)
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    let rva = exactly_one("gateway registry builder loading its name pool", found)?;
+    Ok(Found::new(
+        GatewayRegistry { rva },
+        "the one function loading the event-name pool starting GUILD_CREATEGUILD_UPDATE after a \
+         once-guard (Discord 2.0.x)",
     ))
 }
 
@@ -175,5 +216,29 @@ mod tests {
             image_base: 0,
         };
         assert!(matches!(find(&img), Err(LocatorError::Missing { .. })));
+    }
+
+    #[test]
+    fn without_the_seed_the_builder_is_the_one_loading_the_pool_after_its_once_guard() {
+        let mut text = vec![0xCCu8; 0x200];
+        // Function at 0x40: a once-guard, then the pool's load; function at 0x100 loads it with no
+        // guard.
+        text[0x48..0x4B].copy_from_slice(&ONCE_GUARD);
+        lea(&mut text, 0x1000, 0x60, 0x8000);
+        lea(&mut text, 0x1000, 0x110, 0x8000);
+        let rdata = b"GUILD_CREATEGUILD_UPDATEVOICE_STATE_UPDATE".to_vec();
+        let image = Image {
+            text: Region {
+                rva: 0x1000,
+                bytes: Box::leak(text.into_boxed_slice()),
+            },
+            rdata: Region {
+                rva: 0x8000,
+                bytes: Box::leak(rdata.into_boxed_slice()),
+            },
+            functions: vec![(0x1040, 0x10C0), (0x1100, 0x1180)],
+            image_base: 0,
+        };
+        assert_eq!(find(&image).unwrap().value.rva, 0x1040);
     }
 }

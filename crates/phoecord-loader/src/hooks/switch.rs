@@ -60,8 +60,21 @@ pub fn layout_for_build(file_version: Option<&str>) -> Option<RowLayout> {
     match file_version? {
         "0.1.0.2208" => Some(LAYOUT_2208),
         "0.1.0.2498" => Some(LAYOUT_2498),
-        _ => None,
+        _ => structural_layout(),
     }
+}
+
+/// The row layout decoded from the running build's code (2.0.x Stable and Canary), when it fits
+/// [`ROW_MAX`].
+fn structural_layout() -> Option<RowLayout> {
+    let row = crate::structural::layouts()?.switch_row.as_ref().ok()?;
+    (row.len <= ROW_MAX && row.labelled < row.on_change && row.on_change + 16 <= row.len).then_some(
+        RowLayout {
+            len: row.len,
+            labelled: row.labelled,
+            on_change: row.on_change,
+        },
+    )
 }
 /// The most distinct callbacks [`callback`] makes; each is a few words, never freed.
 pub const CALLBACKS: usize = 4096;
