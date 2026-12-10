@@ -109,6 +109,8 @@ impl Picture {
     pub fn menu(&self) -> (&'static str, &'static str, MenuClick) {
         let entry = match self.kind {
             Kind::ServerAvatar => phoecord_plugins::view_icons::MENU_SERVER_AVATAR,
+            // The user menu has one banner entry; a member's own banner opens through it too.
+            Kind::Banner | Kind::ServerBanner => phoecord_plugins::view_icons::MENU_BANNER,
             _ => phoecord_plugins::view_icons::MENU_AVATAR,
         };
         let click = MenuClick::User {
@@ -120,8 +122,9 @@ impl Picture {
     }
 }
 
-/// The user's (or member's) avatar `link` is of: `…/avatars/{user}/{hash}…` or
-/// `…/guilds/{guild}/users/{user}/avatars/{hash}…` on Discord's CDN. Other pictures (a default
+/// The user's (or member's) avatar or banner `link` is of: `…/avatars/{user}/{hash}…`,
+/// `…/guilds/{guild}/users/{user}/avatars/{hash}…`, `…/banners/{user}/{hash}…` or
+/// `…/guilds/{guild}/users/{user}/banners/{hash}…` on Discord's CDN. Other pictures (a default
 /// avatar, a decoration, an icon) are `None`.
 pub fn picture_of(link: &str) -> Option<Picture> {
     let path = link.strip_prefix(CDN)?;
@@ -134,6 +137,10 @@ pub fn picture_of(link: &str) -> Option<Picture> {
         ["avatars", user, hash] if !hash.is_empty() => (*user, None, Kind::Avatar),
         ["guilds", guild, "users", user, "avatars", hash] if !hash.is_empty() => {
             (*user, Some(guild.parse().ok()?), Kind::ServerAvatar)
+        }
+        ["banners", user, hash] if !hash.is_empty() => (*user, None, Kind::Banner),
+        ["guilds", guild, "users", user, "banners", hash] if !hash.is_empty() => {
+            (*user, Some(guild.parse().ok()?), Kind::ServerBanner)
         }
         _ => return None,
     };
@@ -170,10 +177,23 @@ fn string_at(mem: &dyn Memory, ptr: usize, len: usize) -> Option<String> {
 /// The first avatar link the avatar at `avatar` points at: each word followed by a length is
 /// tried as a string.
 pub fn find_link(mem: &dyn Memory, avatar: usize) -> Option<Picture> {
-    let len = layout().len.min(AVATAR_MAX);
+    find_link_in(mem, avatar, layout().len, |kind| {
+        matches!(kind, Kind::Avatar | Kind::ServerAvatar)
+    })
+}
+
+/// The first link of a picture `keep` takes among the `len` bytes at `at` (at most
+/// [`AVATAR_MAX`]): each word followed by a length is tried as a string.
+pub fn find_link_in(
+    mem: &dyn Memory,
+    at: usize,
+    len: usize,
+    keep: impl Fn(Kind) -> bool,
+) -> Option<Picture> {
+    let len = len.min(AVATAR_MAX);
     let mut buffer = [0u8; AVATAR_MAX];
     let words = &mut buffer[..len];
-    if !mem.read(avatar, words) {
+    if !mem.read(at, words) {
         return None;
     }
     let word = |i: usize| {
@@ -183,7 +203,7 @@ pub fn find_link(mem: &dyn Memory, avatar: usize) -> Option<Picture> {
     };
     (0..len / 8 - 1).find_map(|i| {
         let link = string_at(mem, word(i), word(i + 1))?;
-        picture_of(&link)
+        picture_of(&link).filter(|picture| keep(picture.kind))
     })
 }
 
@@ -229,7 +249,7 @@ impl AvatarClicks {
         let _ = self.menu.set(menu);
     }
 
-    fn key(&self, picture: &Picture) -> usize {
+    pub(crate) fn key(&self, picture: &Picture) -> usize {
         self.actions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
