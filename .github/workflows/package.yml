@@ -42,8 +42,6 @@ jobs:
             formats: deb
           - os: macos-latest
             formats: app dmg
-          - os: macos-15-intel
-            formats: app dmg
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

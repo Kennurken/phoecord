@@ -82,7 +82,6 @@ jobs:
           - { os: ubuntu-latest, name: linux-x86_64, windows: false }
           - { os: windows-latest, name: windows-x86_64, windows: true }
           - { os: macos-latest, name: macos-aarch64, windows: false }
-          - { os: macos-15-intel, name: macos-x86_64, windows: false }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -196,8 +195,7 @@ jobs:
           ## Which file do I download?
 
           - **Windows:** `PhoeCord_<version>_x64-setup.exe`.
-          - **Mac with Apple Silicon (M1 and newer):** `PhoeCord_<version>_aarch64.dmg`.
-          - **Intel Mac:** `PhoeCord_<version>_x64.dmg`.
+          - **Mac with Apple Silicon (M1 and newer):** `PhoeCord_<version>_aarch64.dmg`. Intel Macs: build from source, no release build (since 0.10.1).
           - **Debian, Ubuntu, Mint:** `PhoeCord_<version>_amd64.deb` (`sudo apt install ./PhoeCord_<version>_amd64.deb`).
           - **Fedora, openSUSE:** `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./PhoeCord_<version>_x86_64.rpm`).
           - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want the installer above.
