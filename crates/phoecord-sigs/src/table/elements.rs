@@ -98,6 +98,10 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             }),
         );
     }
+    put(
+        "profile_roles_render",
+        locate::profile_roles::roles_section(ix),
+    );
     let add = reaction_add(ix);
     put("reaction_add", add.clone());
     let steps = add.and_then(|add| reaction_steps(ix, add));

@@ -2939,6 +2939,80 @@ fn avatar_surface(
     }
 }
 
+/// PermissionsViewer's button beside the client's own role pills (P.1): registered only when
+/// `permissions_viewer` is on at start, the plugins' menu runner is there (an in-process launch)
+/// and the element, text, style and click functions are found; it hooks the profile's roles
+/// section builder (`profile_roles_render`).
+#[cfg(target_arch = "x86_64")]
+fn role_button_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::role_button;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("permissions_viewer") {
+        return;
+    }
+    let Some(menu) = plugin_menu() else {
+        return log.log("role pills button: off (no plugin menu in this launch)");
+    };
+    let found = (|| {
+        let builders = scan.element_builders().map_err(|e| e.to_string())?;
+        let text = scan.element_text().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        let clicks = scan.element_clicks().map_err(|e| e.to_string())?;
+        Ok::<_, String>((builders, text, styling, clicks))
+    })();
+    let (found, text, styling, clicks) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("role pills button: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let shared = role_button::RoleClicks::new();
+    shared.set_menu(menu);
+    if !shared.route() {
+        return log.log("role pills button: off, clicks not routed");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    log.log("role pills button: on");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on the roles section's
+    // builder only.
+    unsafe {
+        role_button::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            shared,
+            out,
+        );
+    }
+}
+
 /// MessageClickActions' click and Backspace on a message row (2.4.18): registered only when
 /// `message_click_actions` is on at start and the element, style and click functions are found;
 /// it hooks `RowView`'s render. A click that can do something goes to the plugin on a thread of
@@ -5875,6 +5949,7 @@ fn install_view_wraps(
         if avatar_known {
             avatar_surface(&mut hooks, &scan, base, log);
         }
+        role_button_surface(&mut hooks, &scan, base, log);
         if settings.is_ok() {
             account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
             toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);

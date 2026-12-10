@@ -93,6 +93,10 @@ avatar_render             = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? 00 0
 banner_render             = { aob = "56 57 53 48 81 EC D0 00 00 00 48 8B 32 8B 06 C7 06 02 00 00 00 83 F8 02 74 41 48 89 CB 48 83 C6 04 48 8D 7C 24 44 89 47 FC B9 8C 00 00 00 F3 A4 48 8D 74 24 20 48 8D 54 24 40 48 89 F1 E8 1D 70 34 FC" }
 banner_render_2           = { aob = "56 57 53 48 81 EC D0 00 00 00 48 8B 32 8B 06 C7 06 02 00 00 00 83 F8 02 74 41 48 89 CB 48 83 C6 04 48 8D 7C 24 44 89 47 FC B9 8C 00 00 00 F3 A4 48 8D 74 24 20 48 8D 54 24 40 48 89 F1 E8 AD 6F 34 FC" }
 banner_render_3           = { aob = "55 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 60 FE FF FF FF 4C 8B 12 49 83 3A 00 75 ?? 49 83 0A FF 41 8B 52 08 41 C7 42 08 02 00 00 00 83 FA 02 74 ?? 48 89 CB 49 8D 72 0C 48 8D 45 AC B9 8C 00 00 00 48 89 C7 F3 A4 49 83 22 00 89 50 FC 48 8D 75 38 48 8D 55 A8 48 89 F1 E8" }
+# PermissionsViewer's button beside the role pills (P.1): the profile's roles section builder,
+# the one function loading "Collapse Roles" (0x14b7ff2da), ken's own static RE on 0.1.0.2208; its
+# frame size and stack offsets are masked, the roles list's offset (`[r8+0x470]`) is not.
+profile_roles_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? 00 00 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? 00 00 FE FF FF FF 4D 89 CE 4C 89 C3 49 89 D7 48 89 CE 49 8B B8 70 04 00 00" }
 # GPUI's text element, into_any_element of a SharedString, checked with `phoecord check` on
 # 0.1.0.2208.
 element_text              = { aob = "55 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE 31 C9 E8 ?? ?? ?? ?? 80 38 00 0F 84 ?? ?? ?? ?? 48 8B 47 10 48 89 45 ?? 0F 10 07 0F 29 45 ??" }

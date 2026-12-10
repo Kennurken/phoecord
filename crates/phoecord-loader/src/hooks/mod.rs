@@ -129,6 +129,9 @@ pub mod profile_probe;
 /// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps PhoeCord.
 #[cfg(windows)]
 pub mod restart;
+/// PermissionsViewer's button beside the client's own role pills, on the roles section's builder
+/// (P.1).
+pub mod role_button;
 /// MessageLogger's and Translate's message row, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod row_ui;

@@ -543,12 +543,16 @@ pub enum View {
     Banner,
     Banner2,
     Banner3,
+    /// The builder of a profile's roles section, the one function loading "Collapse Roles"
+    /// (P.1): no view render, but its first arguments are a render's (`out`, then the
+    /// `ProfileView`), and it writes the section's element to `out`.
+    ProfileRoles,
     /// `chat::typing::TypingIndicator`, the "… is typing" line under the chat input (2.3.15).
     Typing,
 }
 
 impl View {
-    pub const ALL: [View; 24] = [
+    pub const ALL: [View; 25] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -572,6 +576,7 @@ impl View {
         View::Banner,
         View::Banner2,
         View::Banner3,
+        View::ProfileRoles,
         View::Typing,
     ];
 
@@ -601,6 +606,7 @@ impl View {
             View::Banner => "banner_render",
             View::Banner2 => "banner_render_2",
             View::Banner3 => "banner_render_3",
+            View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
         }
     }
