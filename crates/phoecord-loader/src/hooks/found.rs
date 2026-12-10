@@ -537,12 +537,18 @@ pub enum View {
     /// locator is the closure of GPUI's cached component path, which has a render's signature
     /// (`out`, the component's cell, window, cx) and writes an `AnyElement` to `out`.
     Avatar,
+    /// `features_ui::profile_banner::BaseUserProfileBanner`, a profile's or a popout's banner
+    /// (P.1): a component like [`View::Avatar`], whose cell the closure gets through a pointer.
+    /// The client compiles three copies of the closure; each is a view of its own.
+    Banner,
+    Banner2,
+    Banner3,
     /// `chat::typing::TypingIndicator`, the "… is typing" line under the chat input (2.3.15).
     Typing,
 }
 
 impl View {
-    pub const ALL: [View; 21] = [
+    pub const ALL: [View; 24] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -563,6 +569,9 @@ impl View {
         View::MessageRow,
         View::LayerHost,
         View::Avatar,
+        View::Banner,
+        View::Banner2,
+        View::Banner3,
         View::Typing,
     ];
 
@@ -589,6 +598,9 @@ impl View {
             View::MessageRow => "message_row_render",
             View::LayerHost => "layer_host_render",
             View::Avatar => "avatar_render",
+            View::Banner => "banner_render",
+            View::Banner2 => "banner_render_2",
+            View::Banner3 => "banner_render_3",
             View::Typing => "typing_render",
         }
     }

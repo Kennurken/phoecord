@@ -2857,9 +2857,9 @@ fn plugin_menu() -> Option<crate::hooks::profile::ProfileMenu> {
     }))
 }
 
-/// ViewIcons' click on a profile picture (2.4.16): registered only when `view_icons` is on at
-/// start and the element, style and click functions are found; it hooks `Avatar`'s render
-/// closure (`avatar_render`).
+/// ViewIcons' click on a profile picture (2.4.16) and on a profile's banner (P.1): registered
+/// only when `view_icons` is on at start and the element, style and click functions are found;
+/// it hooks `Avatar`'s render closure (`avatar_render`) and the banner's (`banner_render*`).
 #[cfg(target_arch = "x86_64")]
 fn avatar_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -2918,6 +2918,18 @@ fn avatar_surface(
     // closure only.
     unsafe {
         avatar::add(
+            hooks,
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            shared.clone(),
+            out.clone(),
+        );
+    }
+    // P.1: the profile's banner takes the same click, through the same keys.
+    log.log("banner clicks: on (profile and popout banners)");
+    // SAFETY: as above; `add` puts the hook on the banner's render closures only.
+    unsafe {
+        crate::hooks::banner::add(
             hooks,
             crate::hooks::detour::ProcessMemory,
             builders,

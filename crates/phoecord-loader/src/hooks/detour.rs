@@ -53,6 +53,7 @@ use windows_sys::Win32::System::{
 };
 
 /// Reads of this process's memory that fail instead of faulting.
+#[derive(Clone, Copy)]
 pub struct ProcessMemory;
 
 impl Memory for ProcessMemory {
