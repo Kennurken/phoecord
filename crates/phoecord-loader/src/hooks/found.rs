@@ -537,12 +537,16 @@ pub enum View {
     /// locator is the closure of GPUI's cached component path, which has a render's signature
     /// (`out`, the component's cell, window, cx) and writes an `AnyElement` to `out`.
     Avatar,
+    /// The builder of a profile's roles section, the one function loading "Collapse Roles"
+    /// (P.1): no view render, but its first arguments are a render's (`out`, then the
+    /// `ProfileView`), and it writes the section's element to `out`.
+    ProfileRoles,
     /// `chat::typing::TypingIndicator`, the "… is typing" line under the chat input (2.3.15).
     Typing,
 }
 
 impl View {
-    pub const ALL: [View; 21] = [
+    pub const ALL: [View; 22] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -563,6 +567,7 @@ impl View {
         View::MessageRow,
         View::LayerHost,
         View::Avatar,
+        View::ProfileRoles,
         View::Typing,
     ];
 
@@ -589,6 +594,7 @@ impl View {
             View::MessageRow => "message_row_render",
             View::LayerHost => "layer_host_render",
             View::Avatar => "avatar_render",
+            View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
         }
     }
