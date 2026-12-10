@@ -12,6 +12,21 @@ use crate::{
     locate::{CodePatch, arm64_b, one_decoded},
 };
 
+/// PermissionsViewer's button beside the client's own role pills (P.1): the builder of the
+/// profile's roles section, the one function loading "Collapse Roles" (`profile_roles_render`).
+///
+/// It takes `(out, &ProfileView, profile, cx)` and a fifth argument on the stack, and writes the
+/// section's `AnyElement` (three words) and a flag byte at `+0x18` to `out` (0.1.0.2498
+/// 0x14215c8f2, 0.1.0.2208 0x14b7ff2da). A build whose toggle is split off
+/// ([`expand_roles`]) has no such single builder and misses.
+pub fn roles_section(ix: &Index<'_>) -> Found<usize> {
+    let func = ix.literal(b"Collapse Roles").one("profile roles")?;
+    if ix.isa == (Isa::X86_64 { win64: true }) && func.size() < SPLIT_TOGGLE {
+        return Err("the roles section's toggle is split off its builder".to_owned());
+    }
+    Ok(func.start)
+}
+
 /// The most steps between a value and its use here. The button's branch is 3
 /// steps before the second read on Windows, 1 on Linux x86-64 and 4 on macOS,
 /// and Linux arm64 moves the offset 4 steps before its read.

@@ -80,6 +80,7 @@ pub const NAMES: &[&str] = &[
     "element_image",
     "element_image_source",
     "avatar_render",
+    "profile_roles_render",
     "reaction_add",
     "reaction_command_step",
     "reaction_command_step_twin",
