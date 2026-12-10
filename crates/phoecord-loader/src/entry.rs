@@ -2863,6 +2863,28 @@ fn plugin_menu() -> Option<crate::hooks::profile::ProfileMenu> {
     }))
 }
 
+/// What runs a plugin's menu entry for a click on the role pills button: picked on each click,
+/// in process when this launch runs the plugins, else through the proxy's loader IPC, whose
+/// windows come back through [`relay_windows`].
+#[cfg(target_arch = "x86_64")]
+fn lazy_plugin_menu() -> crate::hooks::profile::ProfileMenu {
+    Box::new(|plugin, entry, click| {
+        // The pipe may wait for the proxy, and the plugin may take its time: never on the UI
+        // thread.
+        let spawned = std::thread::Builder::new()
+            .name("phoecord-profile-menu".into())
+            .spawn(move || match LazyMenu::sink() {
+                Some(sink) => sink.click(plugin, entry, click),
+                None => Logger::from_env().log(&format!(
+                    "profile surface: {plugin} {entry}: no plugins to run it"
+                )),
+            });
+        if let Err(e) = spawned {
+            Logger::from_env().log(&format!("profile surface: no menu thread ({e})"));
+        }
+    })
+}
+
 /// ViewIcons' click on a profile picture (2.4.16) and on a profile's banner (P.1): registered
 /// only when `view_icons` is on at start and the element, style and click functions are found;
 /// it hooks `Avatar`'s render closure (`avatar_render`) and the banner's (`banner_render*`).
@@ -2946,9 +2968,10 @@ fn avatar_surface(
 }
 
 /// PermissionsViewer's button beside the client's own role pills (P.1): registered only when
-/// `permissions_viewer` is on at start, the plugins' menu runner is there (an in-process launch)
-/// and the element, text, style and click functions are found; it hooks the profile's roles
-/// section builder (`profile_roles_render`).
+/// `permissions_viewer` is on at start and the element, text, style and click functions are
+/// found; it hooks the profile's roles section builder (`profile_roles_render`). Its click runs
+/// "View Permissions" in process when this launch runs the plugins, else through the proxy
+/// (#508 on builds without in-process, such as 0.1.0.2498).
 #[cfg(target_arch = "x86_64")]
 fn role_button_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -2962,9 +2985,7 @@ fn role_button_surface(
     if !config.is_enabled("permissions_viewer") {
         return;
     }
-    let Some(menu) = plugin_menu() else {
-        return log.log("role pills button: off (no plugin menu in this launch)");
-    };
+    let menu = lazy_plugin_menu();
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
         let text = scan.element_text().map_err(|e| e.to_string())?;
