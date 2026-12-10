@@ -11,7 +11,7 @@
 
 use crate::{
     Found,
-    index::{Index, Isa, Op, Reg, Step, Value, flow},
+    index::{Func, Index, Isa, Op, Reg, Step, Value, flow},
 };
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -27,13 +27,34 @@ pub struct UserPanel {
     pub wrapper: usize,
 }
 
-/// The user panel render: the one function naming both the `user-panels` stack
-/// and the `user-panel-avatar`, with one caller (the user panel view), so a
-/// shared helper is never taken.
+/// The user panel render: the one function naming the `user-panels` stack
+/// with one caller (the user panel view), so a shared helper is never taken,
+/// and the wrap call below. Stable 2.0.101321 also sets the `user-panels` id
+/// and label in two small builder helpers the render reaches, which make no
+/// such call.
 pub fn user_panels(ix: &Index<'_>) -> Found<UserPanel> {
-    let render = ix.literal(b"user-panels").one("user panel render")?;
-    let callers = render.callers();
-    let count = callers.iter().count();
+    let loaders = ix.literal(b"user-panels");
+    if loaders.is_empty() {
+        return Err("user panel render matched 0 times".to_owned());
+    }
+    let mut found = Vec::new();
+    let mut why = Vec::new();
+    for render in loaders.iter() {
+        match render_parts(ix, render) {
+            Ok(panel) => found.push(panel),
+            Err(err) => why.push(err),
+        }
+    }
+    match found[..] {
+        [panel] => Ok(panel),
+        [] => Err(why.join("; ")),
+        _ => Err(format!("user panel render matched {} times", found.len())),
+    }
+}
+
+/// The render's wrap call and what it reaches, if `render` is the render.
+fn render_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
+    let count = render.callers().iter().count();
     if count != 1 {
         return Err(format!(
             "user panel render {render:?} has {count} callers, not 1"
@@ -127,7 +148,8 @@ fn wrap_call(isa: Isa, steps: &[Step]) -> Result<(usize, usize), String> {
         }
     };
     // Whether the setup leaves `reg` reloaded from the saved slot, directly or
-    // through a callee-saved register Windows arm64 reloads it into earlier.
+    // through a callee-saved register reloaded earlier: Windows arm64, and
+    // x86 Stable 2.0.101321 (`rsi`, some 300 instructions before the call).
     let reloads = |before: &[Step], setup: &[Step], reg: Reg| {
         let reload = |reg| Op::Load {
             reg,
@@ -137,7 +159,7 @@ fn wrap_call(isa: Isa, steps: &[Step]) -> Result<(usize, usize), String> {
         };
         match last_write(setup, reg).map(|(_, op)| op) {
             Some(op) if op == reload(reg) => true,
-            Some(Op::Move { src, .. }) if isa == Isa::Aarch64 => {
+            Some(Op::Move { src, .. }) => {
                 last_write(before, src).map(|(_, op)| op) == Some(reload(src))
             }
             _ => false,

@@ -83,8 +83,28 @@ pub fn captures_for_build(file_version: Option<&str>) -> Option<CaptureLayout> {
     match file_version? {
         "0.1.0.2208" => Some(CAPTURES_2208),
         "0.1.0.2498" => Some(CAPTURES_2498),
-        _ => None,
+        _ => structural_captures(),
     }
+}
+
+/// The layout decoded from the running build's code (`phoecord_sigs::table::settings::captures`)
+/// for a build without a hand-written entry (2.0.101321 and 2.0.101329: the same as 0.1.0.2498's).
+/// Its counted offsets are leaked once.
+fn structural_captures() -> Option<CaptureLayout> {
+    static FOUND: OnceLock<Option<CaptureLayout>> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let c = crate::structural::layouts()?
+            .sidebar_captures
+            .as_ref()
+            .ok()?
+            .clone();
+        (c.len <= CAPTURES_MAX && c.page < c.len && c.weak < c.page).then(|| CaptureLayout {
+            len: c.len,
+            weak: c.weak,
+            page: c.page,
+            counted: Box::leak(c.counted.into_boxed_slice()),
+        })
+    })
 }
 
 /// The largest click closure of any build, for the buffer that holds one.
@@ -692,6 +712,15 @@ pub unsafe fn prepare(
     host: Arc<Host>,
     log: LogFn,
 ) -> Result<(), HookError> {
+    keep_state(sidebar, host, log)?;
+    // SAFETY: forwarded from the caller's contract; `entry` restores every argument register
+    // and jumps to the original with the stack as it was.
+    let hook = unsafe { set.add(list_function as *const (), entry as *const ()) }?;
+    ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    Ok(())
+}
+
+fn keep_state(sidebar: Sidebar, host: Arc<Host>, log: LogFn) -> Result<(), HookError> {
     let state = State {
         log,
         breaker: Breaker::new("settings_sidebar"),
@@ -703,11 +732,168 @@ pub unsafe fn prepare(
             "the settings sidebar hook is already prepared".into(),
         ));
     }
-    // SAFETY: forwarded from the caller's contract; `entry` restores every argument register
-    // and jumps to the original with the stack as it was.
-    let hook = unsafe { set.add(list_function as *const (), entry as *const ()) }?;
-    ORIGINAL.store(hook.original() as usize, Ordering::Release);
     Ok(())
+}
+
+/// The slot the redirected list call (2.0.x) dispatches through: Control Flow Guard's
+/// `__guard_dispatch_icall_fptr`, which checks `rax` and jumps to it.
+static LIST_SLOT: AtomicUsize = AtomicUsize::new(0);
+
+/// [`prepare`] for a build that inlines the list's function into the render (2.0.x): the
+/// section is added at the render's own call of the list's method instead
+/// (`crate::found::SidebarList::Call`). Only keeps the state: [`redirect_list_call`] patches
+/// the call once the other hooks are in.
+pub fn prepare_list_call(sidebar: Sidebar, host: Arc<Host>, log: LogFn) -> Result<(), HookError> {
+    keep_state(sidebar, host, log)
+}
+
+/// `call qword ptr [rip + disp32]`'s slot, read from its six bytes at `site`.
+pub fn call_slot(site: usize, code: [u8; 6]) -> Option<usize> {
+    let [0xFF, 0x15, a, b, c, d] = code else {
+        return None;
+    };
+    let disp = i32::from_le_bytes([a, b, c, d]) as isize;
+    (site + 6).checked_add_signed(disp)
+}
+
+/// The six bytes that replace the slot call at `site`: `call rel32` to `stub`, then a `nop`, so
+/// the callee returns to the `nop` and then to the instruction after the old call.
+pub fn call_patch(site: usize, stub: usize) -> Option<[u8; 6]> {
+    let rel = i32::try_from((stub as i64).checked_sub(site as i64 + 5)?).ok()?;
+    let [a, b, c, d] = rel.to_le_bytes();
+    Some([0xE8, a, b, c, d, 0x90])
+}
+
+/// Points the render's list call at `site` (`call qword ptr [rip + slot]`) to [`list_call_entry`]
+/// through a stub within its reach. Called after [`prepare_list_call`], once every other hook of
+/// the section is installed.
+///
+/// # Safety
+/// `site` must be the list call of this running client's sidebar render
+/// (`crate::found::SettingsSidebar` with `SidebarList::Call`), and [`prepare_list_call`] done.
+pub unsafe fn redirect_list_call(site: usize) -> Result<(), HookError> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    if STATE.get().is_none() {
+        return Err(HookError::Detour(
+            "the settings sidebar list call has no state".into(),
+        ));
+    }
+    let mut code = [0u8; 6];
+    if !ProcessMemory.read(site, &mut code) {
+        return Err(HookError::Detour("the list call cannot be read".into()));
+    }
+    let slot = call_slot(site, code).ok_or_else(|| {
+        HookError::Detour(format!(
+            "the list call is not a call [rip + slot] ({code:02x?})"
+        ))
+    })?;
+    if ProcessMemory
+        .word(slot)
+        .is_none_or(|dispatch| dispatch == 0)
+    {
+        return Err(HookError::Detour(format!(
+            "the list call's slot {slot:#x} holds no function"
+        )));
+    }
+    LIST_SLOT.store(slot, Ordering::Release);
+    let stub = alloc_near(site)
+        .ok_or_else(|| HookError::Detour("no memory within reach of the list call".into()))?;
+    // `jmp qword ptr [rip + 0]` followed by the absolute address.
+    let mut jump = [0u8; 14];
+    jump[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+    jump[6..].copy_from_slice(&(list_call_entry as *const () as u64).to_le_bytes());
+    // SAFETY: `stub` is a fresh read-write-execute page of ours, at least 14 bytes.
+    unsafe { std::ptr::copy_nonoverlapping(jump.as_ptr(), stub as *mut u8, jump.len()) };
+    let patch = call_patch(site, stub)
+        .ok_or_else(|| HookError::Detour("the stub is out of a call's reach".into()))?;
+    let patched = crate::hook::while_suspended(&[site], || {
+        let mut old_protect = 0;
+        // SAFETY: six bytes of the client's code at `site`, made writable for the write and
+        // restored; every other thread is suspended and none is inside the instruction.
+        unsafe {
+            if VirtualProtect(
+                site as *const _,
+                patch.len(),
+                PAGE_EXECUTE_READWRITE,
+                &mut old_protect,
+            ) == 0
+            {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), site as *mut u8, patch.len());
+            let mut tmp = 0;
+            VirtualProtect(site as *const _, patch.len(), old_protect, &mut tmp);
+            FlushInstructionCache(GetCurrentProcess(), site as *const _, patch.len());
+        }
+        true
+    })?;
+    if !patched {
+        return Err(HookError::Detour(
+            "the list call could not be made writable".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Where the redirected list call lands, through the stub: the call's return address is on the
+/// stack and its first stack argument, the list, is 0x28 above it. Five pushes and
+/// `sub rsp, 0x20` keep the stack aligned for the call; every argument register and `rax` (the
+/// method Control Flow Guard's dispatch checks and jumps to) are restored and the dispatch is
+/// jumped to with the stack as the call left it, so the method returns to the call's next byte.
+#[unsafe(naked)]
+unsafe extern "C" fn list_call_entry() {
+    std::arch::naked_asm!(
+        "push rax",
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x20",
+        "mov rcx, qword ptr [rsp + 0x70]",
+        "call {hook}",
+        "add rsp, 0x20",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "pop rax",
+        "mov r11, qword ptr [rip + {slot}]",
+        "jmp qword ptr [r11]",
+        hook = sym on_entry,
+        slot = sym LIST_SLOT,
+    );
+}
+
+/// A read-write-execute page within ±2 GiB of `near` (64 KiB steps, nearest first).
+fn alloc_near(near: usize) -> Option<usize> {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
+    };
+    const STEP: usize = 0x1_0000;
+    const RANGE: usize = 0x7000_0000;
+    let base = near & !(STEP - 1);
+    for k in 1..RANGE / STEP {
+        for addr in [base.checked_sub(k * STEP), base.checked_add(k * STEP)]
+            .into_iter()
+            .flatten()
+        {
+            // SAFETY: plain Win32 call; asking for a fixed address fails harmlessly when taken.
+            let p = unsafe {
+                VirtualAlloc(
+                    addr as *const _,
+                    STEP,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                return Some(p as usize);
+            }
+        }
+    }
+    None
 }
 
 /// The list is the fourth argument. Four pushes and `sub rsp, 0x28` leave the stack aligned for
@@ -795,6 +981,39 @@ fn add_section(state: &State, list: usize) {
 /// A click closure's call, as Windows x64 passes it: the box, the window, the app (and a fourth
 /// register passed through).
 type CallFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
+
+#[cfg(test)]
+mod list_call_tests {
+    use super::{call_patch, call_slot};
+
+    #[test]
+    fn the_slot_of_a_rip_call_is_read_from_its_displacement() {
+        // Stable 2.0.101321: `call qword ptr [rip + 0x176bec91]` at 0x1402f7c79.
+        let code = [0xFF, 0x15, 0x91, 0xEC, 0x6B, 0x17];
+        assert_eq!(call_slot(0x1_402f_7c79, code), Some(0x1_579b_6910));
+        // A negative displacement.
+        let back = [0xFF, 0x15, 0xF0, 0xFF, 0xFF, 0xFF];
+        assert_eq!(call_slot(0x1000, back), Some(0x1000 + 6 - 0x10));
+        // Not a `call [rip + slot]`: a `call rel32`, a `jmp [rip + slot]`.
+        assert_eq!(call_slot(0x1000, [0xE8, 0, 0, 0, 0, 0x90]), None);
+        assert_eq!(call_slot(0x1000, [0xFF, 0x25, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn the_patch_calls_the_stub_and_returns_to_a_nop() {
+        let patch = call_patch(0x1_0000_0000, 0x1_0001_0000).unwrap();
+        assert_eq!(patch[0], 0xE8);
+        assert_eq!(patch[5], 0x90);
+        let rel = i32::from_le_bytes([patch[1], patch[2], patch[3], patch[4]]);
+        assert_eq!(0x1_0000_0000_i64 + 5 + i64::from(rel), 0x1_0001_0000);
+        // Below the call too.
+        let below = call_patch(0x1_0001_0000, 0x1_0000_0000).unwrap();
+        let rel = i32::from_le_bytes([below[1], below[2], below[3], below[4]]);
+        assert_eq!(0x1_0001_0000_i64 + 5 + i64::from(rel), 0x1_0000_0000);
+        // Out of a call's reach.
+        assert_eq!(call_patch(0x1_0000_0000, 0x3_0000_0000), None);
+    }
+}
 
 #[cfg(test)]
 mod stand_in;

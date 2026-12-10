@@ -95,6 +95,21 @@ const NO_POSITION: u8 = 2;
 /// `WM_NCHITTEST` answer "client" and a click reached the switch in it; the byte at 0x4d9
 /// written before did neither.
 const BLOCKS_HITS: usize = 0x4df;
+
+/// [`BLOCKS_HITS`] on the running build: the byte decoded from its code when the group names it
+/// decodes along sit where [`GROUP`] and [`GROUP_HOVER`] say (2.0.101321 and 2.0.101329: `0x4e7`,
+/// the interactivity grew by a word in its tail), else 0.1.0.2498's.
+fn blocks_hits() -> usize {
+    crate::structural::layouts()
+        .and_then(|layouts| layouts.interactivity.as_ref().ok())
+        .filter(|found| {
+            found.group == GROUP
+                && found.group_hover == GROUP_HOVER
+                && found.blocks_hits > GROUP_HOVER_STYLE
+                && found.blocks_hits < 0x600
+        })
+        .map_or(BLOCKS_HITS, |found| found.blocks_hits)
+}
 /// In a `Div`'s interactivity: its group's name, a `SharedString` whose first byte `0xff` is
 /// unset.
 const GROUP: usize = 0x3b8;
@@ -1347,7 +1362,8 @@ impl Builders {
             if block.style.blocks_hits
                 && let Some(styling) = self.styling
             {
-                let hits = ((styling.interactivity)(address(&mut div)) as *mut u8).add(BLOCKS_HITS);
+                let hits =
+                    ((styling.interactivity)(address(&mut div)) as *mut u8).add(blocks_hits());
                 if hits.read() == 0 {
                     hits.write(1);
                 }

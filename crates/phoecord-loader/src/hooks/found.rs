@@ -431,7 +431,8 @@ impl VolumeSite {
         }
     }
 
-    /// How far into the signature's match the instruction starts on `build`; for a site with
+    /// How far into the signature table's match the instruction starts on `build` (a structural
+    /// result is the instruction itself, [`Scan::volume_load`]); for a site with
     /// [`VolumeSite::in_callee`], how far in the `call` to its function starts. Only the stream
     /// slider's fill differs: 0.1.0.2498's pattern has a `mov [rbp+disp32]` between the compare
     /// and the divide (read from both builds with the loader's own opcode check, 2.4.21).
@@ -634,7 +635,25 @@ pub struct SettingsSidebar {
     /// The copies of a row's click: its context and its weak handle.
     pub clone_context_rva: u32,
     pub clone_weak_rva: u32,
+    /// What the `Found` RVA is: the list's function, or the render's own call of the list's
+    /// method where the build inlines that function (2.0.x).
+    pub list: SidebarList,
 }
+
+/// Where the settings sidebar's finished list is caught.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarList {
+    /// The entry of the function the render hands the list to (`settings_sidebar_list`, the list
+    /// in `r9`): an inline hook (0.1.0.2208, 0.1.0.2498).
+    Function,
+    /// The render's `call qword ptr [rip + slot]` (Control Flow Guard's dispatch, the method in
+    /// `rax`) that hands the list to its method, the list in the first stack argument: the call is
+    /// redirected (2.0.x, found structurally as `sidebar_list_call`).
+    Call,
+}
+
+/// `call qword ptr [rip + disp32]`'s opcode, the list call 2.0.x makes.
+pub const CALL_RIP_SLOT: [u8; 2] = [0xFF, 0x15];
 
 /// What `crate::hooks::settings_title` hooks: the `Found` RVA is the settings pane's header, and
 /// this is the function that gives a page's title (2.3.24).
@@ -711,8 +730,10 @@ pub struct ContextMenu {
 /// needs.
 #[derive(Debug, PartialEq, Eq)]
 pub struct MessageMenu {
-    /// Return address of the call that appends the native "Copy Message Link" entry.
-    pub after_anchor_rva: u32,
+    /// Return address of the call that appends the native "Copy Message Link" entry; `None` where
+    /// it is not known (a build without a table whose entries share one push), and the entry is
+    /// told by its element id instead ([`crate::ui::context_menu::MESSAGE_ANCHOR_ID`]).
+    pub after_anchor_rva: Option<u32>,
     /// The `call` of the build function (E8 rel32) in its live caller.
     pub build_call_rva: u32,
 }
@@ -753,11 +774,19 @@ impl Scan<'_> {
     }
 
     fn rva(&self, name: &'static str) -> Result<u32, LocatorError> {
+        self.located(name).map(|(rva, _)| rva)
+    }
+
+    /// [`Scan::rva`], and whether a structural locator found it (`true`) rather than the
+    /// signature table. Names whose table entry points before the place the hook needs
+    /// ([`VolumeSite::offset`], [`AVATAR_CROP_ZOOM_OFFSET`]) are found structurally at the place
+    /// itself, so their offset applies to a table match only.
+    fn located(&self, name: &'static str) -> Result<(u32, bool), LocatorError> {
         let structural = match self.structural.and_then(|s| s.rva(name)) {
             Some(Ok(rva)) if rva >= self.image_len => {
                 return Err(LocatorError::OutOfImage(name, rva));
             }
-            Some(Ok(rva)) => return Ok(rva),
+            Some(Ok(rva)) => return Ok((rva, true)),
             Some(Err(why)) => Some(why),
             None => None,
         };
@@ -773,7 +802,7 @@ impl Scan<'_> {
         if rva >= self.image_len {
             return Err(LocatorError::OutOfImage(name, rva));
         }
-        Ok(rva)
+        Ok((rva, false))
     }
 
     /// Where the `call rel32` at `rva` goes; `None` if there is none there.
@@ -858,12 +887,12 @@ impl Scan<'_> {
         self.rva(USER_BUILDER)
     }
 
-    /// All three places of the message menu hook, or none.
+    /// The message menu hook's push and build call, and its anchor's return address when known.
     pub fn message_menu(&self) -> Result<Found<MessageMenu>, LocatorError> {
         Ok(Found {
             rva: self.rva(MENU_PUSH)?,
             target: MessageMenu {
-                after_anchor_rva: self.rva(MENU_AFTER_ANCHOR)?,
+                after_anchor_rva: self.rva(MENU_AFTER_ANCHOR).ok(),
                 build_call_rva: self.rva(MENU_BUILD_CALL)?,
             },
         })
@@ -1008,17 +1037,53 @@ impl Scan<'_> {
 
     /// The settings sidebar's functions and vtable, or none: a section built with some of them
     /// would hand the client half-made rows.
+    ///
+    /// The list is caught at its function's entry; on a build that inlines that function (2.0.x)
+    /// at the render's call of the list's method, found structurally
+    /// ([`crate::structural::layouts`]'s `sidebar_list_call`).
     pub fn settings_sidebar(&self) -> Result<Found<SettingsSidebar>, LocatorError> {
+        let list_call = crate::structural::layouts().map(|l| l.sidebar_list_call.clone());
+        self.settings_sidebar_with(list_call)
+    }
+
+    /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given.
+    fn settings_sidebar_with(
+        &self,
+        list_call: Option<Result<usize, String>>,
+    ) -> Result<Found<SettingsSidebar>, LocatorError> {
+        let (rva, list) = match self.rva(SIDEBAR_LIST) {
+            Ok(rva) => (rva, SidebarList::Function),
+            Err(missed) => match list_call {
+                Some(Ok(call)) => {
+                    let call = u32::try_from(call)
+                        .map_err(|_| LocatorError::OutOfImage(SIDEBAR_LIST, u32::MAX))?;
+                    if !self.calls_through_slot(call) {
+                        return Err(LocatorError::NotACall(SIDEBAR_LIST, call));
+                    }
+                    (call, SidebarList::Call)
+                }
+                _ => return Err(missed),
+            },
+        };
         Ok(Found {
-            rva: self.rva(SIDEBAR_LIST)?,
+            rva,
             target: SettingsSidebar {
                 row_rva: self.rva(SIDEBAR_ROW)?,
                 row_vtable_rva: self.rva(SIDEBAR_ROW_VTABLE)?,
                 push_rva: self.rva(SIDEBAR_PUSH)?,
                 clone_context_rva: self.rva(SIDEBAR_CLONE_CONTEXT)?,
                 clone_weak_rva: self.rva(SIDEBAR_CLONE_WEAK)?,
+                list,
             },
         })
+    }
+
+    /// Whether a `call qword ptr [rip + disp32]` is at `rva`, inside `.text`.
+    fn calls_through_slot(&self, rva: u32) -> bool {
+        rva.checked_sub(self.text_rva)
+            .map(|at| at as usize)
+            .and_then(|at| self.text.get(at..at.checked_add(6)?))
+            .is_some_and(|code| code[..2] == CALL_RIP_SLOT)
     }
 
     /// The pane's header and the page title function, both or none.
@@ -1175,7 +1240,15 @@ impl Scan<'_> {
     /// One instruction that uses the 200 % volume ceiling. The signature may start before it.
     pub fn volume_load(&self, site: VolumeSite) -> Result<Found<VolumeLoad>, LocatorError> {
         let name = site.signature();
-        let mut rva = self.rva(name)?.saturating_add(site.offset(self.build));
+        let (found, structural) = self.located(name)?;
+        if structural {
+            // The structural locator names the instruction itself (`phoecord_sigs::table::volume`).
+            return Ok(Found {
+                rva: found,
+                target: VolumeLoad { site },
+            });
+        }
+        let mut rva = found.saturating_add(site.offset(self.build));
         if let Some(inside) = site.in_callee(self.build) {
             rva = self
                 .call_target(rva)
@@ -1193,9 +1266,11 @@ impl Scan<'_> {
 
     /// The load of the avatar crop slider's maximum ([`AvatarCropZoom`]).
     pub fn avatar_crop_zoom(&self) -> Result<Found<AvatarCropZoom>, LocatorError> {
-        let rva = self
-            .rva(AVATAR_CROP_ZOOM)?
-            .saturating_add(AVATAR_CROP_ZOOM_OFFSET);
+        let rva = match self.located(AVATAR_CROP_ZOOM)? {
+            // The structural locator names the load itself (`phoecord_sigs::table::volume`).
+            (rva, true) => rva,
+            (rva, false) => rva.saturating_add(AVATAR_CROP_ZOOM_OFFSET),
+        };
         if rva >= self.image_len {
             return Err(LocatorError::OutOfImage(AVATAR_CROP_ZOOM, rva));
         }
@@ -1436,7 +1511,7 @@ mod tests {
             Ok(Found {
                 rva: 0x1010,
                 target: MessageMenu {
-                    after_anchor_rva: 0x1040,
+                    after_anchor_rva: Some(0x1040),
                     build_call_rva: 0x1080,
                 },
             })
@@ -2016,6 +2091,7 @@ mod sidebar_tests {
                     push_rva: 0x1090,
                     clone_context_rva: 0x1050,
                     clone_weak_rva: 0x1060,
+                    list: SidebarList::Function,
                 },
             })
         );
@@ -2023,6 +2099,54 @@ mod sidebar_tests {
             let fewer: Vec<_> = sigs.iter().filter(|s| s.name != name).cloned().collect();
             assert_eq!(find(&fewer, &text), Err(LocatorError::Missing(name)));
         }
+    }
+
+    #[test]
+    fn the_settings_sidebar_takes_the_list_call_where_the_list_function_is_inlined() {
+        // As above, without `settings_sidebar_list`, and a `call [rip + slot]` at 0x1070.
+        let mut text = vec![0xCCu8; 0x100];
+        text[0x20..0x22].copy_from_slice(&[0xAA, 0x22]);
+        text[0x30..0x35].copy_from_slice(&[0xE8, 0xCB, 0x07, 0, 0]);
+        text[0x35..0x37].copy_from_slice(&[0xAA, 0x23]);
+        text[0x40..0x45].copy_from_slice(&[0xE8, 0x4B, 0, 0, 0]);
+        text[0x45..0x47].copy_from_slice(&[0xAA, 0x24]);
+        text[0x50..0x52].copy_from_slice(&[0xAA, 0x25]);
+        text[0x60..0x62].copy_from_slice(&[0xAA, 0x26]);
+        text[0x70..0x76].copy_from_slice(&[0xFF, 0x15, 0x10, 0x20, 0x30, 0x00]);
+        let table = "[build.\"1\"]\n\
+            settings_sidebar_row = { aob = \"AA 22\" }\n\
+            settings_sidebar_row_vtable = { aob = \"E8 ?? ?? ?? ?? AA 23\", rip = 1 }\n\
+            settings_sidebar_push = { aob = \"E8 ?? ?? ?? ?? AA 24\", rip = 1 }\n\
+            settings_sidebar_clone_context = { aob = \"AA 25\" }\n\
+            settings_sidebar_clone_weak = { aob = \"AA 26\" }\n";
+        let set = SignatureSet::parse(table).unwrap();
+        let (_, sigs) = set.select(&version("1")).unwrap();
+        let scan = Scan {
+            sigs,
+            text: &text,
+            text_rva: 0x1000,
+            image_len: 0x2000,
+            structural: None,
+            build: "",
+        };
+        let found = scan.settings_sidebar_with(Some(Ok(0x1070))).unwrap();
+        assert_eq!(found.rva, 0x1070);
+        assert_eq!(found.target.list, SidebarList::Call);
+        assert_eq!(found.target.row_rva, 0x1020);
+        // Not a `call [rip + slot]` there: refused, never patched.
+        assert_eq!(
+            scan.settings_sidebar_with(Some(Ok(0x1060))),
+            Err(LocatorError::NotACall(SIDEBAR_LIST, 0x1060))
+        );
+        // No list call either: the list's own miss.
+        assert_eq!(
+            scan.settings_sidebar_with(Some(Err("inlined".into()))),
+            Err(LocatorError::Missing(SIDEBAR_LIST))
+        );
+        assert_eq!(
+            scan.settings_sidebar_with(None),
+            Err(LocatorError::Missing(SIDEBAR_LIST))
+        );
     }
 
     #[test]

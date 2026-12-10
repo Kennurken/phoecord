@@ -26,6 +26,19 @@ pub struct SettingsPage {
     pub switch_into_any_rva: u32,
 }
 
+impl SettingsPage {
+    /// The functions the structural locator found (`phoecord_sigs::locate::settings_page`), as
+    /// RVAs; `None` when one does not fit in 32 bits.
+    pub fn from_rvas(fns: phoecord_sigs::locate::settings_page::SettingsPageFns) -> Option<Self> {
+        Some(SettingsPage {
+            render_rva: u32::try_from(fns.render).ok()?,
+            switch_row_rva: u32::try_from(fns.switch_row).ok()?,
+            switch_label_rva: u32::try_from(fns.switch_label).ok()?,
+            switch_into_any_rva: u32::try_from(fns.switch_into_any).ok()?,
+        })
+    }
+}
+
 const RENDER_AOBS: [&str; 2] = [
     "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC F8 08 00 00 48 8D AC 24 80 00 00 00 48 C7 85 70 08 00 00 FE FF FF FF 4C 89 8D 90 07 00 00 4C 89 85",
     // 0.1.0.2498 (found by its strings, `set-devmode` and the `*-loading` page names, and masked).

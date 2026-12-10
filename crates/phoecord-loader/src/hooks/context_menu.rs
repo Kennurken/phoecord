@@ -54,6 +54,12 @@ pub enum IdSource {
     /// which takes the user's id by value in `rdx` and the server's in `r9`; a detour on it keeps
     /// them for the click.
     BuilderArgs(usize),
+    /// Discord 2.0.x's server menu: its records ([`layout::RecordShape::SERVER_2_0`]) have no
+    /// handler; a click goes to the menu's id dispatcher at this entry, `fn(&state, _, _, guild_id,
+    /// id_ptr, id_len, cx) -> action` (the id as the fifth and sixth arguments, on the stack; the
+    /// server's id by value in `r9`; `al = 0xff` answers "nothing to do"). A detour on it takes
+    /// PhoeCord's ids and passes the others through.
+    Dispatcher(usize),
 }
 
 /// One menu to hook, as absolute addresses in the running client.
@@ -61,8 +67,11 @@ pub struct MenuTarget {
     pub kind: MenuKind,
     /// Entry of the menu's append helper.
     pub push: usize,
-    /// Return address of the call that appends the native anchor entry.
+    /// Return address of the call that appends the native anchor entry (0: not known).
     pub after_anchor: usize,
+    /// The anchor entry's own element id, which tells it apart where its push's return address
+    /// cannot (Discord 2.0.101329 pushes most message menu entries through one shared tail).
+    pub anchor_id: Option<&'static str>,
     pub ids: IdSource,
     /// The message menu only: leave a deleted message's actions out.
     pub hide: Option<HideDeleted>,
@@ -94,9 +103,14 @@ struct Menu {
     /// Index of its helper detour.
     helper: usize,
     after_anchor: usize,
+    anchor_id: Option<&'static str>,
     closure: Option<ClosureIds>,
     /// The push helper PhoeCord's records are appended with.
     append: usize,
+    /// Its records' shape.
+    shape: layout::RecordShape,
+    /// Whether its clicks come through the id dispatcher ([`IdSource::Dispatcher`]).
+    dispatched: bool,
 }
 
 struct State {
@@ -126,6 +140,8 @@ static MESSAGE: AtomicU64 = AtomicU64::new(0);
 static USER: AtomicU64 = AtomicU64::new(0);
 static USER_GUILD: AtomicU64 = AtomicU64::new(0);
 static USER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The server menu's id dispatcher's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
+static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 /// Menus (by [`kind_index`]) whose first append was logged.
 static APPENDED: AtomicU32 = AtomicU32::new(0);
@@ -137,6 +153,10 @@ const LOG_FIRST_CLICK: u32 = 16;
 const LOG_BUSY: u32 = 32;
 const LOG_NO_IDS: u32 = 64;
 const LOG_FIRST_USER: u32 = 128;
+const LOG_FIRST_PUSH: u32 = 256;
+const LOG_NO_ENTRIES: u32 = 512;
+const LOG_NO_ANCHOR: u32 = 1024;
+const LOG_SECTION: u32 = 2048;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -235,6 +255,7 @@ pub unsafe fn prepare(
     let mut menus = Vec::new();
     let mut build_call = None;
     let mut user_builder = None;
+    let mut dispatcher = None;
     let mut hide = None;
     for t in targets {
         // The detour goes on the function the anchor's call enters. 2498's user menu adds its
@@ -258,6 +279,8 @@ pub unsafe fn prepare(
                 continue;
             }
         };
+        let mut shape = layout::RecordShape::ITEM.sized(item_size);
+        let mut dispatched = false;
         let closure = match t.ids {
             IdSource::BuildCall(site) => {
                 build_call = Some(site);
@@ -269,13 +292,22 @@ pub unsafe fn prepare(
                 user_builder = Some(entry);
                 None
             }
+            IdSource::Dispatcher(entry) => {
+                dispatcher = Some(entry);
+                shape = layout::RecordShape::SERVER_2_0;
+                dispatched = true;
+                None
+            }
         };
         menus.push(Menu {
             kind: t.kind,
             helper: index,
             after_anchor: t.after_anchor,
+            anchor_id: t.anchor_id,
             append: t.push,
             closure,
+            shape,
+            dispatched,
         });
     }
     let state = State {
@@ -309,6 +341,13 @@ pub unsafe fn prepare(
         // relocatable instructions first; the detour passes every argument register on.
         let hook = unsafe { set.add(entry as *const (), user_entry as *const ()) }?;
         USER_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    }
+    if let Some(entry) = dispatcher {
+        // SAFETY: forwarded from the caller's contract: the entry of the server menu's id
+        // dispatcher, whole relocatable instructions first; the detour passes every argument
+        // register and the stack on, or returns "nothing to do" for PhoeCord's own ids.
+        let hook = unsafe { set.add(entry as *const (), dispatch_entry as *const ()) }?;
+        DISPATCH_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(site) = build_call {
         // SAFETY: forwarded from the caller's contract for the build call.
@@ -426,6 +465,86 @@ unsafe extern "C" fn user_entry() {
     );
 }
 
+/// The detour on the server menu's id dispatcher (Discord 2.0.x): hands the chosen element id
+/// (fifth and sixth arguments, `[rsp + 0x28]` and `[rsp + 0x30]` at the entry) and the server's id
+/// (`r9`) to [`on_dispatch`]. For one of PhoeCord's ids it returns `al = 0xff` ("nothing to do",
+/// as the caller tests it) without running the dispatcher; otherwise it jumps to the dispatcher with
+/// every register and the stack as they came. Alignment: four pushes and `0x28`.
+#[unsafe(naked)]
+unsafe extern "C" fn dispatch_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, [rsp + 0x70]",
+        "mov rdx, [rsp + 0x78]",
+        "mov r8, r9",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "test eax, eax",
+        "jnz 2f",
+        "jmp qword ptr [rip + {original}]",
+        "2:",
+        "mov eax, 0xff",
+        "ret",
+        hook = sym on_dispatch,
+        original = sym DISPATCH_ORIGINAL,
+    );
+}
+
+/// The longest element id compared with PhoeCord's (theirs are shorter than an inline id).
+const DISPATCH_ID_MAX: usize = 64;
+
+/// Whether the id at `id_ptr` (`id_len` bytes) is one of PhoeCord's server menu entries; when it
+/// is, sends that entry's click for the server `guild` (1), else 0 and the dispatcher runs.
+extern "C" fn on_dispatch(id_ptr: usize, id_len: usize, guild: u64) -> u32 {
+    let Some(state) = STATE.get() else { return 0 };
+    state.breaker.guard(
+        &state.log,
+        || 0,
+        || {
+            if id_len == 0 || id_len > DISPATCH_ID_MAX {
+                return 0;
+            }
+            let mut id = [0u8; DISPATCH_ID_MAX];
+            let id = &mut id[..id_len];
+            if !ProcessMemory.read(id_ptr, id) {
+                return 0;
+            }
+            let slot = {
+                let slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
+                let ids: Vec<[u8; 16]> = slots.iter().map(|s| s.id).collect();
+                layout::phoecord_entry(id, &ids).and_then(|i| slots.get(i).cloned())
+            };
+            let Some(slot) = slot else { return 0 };
+            once(state, LOG_FIRST_CLICK, || {
+                format!(
+                    "context menu: first click ({}/{}, through the server menu's id dispatcher)",
+                    slot.plugin, slot.entry
+                )
+            });
+            if slot.menu != MenuKind::Server || !layout::plausible_user_id(guild) {
+                once(state, LOG_NO_TARGET, || {
+                    "context menu: a server menu click without the server's id; not sent".into()
+                });
+                return 1;
+            }
+            let click = MenuClick::Server { guild_id: guild };
+            let sink = state.sink.clone();
+            let _ = std::thread::Builder::new()
+                .name("phoecord-menu-click".into())
+                .spawn(move || sink.click(&slot.plugin, &slot.entry, click));
+            1
+        },
+    )
+}
+
 extern "C" fn on_user(user: u64, guild: u64) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
@@ -507,16 +626,154 @@ extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
     if hidden {
         return;
     }
-    let Some(menu) = state
+    // Diagnostics, once: what the first push of the message menu's helper looked like (the
+    // anchor is matched by this return address or by the record's id).
+    if let Some(message) = state
         .menus
         .iter()
-        .find(|m| m.after_anchor == ret && m.helper == helper as usize)
-    else {
+        .find(|m| m.kind == MenuKind::Message && m.helper == helper as usize)
+    {
+        // The ids of the first pushes, to tell a missing anchor from a missing entry list.
+        static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        const SEEN_MAX: usize = 24;
+        if LOGGED.load(Ordering::Relaxed) & LOG_NO_ANCHOR == 0
+            && let Ok(mut seen) = SEEN.try_lock()
+            && seen.len() < SEEN_MAX
+        {
+            seen.push(format!(
+                "{:#x}:{}",
+                ret,
+                last_record_id(&message.shape, vec).unwrap_or_else(|| "-".into())
+            ));
+            if seen.len() == SEEN_MAX {
+                let list = seen.join(" ");
+                once(state, LOG_NO_ANCHOR, || {
+                    format!("context menu: the message helper's first pushes (return:id): {list}")
+                });
+            }
+        }
+        once(state, LOG_FIRST_PUSH, || {
+            format!(
+                "context menu: first push through the message menu's helper (return {ret:#x}, record id {:?}; anchor {:#x} / {:?})",
+                last_record_id(&message.shape, vec),
+                message.after_anchor,
+                message.anchor_id
+            )
+        });
+    }
+    let Some(menu) = state.menus.iter().find(|m| {
+        if m.helper != helper as usize {
+            return false;
+        }
+        if m.after_anchor != 0 && m.after_anchor == ret {
+            return true;
+        }
+        m.anchor_id
+            .is_some_and(|id| last_record_id(&m.shape, vec).as_deref() == Some(id))
+    }) else {
+        // Discord 2.0.x flattens the menu's sections: a separator record is pushed, then the
+        // section's items are copied in with `Vec::extend`, so the anchor's own record never
+        // passes the helper. At a separator's push, the section before it is complete.
+        if let Some(menu) = state
+            .menus
+            .iter()
+            .find(|m| m.helper == helper as usize && m.anchor_id.is_some())
+        {
+            state
+                .breaker
+                .guard(&state.log, || (), || before_separator(state, menu, vec));
+        }
         return;
     };
     state
         .breaker
         .guard(&state.log, || (), || append(state, menu, vec));
+}
+
+thread_local! {
+    /// Set while [`before_separator`] moves a separator: its own pushes are not looked at again.
+    static MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The longest section looked through for the anchor.
+const SECTION_MAX: usize = 64;
+
+/// When the record just pushed into `vec` is a section separator (no element id) and the section
+/// before it holds `menu`'s anchor id: takes the separator off, appends PhoeCord's entries at the
+/// end of that section, and puts the separator back after them. Every record keeps its bytes:
+/// the client's records are only ever moved (copied, then forgotten), as Rust moves them.
+fn before_separator(state: &State, menu: &Menu, vec: usize) {
+    let Some(anchor) = menu.anchor_id else { return };
+    if MOVING.with(std::cell::Cell::get) {
+        return;
+    }
+    let mem = ProcessMemory;
+    let shape = menu.shape;
+    let size = shape.size;
+    let (Some(ptr), Some(len)) = (mem.word(vec + 8), mem.word(vec + 0x10)) else {
+        return;
+    };
+    if len < 2 {
+        return;
+    }
+    let record_at = |i: usize| ptr + i * size;
+    let mut separator = [0u8; ITEM_MAX];
+    let separator = &mut separator[..size];
+    if !mem.read(record_at(len - 1), separator) || shape.id_of(separator).is_some() {
+        return;
+    }
+    let kind = &separator[..8];
+    let mut record = [0u8; ITEM_MAX];
+    let record = &mut record[..size];
+    let mut found = false;
+    for i in (len.saturating_sub(1 + SECTION_MAX)..len - 1).rev() {
+        if !mem.read(record_at(i), record) {
+            return;
+        }
+        if shape.id_of(record).is_none() && record[..8] == *kind {
+            break;
+        }
+        if shape.id_of(record) == Some(anchor) {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return;
+    }
+    once(state, LOG_SECTION, || {
+        format!(
+            "context menu: the {} menu's anchor {anchor:?} is in a flattened section; PhoeCord's entries go at its end",
+            menu.kind.name()
+        )
+    });
+    // SAFETY: `vec` is the client's `Vec<Item>` the helper was just called with on this thread;
+    // its last record is the separator just copied in. The length goes down by one, so the
+    // separator's bytes (kept in `separator`) are no longer the Vec's; `append` then pushes
+    // PhoeCord's records through the client's own helper (which may grow the Vec), and the
+    // separator is pushed back last, moved, not dropped.
+    unsafe { *((vec + 0x10) as *mut usize) = len - 1 };
+    MOVING.with(|m| m.set(true));
+    append(state, menu, vec);
+    // SAFETY: as in `append`: `menu.append` is the push helper `(vec, item)` copying `size`
+    // bytes from `item`.
+    let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(menu.append) };
+    unsafe { push(vec, separator.as_ptr()) };
+    MOVING.with(|m| m.set(false));
+}
+
+/// The element id of the record the append helper just put last in `vec` (`Vec<Item>`:
+/// capacity, pointer, length), when it is an inline one.
+fn last_record_id(shape: &layout::RecordShape, vec: usize) -> Option<String> {
+    let mem = ProcessMemory;
+    let (ptr, len) = (mem.word(vec + 8)?, mem.word(vec + 0x10)?);
+    let at = ptr.checked_add(len.checked_sub(1)?.checked_mul(shape.size)?)?;
+    let mut record = [0u8; ITEM_MAX];
+    let record = &mut record[..shape.size];
+    if !mem.read(at, record) {
+        return None;
+    }
+    shape.id_of(record).map(str::to_owned)
 }
 
 /// When the message menu's build function just appended to `vec` one of the actions a deleted
@@ -577,6 +834,10 @@ fn in_builder(ret: usize) -> bool {
 
 /// The ids of `menu` from its anchor record (`template`), as the click its entries will send.
 fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
+    if menu.dispatched {
+        // The server's id comes with the click, from the dispatcher's arguments.
+        return Some(MenuClick::Server { guild_id: 0 });
+    }
     if menu.kind == MenuKind::User && menu.closure.is_none() {
         let (user, guild) = (
             USER.load(Ordering::Relaxed),
@@ -670,7 +931,12 @@ fn append(state: &State, menu: &Menu, vec: usize) {
         });
     };
     if !shown.iter().any(|s| s.menu == menu.kind) {
-        return;
+        return once(state, LOG_NO_ENTRIES, || {
+            format!(
+                "context menu: the {} menu's anchor was seen, but no plugin has an entry for it (yet)",
+                menu.kind.name()
+            )
+        });
     }
     let mem = ProcessMemory;
     let (Some(ptr), Some(len)) = (mem.word(vec + 8), mem.word(vec + 0x10)) else {
@@ -678,12 +944,24 @@ fn append(state: &State, menu: &Menu, vec: usize) {
             "context menu: the entry Vec is not readable".into()
         });
     };
-    let size = state.item_size;
+    let shape = menu.shape;
+    let size = shape.size;
     let mut template = [0u8; ITEM_MAX];
     let template = &mut template[..size];
     if len == 0 || !mem.read(ptr + (len - 1) * size, template) {
         return once(state, LOG_READ, || {
             "context menu: the native entry record is not readable".into()
+        });
+    }
+    // PhoeCord's label is a static string under the template's label tag word, which the client's
+    // drop reads: on the 2.0.x server menu (no live check of its labels yet) only a borrowed
+    // label (tag 0, `ArcCow::Borrowed`) is copied, so the drop of PhoeCord's records frees nothing.
+    if menu.dispatched && !layout::borrowed_label(&shape, template) {
+        return once(state, LOG_NO_IDS, || {
+            format!(
+                "context menu: the {} menu's anchor label is not a static string; its PhoeCord entries are left out",
+                menu.kind.name()
+            )
         });
     }
     let Some(click) = click_of(menu, template) else {
@@ -694,7 +972,9 @@ fn append(state: &State, menu: &Menu, vec: usize) {
             )
         });
     };
-    if let Ok(mut current) = state.current.lock() {
+    if !menu.dispatched
+        && let Ok(mut current) = state.current.lock()
+    {
         current[kind_index(menu.kind)] = Some(click);
     }
     // SAFETY: `menu.append` is the append helper `push(vec: &mut Vec<Item>, item: *const Item)`,
@@ -708,7 +988,8 @@ fn append(state: &State, menu: &Menu, vec: usize) {
     let look: &[u8] = if menu.kind == MenuKind::User
         && (0..len.min(64)).any(|i| {
             mem.read(ptr + i * size, plain)
-                && layout::record_id(plain)
+                && shape
+                    .id_of(plain)
                     .is_some_and(|id| layout::PLAIN_USER_ENTRIES.contains(&id))
         }) {
         plain
@@ -723,10 +1004,9 @@ fn append(state: &State, menu: &Menu, vec: usize) {
         .iter()
         .filter(|s| s.menu == menu.kind && offered(s, &click))
     {
-        let record = layout::build_record(
+        let record = shape.build(
             look,
-            slot.rc,
-            state.vtable,
+            (slot.rc, state.vtable),
             slot.label.as_ptr() as usize,
             slot.label.len(),
             &slot.id,
@@ -739,7 +1019,7 @@ fn append(state: &State, menu: &Menu, vec: usize) {
     if APPENDED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         // The labels of the section the entries went into, to tell a wrong anchor from a right one.
         let labels: Vec<String> = (0..len.min(24))
-            .map(|i| record_label(ptr + i * size).unwrap_or_else(|| "-".into()))
+            .map(|i| record_label(&shape, ptr + i * size).unwrap_or_else(|| "-".into()))
             .collect();
         (state.log)(&format!(
             "context menu: {n} PhoeCord entr(y/ies) appended to a {} menu section [{}]",
@@ -750,11 +1030,11 @@ fn append(state: &State, menu: &Menu, vec: usize) {
 }
 
 /// The label of the record at `at`, when it has a readable one.
-fn record_label(at: usize) -> Option<String> {
+fn record_label(shape: &layout::RecordShape, at: usize) -> Option<String> {
     let mem = ProcessMemory;
     let (p, n) = (
-        mem.word(at + layout::LABEL_PTR)?,
-        mem.word(at + layout::LABEL_LEN)?,
+        mem.word(at + shape.label_ptr)?,
+        mem.word(at + shape.label_len)?,
     );
     if n == 0 || n > 80 {
         return None;
@@ -916,8 +1196,11 @@ mod tests {
             kind: MenuKind::User,
             helper: 0,
             after_anchor: 0,
+            anchor_id: None,
             append: 0,
             closure: None,
+            shape: layout::RecordShape::ITEM,
+            dispatched: false,
         }
     }
 

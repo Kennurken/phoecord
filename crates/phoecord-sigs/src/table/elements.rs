@@ -1,0 +1,1020 @@
+//! Signature-table names of GPUI's elements as PhoeCord's own UI uses them (its pages' rows, marks
+//! and text fields), found structurally (see [`super`]), and the `Interactivity` offsets the loader
+//! writes into a `Div`.
+//!
+//! On 0.1.0.2498 each value equals the AOB table's. Where the client compiles one function into
+//! several byte-identical copies (`Entity<FieldState>::read`, `cx.new(FieldState::new)`), the AOB
+//! table took the copy one particular caller uses; the locator takes the copy called by a caller of
+//! the same shape, so 2498 gets the very copy, and a newer build the copy its own such caller uses
+//! (any copy behaves the same).
+
+use std::collections::HashMap;
+
+use crate::{
+    Found,
+    index::{Func, Index, Op, Reg, Step, Value},
+    locate::{self, fields::TextFields, gpui::Gpui, gpui_layout::GpuiLayout},
+    one,
+};
+
+/// The panic message `Entity<FieldState>::read` names the type with.
+const FIELD_STATE: &[u8] = b"mana_gpui::field_state::FieldState";
+/// `StyleRefinement::default` writes this `Length` (auto) into each inset and size.
+const NO_LENGTH: u64 = 0xffff_fffe;
+/// A `SharedString`'s first byte when it holds an `Arc<str>`.
+const ARC_STRING: u64 = 0x19;
+/// The longest small function looked at (getters, wrappers).
+const SMALL: usize = 0x100;
+
+/// Every name of this area with its RVA (`rva` turns an address into one), or why it missed.
+pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
+    let mut found: Vec<(String, Found<usize>)> = Vec::new();
+    let mut put = |name: &str, value: Found<usize>| found.push((name.to_owned(), value.map(rva)));
+
+    let gpui = locate::gpui::gpui(ix);
+    let layout = gpui
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|g| locate::gpui_layout::gpui_layouts(ix, g));
+    put(
+        "element_group",
+        gpui.as_ref()
+            .map_err(Clone::clone)
+            .and_then(|g| interactivity_getter(ix, g)),
+    );
+    let default = layout
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|l| style_default(ix, l));
+    put("element_style_default", default.clone());
+    put("element_layout", default);
+    put(
+        "element_click",
+        layout
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|l| click_take(ix, l)),
+    );
+    put(
+        "element_id",
+        gpui.as_ref()
+            .map_err(Clone::clone)
+            .and_then(|g| id_read(ix, g)),
+    );
+
+    let fields = locate::fields::text_fields(ix);
+    let value = fields
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|f| input_value(ix, f));
+    put("element_input_value", value.clone().map(|(value, _)| value));
+    put(
+        "element_input_read",
+        value.and_then(|(value, reads)| input_read(ix, value, &reads)),
+    );
+    put(
+        "element_input_new",
+        fields
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|f| input_new(ix, f)),
+    );
+    put(
+        "modifier_update",
+        modifier_update(ix).map(|update| update.func),
+    );
+    put(
+        "avatar_render",
+        avatar_layout(ix).map(|avatar| avatar.render_closure),
+    );
+    let add = reaction_add(ix);
+    put("reaction_add", add.clone());
+    let steps = add.and_then(|add| reaction_steps(ix, add));
+    put("reaction_command_step", steps.clone().map(|(step, _)| step));
+    put("reaction_command_step_twin", steps.map(|(_, twin)| twin));
+    put(
+        "element_image",
+        layout
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|l| image_new(ix, l)),
+    );
+    put(
+        "element_image_source",
+        layout
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|l| image_builders(ix, l))
+            .map(|i| i.source),
+    );
+    found
+}
+
+/// The client's image element constructor and `ImageSource` from a `&str`
+/// ([`image_builders`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageBuilders {
+    /// `(out, source, id_ptr, id_len)`, naming the element with a `&'static str`.
+    pub new: usize,
+    /// `fn(ptr, len) -> source`.
+    pub source: usize,
+}
+
+/// The constructors of the client's image element: small functions whose one call is
+/// `StyleRefinement::default` (into the frame, then copied to the element's start), which keep
+/// their second argument, the source, past the style in the element. `(start, source offset,
+/// whether the id is the `&'static str` its third and fourth arguments make)`.
+fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, bool)>> {
+    const LONGEST: usize = 0x100;
+    let default = style_default(ix, layout)?;
+    let style = isize::try_from(layout.style.bytes).map_err(|e| e.to_string())?;
+    let (Some(out), Some(source), Some(id), Some(id_len)) =
+        (ix.isa.arg(0), ix.isa.arg(1), ix.isa.arg(2), ix.isa.arg(3))
+    else {
+        return Err("no argument registers".to_owned());
+    };
+    let sp = ix.isa.sp();
+    let frame: Reg = 5;
+    let mut news = Vec::new();
+    for site in ix.call_sites(default) {
+        let Some(func) = ix.function(site).filter(|f| f.size() <= LONGEST) else {
+            continue;
+        };
+        if func.calls() != [default] {
+            continue;
+        }
+        let steps = func.steps();
+        // Where each entry argument is held, through moves.
+        let mut held = [1_u32 << out, 1_u32 << source, 1_u32 << id, 1_u32 << id_len];
+        let mut kept = None;
+        let mut named = [false; 2];
+        for step in &steps {
+            if let Op::Move { dst, src } = step.op {
+                for set in &mut held {
+                    if *set & 1 << src != 0 {
+                        *set |= 1 << dst;
+                    } else {
+                        *set &= !(1 << dst);
+                    }
+                }
+            }
+            if let Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size: 8,
+            } = step.op
+            {
+                if held[1] & 1 << reg != 0 && held[0] & 1 << base != 0 && offset >= style {
+                    kept = Some(offset);
+                }
+                if base == sp || base == frame {
+                    named[0] |= held[2] & 1 << reg != 0;
+                    named[1] |= held[3] & 1 << reg != 0;
+                }
+            }
+        }
+        if let Some(at) = kept {
+            news.push((func.start, at, named == [true, true]));
+        }
+    }
+    news.sort_unstable();
+    news.dedup();
+    Ok(news)
+}
+
+/// The image constructor that names its element with the `&'static str` it is given
+/// (`element_image`); the others take other ids. Its call of `StyleRefinement::default` is at
+/// `+0x4b` on 0.1.0.2498, 2.0.101321 and 2.0.101329 alike (the function is the same there,
+/// instruction for instruction), as `hooks::found`'s `IMAGE_STYLE_CALL` expects.
+pub fn image_new(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    let named = image_news(ix, layout)?
+        .into_iter()
+        .filter(|&(_, _, named)| named)
+        .map(|(start, ..)| start)
+        .collect::<Vec<_>>();
+    one("image element constructor", &named)
+}
+
+/// [`ImageBuilders`]: the image constructor that names its element with the `&'static str` it is
+/// given (`element_image`; the others take other ids), and the function whose result each
+/// caller of that constructor hands it as the source (`element_image_source`).
+pub fn image_builders(ix: &Index<'_>, layout: &GpuiLayout) -> Found<ImageBuilders> {
+    const BEFORE: usize = 8;
+    /// The source's tag for a URI string.
+    const URI: u64 = 5;
+    let new = image_new(ix, layout)?;
+    let (Some(source), Some(first)) = (ix.isa.arg(1), ix.isa.arg(0)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let ret = ix.isa.ret();
+    let len_to = ix.isa.arg(2).ok_or("no third argument register")?;
+    let mut sources = Vec::new();
+    {
+        let ctor = new;
+        for site in ix.call_sites(ctor) {
+            let Some(caller) = ix.function(site) else {
+                continue;
+            };
+            let steps = caller.steps();
+            let Some(at) = steps.iter().position(|step| step.at == site) else {
+                continue;
+            };
+            let window = &steps[at.saturating_sub(BEFORE)..at];
+            let Some(call) = window
+                .iter()
+                .rposition(|step| matches!(step.op, Op::Call(_)))
+            else {
+                continue;
+            };
+            let Op::Call(made) = window[call].op else {
+                continue;
+            };
+            let handed = window[call + 1..].iter().any(|step| {
+                step.op
+                    == Op::Move {
+                        dst: source,
+                        src: ret,
+                    }
+            });
+            // The `&str` maker hands its pointer and length on, one register along, to the
+            // string it builds in its frame before its first call: `(ptr, len)` becomes
+            // `(out, ptr, len)`. Makers from a `String` or an `Arc` take one argument.
+            let from_str = ix.func(made).is_ok_and(|func| {
+                let steps = func.steps();
+                let head = steps
+                    .iter()
+                    .take_while(|step| !matches!(step.op, Op::Call(_)))
+                    .map(|step| step.op)
+                    .collect::<Vec<_>>();
+                // Then it tags the string as the source's URI (5) and converts it: two calls.
+                let tags = steps.iter().any(|step| {
+                    matches!(
+                        step.op,
+                        Op::Store {
+                            value: Value::Imm(URI),
+                            size: 8,
+                            ..
+                        }
+                    )
+                });
+                func.size() <= SMALL
+                    && func.start != ctor
+                    && func.calls().len() == 2
+                    && tags
+                    && head.contains(&Op::Move {
+                        dst: len_to,
+                        src: source,
+                    })
+                    && head.contains(&Op::Move {
+                        dst: source,
+                        src: first,
+                    })
+            });
+            if handed && from_str {
+                sources.push(made);
+            }
+        }
+    }
+    sources.sort_unstable();
+    sources.dedup();
+    Ok(ImageBuilders {
+        new,
+        source: one("ImageSource from a &str", &sources)?,
+    })
+}
+
+/// The per-event keyboard modifier writer ShowAllMessageButtons hooks
+/// (`modifier_update(out, msg, l_param, state) -> out`) and where in `state` it keeps Shift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModifierUpdate {
+    pub func: usize,
+    #[serde(flatten)]
+    pub state: ModifierState,
+}
+
+/// Where `modifier_update` keeps Shift: the argument that points to the window input state and
+/// the Shift-held byte in it. 0.1.0.2498 takes `(out, msg, l_param, state)` (argument 3, Shift
+/// at `+0x1901`); 2.0.101321 and 2.0.101329 take `(state, msg, l_param)` (argument 0, `+0x19e9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModifierState {
+    pub shift: usize,
+    pub state_arg: usize,
+}
+
+/// [`ModifierUpdate`]: the function that opens by asking `GetKeyState` for Control (`0x11`), Alt
+/// (`0x12`), Shift (`0x10`) and the left Windows key (`0x5b`), in that order. The client compiles
+/// it twice, byte for byte the same; the first is taken (the AOB table's on 2498), and the
+/// copies must agree. Shift's byte is where the result of the Shift call is first stored
+/// through the argument that points to the state.
+pub fn modifier_update(ix: &Index<'_>) -> Found<ModifierUpdate> {
+    const HEAD: usize = 32;
+    const KEYS: [u64; 4] = [0x11, 0x12, 0x10, 0x5b];
+    let key = ix.isa.arg(0).ok_or("no first argument register")?;
+    let ret = ix.isa.ret();
+    let asks = |steps: &[Step]| {
+        steps
+            .iter()
+            .filter_map(|step| match step.op {
+                Op::Imm { reg, value } if reg == key => Some(value),
+                _ => None,
+            })
+            .take(KEYS.len())
+            .collect::<Vec<_>>()
+            == KEYS
+    };
+    let shift_of = |func: usize, state: Reg| -> Option<usize> {
+        let steps = ix.func(func).ok()?.steps();
+        let shift_ask = steps.iter().position(|step| {
+            step.op
+                == Op::Imm {
+                    reg: key,
+                    value: 0x10,
+                }
+        })?;
+        // The result moves out of the return register right after the call.
+        let held = steps[shift_ask + 1..]
+            .iter()
+            .take(4)
+            .find_map(|step| match step.op {
+                Op::Move { dst, src } if src == ret => Some(dst),
+                _ => None,
+            })?;
+        let mut states = 1_u32 << state;
+        for step in &steps {
+            if let Op::Move { dst, src } = step.op
+                && states & 1 << src != 0
+            {
+                states |= 1 << dst;
+            }
+            if let Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size: 1,
+            } = step.op
+                && reg == held
+                && states & 1 << base != 0
+            {
+                return usize::try_from(offset).ok();
+            }
+        }
+        None
+    };
+    // Other functions ask for the same keys (a shortcut check); only the writer keeps Shift in
+    // the state one of its arguments points to.
+    // 2498 also writes the event it returns through its out pointer (Shift at `+6`): the state
+    // is the far larger struct, so the highest offset wins.
+    let writer = |func: usize| {
+        (0..4)
+            .filter_map(|state_arg| {
+                let shift = shift_of(func, ix.isa.arg(state_arg)?)?;
+                Some(ModifierUpdate {
+                    func,
+                    state: ModifierState { shift, state_arg },
+                })
+            })
+            .max_by_key(|update| update.state.shift)
+    };
+    let mut found = ix
+        .heads(HEAD, |head| asks(head))
+        .iter()
+        .filter_map(|func| writer(func.start))
+        .collect::<Vec<_>>();
+    found.sort_unstable_by_key(|update| update.func);
+    let first = *found.first().ok_or("modifier_update matched 0 times")?;
+    if found.iter().any(|update| update.state != first.state) {
+        return Err(format!(
+            "modifier_update copies disagree on Shift: {found:x?}"
+        ));
+    }
+    Ok(first)
+}
+
+/// The `Interactivity` offsets the loader writes into a `Div` it builds, read from the client's
+/// "does this element need a hitbox" check, which tests them all in a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InteractivityLayout {
+    /// The byte that stops a hit from reaching what is under (0 unset): `0x4df` on 2498,
+    /// `0x4e7` on 2.0.101321.
+    pub blocks_hits: usize,
+    /// The group name, an `Option<SharedString>` (`0xff` for `None`).
+    pub group: usize,
+    /// The group hover style's group name, the same.
+    pub group_hover: usize,
+}
+
+/// [`InteractivityLayout`]: the function whose head compares, through its first argument, a byte
+/// with 0, the next byte with `0xff`, two group names with `0xff` and the hover style box (at
+/// `hover_slot`, from [`locate::gpui::hover_style`]) with 0.
+pub fn interactivity_layout(ix: &Index<'_>) -> Found<InteractivityLayout> {
+    const HEAD: usize = 24;
+    let gpui = locate::gpui::gpui(ix)?;
+    let layout = locate::gpui_layout::gpui_layouts(ix, &gpui)?;
+    let hover = locate::gpui::hover_style(ix, &gpui, &layout)?.slot;
+    let this = ix.isa.arg(0).ok_or("no first argument register")?;
+    let hover = isize::try_from(hover).map_err(|e| e.to_string())?;
+    let cmps = |head: &[Step]| {
+        head.iter()
+            .filter_map(|step| match step.op {
+                Op::CmpMem {
+                    base,
+                    offset,
+                    size,
+                    value,
+                } if base == this => Some((offset, size, value)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = ix
+        .heads(HEAD, |head| {
+            let cmps = cmps(head);
+            matches!(cmps.first(), Some(&(_, 1, 0))) && cmps.contains(&(hover, 8, 0))
+        })
+        .iter()
+        .filter_map(|func| {
+            let cmps = cmps(&func.steps()[..]);
+            let &(blocks, 1, 0) = cmps.first()? else {
+                return None;
+            };
+            let names = cmps
+                .iter()
+                .filter(|&&(offset, size, value)| {
+                    size == 1 && value == 0xff && offset != blocks + 1
+                })
+                .filter_map(|&(offset, ..)| usize::try_from(offset).ok())
+                .collect::<Vec<_>>();
+            let [group, group_hover] = names[..] else {
+                return None;
+            };
+            Some(InteractivityLayout {
+                blocks_hits: usize::try_from(blocks).ok()?,
+                group,
+                group_hover,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut found = found;
+    found.sort_unstable_by_key(|l| (l.blocks_hits, l.group, l.group_hover));
+    found.dedup();
+    match found[..] {
+        [only] => Ok(only),
+        _ => Err(format!("interactivity layouts: {found:x?}")),
+    }
+}
+
+/// `Div`'s interactivity getter (`element_group`): `Div::style_mut` without its last load. Both
+/// check the element is not taken (and panic through the same call), then load the
+/// interactivity box; `style_mut` loads the style out of it, the getter returns it.
+fn interactivity_getter(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
+    let style_mut = ix.func(gpui.div_style_mut)?;
+    let [panic] = style_mut.calls()[..] else {
+        return Err("Div::style_mut makes more than one call".to_owned());
+    };
+    let ret = ix.isa.ret();
+    let mut want = shape(&style_mut.steps());
+    let through = style_mut
+        .steps()
+        .iter()
+        .position(|step| matches!(step.op, Op::Load { reg, base, .. } if reg == ret && base == ret))
+        .ok_or("Div::style_mut loads nothing out of the box")?;
+    want.remove(through);
+    let mut getters = ix
+        .call_sites(panic)
+        .into_iter()
+        .filter_map(|site| ix.function(site))
+        .filter(|func| func.start != style_mut.start && func.size() <= SMALL)
+        .filter(|func| shape(&func.steps()) == want)
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    getters.sort_unstable();
+    getters.dedup();
+    one("Div interactivity getter", &getters)
+}
+
+/// `steps`' operations with the targets of branches, jumps and calls left out.
+fn shape(steps: &[Step]) -> Vec<Op> {
+    steps
+        .iter()
+        .map(|step| match step.op {
+            Op::Branch(_) => Op::Branch(0),
+            Op::Jump(_) => Op::Jump(0),
+            Op::Call(_) => Op::Call(0),
+            Op::Addr { reg, .. } => Op::Addr { reg, target: 0 },
+            op => op,
+        })
+        .collect()
+}
+
+/// `StyleRefinement::default(out)`: the function whose opening stores auto ([`NO_LENGTH`]) into
+/// each inset and size of the style its first argument points to.
+fn style_default(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    const HEAD: usize = 24;
+    let out = ix.isa.arg(0).ok_or("no first argument register")?;
+    let want = layout
+        .style
+        .inset
+        .iter()
+        .chain(&layout.style.size)
+        .filter_map(|&at| isize::try_from(at).ok())
+        .collect::<Vec<_>>();
+    let defaults = ix
+        .heads(HEAD, |head| {
+            let autos = head
+                .iter()
+                .filter_map(|step| match step.op {
+                    Op::Store {
+                        value: Value::Imm(NO_LENGTH),
+                        base,
+                        offset,
+                        size: 4,
+                    } if base == out => Some(offset),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            want.iter().all(|at| autos.contains(at))
+        })
+        .iter()
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    one("StyleRefinement::default", &defaults)
+}
+
+/// Where `Interactivity::paint` takes a `Div`'s click listeners out (`element_click`): the one
+/// function of `div.rs` that takes listener lists out of an interactivity (each a load of the
+/// length, then the stores of an empty `Vec`: 0, its alignment 8, 0) takes three in a row,
+/// `0x18` bytes apart (mouse down, click, mouse up: `0x2d0`, `0x2e8`, `0x300` on 2498 and
+/// 2.0.101321); the click list is the middle one.
+fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    const BACK: usize = 6;
+    let max = isize::try_from(layout.div.interactivity_size).map_err(|e| e.to_string())?;
+    let sp = ix.isa.sp();
+    let frame: Reg = 5;
+    let mut found = Vec::new();
+    for func in ix.source("div.rs").iter() {
+        let steps = func.flat_steps();
+        let mut takes = Vec::new();
+        for at in 0..steps.len().saturating_sub(2) {
+            #[rustfmt::skip]
+            let (Op::Store {
+                value: Value::Imm(0),
+                base,
+                offset,
+                size: 8,
+            }, Op::Store {
+                value: Value::Imm(8),
+                base: b2,
+                offset: o2,
+                size: 8,
+            }, Op::Store {
+                value: Value::Imm(0),
+                base: b3,
+                offset: o3,
+                size: 8,
+            }) = (steps[at].op, steps[at + 1].op, steps[at + 2].op)
+            else {
+                continue;
+            };
+            if base == sp || base == frame || b2 != base || b3 != base {
+                continue;
+            }
+            if o2 != offset + 8 || o3 != offset + 16 || offset + 0x18 > max {
+                continue;
+            }
+            let site = steps[at.saturating_sub(BACK)..at].iter().find(|step| {
+                matches!(step.op, Op::Load { base: b, offset: o, size: 8, .. } if b == base && o == offset + 16)
+            });
+            if let Some(site) = site {
+                takes.push((offset, site.at));
+            }
+        }
+        if !takes.is_empty() {
+            found.push(takes);
+        }
+    }
+    let [takes] = &found[..] else {
+        return Err(format!("{} functions take listener lists", found.len()));
+    };
+    match takes[..] {
+        [(first, _), (second, site), (third, _)]
+            if second == first + 0x18 && third == second + 0x18 =>
+        {
+            Ok(site)
+        }
+        _ => Err(format!("Interactivity::paint takes {takes:x?}")),
+    }
+}
+
+/// Where layout reads a `Div`'s element id (`element_id`): a load of the interactivity box, a
+/// compare of its id's tag with `0xff` (`None`), a branch and the id's address taken for the
+/// clone, in a function that checks the element is not taken as `Div::style_mut` does. Some builds compile the reader twice (one per element type); the copies must agree on
+/// the id's offset, and the first is taken.
+fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
+    let sp = ix.isa.sp();
+    let frame: Reg = 5;
+    let [panic] = ix.func(gpui.div_style_mut)?.calls()[..] else {
+        return Err("Div::style_mut makes more than one call".to_owned());
+    };
+    let mut readers = ix
+        .call_sites(panic)
+        .into_iter()
+        .filter_map(|site| ix.function(site))
+        .collect::<Vec<_>>();
+    readers.sort_unstable_by_key(|func| func.start);
+    readers.dedup_by_key(|func| func.start);
+    let mut found = Vec::new();
+    for func in &readers {
+        let steps = func.flat_steps();
+        for window in steps.windows(4) {
+            let (
+                Op::Load {
+                    reg, base, size: 8, ..
+                },
+                Op::CmpMem {
+                    base: tested,
+                    offset: id,
+                    size: 1,
+                    value: 0xff,
+                },
+                Op::Branch(_),
+            ) = (window[0].op, window[1].op, window[2].op)
+            else {
+                continue;
+            };
+            if tested != reg || base == sp || base == frame || id <= 0 {
+                continue;
+            }
+            let addressed = matches!(
+                window[3].op,
+                Op::Offset { reg: r, base: b, offset } if r == reg && b == reg && offset == id
+            );
+            if addressed {
+                found.push((window[0].at, id));
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    let ids = found.iter().map(|&(_, id)| id).collect::<Vec<_>>();
+    match found.first() {
+        Some(&(site, _)) if ids.iter().all(|&id| id == ids[0]) => Ok(site),
+        Some(_) => Err(format!("element id readers disagree: {found:x?}")),
+        None => Err("element id reader matched 0 times".to_owned()),
+    }
+}
+
+/// The copies of `Entity<FieldState>::read`: the small functions naming `FieldState` in their
+/// panic that look the entity up in the app's entity map.
+fn field_reads<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Vec<Func<'ix>> {
+    ix.literal(FIELD_STATE)
+        .iter()
+        .filter(|func| func.size() <= SMALL && func.calls().contains(&fields.entity_map_get))
+        .copied()
+        .collect()
+}
+
+/// `FieldState::value` (`element_input_value`), the callee most often called right after a
+/// `FieldState` read, which copies the `SharedString` it last committed: its opening compares
+/// that string's tag, through its second argument, with [`ARC_STRING`]. With the read copies.
+fn input_value<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Found<(usize, Vec<Func<'ix>>)> {
+    let reads = field_reads(ix, fields);
+    let mut next = HashMap::<usize, usize>::new();
+    for read in &reads {
+        for site in ix.call_sites(read.start) {
+            let Some(caller) = ix.function(site) else {
+                continue;
+            };
+            if let Some(&(_, callee)) = caller.calls_at().iter().find(|&&(at, _)| at > site) {
+                *next.entry(callee).or_default() += 1;
+            }
+        }
+    }
+    let mut ranked = next.into_iter().map(|(f, n)| (n, f)).collect::<Vec<_>>();
+    ranked.sort_unstable_by(|a, b| b.cmp(a));
+    let value = match ranked[..] {
+        [(top, value), (second, _), ..] if top > 2 * second => value,
+        [(_, value)] => value,
+        _ => {
+            return Err(format!(
+                "FieldState::value has no clear winner: {ranked:x?}"
+            ));
+        }
+    };
+    let state = ix.isa.arg(1).ok_or("no second argument register")?;
+    let tests_tag = ix.func(value)?.steps().iter().take(8).any(|step| {
+        matches!(
+            step.op,
+            Op::CmpMem {
+                size: 1,
+                value: ARC_STRING,
+                ..
+            }
+        ) || matches!(step.op, Op::Offset { base, .. } if base == state)
+    });
+    if !tests_tag {
+        return Err(format!("{value:#x} does not read a SharedString"));
+    }
+    Ok((value, reads))
+}
+
+/// The first `FieldState` read copy (`element_input_read`) that a small reader calls first, with
+/// the entity at an offset of its second argument and the app in its third, before it hands the
+/// state straight to `value`.
+fn input_read(ix: &Index<'_>, value: usize, reads: &[Func<'_>]) -> Found<usize> {
+    let (Some(first), Some(second), Some(third)) = (ix.isa.arg(0), ix.isa.arg(1), ix.isa.arg(2))
+    else {
+        return Err("no argument registers".to_owned());
+    };
+    let ret = ix.isa.ret();
+    let starts = reads.iter().map(|func| func.start).collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for &read in &starts {
+        for site in ix.call_sites(read) {
+            let Some(reader) = ix.function(site).filter(|f| f.size() <= SMALL) else {
+                continue;
+            };
+            let steps = reader.steps();
+            let calls = steps
+                .iter()
+                .enumerate()
+                .filter_map(|(at, step)| match step.op {
+                    Op::Call(callee) => Some((at, callee)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let [(at_read, r), (at_value, v), ..] = calls[..] else {
+                continue;
+            };
+            if r != read || v != value {
+                continue;
+            }
+            let before = &steps[..at_read];
+            let entity = before.iter().any(|step| {
+                matches!(step.op, Op::Offset { reg, base, offset } if reg == first && base == second && offset > 0)
+            });
+            let app = before.iter().any(|step| {
+                step.op
+                    == Op::Move {
+                        dst: second,
+                        src: third,
+                    }
+            });
+            let handed = steps[at_read + 1..at_value].iter().any(|step| {
+                step.op
+                    == Op::Move {
+                        dst: second,
+                        src: ret,
+                    }
+            });
+            if entity && app && handed {
+                found.push(read);
+            }
+        }
+    }
+    // The copies are one function compiled many times; any behaves the same. The first in the
+    // image is taken, which on 2498 is the AOB table's.
+    found
+        .into_iter()
+        .min()
+        .ok_or_else(|| "Entity<FieldState>::read matched 0 times".to_owned())
+}
+
+/// The copy of `cx.new(FieldState::new)` (`element_input_new`) a small page helper calls first,
+/// building the entity in its frame with the app it loads from its fourth argument. The copies
+/// are the functions of the same size calling the same functions as `text_fields`' own.
+fn input_new(ix: &Index<'_>, fields: &TextFields) -> Found<usize> {
+    let model = ix.func(fields.cx_new_single)?;
+    let calls = model.calls();
+    let first_callee = *calls
+        .first()
+        .ok_or("cx.new(FieldState::new) makes no call")?;
+    let (Some(second), Some(fourth)) = (ix.isa.arg(1), ix.isa.arg(3)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let mut copies = ix
+        .call_sites(first_callee)
+        .into_iter()
+        .filter_map(|site| ix.function(site))
+        .filter(|func| func.size() == model.size() && func.calls() == calls)
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    copies.sort_unstable();
+    copies.dedup();
+    let mut found = Vec::new();
+    for &copy in &copies {
+        for site in ix.call_sites(copy) {
+            let Some(helper) = ix.function(site).filter(|f| f.size() <= SMALL) else {
+                continue;
+            };
+            let steps = helper.steps();
+            let Some(at) = steps.iter().position(|step| matches!(step.op, Op::Call(_))) else {
+                continue;
+            };
+            if steps[at].op != Op::Call(copy) {
+                continue;
+            }
+            let app = steps[..at].iter().any(|step| {
+                step.op
+                    == Op::Load {
+                        reg: second,
+                        base: fourth,
+                        offset: 0,
+                        size: 8,
+                    }
+            });
+            if app {
+                found.push(copy);
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    one("cx.new(FieldState::new) behind a page helper", &found)
+}
+
+/// `mana_gpui::components::avatar::Avatar` as `hooks::avatar` reads it in its cell
+/// (`RefCell<Option<Avatar>>`): the avatar from the cell's second word, its length and its size
+/// byte (an index into the client's table of sides).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarLayout {
+    /// Where the avatar starts in its cell, after the borrow flag (8).
+    pub at: usize,
+    /// The avatar's bytes from there: its first word, then what the closure copies
+    /// (`0x170 + 8` on 0.1.0.2208, `0x178 + 8` on 0.1.0.2498 and 2.0.x).
+    pub len: usize,
+    /// The size byte, from the avatar's start: `+0x176` on 0.1.0.2208, `+0x179` on 0.1.0.2498,
+    /// `+0x17a` on 2.0.101321 and 2.0.101329.
+    pub size_at: usize,
+    /// The closure GPUI's cached component path calls to render one avatar (`avatar_render`),
+    /// `(out, &RefCell<Option<Avatar>>, window, cx) -> out`.
+    pub render_closure: usize,
+}
+
+/// [`AvatarLayout`]: the component render closures take the component out of its cell (the
+/// borrow flag at 0, the `Option`'s first word at 8, `-2` for `None`), copy the rest from `+0x10`
+/// into their frame and call the render with that frame copy. The avatar's render opens by
+/// comparing its size byte with 13 (the sides past the table's), which no other component's
+/// does. Exactly one closure (0.1.0.2498, 2.0.101321 and 2.0.101329 have one each).
+pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
+    const HEAD: usize = 24;
+    const RENDER_HEAD: usize = 32;
+    /// The sides the size byte indexes before the custom ones.
+    const TABLE_SIDES: u64 = 13;
+    let (Some(cell_arg), Some(len_arg)) = (ix.isa.arg(1), ix.isa.arg(2)) else {
+        return Err("no argument registers".to_owned());
+    };
+    let closures = ix.heads(HEAD, |head| {
+        head.iter().any(|step| {
+            matches!(step.op, Op::Load { base, offset: 0, size: 8, .. } if base == cell_arg)
+        }) && head
+            .iter()
+            .any(|step| matches!(step.op, Op::Store { value: Value::Imm(v), offset: 8, size: 8, .. } if v == u64::MAX - 1))
+    });
+    let mut found = Vec::new();
+    for closure in closures.iter() {
+        let steps = closure.steps();
+        let Some(copy) = steps
+            .iter()
+            .enumerate()
+            .find_map(|(at, step)| match step.op {
+                Op::Imm { reg, value }
+                    if reg == len_arg
+                        && steps[at..]
+                            .iter()
+                            .take(3)
+                            .any(|s| matches!(s.op, Op::Call(_))) =>
+                {
+                    Some(value)
+                }
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        let calls = closure.calls();
+        // The first call copies, the second renders.
+        let Some(&render) = calls.get(1) else {
+            continue;
+        };
+        let Ok(render) = ix.func(render) else {
+            continue;
+        };
+        let size_at = render
+            .steps()
+            .iter()
+            .take(RENDER_HEAD)
+            .find_map(|step| match step.op {
+                Op::CmpMem {
+                    base,
+                    offset,
+                    size: 1,
+                    value: TABLE_SIDES,
+                } if base == cell_arg => usize::try_from(offset).ok(),
+                _ => None,
+            });
+        let (Some(size_at), Ok(copy)) = (size_at, usize::try_from(copy)) else {
+            continue;
+        };
+        found.push(AvatarLayout {
+            at: 8,
+            len: copy + 8,
+            size_at,
+            render_closure: closure.start,
+        });
+    }
+    let [layout] = found[..] else {
+        return Err(format!("avatar render closures: {found:x?}"));
+    };
+    if layout.size_at >= layout.len {
+        return Err(format!("avatar size byte past the avatar: {layout:x?}"));
+    }
+    Ok(layout)
+}
+
+/// MessageLogger's `+:emoji:` patch: `PUT /channels/{c}/messages/{m}/reactions/{e}/@me`
+/// (`reaction_add`).
+///
+/// The path builder is the one function loading [`REACTION_PATH`]; its callers are the reaction
+/// requests, and `reaction_add` is the one whose own suffix template is `{}/@me` alone ([`AT_ME`];
+/// the others load the burst one, or a decode error).
+pub fn reaction_add(ix: &Index<'_>) -> Found<usize> {
+    let mut builders = ix
+        .text(REACTION_PATH)
+        .into_iter()
+        .flat_map(|hit| {
+            ix.loaders(hit..hit + 1)
+                .iter()
+                .map(|f| f.start)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    builders.sort_unstable();
+    builders.dedup();
+    let builder = ix.func(one("reaction path builder", &builders)?)?;
+    let at_me = |func: &Func<'_>| {
+        func.loads()
+            .into_iter()
+            .any(|at| ix.image.read(at, AT_ME.len()) == Some(AT_ME))
+    };
+    let adds = builder
+        .callers()
+        .iter()
+        .filter(|func| at_me(func))
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    one("reaction_add", &adds)
+}
+
+/// The reaction path's template in Rust's compact `format_args!` form: a length byte, the piece,
+/// `0xc0` for an argument.
+const REACTION_PATH: &[u8] = b"\x0a/channels/\xc0\x0a/messages/\xc0\x0b/reactions/\xc0";
+/// `reaction_add`'s own suffix template, `{}/@me`, in the same form.
+const AT_ME: &[u8] = b"\xc0\x04/@me\x00";
+
+/// The two copies of the composer command's step that adds a `+:emoji:` reaction
+/// (`reaction_command_step`, `reaction_command_step_twin`; two monomorphs of one generic): the
+/// futures that read the command's `"command"` option and reach `reaction_add` through the
+/// command's toggle, three calls down. The first in the image is the step, the second its twin
+/// (as in 0.1.0.2498's table). 2.0.101321 and 2.0.101329 have no such future: no loader of
+/// `"command"` reaches `reaction_add` within four calls there.
+pub fn reaction_steps(ix: &Index<'_>, add: usize) -> Found<(usize, usize)> {
+    const STEP: usize = 0x1000;
+    const DEPTH: usize = 3;
+    let reaches = |from: usize| {
+        let mut frontier = vec![from];
+        let mut seen = vec![from];
+        for _ in 0..DEPTH {
+            let mut next = Vec::new();
+            for start in frontier {
+                let Ok(func) = ix.func(start) else {
+                    continue;
+                };
+                for callee in func.calls() {
+                    if callee == add {
+                        return true;
+                    }
+                    if !seen.contains(&callee) {
+                        seen.push(callee);
+                        next.push(callee);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        false
+    };
+    let mut steps = ix
+        .literal(b"command")
+        .iter()
+        .filter(|func| func.size() <= STEP && !func.calls().contains(&add))
+        .map(|func| func.start)
+        .filter(|&start| reaches(start))
+        .collect::<Vec<_>>();
+    steps.sort_unstable();
+    steps.dedup();
+    match steps[..] {
+        [step, twin] => Ok((step, twin)),
+        _ => Err(format!("reaction command steps: {steps:x?}")),
+    }
+}

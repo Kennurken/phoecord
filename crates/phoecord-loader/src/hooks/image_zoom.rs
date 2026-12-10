@@ -64,8 +64,22 @@ pub const LAYOUT_2498: ViewerLayout = ViewerLayout {
 pub fn for_build(file_version: Option<&str>) -> Option<ViewerLayout> {
     match file_version? {
         "0.1.0.2498" => Some(LAYOUT_2498),
-        _ => None,
+        _ => structural_layout(),
     }
+}
+
+/// The layout decoded from the running build's code (2.0.x Stable and Canary): the zoom and pan
+/// the viewer's render reads right after their animation ids, the mouse the window's tooltip code
+/// reads. Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
+/// every frame (probe v7); not confirmed live on these builds.
+fn structural_layout() -> Option<ViewerLayout> {
+    let found = crate::structural::layouts()?.viewer_layout.as_ref().ok()?;
+    Some(ViewerLayout {
+        zoom: found.zoom,
+        pan: found.pan,
+        window_mouse: Some(found.window_mouse),
+        zoom_writable: true,
+    })
 }
 
 /// Whether the callback has anything to do on `layout`: today only writing the zoom changes

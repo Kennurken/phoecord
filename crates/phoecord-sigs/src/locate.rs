@@ -85,6 +85,8 @@ pub mod server_tooltip;
 #[cfg(desktop_locators)]
 pub mod settings;
 #[cfg(desktop_locators)]
+pub mod settings_page;
+#[cfg(desktop_locators)]
 pub mod sounds;
 pub mod spotify;
 pub mod staff;

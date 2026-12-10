@@ -132,7 +132,13 @@ pub fn page_byte_for_build(file_version: Option<&str>) -> Option<usize> {
     match file_version? {
         "0.1.0.2208" => Some(0x61f),
         "0.1.0.2498" => Some(0x5bc),
-        _ => None,
+        // Other builds: the byte decoded from the section's own code (2.0.101321: 0x65c,
+        // 2.0.101329: 0x64c).
+        _ => crate::structural::layouts()?
+            .settings_page_byte
+            .as_ref()
+            .ok()
+            .copied(),
     }
 }
 
