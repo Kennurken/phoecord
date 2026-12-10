@@ -134,7 +134,7 @@ Release binaries are not code-signed (no publisher certificate; only `SHA256SUMS
 
 ## 3f. Installing and updating PhoeCord
 
-Which file to install: `PhoeCord_<version>_x64-setup.exe` (Windows), `PhoeCord_<version>_aarch64.dmg` / `_x64.dmg` (Mac), `PhoeCord_<version>_amd64.deb` (`sudo apt install ./<file>`, Debian/Ubuntu/Mint) or `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./<file>`, Fedora/openSUSE). Other Linux distributions use the `phoecord-*-linux-x86_64.tar.gz` archive, which has the CLI only.
+Which file to install: `PhoeCord_<version>_x64-setup.exe` (Windows), `PhoeCord_<version>_aarch64.dmg` (Mac, Apple Silicon only since 0.10.1; an Intel Mac builds from source), `PhoeCord_<version>_amd64.deb` (`sudo apt install ./<file>`, Debian/Ubuntu/Mint) or `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./<file>`, Fedora/openSUSE). Other Linux distributions use the `phoecord-*-linux-x86_64.tar.gz` archive, which has the CLI only.
 
 An installed copy updates itself (2.4.5): it checks GitHub once a day, downloads and verifies the new installer, and installs it at the next start of the window or of `phoecord run`. The window's Settings shows the version and the last update error; `phoecord upgrade` checks now and says what it found. `updates/state.json` in the data folder holds the state (`last_check`, `pending`, `applied`, `error`); deleting the `updates` folder makes the next start check again from scratch.
 
