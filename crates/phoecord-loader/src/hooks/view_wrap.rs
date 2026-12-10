@@ -120,8 +120,13 @@ mod install {
     use std::sync::{Arc, OnceLock};
 
     /// Windows x64: a view's `render(out, self, window, cx)`, which returns what the client's
-    /// function leaves in `rax` (its `out`).
-    pub type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
+    /// function leaves in `rax` (its `out`), and a fifth argument on the stack for a hooked
+    /// function that takes one (the roles section's builder, P.1).
+    ///
+    /// Every detour takes and passes on the fifth: under the Windows x64 convention it is the
+    /// caller's stack word past the four home slots, which is there whether or not the caller
+    /// meant one, and a render of four arguments never reads it.
+    pub type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize) -> usize;
 
     struct Wrap {
         view: View,
@@ -182,6 +187,7 @@ mod install {
         state: usize,
         window: usize,
         cx: usize,
+        fifth: usize,
     ) -> usize {
         let slot = &SLOTS[SLOT];
         // SAFETY: `prepare` stored the trampoline of this slot's target before the detour could
@@ -200,7 +206,7 @@ mod install {
             wrap.run(call, |hook, call| hook.before(call));
         }
         // SAFETY: the client's own call, with the arguments it made it with.
-        let ret = unsafe { original(out, state, window, cx) };
+        let ret = unsafe { original(out, state, window, cx, fifth) };
         if let (Some(wrap), Some(call)) = (wrap, &call) {
             wrap.run(call, |hook, call| hook.after(call));
         }
@@ -367,9 +373,12 @@ mod detour_tests {
                 state: usize,
                 window: usize,
                 cx: usize,
+                fifth: usize,
             ) -> usize {
                 // SAFETY: the test passes a valid buffer.
-                unsafe { (out as *mut usize).write(black_box($base + state + window + cx)) };
+                unsafe {
+                    (out as *mut usize).write(black_box($base + state + window + cx + fifth))
+                };
                 out
             }
         };
@@ -385,8 +394,17 @@ mod detour_tests {
         let at = &raw mut out as usize;
         // The second argument is the view, the third the window.
         // SAFETY: `out` is a valid buffer for every stand-in.
-        let back = unsafe { black_box(render)(at, 1, 2, 3) };
+        let back = unsafe { black_box(render)(at, 1, 2, 3, 0) };
         assert_eq!(back, at);
+        out
+    }
+
+    /// As [`render`], with a fifth argument.
+    fn render_with(render: Render, fifth: usize) -> usize {
+        let mut out = 0usize;
+        let at = &raw mut out as usize;
+        // SAFETY: `out` is a valid buffer for every stand-in.
+        unsafe { black_box(render)(at, 1, 2, 3, fifth) };
         out
     }
 
@@ -418,6 +436,9 @@ mod detour_tests {
                 "b after out=1006 state=1 window=2 cx=3",
             ]
         );
+        // The fifth argument (on the stack) reaches the original through the detour.
+        assert_eq!(render_with(composer, 40), 1046);
+        take(&journal);
         set.uninstall_all().unwrap();
         assert_eq!(render(composer), 1006);
         assert!(take(&journal).is_empty());
