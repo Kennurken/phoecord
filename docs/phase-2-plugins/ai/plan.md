@@ -6,7 +6,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.1. PermissionsViewer / ViewIcons (owner: ken; v1.0)
 
-**Left:** the click on the profile banner and on group DM icons, the button beside the client's own role pills (to find in RE on 0.1.0.2498: the profile banner's element and its click, the group DM header icon, the role pill row's render). Done: the popout's sort-order switch in the user window, saved with the additive `Host::set_setting` (Nanda's review). **Where:** profile. **From:** 2.4.16.
+**Left:** the click on the profile banner (PR #505) and on group DM icons (to find in RE on 0.1.0.2498: the group DM header icon). Done: the button beside the client's own role pills (`hooks::role_button` on the roles section's builder, not checked live); the popout's sort-order switch in the user window, saved with the additive `Host::set_setting` (Nanda's review). **Where:** profile. **From:** 2.4.16.
 
 ### P.2. MutualGroupDMs (owner: ken; v1.0)
 
