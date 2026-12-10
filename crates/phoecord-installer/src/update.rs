@@ -378,6 +378,8 @@ pub enum Refused {
     /// This build carries no usable [`UPDATE_KEY`].
     NoKey,
     NoAsset(String),
+    /// An Intel Mac and the release has no `_x64.dmg`: releases since 0.10.1 are Apple Silicon only.
+    NoIntelMac,
     NoSums,
     NoSignature,
     /// The signature is malformed, made with another key, or does not match `SHA256SUMS`.
@@ -398,6 +400,11 @@ impl std::fmt::Display for Refused {
                 write!(f, "{SUMS_SIG} was made for another release ({c:?})")
             }
             Refused::NoAsset(n) => write!(f, "the release has no {n}"),
+            Refused::NoIntelMac => write!(
+                f,
+                "macOS Intel builds are no longer published (Apple Silicon only); \
+                 build PhoeCord from source to keep up to date"
+            ),
             Refused::NoSums => write!(f, "the release has no {SUMS}"),
             Refused::NotListed(n) => write!(f, "{n} is not listed in {SUMS}"),
             Refused::Mismatch(n) => write!(f, "{n} does not match its line in {SUMS}"),
@@ -522,11 +529,15 @@ impl<'a> Updater<'a> {
         {
             return Ok(Checked::Ready(p.clone()));
         }
-        let asset = rel
-            .assets
-            .iter()
-            .find(|a| a.name == name)
-            .ok_or_else(|| Refused::NoAsset(name.clone()))?;
+        let Some(asset) = rel.assets.iter().find(|a| a.name == name) else {
+            let intel_mac = matches!(self.kind, Kind::MacApp { .. }) && self.arch != "aarch64";
+            return Err(if intel_mac {
+                Refused::NoIntelMac
+            } else {
+                Refused::NoAsset(name.clone())
+            }
+            .into());
+        };
         let sums = rel
             .assets
             .iter()
@@ -1354,7 +1365,9 @@ mod tests {
         let mac = Kind::MacApp {
             app: PathBuf::from("/Applications/PhoeCord.app"),
         };
-        let e = updater(t.path(), mac, &f).check(1, true).unwrap_err();
+        let mut u = updater(t.path(), mac, &f);
+        u.arch = "aarch64".into();
+        let e = u.check(1, true).unwrap_err();
         assert!(matches!(
             e.downcast_ref::<Refused>(),
             Some(Refused::NoAsset(_))
@@ -1390,6 +1403,24 @@ mod tests {
             e.downcast_ref::<Refused>(),
             Some(Refused::NotListed(_))
         ));
+    }
+
+    #[test]
+    fn an_intel_mac_is_told_that_intel_builds_stopped() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"x", None);
+        let mac = Kind::MacApp {
+            app: PathBuf::from("/Applications/PhoeCord.app"),
+        };
+        let mut u = updater(t.path(), mac, &f);
+        u.arch = "x86_64".into();
+        let e = u.check(1, true).unwrap_err();
+        assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::NoIntelMac));
+        let text = format!("{e:#}");
+        assert!(text.contains("Intel") && text.contains("from source"));
+        // Kept for the Settings line, and not asked again before the next daily check.
+        assert_eq!(u.state().error.as_deref(), Some(text.as_str()));
+        assert!(matches!(u.check(2, false), Ok(Checked::NotDue)));
     }
 
     #[test]
