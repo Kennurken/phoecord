@@ -25,8 +25,11 @@
 //! the client's queue is read by `GetMessage`/`PeekMessage` (so the hook sees it) and whether a
 //! mouse move makes the viewer render are the two things to confirm.
 //!
-//! What [`crate::ui::image_zoom`] lists as not wired (a held button, the lens) stays so: the
-//! callback passes `held: false`, and a lens asked for is not drawn.
+//! The lens: while the left button is held in the client's focused window (`GetAsyncKeyState`
+//! on the render's thread, [`crate::lens_window::left_held_here`]), the render passes
+//! `held: true`; the wheel then sizes the lens (the message hook takes it with only the left
+//! button down), and the lens the session asks for is armed in [`crate::lens_window`], a window
+//! of PhoeCord's own that follows the cursor until the button is let go. Not run live yet.
 
 use crate::hooks::guard::LogFn;
 use crate::hooks::theme::MemoryWrite;
@@ -205,12 +208,22 @@ impl<M: MemoryWrite + Send + Sync + 'static> ViewHook for ViewerZoom<M> {
             seen.wheel = inbox.take(now);
             inbox.rendered(now);
         }
+        let held = crate::lens_window::left_held_here();
+        seen.held = held.is_some();
         let decision = self.session.lock().unwrap_or_else(|e| e.into_inner()).step(
             &self.settings,
             call.state,
             &seen,
         );
-        // `decision.lens` is not drawn: no element of PhoeCord's own over the viewer yet.
+        match (decision.lens, held) {
+            (Some(lens), Some(dpi)) => crate::lens_window::show(crate::lens_window::Spec {
+                side: crate::lens_window::physical(lens.rect.width, dpi),
+                magnification: lens.magnification,
+                square: lens.square,
+                nearest: lens.nearest,
+            }),
+            _ => crate::lens_window::hide(),
+        }
         self.apply(call, &decision);
     }
 }
@@ -269,8 +282,9 @@ pub mod message_hook {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CallNextHookEx, HC_ACTION, MSG, PM_REMOVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
         };
-        // MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2.
-        const BUTTONS: usize = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
+        // MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2: with one of these held the wheel
+        // stays the client's. The left button (`MK_LBUTTON`) is the lens's: the wheel sizes it.
+        const BUTTONS: usize = 0x0002 | 0x0010 | 0x0020 | 0x0040;
         let removed = wparam == PM_REMOVE as usize;
         if code == HC_ACTION as i32 && removed && lparam != 0 {
             let msg = lparam as *mut MSG;

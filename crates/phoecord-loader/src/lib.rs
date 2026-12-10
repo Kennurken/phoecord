@@ -73,6 +73,9 @@ pub mod net;
 #[cfg(any(feature = "dll", feature = "player"))]
 pub mod download;
 
+/// ImageZoom's lens over the client's viewer (2.3.18).
+#[cfg(feature = "dll")]
+pub mod lens_window;
 /// PictureInPicture's window: a message's video in a small window over the others (2.3.18).
 /// In the DLL for the in-process transport, and with `player` in the CLI for the proxy's.
 #[cfg(any(feature = "dll", feature = "player"))]

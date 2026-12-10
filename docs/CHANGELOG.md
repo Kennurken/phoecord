@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- 2.3.18: ImageZoom's lens. Holding the left button in the client's media viewer shows the picture under the cursor enlarged, as Vencord's lens does (`zoom`, `size`, `square`, `nearestNeighbour`; the wheel sizes it while the button is held). Phoenix's viewer has no element of PhoeCord's own, so the lens is a small click-through window that follows the cursor and shows the screen under it, left out of screen capture (Windows 10 2004 or later; elsewhere no lens). Tested on stand-ins and the Windows type-check; not run on Phoenix (2.5.1).
+
 ## [0.10.1] - 2026-12-10
 
 A PC with no Discord now gets Discord Phoenix from PhoeCord's first screen instead of a link to the ordinary Discord. New on Phoenix: ViewIcons opens a profile's banner, PermissionsViewer has its button beside a member's roles, StreamerModeOnStream really switches streamer mode, FavoriteEmojiFirst puts your favourite emoji first, ShikiCodeblocks colours the client's own code block and PinDMs keeps a closed pinned DM in the list. Fixed: MutualGroupDMs shows again, the toolbox button and ViewIcons' avatar click no longer take each other's clicks, and a launch no longer starts Phoenix on the proxy while PhoeCord's certificate is untrusted. None of the new on-screen parts is checked live yet (2.5.1).

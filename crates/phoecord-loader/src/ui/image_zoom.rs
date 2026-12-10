@@ -26,11 +26,11 @@
 //! instead of the client (whose own wheel would pan a zoomed picture, and Ctrl+wheel zoom up to
 //! 2.5), and the next render zooms by it.
 //!
-//! **Not wired yet** (what the decisions are ready for):
-//! - **holding the mouse**: whether `Viewer`'s drag fields say a button is down now (they stay
-//!   set after a release) is not known, so the hook passes `held: false` and no lens is asked for;
-//! - the **lens**: drawing it needs an element of PhoeCord's own over the viewer, holding the
-//!   picture scaled by [`Lens::magnification`]; [`Lens`] has where and how, nothing draws it;
+//! **Holding the left button** in the viewer shows the **lens**: the hook reads the button on
+//! the render's thread, and `lens_window` draws the [`Lens`] asked for in a window of PhoeCord's
+//! own over the client (the screen under the cursor, enlarged by [`Lens::magnification`]).
+//!
+//! **Not wired yet**:
 //! - **saving** the values to `config.toml`: `saveZoomValues` keeps them for the run only.
 
 use phoecord_transport::config::Config;
@@ -159,8 +159,8 @@ pub const VIEWER_WINDOW_MS: u64 = 1000;
 ///
 /// The hook asks [`WheelInbox::offer`] on every `WM_MOUSEWHEEL` and keeps the message from the
 /// client when it says so (the client would pan as well); the render asks [`WheelInbox::take`].
-/// With a mouse button held the wheel stays the client's: Vencord sizes the lens then, and no
-/// lens is drawn yet.
+/// With a button other than the left held the wheel stays the client's; with the left one held
+/// it is taken, and the render sizes the lens by it, as Vencord does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelInbox {
     /// When the viewer last rendered, ms on the caller's clock.
