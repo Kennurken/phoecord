@@ -163,12 +163,31 @@ pub fn wanted(cfg: &Config) -> Vec<Patch> {
 /// shift `+0xe71`, win `+0xe72`, all written together. 0.1.0.2498 (static, 2.4.21): the function
 /// is the same instruction for instruction (`phoecord-recon/tools/dispdiff.py`, shape 1.0) and
 /// every displacement of the state moved by `0x1090`, so ctrl is `+0x18ff` and shift `+0x1901`.
+///
+/// Any other build: the byte decoded from its own code ([`structural_modifier_state`]):
+/// `+0x19e9` on 2.0.101321 and 2.0.101329, whose function takes the state first.
 pub fn shift_offset_for_build(file_version: Option<&str>) -> Option<usize> {
     match file_version? {
         "0.1.0.2208" => Some(0xe71),
         "0.1.0.2498" => Some(0x1901),
-        _ => None,
+        _ => structural_modifier_state().map(|state| state.shift),
     }
+}
+
+/// The argument of `modifier_update` that points to the window input state: the fourth on
+/// 0.1.0.2208 and 0.1.0.2498 (`(out, msg, l_param, state) -> out`), the first on 2.0.x
+/// (`(state, msg, l_param)`), decoded for the running build when the Shift byte decoded along is
+/// `shift_at`.
+pub fn state_arg_for(shift_at: usize) -> usize {
+    structural_modifier_state()
+        .filter(|state| state.shift == shift_at)
+        .map_or(3, |state| state.state_arg)
+}
+
+/// Where the running build's `modifier_update` keeps Shift, when it was decoded and plausible.
+fn structural_modifier_state() -> Option<phoecord_sigs::table::elements::ModifierState> {
+    let state = *crate::structural::layouts()?.modifier_state.as_ref().ok()?;
+    (state.state_arg < 4 && (0x100..0x10000).contains(&state.shift)).then_some(state)
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -264,13 +283,20 @@ mod install {
         // Stored before the set is installed, so the detour never runs without it.
         MODIFIER_ORIGINAL.store(hook.original() as usize, Ordering::Release);
         SHIFT_AT.store(shift_at, Ordering::Release);
+        STATE_ARG.store(super::state_arg_for(shift_at), Ordering::Release);
         Ok(())
     }
+
+    /// Which of the four argument registers carries the window input state
+    /// ([`state_arg_for`](super::state_arg_for)), set once in [`prepare_show_buttons`].
+    static STATE_ARG: AtomicUsize = AtomicUsize::new(3);
 
     /// Runs the client's own modifier-state writer unchanged, then forces the Shift-held byte
     /// it just wrote to `1`. The byte is read generically by GPUI's hover/conditional-style
     /// machinery (not by one message-row function), so this makes the engine always believe
-    /// Shift is held.
+    /// Shift is held. The four argument registers and the return register pass through as they
+    /// are, so the same detour covers 2.0.x's `(state, msg, l_param)` writer; the state is the
+    /// argument [`STATE_ARG`] names.
     unsafe extern "C-unwind" fn shift_always_held(
         out: *mut u32,
         msg: u32,
@@ -283,6 +309,12 @@ mod install {
             unsafe { std::mem::transmute(MODIFIER_ORIGINAL.load(Ordering::Acquire)) };
         // SAFETY: as above; `out` and `state` are the caller's, untouched here.
         let ret = unsafe { original(out, msg, l_param, state) };
+        let state = match STATE_ARG.load(Ordering::Acquire) {
+            0 => out.cast::<u8>(),
+            3 => state,
+            // A state in the message or `l_param` register is no pointer this detour can trust.
+            _ => std::ptr::null_mut(),
+        };
         if !state.is_null() {
             // SAFETY: `state` is the client's own window input state, large enough that the
             // original just wrote to it at this same offset (the other three modifier bytes

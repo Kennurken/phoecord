@@ -15,9 +15,12 @@ use phoecord_sigs::{
 };
 use std::path::Path;
 
-/// The names of the transport's targets, printed with their RVAs.
+/// The names printed with their RVAs or values: the transport's targets, the table names found
+/// structurally and the layouts.
 fn is_target(name: &str) -> bool {
     phoecord_sigs::targets::NAMES.contains(&name)
+        || phoecord_sigs::table::NAMES.contains(&name)
+        || phoecord_sigs::table::LAYOUT_NAMES.contains(&name)
 }
 
 pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
@@ -37,11 +40,53 @@ pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
         anyhow::bail!(tf(l10n, "cli-sigs-not-windows", &[("path", &path)]));
     }
     let ix = Index::new(image, Isa::X86_64 { win64: true });
-    let (found, _) = check::desktop(image, &ix);
+    let (found, targets) = check::desktop(image, &ix);
     for line in lines(&found, addresses, l10n) {
         println!("{line}");
     }
-    if found.iter().any(|(_, r)| r.is_err()) {
+    // What a build without a signature table of its own gets (Discord 2.0.x Stable and Canary):
+    // the layouts the hooks read and the table names found from code. A missed layout is printed
+    // like a missed locator, so the build watch lists it too.
+    let layouts = targets
+        .layouts
+        .report()
+        .into_iter()
+        .map(|(name, r)| (name.to_owned(), r))
+        .collect::<Vec<_>>();
+    println!("{}", l10n.t("cli-sigs-layouts"));
+    for line in rows(&layouts, addresses, l10n) {
+        println!("{line}");
+    }
+    let table = targets
+        .table
+        .iter()
+        .map(|(name, r)| {
+            (
+                name.clone(),
+                r.as_ref()
+                    .map(|rva| format!("{rva:#010x}"))
+                    .map_err(Clone::clone),
+            )
+        })
+        .collect::<Vec<_>>();
+    println!(
+        "{}",
+        tf(
+            l10n,
+            "cli-sigs-table",
+            &[
+                (
+                    "found",
+                    &table.iter().filter(|(_, r)| r.is_ok()).count().to_string()
+                ),
+                ("total", &table.len().to_string()),
+            ],
+        )
+    );
+    for line in rows(&table, addresses, l10n) {
+        println!("{line}");
+    }
+    if found.iter().chain(&layouts).any(|(_, r)| r.is_err()) {
         anyhow::bail!(l10n.t("cli-sigs-failed"));
     }
     Ok(())
@@ -49,12 +94,29 @@ pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
 
 /// One row per locator, then the summary. Without `addresses` a row is its name and status only.
 fn lines(found: &[check::Line], addresses: bool, l10n: &Localizer) -> Vec<String> {
+    let mut out = vec![l10n.t("cli-sigs-head")];
+    out.extend(rows(found, addresses, l10n));
+    let ok = found.iter().filter(|(_, r)| r.is_ok()).count();
+    out.push(tf(
+        l10n,
+        "cli-check-summary",
+        &[
+            ("found", &ok.to_string()),
+            ("total", &found.len().to_string()),
+        ],
+    ));
+    out
+}
+
+/// One row each: name and status, with the RVAs of the transport's targets, the layouts and the
+/// table names (and every miss's reason) when `addresses`.
+fn rows(found: &[check::Line], addresses: bool, l10n: &Localizer) -> Vec<String> {
     let width = found
         .iter()
         .map(|(n, _)| n.chars().count())
         .max()
         .unwrap_or(0);
-    let mut out = vec![l10n.t("cli-sigs-head")];
+    let mut out = Vec::new();
     for (name, result) in found {
         let detail = match result {
             Ok(rvas) if addresses && is_target(name) => {
@@ -67,15 +129,6 @@ fn lines(found: &[check::Line], addresses: bool, l10n: &Localizer) -> Vec<String
         };
         out.push(format!("  {name:<width$}  {detail}"));
     }
-    let ok = found.iter().filter(|(_, r)| r.is_ok()).count();
-    out.push(tf(
-        l10n,
-        "cli-check-summary",
-        &[
-            ("found", &ok.to_string()),
-            ("total", &found.len().to_string()),
-        ],
-    ));
     out
 }
 

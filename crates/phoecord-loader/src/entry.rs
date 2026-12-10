@@ -662,7 +662,11 @@ fn install_context_menus(
             Ok(f) => targets.push(MenuTarget {
                 kind: MenuKind::Message,
                 push: base + f.rva as usize,
-                after_anchor: base + f.target.after_anchor_rva as usize,
+                after_anchor: f
+                    .target
+                    .after_anchor_rva
+                    .map_or(0, |rva| base + rva as usize),
+                anchor_id: Some(crate::ui::context_menu::MESSAGE_ANCHOR_ID),
                 ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
                 hide: hide_deleted_actions(log, &scan, f.rva, base),
             }),
@@ -686,14 +690,32 @@ fn install_context_menus(
                         }
                     },
                 },
+                // Discord 2.0.x's server menu: entries without a handler of their own, clicks
+                // through the menu's id dispatcher (`phoecord-sigs` finds it only there).
+                (MenuKind::Server, closure) => match structural()
+                    .and_then(|s| s.rva("server_menu_dispatch"))
+                    .and_then(Result::ok)
+                    .filter(|&rva| rva < scan.image_len)
+                {
+                    Some(rva) => IdSource::Dispatcher(base + rva as usize),
+                    None => match closure {
+                        Some(c) => IdSource::Closure(c),
+                        None => continue,
+                    },
+                },
                 (_, Some(c)) => IdSource::Closure(c),
                 (_, None) => continue,
+            };
+            let anchor_id = match ids {
+                IdSource::Dispatcher(_) => Some(layout::SERVER_ANCHOR_ID),
+                _ => None,
             };
             match scan.context_menu(kind) {
                 Ok(f) => targets.push(MenuTarget {
                     kind,
                     push: base + f.rva as usize,
                     after_anchor: base + f.target.after_anchor_rva as usize,
+                    anchor_id,
                     ids,
                     hide: None,
                 }),
@@ -788,6 +810,29 @@ fn layouts_adapted(v: &version::ClientVersion) -> Result<(), String> {
 /// instruction and the `200.0` it loads before it writes anything.
 const CHECKED_BUILDS: &[&str] = &["0.1.0.2208", "0.1.0.2498"];
 
+/// [`build_checked`] for a build with a signature table (`sigs` not empty). A build without one
+/// (2.0.x) passes when the structural locators ran and found every one of `names`: the hooks this
+/// gates find their places by code shape (`phoecord_sigs::table`) and check each instruction and
+/// the constant it loads before they write anything, so they need no list of checked builds.
+fn checked_or_structural(
+    v: &version::ClientVersion,
+    sigs: &[signatures::Signature],
+    names: &[&str],
+) -> Result<(), String> {
+    if !sigs.is_empty() || build_checked(v).is_ok() {
+        return build_checked(v);
+    }
+    let found = structural().ok_or("no signature table and no structural result for this build")?;
+    for name in names {
+        match found.rva(name) {
+            Some(Ok(_)) => {}
+            Some(Err(why)) => return Err(format!("{name}: {why}")),
+            None => return Err(format!("{name}: no structural locator")),
+        }
+    }
+    Ok(())
+}
+
 /// `Err(why)` when `v`'s build is not one of [`CHECKED_BUILDS`].
 fn build_checked(v: &version::ClientVersion) -> Result<(), String> {
     match v.file_version.as_deref() {
@@ -836,7 +881,18 @@ fn find_settings_page(
     };
     crate::locators::settings_page::find(&image)
         .map(|f| f.value)
-        .map_err(|e| e.to_string())
+        .or_else(|aob| {
+            // Discord 2.0.x: the masked AOBs miss; the structural locator finds the same functions
+            // (equal to them on 0.1.0.2498).
+            let fns = structural()
+                .ok_or_else(|| aob.to_string())?
+                .targets
+                .settings_page
+                .clone()
+                .map_err(|why| format!("{aob}; structurally: {why}"))?;
+            crate::locators::settings_page::SettingsPage::from_rvas(fns)
+                .ok_or_else(|| format!("{aob}; structurally: an rva does not fit"))
+        })
 }
 
 /// What stands behind PhoeCord's switches: one for the process, shared by the settings page and
@@ -977,10 +1033,14 @@ fn install_settings_page(
         let abs = |rva: u32| base + rva as usize;
         // Both hooks go on the running code; another DLL's patch at their entry is chained onto
         // when it is a plain jump, and anything else leaves the section off.
-        for (what, rva) in [
-            ("user settings section render", found.render_rva),
-            ("settings sidebar list", sidebar.rva),
-        ] {
+        // A list call (2.0.x) is checked as a `call [rip + slot]` by the scan and redirected,
+        // not hooked at an entry.
+        let list_call = sidebar.target.list == crate::hooks::found::SidebarList::Call;
+        let entries = [
+            Some(("user settings section render", found.render_rva)),
+            (!list_call).then_some(("settings sidebar list", sidebar.rva)),
+        ];
+        for (what, rva) in entries.into_iter().flatten() {
             if let Err(e) = check_entry(text, v.text_rva, abs(rva), rva, what) {
                 log.log(&format!("settings page: off ({e})"));
                 return false;
@@ -1212,9 +1272,32 @@ fn install_settings_page(
                         if diag::sidebar() == Mode::Off {
                             return Ok(());
                         }
-                        settings_sidebar::prepare(&mut set, abs(sidebar.rva), rows, host, hook_log)
+                        if list_call {
+                            settings_sidebar::prepare_list_call(rows, host, hook_log)
+                        } else {
+                            settings_sidebar::prepare(
+                                &mut set,
+                                abs(sidebar.rva),
+                                rows,
+                                host,
+                                hook_log,
+                            )
+                        }
                     })
                     .and_then(|()| set.install_all())
+                    // The list call is patched last, once the page it opens is hooked.
+                    .and_then(|()| {
+                        if list_call && diag::sidebar() != Mode::Off {
+                            log.log(&format!(
+                                "settings sidebar: list caught at the render's call (rva {:#x}), \
+                                 the build inlines the list's function",
+                                sidebar.rva
+                            ));
+                            settings_sidebar::redirect_list_call(abs(sidebar.rva))
+                        } else {
+                            Ok(())
+                        }
+                    })
             },
             Err(_) => {
                 log.log("settings page: off (hook set poisoned)");
@@ -2195,7 +2278,13 @@ fn install_attachment_size(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if let Err(e) = build_checked(v) {
+        // On 2.0.x the formatter is the one function loading its `width=`/`&height=` template,
+        // and takes its arguments as on 0.1.0.2498 (`out`, the URL, the original size in `r9`).
+        if let Err(e) = checked_or_structural(
+            v,
+            sigs,
+            &[crate::hooks::found::PictureUrl::AttachmentUrl.signature()],
+        ) {
             log.log(&format!("attachment size: off ({e})"));
             return false;
         }
@@ -2279,7 +2368,17 @@ fn install_volume_booster(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if let Err(e) = build_checked(v) {
+        // Each group below misses on its own; one structural site is enough to go on.
+        let any_site = crate::found::VolumeSite::ALL.map(|site| site.signature());
+        let gate = checked_or_structural(v, sigs, &[]).and_then(|()| match structural() {
+            Some(found) if sigs.is_empty() => any_site
+                .iter()
+                .any(|name| matches!(found.rva(name), Some(Ok(_))))
+                .then_some(())
+                .ok_or_else(|| "no volume site found structurally".to_owned()),
+            _ => Ok(()),
+        });
+        if let Err(e) = gate {
             log.log(&format!("volume booster: off ({e})"));
             return false;
         }
@@ -2411,7 +2510,7 @@ fn install_avatar_zoom(
         let Some(max) = max else {
             return false;
         };
-        if let Err(e) = build_checked(v) {
+        if let Err(e) = checked_or_structural(v, sigs, &[crate::found::AVATAR_CROP_ZOOM]) {
             log.log(&format!("{ID}: off ({e})"));
             return false;
         }
@@ -5496,8 +5595,8 @@ fn install_view_wraps(
     {
         // The account panel and the window chrome carry the settings entries, whose layouts are
         // known per build; the profile, member and message-row wraps read fields of the views,
-        // known per build too (`view_layout`, read live on both); the avatar and the text field
-        // read fields only 0.1.0.2208 is checked for.
+        // known per build too (`view_layout`, read live on both); the avatar's size byte is
+        // 0.1.0.2208's or decoded from the build's code.
         let all = layouts_adapted(v);
         let settings = settings_adapted(v);
         let views = crate::hooks::view_layout::for_build(v.file_version.as_deref());
@@ -5505,9 +5604,13 @@ fn install_view_wraps(
             log.log(&format!("view wrap: off ({e})"));
             return false;
         }
-        if let Err(e) = &all {
+        // The avatar reads its size byte: 0.1.0.2208's is read, any other build's is decoded from
+        // its code (`hooks::avatar::decoded`). The text fields have their own layouts
+        // (`hooks::input`).
+        let avatar_known = all.is_ok() || crate::hooks::avatar::decoded().is_some();
+        if let (Err(e), false) = (&all, avatar_known) {
             log.log(&format!(
-                "view wrap: without the avatar and the text fields ({e})"
+                "view wrap: without the avatar ({e}; its size byte was not decoded on this build)"
             ));
         }
         if let Some(layout) = views {
@@ -5527,16 +5630,38 @@ fn install_view_wraps(
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let mut hooks = view_surfaces();
-        if views.is_some() {
-            profile_surface(&mut hooks, &scan, base, log);
+        if let Some(layout) = views {
+            // A field a build does not have decoded (2.0.x: the profile's user id, the gone member
+            // row view) leaves only the wraps that read it out.
+            if layout.profile_known() {
+                profile_surface(&mut hooks, &scan, base, log);
+            } else {
+                log.log(
+                    "view wrap: profile off (the viewed user's offset is not known on this build); \
+                     probing its state instead (`profile probe` lines)",
+                );
+                let out: crate::hooks::guard::LogFn =
+                    std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+                hooks.add(
+                    crate::found::View::Profile,
+                    crate::hooks::profile_probe::ProfileProbe::new(
+                        crate::hooks::detour::ProcessMemory,
+                        out,
+                    ),
+                );
+            }
             // Before the overlay and the modals: the picture is the innermost layer.
             background_surface(&mut hooks, &scan, base, log);
             overlay_surface(&mut hooks, &scan, base, log);
             modal_surface(&mut hooks, &scan, base, log);
             message_row_surface(&mut hooks, &scan, base, log);
             message_click_surface(&mut hooks, &scan, base, log);
-            member_row_surface(&mut hooks, &scan, base, log);
-            name_icons_surface(&mut hooks, &scan, base, log);
+            if layout.member_known() {
+                member_row_surface(&mut hooks, &scan, base, log);
+                name_icons_surface(&mut hooks, &scan, base, log);
+            } else {
+                log.log("view wrap: member rows off (no member row view on this build)");
+            }
             voice_row_surface(&mut hooks, &scan, base, log);
             dm_pin_surface(&mut hooks, &scan, base, log);
             chat_bar_surface(&mut hooks, &scan, base, log);
@@ -5545,7 +5670,7 @@ fn install_view_wraps(
         }
         image_zoom_surface(&mut hooks, v, log);
         shortcut_surface(&mut hooks, log);
-        if all.is_ok() {
+        if avatar_known {
             avatar_surface(&mut hooks, &scan, base, log);
         }
         if settings.is_ok() {
@@ -5852,17 +5977,15 @@ impl crate::hooks::context_menu::MenuSink for InProcessMenu {
 
 /// What the structural locators found on the running build (2.4.22), once [`locate_structural`]
 /// ran; every [`crate::hooks::found::Scan`] of this process asks it first.
-static STRUCTURAL: std::sync::OnceLock<crate::structural::Structural> = std::sync::OnceLock::new();
-
 fn structural() -> Option<&'static crate::structural::Structural> {
-    STRUCTURAL.get()
+    crate::structural::current()
 }
 
 /// Runs the structural locators on the mapped exe (its `.text` replaced by `pristine`, the
 /// file's, when another DLL patched the running code), or reads what they found on this build
 /// from `%LOCALAPPDATA%\PhoeCord\locators.json`, and logs each target.
 fn locate_structural(log: &Logger, v: &version::ClientVersion, pristine: Option<&[u8]>) {
-    if STRUCTURAL.get().is_some() {
+    if crate::structural::current().is_some() {
         return;
     }
     let started = Instant::now();
@@ -5901,7 +6024,7 @@ fn locate_structural(log: &Logger, v: &version::ClientVersion, pristine: Option<
     for line in s.report() {
         log.log(&line);
     }
-    let _ = STRUCTURAL.set(s);
+    crate::structural::set_current(s);
 }
 
 /// `SizeOfImage` of the host exe, 0 when unreadable (every locator then fails as out of image).

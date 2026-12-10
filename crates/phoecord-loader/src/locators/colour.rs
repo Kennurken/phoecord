@@ -130,7 +130,7 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
         layouts.push(layout_of(&text[start..]));
     }
     if rvas.is_empty() {
-        return Err(LocatorError::Missing { what: WHAT.into() });
+        return by_helper(image).ok_or(LocatorError::Missing { what: WHAT.into() });
     }
     if rvas.len() > MAX_COPIES {
         return Err(LocatorError::Ambiguous {
@@ -162,6 +162,82 @@ pub fn find(image: &Image<'_>) -> Result<Found<ColourBuilders>, LocatorError> {
             layouts,
         },
         how,
+    ))
+}
+
+/// The RGBA -> float helper's start: `mov rax, rcx; bswap edx; movd xmm0, edx` (a leaf, so it has
+/// no `.pdata` entry).
+const RGBA_HELPER: [u8; 9] = [0x48, 0x89, 0xC8, 0x0F, 0xCA, 0x66, 0x0F, 0x6E, 0xC2];
+/// How far into the builder its call of the helper is (39 bytes on 0.1.0.2498 and 2.0.x, after
+/// the prologue that saves four xmm registers).
+const HELPER_REACH: u32 = 0x40;
+/// The builder has thousands of callers (2205 on 0.1.0.2498, 2621 on 2.0.101321): at least this
+/// many, and [`MANY`] times as many as any other candidate.
+const MIN_CALLS: u32 = 256;
+const MANY: u32 = 16;
+
+/// Second route (Discord 2.0.x, whose builder's prologue the AOB no longer matches): the one RGBA
+/// helper by its own first instructions, and the one function that calls it within its first
+/// [`HELPER_REACH`] bytes and is called thousands of times. Every other caller of the helper (a
+/// few dozen) calls it deep inside a larger function. On 0.1.0.2498 this gives the AOB's copy; on
+/// 2.0.101321 (`0xd907623`) and 2.0.101329 (`0xc2f9299`) the builder has some 2600 callers.
+fn by_helper(image: &Image<'_>) -> Option<Found<ColourBuilders>> {
+    let text = image.text.bytes;
+    let helpers: Vec<u32> = memchr::memmem::find_iter(text, &RGBA_HELPER)
+        .map(|off| image.text.rva + off as u32)
+        .collect();
+    let [helper] = helpers[..] else {
+        return None;
+    };
+    let mut builders: Vec<u32> = memchr::memchr_iter(0xE8, text)
+        .filter_map(|off| {
+            let rel = i32::from_le_bytes(text.get(off + 1..off + 5)?.try_into().ok()?);
+            let site = image.text.rva.checked_add(off as u32)?;
+            let to = (i64::from(site) + 5 + i64::from(rel)) as u32;
+            (to == helper).then_some(site)
+        })
+        .filter_map(|site| {
+            let (start, _) = image.function_of(site)?;
+            (site - start < HELPER_REACH).then_some(start)
+        })
+        .collect();
+    builders.sort_unstable();
+    builders.dedup();
+    // `.pdata` splits functions into chunks, so a few chunk starts also sit close to a helper call;
+    // the builder is the one every colour goes through: thousands of calls, the others a few.
+    let mut calls = vec![0u32; builders.len()];
+    for off in memchr::memchr_iter(0xE8, text) {
+        let Some(rel) = text.get(off + 1..off + 5) else {
+            continue;
+        };
+        let rel = i32::from_le_bytes(rel.try_into().ok()?);
+        let to = (i64::from(image.text.rva) + off as i64 + 5 + i64::from(rel)) as u32;
+        if let Ok(at) = builders.binary_search(&to) {
+            calls[at] += 1;
+        }
+    }
+    let top = calls.iter().copied().max()?;
+    let builder = match builders
+        .iter()
+        .zip(&calls)
+        .filter(|&(_, &n)| n * MANY >= top)
+        .collect::<Vec<_>>()[..]
+    {
+        [(&builder, &n)] if n >= MIN_CALLS => builder,
+        _ => return None,
+    };
+    let layout = layout_of(image.text.at(helper)?)?;
+    Some(Found::new(
+        ColourBuilders {
+            rvas: vec![builder],
+            helper_rvas: vec![helper],
+            layouts: vec![Some(layout)],
+        },
+        format!(
+            "the one RGBA helper by its code, and the function calling it within its first \
+             {HELPER_REACH:#x} bytes that has thousands of callers (Discord 2.0.x): {}",
+            layout.name()
+        ),
     ))
 }
 
@@ -301,6 +377,49 @@ mod tests {
         );
         let none = image_with(&[(0x100, h1)], &[0x100], &[(h1, &[0x90, 0x90])]);
         assert!(matches!(find(&none), Err(LocatorError::Bad { .. })));
+    }
+
+    /// A `call rel32` at `at` to `to`, both offsets into `.text`.
+    fn call(text: &mut [u8], at: usize, to: usize) {
+        text[at] = 0xE8;
+        let rel = to as i64 - (at as i64 + 5);
+        text[at + 1..at + 5].copy_from_slice(&(rel as i32).to_le_bytes());
+    }
+
+    #[test]
+    fn without_the_prologue_the_builder_is_the_helper_caller_with_thousands_of_calls() {
+        let mut text = vec![0xCCu8; 0x2000];
+        let helper = 0x40;
+        text[helper..helper + super::RGBA_HELPER.len()].copy_from_slice(&super::RGBA_HELPER);
+        // The builder at 0x100 calls the helper 0x27 bytes in; a chunk at 0x200 does too, 0x10 in.
+        call(&mut text, 0x127, helper);
+        call(&mut text, 0x210, helper);
+        // 300 calls of the builder, 2 of the chunk.
+        for i in 0..300 {
+            call(&mut text, 0x400 + i * 5, 0x100);
+        }
+        call(&mut text, 0x1000, 0x200);
+        call(&mut text, 0x1005, 0x200);
+        let img = Image {
+            text: Region {
+                rva: TEXT_RVA,
+                bytes: Box::leak(text.into_boxed_slice()),
+            },
+            rdata: Region {
+                rva: 0x8000,
+                bytes: &[],
+            },
+            functions: vec![
+                (TEXT_RVA + 0x100, TEXT_RVA + 0x180),
+                (TEXT_RVA + 0x200, TEXT_RVA + 0x280),
+                (TEXT_RVA + 0x400, TEXT_RVA + 0x1100),
+            ],
+            image_base: 0,
+        };
+        let found = find(&img).unwrap().value;
+        assert_eq!(found.rvas, [TEXT_RVA + 0x100]);
+        assert_eq!(found.helper_rvas, [TEXT_RVA + 0x40]);
+        assert_eq!(found.layouts, [Some(Layout::Rgba)]);
     }
 
     #[test]
