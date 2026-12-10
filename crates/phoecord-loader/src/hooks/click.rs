@@ -365,6 +365,31 @@ pub(crate) mod stand_in {
 
 #[cfg(test)]
 mod tests {
+
+    /// Every surface's click keys start at a base of their own: [`route`] keeps one handler per
+    /// base, so two surfaces sharing one lose the first one's clicks.
+    #[test]
+    fn the_surfaces_key_bases_differ() {
+        let mut bases = vec![
+            ("profile", crate::hooks::profile::PROFILE_KEYS),
+            ("modal", crate::hooks::modal::KEYS),
+            ("avatar", crate::hooks::avatar::AVATAR_KEYS),
+            ("message click", crate::hooks::message_click::ROW_CLICK_KEYS),
+            ("spotify", crate::hooks::spotify_player::SPOTIFY_KEYS),
+            ("toolbox", crate::hooks::toolbox::TOOLBOX_KEYS),
+        ];
+        #[cfg(feature = "dll")]
+        bases.extend([
+            ("chat bar", crate::hooks::chat_bar::CHAT_BAR_KEYS),
+            ("server list", crate::hooks::server_list::RAIL_KEYS),
+        ]);
+        for (i, (a, base)) in bases.iter().enumerate() {
+            assert!(*base >= ROUTED_KEYS, "{a}");
+            for (b, other) in &bases[i + 1..] {
+                assert_ne!(base, other, "{a} and {b} share a key base");
+            }
+        }
+    }
     use super::*;
 
     #[repr(C, align(8))]
