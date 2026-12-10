@@ -75,6 +75,33 @@ pub fn read(mem: &dyn Memory, state: usize) -> Option<Picture> {
     })
 }
 
+/// Live-run trace (test branch only): how many renders were logged, and the cap.
+static TRACED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const TRACE_MAX: usize = 6;
+
+/// Logs the first renders' cell: the pointer, its first words and the bytes of the banner.
+fn trace(mem: &dyn Memory, log: &LogFn, state: usize, found: bool) {
+    if TRACED.fetch_add(1, Ordering::Relaxed) >= TRACE_MAX {
+        return;
+    }
+    let cell = mem.word(state);
+    let mut line = format!("banner trace: state {state:#x} cell {cell:x?} found {found}");
+    if let Some(cell) = cell {
+        let mut bytes = [0u8; BANNER_AT + BANNER_LEN];
+        if mem.read(cell, &mut bytes) {
+            line.push_str(" bytes");
+            for chunk in bytes.chunks(8) {
+                let mut w = [0u8; 8];
+                w[..chunk.len()].copy_from_slice(chunk);
+                line.push_str(&format!(" {:016x}", u64::from_le_bytes(w)));
+            }
+        } else {
+            line.push_str(" unreadable");
+        }
+    }
+    log(&line);
+}
+
 thread_local! {
     /// The picture `before` read, for the `after` of the same render.
     static PENDING: RefCell<Option<Picture>> = const { RefCell::new(None) };
@@ -117,6 +144,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for BannerHook<M> {
         } else {
             read(&self.memory, call.state)
         };
+        trace(&self.memory, &self.log, call.state, picture.is_some());
         PENDING.with(|p| *p.borrow_mut() = picture);
     }
 
@@ -135,6 +163,9 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for BannerHook<M> {
         // SAFETY: what `new` requires: the client's builders, right after the banner's render
         // wrote its element to `out`, on the UI thread.
         let done = unsafe { self.builders.clickable(&self.memory, call.out, click) };
+        if TRACED.load(Ordering::Relaxed) <= TRACE_MAX {
+            (self.log)(&format!("banner trace: wrapped key {key}: {}", done.is_ok()));
+        }
         if let Err(e) = done
             && !self.off.swap(true, Ordering::AcqRel)
         {

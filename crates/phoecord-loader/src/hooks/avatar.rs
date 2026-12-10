@@ -227,6 +227,39 @@ pub fn read(mem: &dyn Memory, state: usize) -> Option<Picture> {
     find_link(mem, avatar)
 }
 
+/// Live-run trace (test branch only): group DM icons seen, and the cap.
+static ICONS_TRACED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Logs the first avatars whose bytes hold a `channel-icons/` link (a group DM's icon), with
+/// the size byte, the cell's first word and the link's offset.
+fn trace_channel_icon(mem: &dyn Memory, log: &LogFn, state: usize) {
+    if ICONS_TRACED.load(Ordering::Relaxed) >= 6 {
+        return;
+    }
+    let Some(cell) = mem.word(state) else { return };
+    let avatar = cell + AVATAR_AT;
+    let len = layout().len.min(AVATAR_MAX);
+    for i in 0..len / 8 - 1 {
+        let (Some(ptr), Some(n)) = (mem.word(avatar + i * 8), mem.word(avatar + i * 8 + 8)) else {
+            continue;
+        };
+        let Some(link) = string_at(mem, ptr, n) else { continue };
+        if !link.contains("channel-icons/") {
+            continue;
+        }
+        let mut size = [0u8; 1];
+        let read = mem.read(avatar + layout().size_at, &mut size);
+        ICONS_TRACED.fetch_add(1, Ordering::Relaxed);
+        log(&format!(
+            "avatar trace: channel icon at +{:#x}, size byte {:?}, flag {:x?}: {link}",
+            i * 8,
+            read.then_some(size[0]),
+            mem.word(cell),
+        ));
+        return;
+    }
+}
+
 thread_local! {
     /// The picture `before` read, for the `after` of the same render.
     static PENDING: RefCell<Option<Picture>> = const { RefCell::new(None) };
@@ -322,6 +355,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for AvatarHook<M> {
         } else {
             read(&self.memory, call.state)
         };
+        trace_channel_icon(&self.memory, &self.log, call.state);
         PENDING.with(|p| *p.borrow_mut() = picture);
     }
 
