@@ -1,0 +1,478 @@
+//! The message context menu's hook sites (`hooks::context_menu`), from the menu builder
+//! [`locate::menu::message_context_menu`] decodes: where the native "Copy Link" entry is appended
+//! (PhoeCord's entries go right after it) and the call of the builder whose menu is drawn. Then the
+//! user, channel and server menus' append helpers and anchors ([`target_menu_sites`]).
+
+use crate::{
+    Found,
+    index::{Func, Index, Native, Op, Step, Value, flow::Val},
+    locate,
+};
+
+/// The id Discord gives the message menu's "Copy Link" entry (`MenuItem::with_id`).
+const COPY_LINK: &[u8] = b"copy-link";
+/// How many steps past `with_id` the entry's push may come (its icon and colour setters first).
+const PUSH_REACH: usize = 24;
+/// How many steps past the builder's call its output may be handed on.
+const HANDED_ON: usize = 12;
+
+/// Where the message menu is hooked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageMenuSites {
+    /// The instruction right after the push of "Copy Link" (a return address of the push).
+    pub after_anchor: usize,
+    /// The `call` of the builder whose output is kept as the menu.
+    pub build_call: usize,
+}
+
+/// The message menu's sites.
+///
+/// - The anchor: the push that follows `with_id("copy-link")` in any function loading that id.
+///   0.1.0.2498 builds the entry in the builder; 2.0.x in a closure reached through a pointer.
+/// - The build call: the builder has two callers on 0.1.0.2498 and 2.0.x alike. One hands the
+///   built `Vec` straight on to a conversion (`lea rdx, [out]; call`); the other keeps it, and
+///   that one is the menu the client draws (the table's `message_menu_build_call` on 2498).
+pub fn message_menu(ix: &Index<'_>) -> Found<MessageMenuSites> {
+    let menu = locate::menu::message_context_menu(ix)?;
+    Ok(MessageMenuSites {
+        after_anchor: after_anchor(ix, &menu)?,
+        build_call: build_call(ix, menu.build_fn)?,
+    })
+}
+
+/// The return address of the push after `with_id("copy-link")`. Discord 2.0.101329 sends most
+/// entries through one shared push tail, so this misses there and the loader tells the anchor by
+/// its element id instead.
+pub fn after_anchor(ix: &Index<'_>, menu: &locate::menu::MessageMenu) -> Found<usize> {
+    let (Some(id_ptr), Some(id_len)) = (ix.isa.arg(2), ix.isa.arg(3)) else {
+        return Err("ISA has no third and fourth argument registers".to_owned());
+    };
+    let ids = ix.text(COPY_LINK);
+    let mut funcs = ids
+        .iter()
+        .flat_map(|&hit| ix.loaders(hit..hit + 1))
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    funcs.sort_unstable();
+    funcs.dedup();
+    let mut anchors = Vec::new();
+    for start in funcs {
+        let steps = ix.func(start)?.flat_steps();
+        let regs = locate::regs_of(ix, &steps);
+        for (at, step) in steps.iter().enumerate() {
+            if !matches!(step.op, Op::Call(callee) if callee == menu.with_id) {
+                continue;
+            }
+            let names_copy_link = matches!(regs[at][usize::from(id_ptr)], Val::Addr(a) if ids.contains(&a))
+                && regs[at][usize::from(id_len)] == Val::Imm(COPY_LINK.len() as u64);
+            if !names_copy_link {
+                continue;
+            }
+            if let Some(push) = steps[at + 1..]
+                .iter()
+                .take(PUSH_REACH)
+                .find(|next| matches!(next.op, Op::Call(callee) if callee == menu.vec_push))
+            {
+                anchors.push(push.at + usize::from(push.len));
+            }
+        }
+    }
+    anchors.sort_unstable();
+    anchors.dedup();
+    crate::one("the push after with_id(\"copy-link\")", &anchors)
+}
+
+pub fn build_call(ix: &Index<'_>, build: usize) -> Found<usize> {
+    let (Some(out), Some(second)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
+        return Err("ISA has no argument registers".to_owned());
+    };
+    let mut sites = ix.call_sites(build);
+    sites.sort_unstable();
+    sites.dedup();
+    let mut kept = Vec::new();
+    for &site in &sites {
+        let Some(func) = ix.function(site) else {
+            continue;
+        };
+        let steps = func.flat_steps();
+        let regs = locate::regs_of(ix, &steps);
+        let Some(at) = steps.iter().position(|step| step.at == site) else {
+            continue;
+        };
+        let built = regs[at][usize::from(out)];
+        if matches!(built, Val::Unknown) {
+            continue;
+        }
+        let handed_on = steps[at + 1..]
+            .iter()
+            .enumerate()
+            .take(HANDED_ON)
+            .any(|(off, step)| {
+                matches!(step.op, Op::Call(_)) && regs[at + 1 + off][usize::from(second)] == built
+            });
+        if !handed_on {
+            kept.push(site);
+        }
+    }
+    crate::one(
+        &format!(
+            "call of the message menu builder that keeps its menu ({} calls)",
+            sites.len()
+        ),
+        &kept,
+    )
+}
+
+/// The target menus' names of [`super::NAMES`] with their RVAs, or why each missed.
+pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
+    let found = locate::menu::message_context_menu(ix)
+        .and_then(|menu| target_menu_sites(ix, menu.layout.size));
+    let mut names = Vec::new();
+    for (menu, pick) in [
+        (
+            "user",
+            (|f: &TargetMenuFound| f.user.clone()) as fn(&_) -> _,
+        ),
+        ("channel", |f: &TargetMenuFound| f.channel.clone()),
+        ("server", |f: &TargetMenuFound| f.server.clone()),
+    ] {
+        let sites = found.as_ref().map_err(Clone::clone).and_then(pick);
+        names.push((
+            format!("{menu}_menu_push"),
+            sites.as_ref().map(|s| rva(s.push)).map_err(Clone::clone),
+        ));
+        names.push((
+            format!("{menu}_menu_after_anchor"),
+            sites.map(|s| rva(s.after_anchor)),
+        ));
+    }
+    names.push((
+        "server_menu_dispatch".to_owned(),
+        found
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|f| f.server_dispatch.clone())
+            .map(rva),
+    ));
+    names
+}
+
+/// The user menu's builder names itself after the place it is opened from; this one is loaded
+/// right before its entries are asked for (`DMUserContextMenu`).
+const USER_MENU_NAME: &[u8] = b"DMUserContextMenu";
+/// The translation key of the server menu's "Mark As Read", its anchor.
+const MARK_AS_READ: &[u8] = b"MARK_AS_READ";
+/// The translation key of the channel menu's "Copy Link", built in a helper of its own.
+const COPY_LINK_KEY: &[u8] = b"COPY_LINK";
+/// How many steps past the anchor's builder call or key the push may come.
+const ANCHOR_REACH: usize = 48;
+
+/// One target menu's hook sites, as the loader's table names them (`<menu>_menu_push`,
+/// `<menu>_menu_after_anchor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TargetMenuSites {
+    /// The append helper (`Vec::<Item>::push`) the builder calls most.
+    pub push: usize,
+    /// The return address of the call that appends the anchor entry.
+    pub after_anchor: usize,
+}
+
+/// The user, channel and server menus' sites, each on its own. A menu whose records are not the
+/// message menu's size (`item_size`) misses: the loader appends records of that size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetMenuFound {
+    pub user: Found<TargetMenuSites>,
+    pub channel: Found<TargetMenuSites>,
+    pub server: Found<TargetMenuSites>,
+    /// Where the channel menu's "Copy Link" closure keeps the channel id (`ClosureIds::channel`).
+    pub channel_closure: Found<usize>,
+    /// Discord 2.0.x's server menu id dispatcher (`server_menu_dispatch`), which a click on one
+    /// of its entries goes to by the entry's element id.
+    pub server_dispatch: Found<usize>,
+}
+
+/// Discord 2.0.x's server menu record size and where its item constructor writes the element id
+/// and the label (`hooks::context_menu`'s `RecordShape::SERVER_2_0`).
+const SERVER_RECORD: usize = 0x488;
+const SERVER_ID_AT: u64 = 0x1a0;
+const SERVER_LABEL_AT: u64 = 0x1b8;
+/// The element id of the server menu's "Mark As Read" on 2.0.x.
+const SERVER_ANCHOR_ID: &[u8] = b"mark-guild-read";
+
+/// Whether the server builder's item constructor (the call right after it loads
+/// `mark-guild-read`) writes the element id at [`SERVER_ID_AT`] and the label at
+/// [`SERVER_LABEL_AT`] of the record it builds.
+fn server_record(ix: &Index<'_>, builder: usize) -> Found<()> {
+    const REACH: usize = 8;
+    let ids = ix.text(SERVER_ANCHOR_ID);
+    let steps = ix.func(builder)?.steps();
+    let at = steps
+        .iter()
+        .position(|step| matches!(step.op, Op::Addr { target, .. } if ids.contains(&target)))
+        .ok_or("the server builder loads no mark-guild-read")?;
+    let constructor = steps[at + 1..]
+        .iter()
+        .take(REACH)
+        .find_map(|step| match step.op {
+            Op::Call(callee) => Some(callee),
+            _ => None,
+        })
+        .ok_or("no item constructor after mark-guild-read")?;
+    let func = ix.func(constructor)?;
+    let code = ix
+        .image
+        .read(func.start, func.size())
+        .ok_or("the item constructor is not readable")?;
+    let mut decoder =
+        iced_x86::Decoder::with_ip(64, code, func.start as u64, iced_x86::DecoderOptions::NONE);
+    let (mut id, mut label) = (false, false);
+    while decoder.can_decode() {
+        let insn = decoder.decode();
+        if insn.op0_kind() == iced_x86::OpKind::Memory
+            && insn.memory_base() != iced_x86::Register::RSP
+            && insn.memory_base() != iced_x86::Register::RBP
+        {
+            id |= insn.memory_displacement64() == SERVER_ID_AT;
+            label |= insn.memory_displacement64() == SERVER_LABEL_AT;
+        }
+    }
+    if id && label {
+        Ok(())
+    } else {
+        Err(format!(
+            "the server item constructor {constructor:#x} writes no id at {SERVER_ID_AT:#x} and label at {SERVER_LABEL_AT:#x}"
+        ))
+    }
+}
+
+/// The server menu's id dispatcher: the one function other than the builder that loads
+/// `mark-guild-read` (it compares the chosen element id with each of the menu's).
+fn server_dispatcher(ix: &Index<'_>, builder: usize) -> Found<usize> {
+    let mut found = ix
+        .text(SERVER_ANCHOR_ID)
+        .into_iter()
+        .flat_map(|hit| {
+            ix.loaders(hit..hit + 1)
+                .iter()
+                .map(|f| f.start)
+                .collect::<Vec<_>>()
+        })
+        .filter(|&start| start != builder)
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one("server menu id dispatcher", &found)
+}
+
+/// Decodes [`TargetMenuFound`] from the builders [`locate::menu::menu_builders`] finds.
+///
+/// - push: the callee the builder calls most that copies one record (`rep movsb` of a constant
+///   length), that length being the record size;
+/// - server anchor: the first push after the load of `MARK_AS_READ`;
+/// - channel anchor: the push after the builder's last call of the helper that loads `COPY_LINK`
+///   (the builder has a branch per channel kind; 0.1.0.2498's table takes the last);
+/// - user anchor: the user menu's entries come from a callback and are added by two `Vec::extend`
+///   calls after `DMUserContextMenu`; "Block" is the second (the loader hooks that extend).
+pub fn target_menu_sites(ix: &Index<'_>, item_size: usize) -> Found<TargetMenuFound> {
+    let [user, channel, server] = locate::menu::menu_builders(ix)?;
+    let channel_helper = key_helper(ix, channel, COPY_LINK_KEY);
+    // Discord 2.0.x's server menu records: taken only with their shape checked and their click
+    // dispatcher found, which the loader needs for them.
+    let server_dispatch = server_dispatcher(ix, server);
+    let server_sizes = match (&server_dispatch, server_record(ix, server)) {
+        (Ok(_), Ok(())) => vec![item_size, SERVER_RECORD],
+        _ => vec![item_size],
+    };
+    Ok(TargetMenuFound {
+        server_dispatch,
+        user: sites(ix, user, item_size, |func, _| user_anchor(ix, func)),
+        channel: sites(ix, channel, item_size, |func, push| {
+            let helper = channel_helper.clone()?;
+            let steps = func.steps();
+            let last = steps
+                .iter()
+                .rposition(|step| step.op == Op::Call(helper))
+                .ok_or("the channel builder does not call its Copy Link helper")?;
+            push_after(&steps, last, push)
+        }),
+        server: sites_of(ix, server, &server_sizes, |func, push| {
+            let keys = ix.text(MARK_AS_READ);
+            let steps = func.steps();
+            let at = steps
+                .iter()
+                .position(
+                    |step| matches!(step.op, Op::Addr { target, .. } if keys.contains(&target)),
+                )
+                .ok_or("the server builder loads no MARK_AS_READ")?;
+            push_after(&steps, at, push)
+        }),
+        channel_closure: channel_helper.and_then(|helper| closure_slot(ix, helper)),
+    })
+}
+
+/// The builder's push and anchor, the anchor from `anchor(builder, push)`.
+fn sites(
+    ix: &Index<'_>,
+    builder: usize,
+    item_size: usize,
+    anchor: impl FnOnce(&Func<'_>, usize) -> Found<usize>,
+) -> Found<TargetMenuSites> {
+    sites_of(ix, builder, &[item_size], anchor)
+}
+
+/// [`sites`] for a menu whose records may be any of `sizes` (the first the message menu's).
+fn sites_of(
+    ix: &Index<'_>,
+    builder: usize,
+    sizes: &[usize],
+    anchor: impl FnOnce(&Func<'_>, usize) -> Found<usize>,
+) -> Found<TargetMenuSites> {
+    let func = ix.func(builder)?;
+    let (push, size) = push_helper(ix, &func)?;
+    if !sizes.contains(&size) {
+        return Err(format!(
+            "its records are {size:#x} bytes, the message menu's {:#x}",
+            sizes[0]
+        ));
+    }
+    Ok(TargetMenuSites {
+        push,
+        after_anchor: anchor(&func, push)?,
+    })
+}
+
+/// The callee `builder` calls most that copies one record, and the record's size.
+fn push_helper(ix: &Index<'_>, builder: &Func<'_>) -> Found<(usize, usize)> {
+    let mut counts = std::collections::HashMap::<usize, usize>::new();
+    for callee in builder.calls() {
+        *counts.entry(callee).or_default() += 1;
+    }
+    let mut ranked = counts.into_iter().collect::<Vec<_>>();
+    ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    ranked
+        .into_iter()
+        .find_map(|(callee, _)| record_copy(ix, callee).map(|size| (callee, size)))
+        .ok_or_else(|| "no callee of the builder copies a record".to_owned())
+}
+
+/// The constant length of the one `rep movsb` in the small function at `start`.
+fn record_copy(ix: &Index<'_>, start: usize) -> Option<usize> {
+    const SMALL: usize = 0x100;
+    const RCX: u8 = 1;
+    let func = ix.func(start).ok().filter(|func| func.size() <= SMALL)?;
+    let steps = func.steps();
+    let at = steps.iter().position(|step| locate::rep_movsb(ix, step))?;
+    steps[..at].iter().rev().find_map(|step| match step.op {
+        Op::Imm { reg: RCX, value } => usize::try_from(value).ok(),
+        _ => None,
+    })
+}
+
+/// The return address of the first call of `push` within [`ANCHOR_REACH`] steps after `at`.
+fn push_after(steps: &[Step], at: usize, push: usize) -> Found<usize> {
+    steps[at + 1..]
+        .iter()
+        .take(ANCHOR_REACH)
+        .find(|step| step.op == Op::Call(push))
+        .map(|step| step.at + usize::from(step.len))
+        .ok_or_else(|| format!("no push within {ANCHOR_REACH} steps"))
+}
+
+/// Whether `step` is an x86 call through memory or a register (2.0.x calls the callback through a
+/// pointer in `.data`, which the index may already resolve to its target).
+fn indirect_call(ix: &Index<'_>, step: &Step) -> bool {
+    matches!(step.native, Native::X86(iced_x86::Mnemonic::Call))
+        && ix
+            .image
+            .read(step.at, usize::from(step.len))
+            .is_some_and(|code| {
+                let insn =
+                    iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE).decode();
+                insn.op0_kind() != iced_x86::OpKind::NearBranch64
+            })
+}
+
+/// The return address of the second direct call that follows an indirect call (the entries
+/// callback) after the user menu's name is loaded.
+fn user_anchor(ix: &Index<'_>, builder: &Func<'_>) -> Found<usize> {
+    const BLOCK: usize = 160;
+    let names = ix.text(USER_MENU_NAME);
+    let steps = builder.steps();
+    let at = steps
+        .iter()
+        .position(|step| matches!(step.op, Op::Addr { target, .. } if names.contains(&target)))
+        .ok_or("the user builder loads no DMUserContextMenu")?;
+    let mut after_callback = false;
+    let mut extends = Vec::new();
+    for step in steps[at + 1..].iter().take(BLOCK) {
+        if indirect_call(ix, step) {
+            after_callback = true;
+        } else if let Op::Call(_) = step.op
+            && after_callback
+        {
+            extends.push(step.at + usize::from(step.len));
+            after_callback = false;
+        }
+    }
+    extends
+        .get(1)
+        .copied()
+        .ok_or_else(|| format!("{} extends after the user menu's callback", extends.len()))
+}
+
+/// The one callee of `builder` that loads the translation key `key`.
+fn key_helper(ix: &Index<'_>, builder: usize, key: &[u8]) -> Found<usize> {
+    let keys = ix.text(key);
+    let mut found = ix
+        .func(builder)?
+        .calls()
+        .into_iter()
+        .filter(|&callee| {
+            ix.func(callee).is_ok_and(|func| {
+                func.steps().iter().any(
+                    |step| matches!(step.op, Op::Addr { target, .. } if keys.contains(&target)),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one(
+        &format!("helper loading {}", String::from_utf8_lossy(key)),
+        &found,
+    )
+}
+
+/// Where the Copy Link helper stores its channel id (its second argument) in the closure it
+/// builds: `mov [env + slot], id`, `env` not the frame.
+fn closure_slot(ix: &Index<'_>, helper: usize) -> Found<usize> {
+    let id = ix.isa.arg(1).ok_or("no second argument register")?;
+    let steps = ix.func(helper)?.steps();
+    let mut holds: u32 = 1 << id;
+    let frame = [ix.isa.sp(), 5];
+    let mut slots = Vec::new();
+    for step in &steps {
+        if let Op::Store {
+            value: Value::Reg(value),
+            base,
+            offset,
+            size: 8,
+        } = step.op
+            && holds & 1 << value != 0
+            && !frame.contains(&base)
+        {
+            slots.extend(usize::try_from(offset).ok());
+        }
+        let moved = match step.op {
+            Op::Move { dst, src } if holds & 1 << src != 0 => Some(dst),
+            _ => None,
+        };
+        holds &= !step.writes;
+        if let Some(dst) = moved {
+            holds |= 1 << dst;
+        }
+    }
+    slots.sort_unstable();
+    slots.dedup();
+    crate::one("Copy Link closure's channel slot", &slots)
+}

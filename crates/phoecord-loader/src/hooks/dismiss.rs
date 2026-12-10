@@ -125,9 +125,34 @@ impl Dismiss {
     }
 }
 
-/// The vtable the `lea` at [`VTABLE_LEA`] of `build` loads.
+/// The vtable the builder `build` gives the entry's closure: the `lea` at [`VTABLE_LEA`] on
+/// 0.1.0.2498, else (Discord 2.0.x, 0x117 on 2.0.101321) the last `lea r64, [rip + disp32]` within
+/// [`BUILD_REACH`] bytes whose target reads as a closure vtable (drop glue, a size and an
+/// alignment). A wrong pick registers nothing: `register` only swaps a vtable it finds.
 fn vtable_of(mem: &dyn Memory, build: usize) -> Option<usize> {
-    let at = build.checked_add(VTABLE_LEA)?;
+    if let Some(vtable) =
+        lea_at(mem, build.checked_add(VTABLE_LEA)?).filter(|&v| looks_like_vtable(mem, v))
+    {
+        return Some(vtable);
+    }
+    let mut code = [0u8; BUILD_REACH];
+    if !mem.read(build, &mut code) {
+        return None;
+    }
+    (0..BUILD_REACH - 7)
+        .filter(|&off| {
+            code[off] & 0xF8 == 0x48 && code[off + 1] == 0x8D && code[off + 2] & 0xC7 == 0x05
+        })
+        .filter_map(|off| lea_at(mem, build + off))
+        .filter(|&v| looks_like_vtable(mem, v))
+        .last()
+}
+
+/// How far into the builder its closure's vtable is looked for.
+const BUILD_REACH: usize = 0x200;
+
+/// The target of the `lea r64, [rip + disp32]` at `at`.
+fn lea_at(mem: &dyn Memory, at: usize) -> Option<usize> {
     let mut lea = [0u8; 7];
     if !mem.read(at, &mut lea) {
         return None;
@@ -140,6 +165,16 @@ fn vtable_of(mem: &dyn Memory, build: usize) -> Option<usize> {
     }
     let to = isize::try_from(i32::from_le_bytes([a, b, c, d])).ok()?;
     (at + lea.len()).checked_add_signed(to)
+}
+
+/// Whether `at` reads as a closure vtable: drop glue (null when there is none), a size up to
+/// [`CLOSURE_BYTES`] and a power-of-two alignment up to 16.
+fn looks_like_vtable(mem: &dyn Memory, at: usize) -> bool {
+    let (Some(_), Some(size), Some(align)) = (mem.word(at), mem.word(at + 8), mem.word(at + 16))
+    else {
+        return false;
+    };
+    (1..=CLOSURE_BYTES).contains(&size) && align.is_power_of_two() && align <= 16
 }
 
 /// Whether a registration has been reported as failed.
