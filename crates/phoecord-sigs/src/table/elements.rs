@@ -87,6 +87,17 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         "avatar_render",
         avatar_layout(ix).map(|avatar| avatar.render_closure),
     );
+    let banners = banner_renders(ix);
+    for (at, name) in BANNER_RENDERS.iter().enumerate() {
+        put(
+            name,
+            banners.as_ref().map_err(Clone::clone).and_then(|b| {
+                b.get(at)
+                    .copied()
+                    .ok_or_else(|| format!("{} banner render closures", b.len()))
+            }),
+        );
+    }
     let add = reaction_add(ix);
     put("reaction_add", add.clone());
     let steps = add.and_then(|add| reaction_steps(ix, add));
@@ -930,6 +941,34 @@ pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
         return Err(format!("avatar size byte past the avatar: {layout:x?}"));
     }
     Ok(layout)
+}
+
+/// The source of `BaseUserProfileBanner`, the banner of a profile and a popout.
+const BANNER_SOURCE: &str = "features_ui/profile_banner.rs";
+/// The names of the banner's render closures, in address order.
+pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "banner_render_3"];
+
+/// ViewIcons' click on a profile's banner (P.1): the closures GPUI's cached component path calls
+/// to render `BaseUserProfileBanner`, `(out, &&RefCell<Option<Banner>>, window, cx) -> out`.
+///
+/// The banner's own render is the one function that can panic in [`BANNER_SOURCE`]. The closures
+/// are its small callers: each takes the banner out of its cell, calls the render and turns the
+/// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
+/// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner.
+pub fn banner_renders(ix: &Index<'_>) -> Found<Vec<usize>> {
+    let render = ix.source(BANNER_SOURCE).one("profile banner render")?;
+    let mut closures: Vec<usize> = ix
+        .funcs(ix.call_sites(render.start))
+        .iter()
+        .filter(|func| func.size() < SMALL && func.calls().first() == Some(&render.start))
+        .map(|func| func.start)
+        .collect();
+    closures.sort_unstable();
+    closures.dedup();
+    if closures.is_empty() || closures.len() > BANNER_RENDERS.len() {
+        return Err(format!("banner render closures: {closures:x?}"));
+    }
+    Ok(closures)
 }
 
 /// MessageLogger's `+:emoji:` patch: `PUT /channels/{c}/messages/{m}/reactions/{e}/@me`
