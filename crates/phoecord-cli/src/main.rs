@@ -907,6 +907,18 @@ fn phoenix_start(
     {
         return Ok(start);
     }
+    // A build without a signature table (Discord 2.0.x): locate now, so the loader's early hooks
+    // find the cached result on this start.
+    if let Some(ready) = phoenix::gate_only::warm_structural(&client.exe, signatures.as_deref()) {
+        println!(
+            "{}",
+            l10n.t(if ready {
+                "cli-phoenix-structural-ready"
+            } else {
+                "cli-phoenix-structural-partial"
+            })
+        );
+    }
     let cache = paths.data.join(phoenix::CACHE_FILE);
     let inputs = phoenix::Inputs {
         os: env.os,

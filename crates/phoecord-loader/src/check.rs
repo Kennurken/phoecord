@@ -187,6 +187,10 @@ impl Report {
                         self.structural_rva(crate::found::RUST_ALLOC).is_some()
                             && self.structural_rva(crate::found::RUST_DEALLOC).is_some()
                     }
+                    "settings_page" => self
+                        .structural
+                        .as_ref()
+                        .is_some_and(|t| t.settings_page.is_ok()),
                     _ => false,
                 }
         })
@@ -205,6 +209,21 @@ pub fn structural(exe: &[u8], version: &ClientVersion) -> Option<Targets> {
         || crate::structural::locate(&pe, pe.image_base as usize, None),
     )
     .map(|(t, _)| t)
+}
+
+/// Whether the structural locators find on the exe at `exe` everything a full start rests on
+/// ([`Targets::core_found`]), from `%LOCALAPPDATA%\PhoeCord\locators.json` when this locator
+/// code already ran on the build. A build without a signature table of its own (Discord 2.0.x
+/// Stable and Canary) then starts with every hook instead of gate-only. `false` when the exe
+/// cannot be read.
+pub fn structurally_ready(exe: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(exe) else {
+        return false;
+    };
+    let Ok(version) = version::detect(&bytes) else {
+        return false;
+    };
+    structural(&bytes, &version).is_some_and(|t| t.core_found())
 }
 
 /// Checks the bytes of a client exe against every table in `signatures_dir`.

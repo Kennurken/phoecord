@@ -174,16 +174,39 @@ fn locate_perks(ix: &Index<'_>) -> Found<(usize, u8, u8)> {
             Some((at, mid, high))
         })
         .collect();
-    let (_, mid, high) = crate::one("stream quality check", &meets)?;
-    let builders: BTreeSet<usize> = users
+    let (check, mid, high) = crate::one("stream quality check", &meets)?;
+    let limits = |at: &usize| {
+        ix.func(*at)
+            .is_ok_and(|func| has_imms(func, &[0x00A0_0000, 0x4000_0000]))
+    };
+    let mut builders: BTreeSet<usize> = users
         .iter()
         .filter_map(|&at| ix.func(at).ok())
         .flat_map(|func| func.calls())
-        .filter(|&at| {
-            ix.func(at)
-                .is_ok_and(|func| has_imms(func, &[0x00A0_0000, 0x4000_0000]))
-        })
+        .filter(limits)
         .collect();
+    if builders.is_empty() {
+        // 2.0.x no longer loads the table beside the perks call: the caller of
+        // `meetsApplicationStreamRequirements` builds the perks it passes.
+        // A small wrapper also builds another account's limits for it: the
+        // account's own `perks` is the one most of the client calls.
+        let mut called = ix
+            .func(check)?
+            .callers()
+            .iter()
+            .flat_map(Func::calls)
+            .filter(limits)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|at| (ix.call_sites(at).len(), at))
+            .collect::<Vec<_>>();
+        called.sort_unstable_by(|a, b| b.cmp(a));
+        builders = match called[..] {
+            [(_, only)] => BTreeSet::from([only]),
+            [(most, top), (next, _), ..] if most >= 2 * next => BTreeSet::from([top]),
+            _ => called.iter().map(|&(_, at)| at).collect(),
+        };
+    }
     Ok((
         crate::one("perks builder", &builders.into_iter().collect::<Vec<_>>())?,
         mid,

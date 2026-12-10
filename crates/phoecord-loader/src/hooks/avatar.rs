@@ -44,8 +44,43 @@ pub const AVATAR_AT: usize = 8;
 /// The avatar's size, 0.1.0.2208: `0x170` bytes after its first word.
 pub const AVATAR_LEN: usize = 0x178;
 /// The avatar's size byte, from the avatar's start, 0.1.0.2208 (`cmp byte [rdx+0x176], 0xd` in
-/// its render; 0.1.0.2498 has it at `+0x179`, and its own signature table must say so).
+/// its render; 0.1.0.2498 has it at `+0x179`: other builds' are decoded from their code,
+/// [`layout`]).
 pub const SIZE_AT: usize = 0x176;
+/// The most avatar bytes [`find_link`] reads: its buffer.
+const AVATAR_MAX: usize = 0x200;
+
+/// The avatar's length and its size byte on the running build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub len: usize,
+    pub size_at: usize,
+}
+
+/// 0.1.0.2208's ([`AVATAR_LEN`], [`SIZE_AT`]), read statically from its render.
+pub const LAYOUT_2208: Layout = Layout {
+    len: AVATAR_LEN,
+    size_at: SIZE_AT,
+};
+
+/// The avatar decoded from the running build's code (`phoecord_sigs::table::elements::avatar_layout`:
+/// `+0x179` on 0.1.0.2498, `+0x17a` on 2.0.101321, `+0x17b` on 2.0.101329, `0x180` bytes on each),
+/// when it is plausible for [`find_link`]'s buffer.
+pub fn decoded() -> Option<Layout> {
+    let avatar = *crate::structural::layouts()?.avatar.as_ref().ok()?;
+    (avatar.at == AVATAR_AT && avatar.len <= AVATAR_MAX && avatar.size_at < avatar.len).then_some(
+        Layout {
+            len: avatar.len,
+            size_at: avatar.size_at,
+        },
+    )
+}
+
+/// The layout the hook reads: the decoded one, else 0.1.0.2208's.
+pub fn layout() -> Layout {
+    decoded().unwrap_or(LAYOUT_2208)
+}
+
 /// The sides in pixels the size byte picks from, as the client's render reads them.
 pub const SIDES: [u16; 16] = [
     16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120, 152, 30, 60, 100,
@@ -135,8 +170,10 @@ fn string_at(mem: &dyn Memory, ptr: usize, len: usize) -> Option<String> {
 /// The first avatar link the avatar at `avatar` points at: each word followed by a length is
 /// tried as a string.
 pub fn find_link(mem: &dyn Memory, avatar: usize) -> Option<Picture> {
-    let mut words = [0u8; AVATAR_LEN];
-    if !mem.read(avatar, &mut words) {
+    let len = layout().len.min(AVATAR_MAX);
+    let mut buffer = [0u8; AVATAR_MAX];
+    let words = &mut buffer[..len];
+    if !mem.read(avatar, words) {
         return None;
     }
     let word = |i: usize| {
@@ -144,7 +181,7 @@ pub fn find_link(mem: &dyn Memory, avatar: usize) -> Option<Picture> {
         w.copy_from_slice(&words[i * 8..i * 8 + 8]);
         u64::from_le_bytes(w) as usize
     };
-    (0..AVATAR_LEN / 8 - 1).find_map(|i| {
+    (0..len / 8 - 1).find_map(|i| {
         let link = string_at(mem, word(i), word(i + 1))?;
         picture_of(&link)
     })
@@ -160,7 +197,7 @@ pub fn read(mem: &dyn Memory, state: usize) -> Option<Picture> {
     }
     let avatar = cell + AVATAR_AT;
     let mut size = [0u8; 1];
-    if !mem.read(avatar + SIZE_AT, &mut size) {
+    if !mem.read(avatar + layout().size_at, &mut size) {
         return None;
     }
     let side = *SIDES.get(usize::from(size[0]))?;

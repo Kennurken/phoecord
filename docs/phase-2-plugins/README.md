@@ -6,14 +6,14 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 ## Status
 
-09.12.2026. 82 tasks, 36 done (merged; each one's live run on Phoenix is in 2.5.1). **ctyzc** 15 of 15 (P.17–P.23, P.30, P.31, P.41, P.43, P.60, P.65, P.68, P.75), **jinjer** 10 of 13 (P.46–P.52, P.54–P.56; open: P.15, P.16, P.53), **buslan** 4 of 5 (P.24, P.25, P.80, P.82; open: P.81), **ken** 2 of 4 (P.2, P.3; open: P.1, P.4), **meeeooooowwwwwww** 5 of 6 (P.6–P.8, P.10, P.14; open: P.5), **matvee** 0 of 4 (P.9, P.11–P.13); 35 not assigned yet. The v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07).
+09.12.2026. 82 tasks, 36 done (merged; each one's live run on Phoenix is in 2.5.1). **ctyzc** 15 of 15 (P.17–P.23, P.30, P.31, P.41, P.43, P.60, P.65, P.68, P.75), **jinjer** 10 of 13 (P.46–P.52, P.54–P.56; open: P.15, P.16, P.53), **buslan** 4 of 7 (P.24, P.25, P.80, P.82; open: P.81, P.12, P.13 from matvee, 2026-12-10), **ken** 2 of 4 (P.2, P.3; open: P.1, P.4), **meeeooooowwwwwww** 5 of 8 (P.6–P.8, P.10, P.14; open: P.5, P.9, P.11 from matvee, 2026-12-10); matvee takes no more tasks (ruling 2026-12-10); 35 not assigned yet. The v1.0 release does not wait for them: each ships in the next release after it lands (ruling 2026-12-07).
 
 ## Who does what
 
-| | ken | meeeooooowwwwwww | matvee | jinjer | ctyzc | buslan |
-|:--|:--|:--|:--|:--|:--|:--|
-| Area | profile, Friends | message rows, chat input, rail and DM list | code-block colours, pickers, uploads | media | menus, windows, settings pages | voice; channel list, tooltips, voice icons |
-| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14 | P.9, P.11, P.12, P.13 | P.15, P.16; after v1.0: P.46–P.56 | P.17, P.18, P.19, P.20, P.21, P.22, P.23; after v1.0, taken by ctyzc: P.30, P.31, P.41, P.43, P.60, P.65, P.68, P.75 | P.24, P.25, P.80, P.81, P.82 |
+| | ken | meeeooooowwwwwww | jinjer | ctyzc | buslan |
+|:--|:--|:--|:--|:--|:--|
+| Area | profile, Friends | message rows, chat input, rail and DM list; code-block colours, emoji picker (from matvee) | media | menus, windows, settings pages | voice; channel list, tooltips, voice icons; GIF picker, uploads (from matvee) |
+| Tasks | P.1, P.2, P.3, P.4 | P.5, P.6, P.7, P.8, P.10, P.14; P.9, P.11 (from matvee, 2026-12-10) | P.15, P.16; after v1.0: P.46–P.56 | P.17, P.18, P.19, P.20, P.21, P.22, P.23; after v1.0, taken by ctyzc: P.30, P.31, P.41, P.43, P.60, P.65, P.68, P.75 | P.24, P.25, P.80, P.81, P.82; P.12, P.13 (from matvee, 2026-12-10) |
 
 Every developer does the RE for his own tasks in his own Ghidra (rulings 2026-11-29, 2026-11-30, 2026-12-03, 2026-12-05; ctyzc since 2026-12-07), with write access to `phoecord-recon`.
 
@@ -38,11 +38,11 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.6** | MessageLinkEmbeds | a live check (2.5.1, with the row UI on the build run): the preview under a message that links another (place, avatar, name, time, text, pictures), the automod look and the panel setting, no rich embed added any more | message row | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
 | **P.7** | WhoReacted | a live check (2.5.1, with the row UI on the build run): the avatars under a message with reactions, fetched within the host's limit, kept current by live reactions; the client's own reaction pills not reached (the avatars are under the message) | message row, reactions | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
 | **P.8** | AntiRickroll | a live check (2.5.1): the warning line and its "Details" link under a message with a rickroll link, the "Rickroll Check" window from the message menu; a click on the link itself has no hook (the dialog is the window) | message row | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
-| **P.9** | ShikiCodeblocks | the colours inside the client's own code block (today a line under the message) | message row | matvee | v1.0 | PLUGINS.md | ⏳ |
+| **P.9** | ShikiCodeblocks | the colours inside the client's own code block (today a line under the message) | message row | meeeooooowwwwwww | v1.0 | PLUGINS.md | ⏳ |
 | **P.10** | UserMessagesPronouns | a live check (2.5.1, with the row UI on the build run): "• pronouns" right after the author's name in the header, the line under the message gone, the first placement in the log; the name's element is found by its text, not by an address | message header | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
-| **P.11** | FavoriteEmojiFirst | everything | emoji picker, autocomplete | matvee | v1.0 | PLUGINS.md | ⏳ |
-| **P.12** | GifProviderSwitcher | the selector in the GIF picker (the provider switch is done) | GIF picker | matvee | v1.0 | PLUGINS.md | ⏳ |
-| **P.13** | AnonymiseFileNames | the per-file toggle button (the cloud uploads part is done) | upload | matvee | v1.0 | PLUGINS.md | ⏳ |
+| **P.11** | FavoriteEmojiFirst | everything | emoji picker, autocomplete | meeeooooowwwwwww | v1.0 | PLUGINS.md | ⏳ |
+| **P.12** | GifProviderSwitcher | the selector in the GIF picker (the provider switch is done) | GIF picker | buslan | v1.0 | PLUGINS.md | ⏳ |
+| **P.13** | AnonymiseFileNames | the per-file toggle button (the cloud uploads part is done) | upload | buslan | v1.0 | PLUGINS.md | ⏳ |
 | **P.14** | VoiceMessages | a live check (2.5.1): record from the window `/phoecord voicemessage` opens, the voice message plays in Discord with its waveform; Vencord's button in the chat input left out (the chat input is not hooked) | chat input | meeeooooowwwwwww | v1.0 | PLUGINS.md | ✅ |
 | **P.15** | BlurNSFW | a live check (2.5.1): the client loading the blurred previews from `127.0.0.1` through the proxy; videos stay unblurred and a picture does not clear on hover | media | jinjer | v1.0 | PLUGINS.md | 🔍 |
 | **P.16** | VoiceDownload | a button on the voice message player (today a message menu entry) | media player | jinjer | v1.0 | PLUGINS.md | ⏳ |
@@ -93,7 +93,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.58** | BetterRoleDot | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.59** | ColorSighted | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.60** | JumpToTop | everything | rail, channel and member lists, roles, friends | ctyzc | 1.x | 3.2.3 | ✅ |
-| **P.61** | KeepCurrentChannel | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
+| **P.61** | KeepCurrentChannel | nothing to port: Phoenix keeps the last server and each server's channel itself (`libdiscord.last_selected_guild`, `libdiscord.selected_channels`); a live confirmation (2.5.1) | rail, channel and member lists, roles, friends | ken | 1.x | 3.2.3 | ✅ |
 | **P.62** | MutedServersActivityBadge | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.63** | NoOnboardingDelay | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
 | **P.64** | NoSystemBadge | everything | rail, channel and member lists, roles, friends | — | 1.x | 3.2.3 | ⏳ |
