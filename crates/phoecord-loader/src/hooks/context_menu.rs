@@ -866,8 +866,13 @@ extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
         if m.helper != helper as usize {
             return false;
         }
-        if m.after_anchor != 0 && m.after_anchor == ret {
-            return true;
+        // Where the anchor's push is known by its return address, only that push counts: 2.0.x
+        // copies a finished menu record by record into a fresh Vec through the same helper
+        // (0x147402650 on 2.0.101321, dropping doubled separators), and matching the anchor's id
+        // there appended PhoeCord's entries a second time, before the copy of the first ones.
+        // The id is for builds where the return address is unknown (a shared push tail).
+        if m.after_anchor != 0 {
+            return m.after_anchor == ret;
         }
         m.anchor_id
             .is_some_and(|id| last_record_id(&m.shape, vec).as_deref() == Some(id))
@@ -1310,9 +1315,27 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
         } else {
             "at the anchor's push"
         };
+        // The element ids of what the Vec holds now, from its (possibly moved) buffer.
+        let ids: Vec<String> = mem
+            .word(vec + 8)
+            .map(|now| {
+                let mut record = [0u8; ITEM_MAX];
+                let record = &mut record[..size];
+                (0..after.min(40))
+                    .map(|i| {
+                        if mem.read(now + i * size, record) {
+                            shape.id_of(record).unwrap_or("-").to_owned()
+                        } else {
+                            "?".to_owned()
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         (state.log)(&format!(
-            "context menu: {} menu: {n} entr(y/ies) appended {path} into Vec {vec:#x} (length {len} -> {after})",
-            menu.kind.name()
+            "context menu: {} menu: {n} entr(y/ies) appended {path} into Vec {vec:#x} (length {len} -> {after}) [{}]",
+            menu.kind.name(),
+            ids.join(" ")
         ));
     }
     let bit = 1 << kind_index(menu.kind);
