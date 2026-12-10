@@ -10,6 +10,7 @@ PhoeCord moves to Discord Phoenix **Stable**: every hook and plugin now works on
 
 ### Added
 
+- ViewIcons (P.1): a click on a profile's or a popout's banner opens it in ViewIcons' image window ("View Banner"), or full size in the browser. The banner's render closures are found structurally (`banner_render*`, `phoecord sigs` finds them on 0.1.0.2498 and 0.1.0.2208). Not run live yet (2.5.1).
 - Discord Phoenix Stable 2.0.101321 and Canary 2.0.101329 (#461, #462, #463): the transport's structural locators (http transport and layouts, host allocator, `gateway_send`, `frame_schedule`, `app_notify`, access enforced, build expiry) find their targets on both, from the newer upstream locator code merged into `phoecord-sigs`; and the loader's own typed locators `colour_builder` (theme `[remap]`), `gateway_registry` and `settings_page` get a second route for 2.0.x (`phoecord check` finds all three on both builds). Not run live yet (2.5.1).
 - NoOnboardingDelay (built-in plugin `no_onboarding_delay`, off by default, P.63, needs a client restart): a server's onboarding page on Phoenix no longer waits 3 seconds, twice; the loader makes both timers zero, found by a structural locator (Windows x86-64).
 - DontRoundMyTimestamps (built-in plugin `dont_round_my_timestamps`, off by default, P.32, needs a client restart): relative timestamps on Phoenix round down (7.6 years shows as "7 years ago"), and a label changes when the rounded-down value does; eight loader patches found by a structural locator (Windows x86-64).
