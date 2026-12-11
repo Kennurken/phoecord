@@ -15,6 +15,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- On Discord Phoenix 2.0.x PhoeCord's toasts (the "PhoeCord updated" notice, plugin notifications) show within a frame and leave after 6 s without moving the mouse: the root view renders there only when notified, so a frame watch (`frames::start_watch`, `overlay::on_frame`) now notifies it when a toast is added or its time is up.
 - The plugin buttons in the chat input (SilentTyping, SilentMessageToggle and others) no longer sit on the "Replying to" bar: they are placed from the input's bottom edge, level with the client's own buttons.
 - On Discord 2.0.x the chat input's plugin buttons sit right beside the client's own and follow them: on the first line of wrapped text, below a "Replying to" bar or attachments.
 - The "Discord Phoenix (PhoeCord)" shortcut no longer opens the ordinary Discord stuck on "reconnecting": Phoenix hands a start over to Electron after 5 runs that did not end cleanly (its own `boot-state` guard), so a start through PhoeCord now resets that count first.
