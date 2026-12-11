@@ -93,10 +93,29 @@ struct Slot {
     entry: String,
     label: &'static str,
     menu: MenuKind,
+    /// The client icon the plugin asked for, by name.
+    icon_name: Option<String>,
+    /// Its id in this client (`None`: no icon, or a name the client has no icon of).
+    icon: Option<u16>,
     /// The `RcBox` of its handler: strong, weak, then the value (this slot's index).
     rc: usize,
     id: [u8; 16],
 }
+
+/// Where this build's entry records keep their icon (issue #497): PhoeCord's records are copies
+/// of a native one, so without writing it they show that entry's icon (the speaker of "Speak
+/// Message" on 2.0.101321).
+pub struct MenuIcons {
+    /// The icon `u16` in a record.
+    pub field: usize,
+    /// The client's no-icon value.
+    pub none: u16,
+    /// The id of an icon name, `None` for a name the client has no icon of.
+    pub id: IconId,
+}
+
+/// An icon name's id in this client ([`MenuIcons::id`]).
+pub type IconId = Box<dyn Fn(&str) -> Option<u16> + Send + Sync>;
 
 struct Menu {
     kind: MenuKind,
@@ -136,6 +155,8 @@ struct State {
     item_size: usize,
     /// The message menu's helper index, with what hiding needs.
     hide: Option<(usize, HideDeleted)>,
+    /// Where records keep their icon; `None`: PhoeCord's entries keep the copied record's.
+    icons: Option<MenuIcons>,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -244,6 +265,7 @@ pub unsafe fn prepare(
     set: &mut HookSet,
     targets: Vec<MenuTarget>,
     item_size: usize,
+    icons: Option<MenuIcons>,
     sink: Arc<dyn MenuSink>,
     log: LogFn,
 ) -> Result<(), HookError> {
@@ -332,6 +354,7 @@ pub unsafe fn prepare(
         vtable: vtable.as_ptr() as usize,
         item_size,
         hide,
+        icons: icons.filter(|i| i.field.checked_add(2).is_some_and(|end| end <= item_size)),
     };
     if STATE.set(state).is_err() {
         return Err(HookError::Detour(
@@ -400,6 +423,7 @@ fn refresh() {
                 && s.entry == item.entry
                 && s.label == item.label
                 && s.menu == menu
+                && s.icon_name == item.icon
         });
         let slot = match existing {
             Some(s) => s.clone(),
@@ -410,11 +434,26 @@ fn refresh() {
                 };
                 let rc: &'static mut [u64; 4] =
                     Box::leak(Box::new([1 << 40, 1 << 40, index as u64, 0]));
+                let icon = match (&state.icons, item.icon.as_deref()) {
+                    (Some(icons), Some(name)) => {
+                        let id = (icons.id)(name);
+                        if id.is_none() {
+                            (state.log)(&format!(
+                                "context menu: {}/{} asks for the icon {name:?}, which this client does not have; shown without one",
+                                item.plugin, item.entry
+                            ));
+                        }
+                        id
+                    }
+                    _ => None,
+                };
                 let s = Arc::new(Slot {
                     plugin: item.plugin,
                     entry: item.entry,
                     label: Box::leak(item.label.into_boxed_str()),
                     menu,
+                    icon_name: item.icon,
+                    icon,
                     rc: rc.as_ptr() as usize,
                     id,
                 });
@@ -1061,13 +1100,20 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
         .iter()
         .filter(|s| s.menu == menu.kind && offered(s, &click))
     {
-        let record = shape.build(
+        let mut record = shape.build(
             look,
             (slot.rc, state.vtable),
             slot.label.as_ptr() as usize,
             slot.label.len(),
             &slot.id,
         );
+        // Its own icon, or none: never the copied entry's (issue #497). Only the 0x210 records
+        // have the field located; the 2.0.x server menu's are of another type.
+        if !menu.dispatched
+            && let Some(icons) = &state.icons
+        {
+            layout::write_icon(&mut record, icons.field, slot.icon.unwrap_or(icons.none));
+        }
         // SAFETY: see above; `record` is a complete record on our stack for the call.
         unsafe { push(vec, record.as_ptr()) };
         n += 1;
@@ -1282,6 +1328,8 @@ mod tests {
             entry: entry.into(),
             label: "label",
             menu: MenuKind::User,
+            icon_name: None,
+            icon: None,
             rc: 0,
             id: Default::default(),
         };

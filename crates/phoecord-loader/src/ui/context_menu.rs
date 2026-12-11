@@ -313,6 +313,22 @@ impl RecordShape {
     }
 }
 
+/// Writes the icon `id` (a `u16`, the client's no-icon value for none) at `field` of PhoeCord's
+/// `record`, so it shows its own icon, not the one of the native entry it was copied from
+/// (issue #497). `false` when the field is not inside the record.
+pub fn write_icon(record: &mut [u8], field: usize, id: u16) -> bool {
+    match field
+        .checked_add(2)
+        .and_then(|end| record.get_mut(field..end))
+    {
+        Some(at) => {
+            at.copy_from_slice(&id.to_le_bytes());
+            true
+        }
+        None => false,
+    }
+}
+
 /// Whether `record`'s label is a compact `SharedString` (first byte up to [`HEAP_FORM`]), so the
 /// record is laid out as `shape` says and a copy with a static label in its place is dropped
 /// without freeing anything. Only for shapes that write a [`RecordShape::static_label`].
@@ -410,6 +426,23 @@ mod tests {
         assert_eq!(r[..HANDLER_RC], template[..HANDLER_RC]);
         assert_eq!(r[0xb0..LABEL_PTR], template[0xb0..LABEL_PTR]);
         assert_eq!(r[ELEMENT_ID + 16..], template[ELEMENT_ID + 16..]);
+    }
+
+    #[test]
+    fn a_record_gets_its_own_icon_and_keeps_the_rest() {
+        // 2.0.101321: the icon `u16` at +0x1e8 of a 0x210 record, 0xffff for none.
+        let template: Vec<u8> = (0..0x210).map(|i| i as u8).collect();
+        let mut r = template.clone();
+        assert!(write_icon(&mut r, 0x1e8, 0x99));
+        assert_eq!(u16::from_le_bytes([r[0x1e8], r[0x1e9]]), 0x99);
+        assert_eq!(r[..0x1e8], template[..0x1e8]);
+        assert_eq!(r[0x1ea..], template[0x1ea..]);
+        assert!(write_icon(&mut r, 0x1e8, u16::MAX));
+        assert_eq!(r[0x1e8..0x1ea], [0xff, 0xff]);
+        // Past the record: nothing written.
+        assert!(!write_icon(&mut r, 0x20f, 1));
+        assert!(!write_icon(&mut r, usize::MAX, 1));
+        assert_eq!(r[0x20f], template[0x20f]);
     }
 
     #[test]

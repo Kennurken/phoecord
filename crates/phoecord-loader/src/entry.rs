@@ -768,12 +768,38 @@ fn install_context_menus(
         };
         let hook_log: crate::hooks::guard::LogFn =
             std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        // Each entry's own icon (issue #497), where this build's records were decoded with the
+        // size the hook uses.
+        let icons = structural()
+            .map(|s| &s.targets.layouts)
+            .filter(|l| l.menu_item_size.as_ref().ok() == Some(&menus.item_size))
+            .map(|l| l.menu_icon.clone());
+        let icons = match icons {
+            Some(Ok(icon)) => {
+                log.log(&format!(
+                    "context menu: entry icons on ({} client icons)",
+                    icon.names.len()
+                ));
+                Some(context_menu::MenuIcons {
+                    field: icon.field,
+                    none: icon.none,
+                    id: Box::new(move |name| icon.id(name)),
+                })
+            }
+            Some(Err(e)) => {
+                log.log(&format!(
+                    "context menu: entry icons off, PhoeCord's entries keep the copied entry's ({e})"
+                ));
+                None
+            }
+            None => None,
+        };
         let installed = match crate::hook::global().lock() {
             // SAFETY: every target is the unique match of its locator inside this image.
-            Ok(mut set) => {
-                unsafe { context_menu::prepare(&mut set, targets, menus.item_size, sink, hook_log) }
-                    .and_then(|()| set.install_all())
+            Ok(mut set) => unsafe {
+                context_menu::prepare(&mut set, targets, menus.item_size, icons, sink, hook_log)
             }
+            .and_then(|()| set.install_all()),
             Err(_) => {
                 log.log("context menu: off (hook set poisoned)");
                 return false;
