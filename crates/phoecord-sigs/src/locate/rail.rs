@@ -61,14 +61,57 @@ pub fn item(ix: &Index<'_>) -> Found<usize> {
             "Home is drawn by {home:#x} and folders by {folder:#x}"
         ));
     }
-    let callers = ix.func(home)?.callers().len();
-    if !ENTRY_CALLERS.contains(&callers) {
+    let callers = ix.func(home)?.callers();
+    let count = callers.len();
+    // Canary 2.0.101441 looks each kind of entry up in a closure of its own, four of them, and
+    // inlines the wrapper into the list's render: five callers, every one still the server
+    // list's own code, handing the entry the `Rail` it was handed itself.
+    if !ENTRY_CALLERS.contains(&count)
+        && !(count >= *ENTRY_CALLERS.start()
+            && callers.iter().all(|caller| hands_on_rail(ix, caller, home)))
+    {
         return Err(format!(
-            "the server list entries have {callers} callers, not {ENTRY_CALLERS:?}"
+            "the server list entries have {count} callers, not {ENTRY_CALLERS:?}, and not all \
+             hand on the Rail they get"
         ));
     }
     crate::locate::entry_hookable(ix, home)?;
     Ok(home)
+}
+
+/// Whether every call `caller` makes to `entry` hands it, as its `&Rail`, the second argument
+/// `caller` got itself. The walk follows branches, since a caller can reuse the register it keeps
+/// the `Rail` in on paths that never reach the entry: the argument starts as an address nothing
+/// else holds, and a path that changes it leaves it unknown where the paths meet.
+fn hands_on_rail(ix: &Index<'_>, caller: &crate::index::Func<'_>, entry: usize) -> bool {
+    const MARK: usize = usize::MAX;
+    let Some(rail) = ix.isa.arg(1) else {
+        return false;
+    };
+    let mut steps = caller.steps();
+    let Some(&first) = steps.first() else {
+        return false;
+    };
+    steps.insert(
+        0,
+        Step {
+            len: 0,
+            op: Op::Addr {
+                reg: rail,
+                target: MARK,
+            },
+            writeback: None,
+            writes: 1 << rail,
+            ..first
+        },
+    );
+    let mut calls = Vec::new();
+    flow::walk(ix.isa, &steps, |_, step, regs| {
+        if step.op == Op::Call(entry) {
+            calls.push(regs[usize::from(rail)] == flow::Val::Addr(MARK));
+        }
+    });
+    !calls.is_empty() && calls.into_iter().all(|handed| handed)
 }
 
 /// The server list's render, the field its `ListState` sits in and the
