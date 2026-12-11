@@ -25,6 +25,7 @@ pub struct Modal {
     /// How many arguments the overlay render takes, the window and its
     /// context last: five, four from build 2383.
     pub overlay_args: usize,
+    /// `Vec<AnyElement>::push`, or where it is inlined, its `RawVec::grow_one`.
     pub vec_push_any: usize,
     pub modal_new: usize,
     pub modal_into_any: usize,
@@ -55,7 +56,8 @@ pub struct ModalLayout {
 pub struct Dismiss {
     /// `Interactivity` offset of the mouse-down listener `Vec`.
     pub mouse_down_listeners: usize,
-    /// `Vec<Box<dyn ..>>::push(vec, data, vtable)`.
+    /// `Vec<Box<dyn ..>>::push(vec, data, vtable)`, or where the push is
+    /// inlined, the `RawVec::grow_one(vec)` it calls.
     pub listener_push: usize,
     /// `Hitbox::is_hovered(&Hitbox, &Window) -> bool`.
     pub hitbox_is_hovered: usize,
@@ -361,6 +363,8 @@ fn into_any(ix: &Index<'_>, names: Vec<usize>, label: &str) -> Found<(usize, usi
 
 /// `(func, push, vec)` for each small `Modal` builder that calls
 /// `push(&mut modal.vec, &element)` on an element `element_into_any` erases.
+/// Where the push is inlined, as on Canary 2.0.101441, `push` is the
+/// `RawVec::grow_one(&mut modal.vec)` it calls when the `Vec` is full.
 fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, usize, usize)> {
     let (Some(vec_arg), Some(element_arg)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
         return Vec::new();
@@ -384,11 +388,13 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
                 return None;
             }
             let mut push = None;
+            let mut grow = None;
             walk(ix.isa, &steps, |index, step, regs| {
                 let (Op::Call(target) | Op::Jump(target)) = step.op else {
                     return;
                 };
-                if push.is_some() || !matches!(regs[usize::from(element_arg)], Val::Stack(_)) {
+                let passes_element = matches!(regs[usize::from(element_arg)], Val::Stack(_));
+                if push.is_some() || !passes_element && grow.is_some() {
                     return;
                 }
                 let vec = steps[..index]
@@ -408,9 +414,14 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
                         }
                         _ => None,
                     });
-                push = vec.map(|vec| (func.start, target, vec));
+                let found = vec.map(|vec| (func.start, target, vec));
+                if passes_element {
+                    push = found;
+                } else {
+                    grow = found;
+                }
             });
-            push
+            push.or(grow)
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -662,12 +673,24 @@ fn on_mouse_down(
     outlined: bool,
 ) -> Option<Dismiss> {
     let isa = ix.isa;
-    let [first, event, phase, hitbox] = [0, 1, 2, 3].map(|index| isa.arg(index));
-    let (first, event, phase, hitbox) = (first?, event?, phase?, hitbox?);
+    let (first, phase) = (isa.arg(0)?, isa.arg(2)?);
     let steps = func.flat_steps();
+    // The vtable is the third argument of an out-of-line `Vec::push`; where
+    // the push is inlined (Canary 2.0.101441), the last vtable-shaped address
+    // loaded at all, and `listener_push` the `RawVec::grow_one` after it.
+    let vtable_shaped = |target: usize| {
+        ix.image
+            .read_usize(target + 0x28)
+            .is_some_and(|call| ix.func(call).is_ok())
+    };
     let lea = steps
         .iter()
-        .rposition(|step| matches!(step.op, Op::Addr { reg, .. } if reg == phase))?;
+        .rposition(|step| matches!(step.op, Op::Addr { reg, .. } if reg == phase))
+        .or_else(|| {
+            steps.iter().rposition(
+                |step| matches!(step.op, Op::Addr { target, .. } if vtable_shaped(target)),
+            )
+        })?;
     let Op::Addr { target: vtable, .. } = steps[lea].op else {
         return None;
     };
@@ -691,7 +714,31 @@ fn on_mouse_down(
         return None;
     }
 
-    let wrapper = ix.func(ix.image.read_usize(vtable + 0x28)?).ok()?;
+    // The bubble-phase wrapper sits at +0x28 of the closure vtable, or at
+    // +0x20 where it has one entry fewer (Canary 2.0.101441).
+    let (hitbox_is_hovered, propagate_event) = [0x28, 0x20].into_iter().find_map(|slot| {
+        let wrapper = ix.func(ix.image.read_usize(vtable + slot)?).ok()?;
+        mouse_down_wrapper(ix, &wrapper, outlined)
+    })?;
+    Some(Dismiss {
+        mouse_down_listeners: listeners?,
+        listener_push,
+        hitbox_is_hovered,
+        propagate_event,
+    })
+}
+
+/// `(Hitbox::is_hovered, App's propagate_event offset)` from a mouse-down
+/// listener wrapper that skips all but the bubble phase, reads the button,
+/// and clears `propagate_event` when `Hitbox::is_hovered`.
+fn mouse_down_wrapper(
+    ix: &Index<'_>,
+    wrapper: &Func<'_>,
+    outlined: bool,
+) -> Option<(usize, usize)> {
+    let isa = ix.isa;
+    let [first, event, phase, hitbox] = [0, 1, 2, 3].map(|index| isa.arg(index));
+    let (first, event, phase, hitbox) = (first?, event?, phase?, hitbox?);
     let wrapper = if outlined {
         wrapper.flat_steps()
     } else {
@@ -734,29 +781,34 @@ fn on_mouse_down(
     if !reads_button || !ix.image.is_code(hitbox_is_hovered) {
         return None;
     }
-    let after = &wrapper[at + 1..wrapper.len().min(at + 5)];
+    // x86-64 can zero a register first and store that (Canary 2.0.101441).
+    let after = &wrapper[at + 1..wrapper.len().min(at + 6)];
     let branch = after
         .iter()
         .position(|step| matches!(step.op, Op::Branch(_)))?;
-    let propagate_event = after[branch + 1..].iter().find_map(|step| match step.op {
+    let after = &after[branch + 1..];
+    let zeroed = |reg: Reg| {
+        after
+            .iter()
+            .any(|step| step.op == Op::Imm { reg, value: 0 })
+    };
+    let propagate_event = after.iter().find_map(|step| match step.op {
         Op::Store {
             value,
             offset,
             size: 1,
             ..
-        } if value == Value::Imm(0) || Some(value) == isa.zero().map(Value::Reg) => {
+        } if value == Value::Imm(0)
+            || Some(value) == isa.zero().map(Value::Reg)
+            || matches!(value, Value::Reg(reg) if zeroed(reg)) =>
+        {
             usize::try_from(offset)
                 .ok()
                 .filter(|&offset| offset < 0x10000)
         }
         _ => None,
     })?;
-    Some(Dismiss {
-        mouse_down_listeners: listeners?,
-        listener_push,
-        hitbox_is_hovered,
-        propagate_event,
-    })
+    Some((hitbox_is_hovered, propagate_event))
 }
 
 /// GPUI's next-frame scheduler, `fn(window, app)`: the short caller of

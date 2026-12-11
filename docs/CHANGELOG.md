@@ -62,6 +62,7 @@ Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Disco
 - `phoecord sigs`/`check`'s message header targets (`header_child_node`, header text, name style and name colour; task 2.4.32) are found again on Canary 2.0.101441, where `child_node` gained a frame and lost its node-kind argument, the first header builder passes the name through an element-id method first, and the name's line height multiplies in the zoom inline. A shared data-flow fix comes with it: a stack slot another value is stored over no longer counts as holding the earlier one.
 - `phoecord sigs`/`check`'s GPUI builders (task 2.4.32), and the layouts, switch row and element table names read from them, are found again on Canary 2.0.101441: its Developer page no longer builds the Developer Mode row in place, so the builders are read off another switch row that still is (Start Discord minimized); the MSVC `memcpy` between the setters, an inlined `alloc_or_oom` and a description setter that drops the old value through a helper are all recognized.
 - `phoecord sigs`/`check`'s img builders (task 2.4.32) are found again on Canary 2.0.101441: the `Img` style box is voted for once per caller, so one caller writing several times through another boxed field no longer outvotes it.
+- `phoecord sigs`/`check`'s native modal and `overlay_render` (task 2.4.32) are found again on Canary 2.0.101441, which inlines `Vec::push` into the modal's footer setter and the backdrop's mouse-down listener and moves the listener's wrapper one slot up its vtable.
 
 ## [0.10.1] - 2026-12-10
 
