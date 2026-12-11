@@ -112,6 +112,20 @@ impl Code {
             _ => None,
         }
     }
+
+    /// `arg`'s own home slot: Win64 spills every register argument to one right at entry, found
+    /// by its store within the function's first `head` steps. The fallback for a template built
+    /// too far from where the argument last moves for [`Code::stack`]'s own usual reach to see.
+    fn entry_slot(&self, arg: Reg, head: usize) -> Option<isize> {
+        self.steps
+            .iter()
+            .enumerate()
+            .take(head)
+            .find_map(|(at, step)| {
+                let (value, base, offset) = store(step)?;
+                (value == arg).then(|| self.stack(at, base, offset))?
+            })
+    }
 }
 
 /// Locates [`MemberRow`]: the row stores the address of the id slot it
@@ -376,19 +390,8 @@ fn member_row_in(
         // The row's own id argument is reloaded from its home slot close to the template on
         // every build this was written against, but a newer `format_args!` codegen (seen live on
         // Canary 2.0.101441) builds the template through hashing far from where the id last
-        // moves, past `NEAR`. The argument still gets a home slot — Win64 spills every register
-        // argument to one right at entry — so that store, found anywhere in the row's own head
-        // instead of only right before the template, is the fallback.
-        .or_else(|| {
-            code.steps
-                .iter()
-                .enumerate()
-                .take(HEAD)
-                .find_map(|(at, step)| {
-                    let (value, base, offset) = store(step)?;
-                    (value == id_arg).then(|| code.stack(at, base, offset))?
-                })
-        })
+        // moves, past `NEAR`. [`Code::entry_slot`] finds the same home slot directly instead.
+        .or_else(|| code.entry_slot(id_arg, HEAD))
         .ok_or("member row id slot not found")?;
     let mut found = Vec::new();
     for (at, step) in code.steps.iter().enumerate() {
@@ -398,13 +401,26 @@ fn member_row_in(
         let Some(field) = code.stack(at, base, offset) else {
             continue;
         };
-        if code.regs[at][usize::from(value)] != Val::Stack(id) {
+        // A newer build (seen live, Canary 2.0.101441) reloads the id through its home slot
+        // before this store instead of taking its address directly: the reload tracks as
+        // `Val::Spilled` (the slot's own value), not `Val::Stack` (the slot's own address), even
+        // though it is carrying the same id either way.
+        if !matches!(
+            code.regs[at][usize::from(value)],
+            Val::Stack(at) if at == id
+        ) && !matches!(
+            code.regs[at][usize::from(value)],
+            Val::Spilled { slot, bias: 0 } if slot == id
+        ) {
             continue;
         }
         found.extend(
             (at + 1..code.steps.len().min(at + CALL_REACH)).find_map(|call| {
                 let closure = callee(&code.steps[call])?;
-                let env = field - code.stack(call, env_arg, 0)?;
+                // `env_arg`'s own register can hold a different call's own argument by the call
+                // site itself (seen live, 2.4.32): read it where it is still this field's own
+                // base, right at the store that found it, not at the call it leads to.
+                let env = field - code.stack(at, env_arg, 0)?;
                 (1..=ENV_REACH)
                     .contains(&env)
                     .then_some((closure, env.cast_unsigned()))
