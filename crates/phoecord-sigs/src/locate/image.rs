@@ -83,6 +83,7 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
     let mut boxes = HashMap::<usize, usize>::new();
     for caller in callers {
         let steps = ix.func(caller)?.flat_steps();
+        let mut fields = Vec::new();
         let mut held = Vec::<isize>::new();
         let mut ended = Vec::new();
         let mut loaded = Vec::<(Reg, usize)>::new();
@@ -92,7 +93,7 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
             if let Op::Store { base, .. } | Op::StorePair { base, .. } = step.op
                 && let Some(at) = loaded.iter().position(|&(reg, _)| reg == base)
             {
-                *boxes.entry(loaded.swap_remove(at).1).or_default() += 1;
+                fields.push(loaded.swap_remove(at).1);
             }
             if matches!(step.op, Op::Call(_)) {
                 loaded.clear();
@@ -130,6 +131,13 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
                 _ => {}
             }
         });
+        // One vote per caller: a caller with several inlined setters on
+        // another boxed field outvoted the rest on Canary 2.0.101441.
+        fields.sort_unstable();
+        fields.dedup();
+        for field in fields {
+            *boxes.entry(field).or_default() += 1;
+        }
         ended.sort_unstable();
         ended.dedup();
         for callee in ended {
@@ -150,10 +158,11 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
         .filter(|&(offset, _)| offset + 8 <= size)
         .collect::<Vec<_>>();
     box_votes.sort_unstable_by_key(|&(_, count)| std::cmp::Reverse(count));
-    // The style box led 10 to 3 on Linux x86-64 and 11 to 2 on Windows.
+    // Counted by caller, the style box led 5 to 1 on Windows Stable
+    // 2.0.101321 and 2 to 1 on Canary 2.0.101441.
     let style_box = match box_votes[..] {
         [(offset, _)] => offset,
-        [(offset, count), (_, next), ..] if count > 2 * next => offset,
+        [(offset, count), (_, next), ..] if count > next => offset,
         _ => return Err(format!("Img style box votes: {box_votes:x?}")),
     };
     Ok(ImgBuilders {
