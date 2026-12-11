@@ -882,6 +882,46 @@ impl Location {
     }
 }
 
+/// Which of `steps`, one function's in address order, run from any of `entries` through
+/// fall-through, branches and jumps inside the function. A `ret`, a jump out, an indirect jump,
+/// `ud2` and `int3` end a path.
+#[cfg(desktop_locators)]
+fn reach(steps: &[Step], entries: &[usize]) -> Vec<bool> {
+    use iced_x86::Mnemonic;
+    let index_of = |addr: usize| steps.binary_search_by_key(&addr, |step| step.at).ok();
+    let mut seen = vec![false; steps.len()];
+    let mut work = entries
+        .iter()
+        .filter_map(|&at| index_of(at))
+        .collect::<Vec<_>>();
+    while let Some(mut index) = work.pop() {
+        while index < steps.len() && !seen[index] {
+            seen[index] = true;
+            let step = &steps[index];
+            let ends = match step.op {
+                Op::Ret => true,
+                Op::Jump(target) => {
+                    work.extend(index_of(target));
+                    true
+                }
+                Op::Branch(target) => {
+                    work.extend(index_of(target));
+                    false
+                }
+                _ => matches!(
+                    step.native,
+                    Native::X86(Mnemonic::Jmp | Mnemonic::Ud2 | Mnemonic::Int3)
+                ),
+            };
+            if ends {
+                break;
+            }
+            index += 1;
+        }
+    }
+    seen
+}
+
 /// A function the unwind table bounds.
 #[derive(Clone, Copy)]
 pub struct Func<'ix> {
@@ -925,11 +965,19 @@ impl<'ix> Func<'ix> {
             .collect()
     }
 
-    /// [`Func::calls`] with the address of each call site.
+    /// [`Func::calls`] with the address of each call site. On a Linux x86-64 build the
+    /// function's landing pads (its cleanup after a panic: drops, `_Unwind_Resume`) sit inside
+    /// its unwind range; their calls are left out, as Windows keeps the same cleanup in separate
+    /// funclets (task 3.4.2).
     #[must_use]
     pub fn calls_at(&self) -> Vec<(usize, usize)> {
-        self.steps()
+        let steps = self.steps();
+        let cleanup = self.cleanup(&steps);
+        steps
             .iter()
+            .enumerate()
+            .filter(|&(index, _)| !cleanup.get(index).copied().unwrap_or(false))
+            .map(|(_, step)| step)
             .filter_map(|step| {
                 let callee = match step.op {
                     Op::Call(target) => self.through_outlined(target),
@@ -939,6 +987,30 @@ impl<'ix> Func<'ix> {
                 Some((step.at, callee))
             })
             .collect()
+    }
+
+    /// Which of `steps` (this function's) are cleanup only: reached from a landing pad of its
+    /// LSDA ([`Image::landing_pads`]) and not from its entry. Only a Linux x86-64 build keeps
+    /// such code inside a function; elsewhere none is.
+    fn cleanup(&self, steps: &[Step]) -> Vec<bool> {
+        #[cfg(desktop_locators)]
+        if self.ix.isa == (Isa::X86_64 { win64: false })
+            && self.ix.image.format == crate::image::Format::Elf
+        {
+            let pads = self.ix.image.landing_pads(self.start);
+            if pads.is_empty() {
+                return Vec::new();
+            }
+            let from_entry = reach(steps, &[self.start]);
+            let from_pads = reach(steps, &pads);
+            return from_pads
+                .iter()
+                .zip(&from_entry)
+                .map(|(&pad, &entry)| pad && !entry)
+                .collect();
+        }
+        let _ = steps;
+        Vec::new()
     }
 
     pub(crate) fn through_outlined(&self, target: usize) -> Option<usize> {

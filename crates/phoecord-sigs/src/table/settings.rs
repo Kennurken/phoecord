@@ -357,14 +357,41 @@ fn closure_arg(
         {
             frames.push(frame);
         }
+        // System V passes the stack arguments with `push reg` (task 3.4.2).
+        if let Some(frame) = pushed_frame(ix, &steps[at], &regs[at]) {
+            frames.push(frame);
+        }
     }
-    // The closure is the last pointer argument (the builder's eighth).
+    // The closure is the last pointer argument (the builder's eighth on Win64, its seventh, the
+    // first on the stack, on System V).
     frames.last().copied().ok_or_else(|| {
         format!(
             "the row builder call at {:#x} takes no frame address",
             steps[site].at
         )
     })
+}
+
+/// The frame address a System V `push reg` puts on the stack, when `reg` holds one.
+fn pushed_frame(ix: &Index<'_>, step: &Step, regs: &crate::index::flow::Regs) -> Option<isize> {
+    use iced_x86::{Mnemonic, OpKind, Register};
+    if matches!(ix.isa, crate::index::Isa::X86_64 { win64: true }) {
+        return None;
+    }
+    let code = ix.image.read(step.at, usize::from(step.len))?;
+    let insn = iced_x86::Decoder::with_ip(64, code, step.at as u64, 0).decode();
+    if insn.mnemonic() != Mnemonic::Push || insn.op0_kind() != OpKind::Register {
+        return None;
+    }
+    let reg = insn.op0_register();
+    if !reg.is_gpr64() {
+        return None;
+    }
+    let number = reg as usize - Register::RAX as usize;
+    match regs.get(number)? {
+        Val::Stack(frame) => Some(*frame),
+        _ => None,
+    }
 }
 
 /// The last call before step `before` whose first argument is the frame address `frame`, with

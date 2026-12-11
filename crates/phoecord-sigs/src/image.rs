@@ -619,6 +619,126 @@ impl Image<'_> {
         (begin == start).then_some(usize::try_from(read(fde + 8 + size)?).ok()?)
     }
 
+    /// The landing pads of the function starting at `start`, sorted, from its FDE's LSDA (the
+    /// `.gcc_except_table` call-site table): where the cleanup code an ELF function keeps inside
+    /// its own range starts. Empty without an LSDA (task 3.4.2).
+    #[must_use]
+    pub fn landing_pads(&self, start: usize) -> Vec<usize> {
+        let mut pads = self.lsda_pads(start).unwrap_or_default();
+        pads.sort_unstable();
+        pads.dedup();
+        pads
+    }
+
+    fn lsda_pads(&self, start: usize) -> Option<Vec<usize>> {
+        const OMIT: u8 = 0xFF;
+        let (begin, fde) = self.eh_frame_entry(start)?;
+        if begin != start {
+            return None;
+        }
+        let cie = (fde + 4).checked_sub(self.read_u32(fde + 4)? as usize)?;
+        if self.read_u32(cie)? >= 0xFFFF_FFF0 || self.read_u32(cie + 4)? != 0 {
+            return None;
+        }
+        let augmentation = self.read(cie + 9, 16)?;
+        let augmentation = &augmentation[..augmentation.iter().position(|&b| b == 0)?];
+        if augmentation.first() != Some(&b'z') || !augmentation.contains(&b'L') {
+            return None;
+        }
+        let mut at = cie + 9 + augmentation.len() + 1;
+        self.uleb(&mut at)?; // code alignment
+        self.uleb(&mut at)?; // data alignment
+        if self.read(cie + 8, 1)? == [1] {
+            at += 1;
+        } else {
+            self.uleb(&mut at)?;
+        }
+        self.uleb(&mut at)?; // augmentation length
+        let (mut fde_encoding, mut lsda_encoding) = (0, OMIT);
+        for &kind in &augmentation[1..] {
+            if kind == b'S' {
+                continue;
+            }
+            let enc = self.read(at, 1)?[0];
+            at += 1;
+            match kind {
+                b'R' => fde_encoding = enc,
+                b'L' => lsda_encoding = enc,
+                b'P' => at += pointer_size(enc, self.pointer_width)?,
+                _ => return None,
+            }
+        }
+        // The FDE's augmentation data follows `pc_begin` and `pc_range`.
+        let mut at = fde + 8 + 2 * pointer_size(fde_encoding, self.pointer_width)?;
+        self.uleb(&mut at)?;
+        let lsda = self.encoded(&mut at, lsda_encoding)?;
+        if lsda == 0 {
+            return None;
+        }
+        let mut at = lsda;
+        let landing_base = match self.read(at, 1)?[0] {
+            OMIT => {
+                at += 1;
+                start
+            }
+            enc => {
+                at += 1;
+                self.encoded(&mut at, enc)?
+            }
+        };
+        if self.read(at, 1)?[0] != OMIT {
+            at += 1;
+            self.uleb(&mut at)?; // type table offset
+        } else {
+            at += 1;
+        }
+        let site_encoding = self.read(at, 1)?[0];
+        at += 1;
+        let table = self.uleb(&mut at)?;
+        let end = at.checked_add(table)?;
+        let mut pads = Vec::new();
+        while at < end {
+            let field = |at: &mut usize| -> Option<usize> {
+                match site_encoding & 0x0F {
+                    0x01 => self.uleb(at),
+                    0x03 | 0x0B => {
+                        let value = self.read_u32(*at)? as usize;
+                        *at += 4;
+                        Some(value)
+                    }
+                    _ => None,
+                }
+            };
+            field(&mut at)?; // start
+            field(&mut at)?; // length
+            let pad = field(&mut at)?;
+            self.uleb(&mut at)?; // action
+            if pad != 0 {
+                pads.push(landing_base.checked_add(pad)?);
+            }
+        }
+        Some(pads)
+    }
+
+    /// A `DW_EH_PE_*` pointer at `*at` (absolute or pc-relative), moving `at` past it.
+    fn encoded(&self, at: &mut usize, encoding: u8) -> Option<usize> {
+        let size = pointer_size(encoding, self.pointer_width)?;
+        let bytes = self.read(*at, size)?;
+        let mut word = [0u8; 8];
+        word[..size].copy_from_slice(bytes);
+        let mut raw = i64::from_le_bytes(word);
+        if encoding & 0x08 != 0 && size < 8 {
+            raw = raw << (64 - size * 8) >> (64 - size * 8);
+        }
+        let value = match encoding & 0x70 {
+            0x00 => usize::try_from(raw).ok()?,
+            0x10 => at.checked_add_signed(isize::try_from(raw).ok()?)?,
+            _ => return None,
+        };
+        *at += size;
+        Some(value)
+    }
+
     /// The ULEB128 at `*at`, moving `at` past it.
     fn uleb(&self, at: &mut usize) -> Option<usize> {
         let (mut value, mut shift) = (0usize, 0);
