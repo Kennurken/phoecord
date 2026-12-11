@@ -265,7 +265,12 @@ pub(crate) fn anchored<'ix>(
 ///   (`None`) and then 0x19 (`Arc`).
 #[expect(clippy::too_many_lines, reason = "one block per builder")]
 pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
-    let (page, anchor, hit) = anchored(ix, b"set-devmodeDeveloper Mode")?;
+    // Just the id, not `"set-devmodeDeveloper Mode"`: Canary 2.0.101441 no longer packs an
+    // English fallback right after the id (its own neighbour is `developer_mode`, the i18n key,
+    // not `"Developer Mode"`), so the two are no longer one literal to search for. The id alone
+    // starts at the exact same address either way (it is the same bytes, just not followed by the
+    // same thing), so this is not a narrower anchor on the builds that still do pack them.
+    let (page, anchor, hit) = anchored(ix, b"set-devmode")?;
     let steps = page.steps();
     let calls = page.calls_at();
     let gap_loads = |at: usize| {
