@@ -19,7 +19,9 @@ const TRIES: u32 = 3;
 
 /// Whether `guild` is new to [`want`] (and so now marked as asked).
 fn first_time(guild: u64) -> bool {
-    let mut asked = ASKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut asked = ASKED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if asked.contains(&guild) || asked.len() >= MOST {
         return false;
     }
@@ -36,7 +38,9 @@ pub fn want(guild: u64) {
         .name("phoecord-owner".into())
         .spawn(move || ask(guild));
     if let Err(e) = spawned {
-        crate::log::Logger::from_env().log(&format!("owner of server {guild}: no thread to ask the proxy ({e})"));
+        crate::log::Logger::from_env().log(&format!(
+            "owner of server {guild}: no thread to ask the proxy ({e})"
+        ));
     }
 }
 
@@ -61,7 +65,9 @@ fn ask(guild: u64) {
             Ok(_) | Err(_) => std::thread::sleep(Duration::from_secs(3)),
         }
     }
-    log(&format!("owner of server {guild}: no answer from the proxy"));
+    log(&format!(
+        "owner of server {guild}: no answer from the proxy"
+    ));
 }
 
 #[cfg(test)]

@@ -410,7 +410,10 @@ impl ipc::UiHost for Proxy {
         let route = format!("/guilds/{guild}");
         let answer = self.net.rest("GET", &route, None, None).ok()?;
         if !(200..300).contains(&answer.status) {
-            tracing::info!("owner of server {guild}: GET {route} answered {}", answer.status);
+            tracing::info!(
+                "owner of server {guild}: GET {route} answered {}",
+                answer.status
+            );
             return None;
         }
         let body = answer.body?;
@@ -418,7 +421,11 @@ impl ipc::UiHost for Proxy {
         let owner = names.owner(guild);
         tracing::info!(
             "owner of server {guild}: not in the gateway, asked Discord: {}",
-            if owner.is_some() { "found" } else { "no owner_id in the answer" }
+            if owner.is_some() {
+                "found"
+            } else {
+                "no owner_id in the answer"
+            }
         );
         owner
     }

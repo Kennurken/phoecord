@@ -44,10 +44,10 @@ pub mod ipc;
 pub mod linux;
 pub mod locators;
 pub mod log;
-/// A server's owner the gateway never told, asked of the proxy.
-pub mod owner_fetch;
 /// oneko's cat window (P.79).
 pub mod oneko_window;
+/// A server's owner the gateway never told, asked of the proxy.
+pub mod owner_fetch;
 pub mod pe;
 pub mod plan;
 pub mod signatures;

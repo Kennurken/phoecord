@@ -425,6 +425,9 @@ pub enum ModalOp {
 pub struct WireModal {
     pub id: String,
     pub title: String,
+    /// The left pane of a two-pane window ([`Modal::side`]); absent from an older proxy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side: Vec<WireItem>,
     #[serde(default)]
     pub body: Vec<WireItem>,
     #[serde(default)]
@@ -465,17 +468,163 @@ pub enum WireItem {
         options: Vec<String>,
         picked: Option<usize>,
     },
+    Entry {
+        action: String,
+        label: String,
+        #[serde(default)]
+        color: Option<u32>,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        selected: bool,
+    },
+    Flag {
+        label: String,
+        #[serde(default)]
+        state: Option<bool>,
+        #[serde(default)]
+        info: Option<String>,
+        #[serde(default)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireButton {
     pub id: String,
     pub label: String,
-    /// `primary`, `danger`, else plain.
+    /// `primary`, `danger`, `corner`, else plain.
     #[serde(default)]
     pub tone: String,
     #[serde(default)]
     pub keep_open: bool,
+}
+
+impl WireItem {
+    /// An item on the wire; `None` for a kind this protocol does not carry.
+    fn from_item(item: &ModalItem) -> Option<WireItem> {
+        Some(match item {
+            ModalItem::Text(t) => WireItem::Text { text: t.clone() },
+            ModalItem::Muted(t) => WireItem::Muted { text: t.clone() },
+            ModalItem::Alert(t) => WireItem::Alert { text: t.clone() },
+            ModalItem::Field { id, label } => WireItem::Field {
+                id: id.clone(),
+                label: label.clone(),
+            },
+            ModalItem::Image { url, width, height } => WireItem::Image {
+                url: url.clone(),
+                width: *width,
+                height: *height,
+            },
+            ModalItem::Row {
+                action,
+                title,
+                detail,
+                tag,
+            } => WireItem::Row {
+                action: action.clone(),
+                title: title.clone(),
+                detail: detail.clone(),
+                tag: tag.clone(),
+            },
+            ModalItem::Choice {
+                action,
+                label,
+                open,
+                options,
+                picked,
+            } => WireItem::Choice {
+                action: action.clone(),
+                label: label.clone(),
+                open: *open,
+                options: options.clone(),
+                picked: *picked,
+            },
+            ModalItem::Entry {
+                action,
+                label,
+                color,
+                icon,
+                selected,
+            } => WireItem::Entry {
+                action: action.clone(),
+                label: label.clone(),
+                color: *color,
+                icon: icon.clone(),
+                selected: *selected,
+            },
+            ModalItem::Flag {
+                label,
+                state,
+                info,
+                note,
+            } => WireItem::Flag {
+                label: label.clone(),
+                state: *state,
+                info: info.clone(),
+                note: note.clone(),
+            },
+            _ => return None,
+        })
+    }
+
+    fn into_item(self) -> ModalItem {
+        match self {
+            WireItem::Text { text } => ModalItem::Text(text),
+            WireItem::Muted { text } => ModalItem::Muted(text),
+            WireItem::Alert { text } => ModalItem::Alert(text),
+            WireItem::Field { id, label } => ModalItem::Field { id, label },
+            WireItem::Image { url, width, height } => ModalItem::Image { url, width, height },
+            WireItem::Row {
+                action,
+                title,
+                detail,
+                tag,
+            } => ModalItem::Row {
+                action,
+                title,
+                detail,
+                tag,
+            },
+            WireItem::Choice {
+                action,
+                label,
+                open,
+                options,
+                picked,
+            } => ModalItem::Choice {
+                action,
+                label,
+                open,
+                options,
+                picked,
+            },
+            WireItem::Entry {
+                action,
+                label,
+                color,
+                icon,
+                selected,
+            } => ModalItem::Entry {
+                action,
+                label,
+                color,
+                icon,
+                selected,
+            },
+            WireItem::Flag {
+                label,
+                state,
+                info,
+                note,
+            } => ModalItem::Flag {
+                label,
+                state,
+                info,
+                note,
+            },
+        }
+    }
 }
 
 impl From<&Modal> for WireModal {
@@ -483,51 +632,8 @@ impl From<&Modal> for WireModal {
         WireModal {
             id: m.id.clone(),
             title: m.title.clone(),
-            body: m
-                .body
-                .iter()
-                .filter_map(|item| {
-                    Some(match item {
-                        ModalItem::Text(t) => WireItem::Text { text: t.clone() },
-                        ModalItem::Muted(t) => WireItem::Muted { text: t.clone() },
-                        ModalItem::Alert(t) => WireItem::Alert { text: t.clone() },
-                        ModalItem::Field { id, label } => WireItem::Field {
-                            id: id.clone(),
-                            label: label.clone(),
-                        },
-                        ModalItem::Image { url, width, height } => WireItem::Image {
-                            url: url.clone(),
-                            width: *width,
-                            height: *height,
-                        },
-                        ModalItem::Row {
-                            action,
-                            title,
-                            detail,
-                            tag,
-                        } => WireItem::Row {
-                            action: action.clone(),
-                            title: title.clone(),
-                            detail: detail.clone(),
-                            tag: tag.clone(),
-                        },
-                        ModalItem::Choice {
-                            action,
-                            label,
-                            open,
-                            options,
-                            picked,
-                        } => WireItem::Choice {
-                            action: action.clone(),
-                            label: label.clone(),
-                            open: *open,
-                            options: options.clone(),
-                            picked: *picked,
-                        },
-                        _ => return None,
-                    })
-                })
-                .collect(),
+            side: m.side.iter().filter_map(WireItem::from_item).collect(),
+            body: m.body.iter().filter_map(WireItem::from_item).collect(),
             buttons: m
                 .buttons
                 .iter()
@@ -537,6 +643,7 @@ impl From<&Modal> for WireModal {
                     tone: match b.tone {
                         ButtonTone::Primary => "primary",
                         ButtonTone::Danger => "danger",
+                        ButtonTone::Corner => "corner",
                         _ => "plain",
                     }
                     .into(),
@@ -550,43 +657,17 @@ impl From<&Modal> for WireModal {
 impl From<WireModal> for Modal {
     fn from(w: WireModal) -> Modal {
         let mut m = Modal::new(w.id, w.title);
+        for item in w.side {
+            m = m.with_side(item.into_item());
+        }
         for item in w.body {
-            m = m.with(match item {
-                WireItem::Text { text } => ModalItem::Text(text),
-                WireItem::Muted { text } => ModalItem::Muted(text),
-                WireItem::Alert { text } => ModalItem::Alert(text),
-                WireItem::Field { id, label } => ModalItem::Field { id, label },
-                WireItem::Image { url, width, height } => ModalItem::Image { url, width, height },
-                WireItem::Row {
-                    action,
-                    title,
-                    detail,
-                    tag,
-                } => ModalItem::Row {
-                    action,
-                    title,
-                    detail,
-                    tag,
-                },
-                WireItem::Choice {
-                    action,
-                    label,
-                    open,
-                    options,
-                    picked,
-                } => ModalItem::Choice {
-                    action,
-                    label,
-                    open,
-                    options,
-                    picked,
-                },
-            });
+            m = m.with(item.into_item());
         }
         for b in w.buttons {
             let tone = match b.tone.as_str() {
                 "primary" => ButtonTone::Primary,
                 "danger" => ButtonTone::Danger,
+                "corner" => ButtonTone::Corner,
                 _ => ButtonTone::Plain,
             };
             let mut button = ModalButton::new(b.id, b.label).tone(tone);
@@ -846,6 +927,49 @@ mod tests {
         let text = serde_json::to_string(&wire).unwrap();
         let back: super::WireModal = serde_json::from_str(&text).unwrap();
         assert_eq!(phoecord_core::Modal::from(back), modal);
+    }
+
+    /// The proxy's plugins run the windows; every part of one must reach the loader that draws it
+    /// (PermissionsViewer's two panes arrived empty when the wire knew neither a side pane nor
+    /// entries and flags).
+    #[test]
+    fn two_panes_with_entries_flags_and_a_corner_close_survive_the_wire() {
+        let mut modal = Modal::new("w", "Roles")
+            .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner));
+        for n in 0..phoecord_core::MAX_ROWS {
+            modal = modal.with_side(phoecord_core::ModalItem::Entry {
+                action: format!("pick:{n}"),
+                label: format!("A role with a longish name {n}"),
+                color: Some(0x99AAB5),
+                icon: (n % 2 == 0)
+                    .then(|| "https://cdn.discordapp.com/role-icons/1/abcdef.png".into()),
+                selected: n == 3,
+            });
+        }
+        for bit in 0..50u8 {
+            modal = modal.with(phoecord_core::ModalItem::Flag {
+                label: format!("Permission {bit}"),
+                state: [Some(true), Some(false), None][usize::from(bit) % 3],
+                info: Some(format!("info:{bit}")),
+                note: (bit == 2).then(|| "What it is for.".into()),
+            });
+        }
+        let msg = super::Msg::ModalOp {
+            id: 1,
+            op: Some(super::ModalOp::Open {
+                plugin: "permissions_viewer".into(),
+                modal: (&modal).into(),
+            }),
+        };
+        let line = super::encode_line(&msg).expect("a full window fits one line");
+        let Ok(super::Msg::ModalOp {
+            op: Some(super::ModalOp::Open { modal: wire, .. }),
+            ..
+        }) = super::decode_line(&line)
+        else {
+            panic!("not a modal.op");
+        };
+        assert_eq!(Modal::from(wire), modal);
     }
 
     #[test]

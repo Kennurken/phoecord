@@ -48,7 +48,12 @@ pub struct ObserverSink {
     watch: Option<Watch>,
     /// Voice states logged so far.
     voice_logged: AtomicU32,
+    /// Server dispatches (`GUILD_CREATE`, `READY_SUPPLEMENTAL`) logged so far.
+    guild_logged: AtomicU32,
 }
+
+/// The most server dispatches a launch logs.
+const GUILD_LINES: u32 = 40;
 
 /// The most voice states a launch logs.
 const VOICE_LINES: u32 = 20;
@@ -67,6 +72,64 @@ fn voice_line(me: Option<u64>, d: &[u8], timing: bool) -> String {
     )
 }
 
+/// What one server object says about itself, for the log: whether it carries an owner and roles,
+/// its `data_mode` and whether it is `unavailable`.
+fn guild_shape(g: &serde_json::Value) -> (bool, bool, &str, bool) {
+    let owner = ["owner_id"]
+        .iter()
+        .any(|k| g["properties"][*k].is_string() || g[*k].is_string());
+    (
+        owner,
+        g["roles"].is_array(),
+        g["data_mode"].as_str().unwrap_or("-"),
+        g["unavailable"].as_bool() == Some(true),
+    )
+}
+
+/// The log line for a server dispatch: which servers the models can learn an owner and roles from.
+/// `READY` is summed up (servers, how many with an owner, with roles, partial, unavailable, the
+/// first few without an owner by id); `READY_SUPPLEMENTAL` by how many servers it names and
+/// whether any carries an owner; `GUILD_CREATE` / `GUILD_UPDATE` one line each.
+pub fn guilds_line(name: &str, d: &[u8]) -> Option<String> {
+    let d: serde_json::Value = serde_json::from_slice(d).ok()?;
+    match name {
+        "READY" | "READY_SUPPLEMENTAL" => {
+            let list = d["guilds"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let (mut owner, mut roles, mut partial, mut away) = (0, 0, 0, 0);
+            let mut none = Vec::new();
+            for g in list {
+                let (o, r, mode, gone) = guild_shape(g);
+                owner += usize::from(o);
+                roles += usize::from(r);
+                partial += usize::from(mode == "partial");
+                away += usize::from(gone);
+                if !o && none.len() < 8 {
+                    none.push(g["id"].as_str().unwrap_or("?").to_string());
+                }
+            }
+            let unavailable = d["unavailable_guilds"].as_array().map_or(0, Vec::len);
+            Some(format!(
+                "gateway observer: {name}: {} server(s), {owner} with an owner, {roles} with roles, \
+                 {partial} partial, {away} unavailable (+{unavailable} unavailable_guilds); \
+                 without an owner: [{}]",
+                list.len(),
+                none.join(", ")
+            ))
+        }
+        "GUILD_CREATE" | "GUILD_UPDATE" => {
+            let g = d.get("guild").filter(|g| g["id"].is_string()).unwrap_or(&d);
+            let (owner, roles, mode, gone) = guild_shape(g);
+            Some(format!(
+                "gateway observer: {name} {}: owner {}, roles {}, data_mode {mode}, unavailable {gone}",
+                g["id"].as_str().unwrap_or("?"),
+                if owner { "yes" } else { "NO" },
+                if roles { "yes" } else { "NO" },
+            ))
+        }
+        _ => None,
+    }
+}
+
 impl ObserverSink {
     /// A sink over `engine` that keeps to the config it was built with.
     pub fn new(engine: Arc<Engine>) -> ObserverSink {
@@ -74,6 +137,7 @@ impl ObserverSink {
             engine,
             watch: None,
             voice_logged: AtomicU32::new(0),
+            guild_logged: AtomicU32::new(0),
         }
     }
 
@@ -84,6 +148,7 @@ impl ObserverSink {
         ObserverSink {
             engine,
             voice_logged: AtomicU32::new(0),
+            guild_logged: AtomicU32::new(0),
             watch: Some(Watch {
                 path: config,
                 log,
@@ -166,6 +231,19 @@ impl ObserverSink {
                 "gateway observer: READY seen, account known: {known}"
             ));
         }
+        if matches!(name, "READY_SUPPLEMENTAL" | "GUILD_CREATE" | "GUILD_UPDATE")
+            && let Some(watch) = &self.watch
+            && self.guild_logged.fetch_add(1, Ordering::Relaxed) < GUILD_LINES
+            && let Some(line) = guilds_line(name, d)
+        {
+            (watch.log)(&line);
+        }
+        if name == "READY"
+            && let Some(watch) = &self.watch
+            && let Some(line) = guilds_line(name, d)
+        {
+            (watch.log)(&line);
+        }
         if name == "VOICE_STATE_UPDATE"
             && let Some(watch) = &self.watch
             && self.voice_logged.fetch_add(1, Ordering::Relaxed) < VOICE_LINES
@@ -199,6 +277,28 @@ impl crate::hooks::gateway_recv::DispatchSink for ObserverSink {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn server_dispatches_say_which_servers_have_an_owner() {
+        let ready = br#"{"guilds":[
+            {"id":"1","properties":{"owner_id":"9"},"roles":[],"data_mode":"full"},
+            {"id":"2","data_mode":"partial"},
+            {"id":"3","unavailable":true}],
+          "unavailable_guilds":["4"]}"#;
+        let line = guilds_line("READY", ready).unwrap();
+        assert!(
+            line.contains("3 server(s), 1 with an owner, 1 with roles, 1 partial, 1 unavailable")
+        );
+        assert!(
+            line.contains("+1 unavailable_guilds") && line.contains("[2, 3]"),
+            "{line}"
+        );
+        let line = guilds_line("GUILD_CREATE", br#"{"id":"7","owner_id":"9","roles":[]}"#).unwrap();
+        assert!(line.contains("GUILD_CREATE 7: owner yes, roles yes"));
+        let line = guilds_line("GUILD_CREATE", br#"{"id":"8","data_mode":"partial"}"#).unwrap();
+        assert!(line.contains("owner NO, roles NO, data_mode partial"));
+        assert_eq!(guilds_line("MESSAGE_CREATE", b"{}"), None);
+    }
+
     use super::*;
     use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
     use phoecord_plugin_runtime::Chain;
