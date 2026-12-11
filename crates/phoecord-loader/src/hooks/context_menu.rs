@@ -411,10 +411,17 @@ fn refresh() {
     let items = state.sink.items();
     let mut slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
     let mut shown: Vec<Arc<Slot>> = Vec::new();
-    for item in items {
+    for mut item in items {
         let Some(menu) = MenuKind::from_name(&item.menu) else {
             continue;
         };
+        // PinDMs' category lines carry the category's name ("Pin DMs › Work"): a new name makes
+        // a new slot, as any new label does.
+        if item.plugin == pin_dms::PLUGIN_ID
+            && let Some(label) = pin_dms::shared_pins().menu_label(&item.entry, &item.label)
+        {
+            item.label = label;
+        }
         if shown.iter().filter(|s| s.menu == menu).count() >= MAX_SHOWN {
             continue;
         }
@@ -941,7 +948,8 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
     }
 }
 
-/// Whether `slot` belongs in the menu of `click`: PinDMs shows "Pin DM" or "Unpin DM",
+/// Whether `slot` belongs in the menu of `click`: PinDMs shows the lines of
+/// `pin_dms::menu_lines` (Vencord's "Pin DMs" submenu, flat until 2.4.33 gives a submenu),
 /// PermissionsViewer's user entry needs a server (Vencord adds it only with a `guildId`), and
 /// some entries fit only some messages or channels ([`super::menu_gate`]).
 fn offered(slot: &Slot, click: &MenuClick) -> bool {
