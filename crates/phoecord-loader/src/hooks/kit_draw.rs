@@ -8,7 +8,9 @@
 
 use super::element::{Block, Builders, Child, Click, Hover as BlockHover, intern};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
-use crate::ui::kit::{Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, Size, Surface, Tone};
+use crate::ui::kit::{
+    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, Size, Surface, TYPING_LINE, Tone,
+};
 
 /// How opaque each surface's tint is.
 /// The dark theme's popout colour: the client's theme is not known here.
@@ -135,6 +137,17 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
         Surface::Link(tone) => Style {
             text_color: ink(tone),
             pointer: true,
+            ..base
+        },
+        Surface::TypingLine => Style {
+            align: Some(Align::Center),
+            min_height: Some(Length::Px(TYPING_LINE)),
+            padding: Some(Edges {
+                top: 4.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            }),
             ..base
         },
         Surface::Dot { tone, size } => Style {
