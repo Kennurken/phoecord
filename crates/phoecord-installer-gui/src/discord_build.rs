@@ -346,6 +346,13 @@ fn install_phoenix(
         report,
     )
     .map_err(other)?;
+    // PhoeCord's own install is no longer found by itself (the early-access Phoenix in
+    // `Discord\phoenix-*` is the default): list it among the config's clients, as the CLI does.
+    let config = mode.paths().config;
+    let mut cfg = phoecord_proxy::config::Config::load_or_init(&config).map_err(other)?;
+    if phoecord_installer::early_access::list_phoecord_install(&app, &mut cfg.clients) {
+        cfg.save(&config).map_err(other)?;
+    }
     let env = mode.env().map_err(other)?;
     rules::create_shortcuts(&env, mode.system().as_ref(), dirs::desktop_dir().as_deref())
         .map_err(other)?;
