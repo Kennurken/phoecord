@@ -94,8 +94,8 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Build the CLI
         run: cargo build --release --locked -p phoecord-cli
-      - name: Build the loader (version.dll)
-        if: matrix.windows
+      - name: Build the loader (version.dll, libphoecord_loader.so)
+        if: matrix.windows || runner.os == 'Linux'
         run: cargo build --release --locked -p phoecord-loader
       - name: Archive
         shell: bash
@@ -112,6 +112,10 @@ jobs:
             cp target/release/phoecord_loader.dll "dist/$base/version.dll"
           else
             cp target/release/phoecord "dist/$base/"
+            # The Linux loader `phoecord launch` preloads into Phoenix, beside the binary.
+            if [ -f target/release/libphoecord_loader.so ]; then
+              cp target/release/libphoecord_loader.so "dist/$base/"
+            fi
           fi
           for f in LICENSE NOTICE TERMS.md TERMS.ru.md; do
             if [ -f "$f" ]; then cp "$f" "dist/$base/"; fi

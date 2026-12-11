@@ -1181,7 +1181,7 @@ mod linux_phoenix_tests {
         let app = linux_phoenix_app_dir(&t.path().join("share"));
         std::fs::create_dir_all(app.join("bin")).unwrap();
         std::fs::write(app.join("bin/discord-phoenix"), b"\x7fELF").unwrap();
-        let both = merge(found(t.path()), &[app.clone()]);
+        let both = merge(found(t.path()), std::slice::from_ref(&app));
         assert_eq!(both.len(), 2);
         assert!(is_early_access(&both[0]) && is_phoecord_install(&both[1]));
         assert_eq!(linux_icon(&both[1]), None);

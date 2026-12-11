@@ -1214,12 +1214,14 @@ pub fn button_row(ui: &mut egui::Ui, buttons: Vec<Button<'_>>) -> Option<usize> 
 /// Whether this client is the Phoenix that Discord installs itself (Settings, Phoenix, Switch to
 /// Phoenix): `%LOCALAPPDATA%\Discord\phoenix-<version>`. Derived from the discovered path only.
 pub fn is_early_access_phoenix(c: &Client) -> bool {
+    // On Linux: `~/.config/discord*/phoenix-<version>`, whichever channel's folder.
     c.channel == Channel::Phoenix
         && c.root
             .to_string_lossy()
             .replace('\\', "/")
-            .to_ascii_lowercase()
-            .contains("/discord/phoenix-")
+            .rsplit('/')
+            .next()
+            .is_some_and(phoecord_loader::version::is_early_access_dir)
 }
 
 #[cfg(test)]
@@ -1245,5 +1247,12 @@ mod early_access_tests {
             r"C:\Users\a\AppData\Local\DiscordPhoenix\app"
         )));
         assert!(!is_early_access_phoenix(&phoenix(r"D:\Games\Phoenix")));
+        // Linux: any channel's config folder; PhoeCord's own install is "elsewhere".
+        assert!(is_early_access_phoenix(&phoenix(
+            "/home/a/.config/discordptb/phoenix-2.0.101321"
+        )));
+        assert!(!is_early_access_phoenix(&phoenix(
+            "/home/a/.local/share/phoecord-phoenix/app"
+        )));
     }
 }

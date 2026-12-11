@@ -106,6 +106,8 @@ jobs:
           phoecord --version
           test -x /usr/bin/phoecord-installer
           test -f /usr/share/applications/phoecord-installer.desktop
+          # The loader Phoenix is started with (`LD_PRELOAD`), where `phoecord` looks for it.
+          test -f /usr/lib/phoecord-installer/libphoecord_loader.so
           # The updater tells a .deb install from an .rpm one by this file.
           test -f /var/lib/dpkg/info/phoecord.list
           sudo apt-get remove -y phoecord
@@ -114,6 +116,7 @@ jobs:
             phoecord --version
             test -x /usr/bin/phoecord-installer
             test -f /usr/share/applications/phoecord-installer.desktop
+            test -f /usr/lib/phoecord-installer/libphoecord_loader.so
             rpm -q --recommends phoecord | grep -q certutil
           "
       - name: SHA256SUMS

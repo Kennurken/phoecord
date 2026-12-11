@@ -171,7 +171,7 @@ impl State {
         let client = phoenix.clone();
         backend.spawn_job("discord-build-check", move || {
             let dry = mode.is_dry();
-            let latest = if dry || !cfg!(windows) {
+            let latest = if dry || !cfg!(any(windows, target_os = "linux")) {
                 Ok(dry_distro())
             } else {
                 discord_build::latest(&HttpRange, rules::channel(release))
@@ -333,9 +333,15 @@ fn install_phoenix(
         Ok(e) => Fail::from(e),
         Err(e) => Fail::Other(format!("{e:#}")),
     };
-    let local = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| Fail::Other("LOCALAPPDATA is not set".into()))?;
-    let app = phoecord_installer::discover::phoenix_app_dir(std::path::Path::new(&local));
+    let local = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        dirs::data_local_dir()
+    }
+    .ok_or_else(|| {
+        Fail::Other("the data folder is not set (LOCALAPPDATA, XDG_DATA_HOME)".into())
+    })?;
+    let app = phoecord_installer::discover::own_phoenix_dir(&local);
     let version = rules::install_fresh(
         &HttpRange,
         release,
@@ -354,8 +360,14 @@ fn install_phoenix(
         cfg.save(&config).map_err(other)?;
     }
     let env = mode.env().map_err(other)?;
-    rules::create_shortcuts(&env, mode.system().as_ref(), dirs::desktop_dir().as_deref())
-        .map_err(other)?;
+    if cfg!(windows) || mode.is_dry() {
+        rules::create_shortcuts(&env, mode.system().as_ref(), dirs::desktop_dir().as_deref())
+            .map_err(other)?;
+    } else {
+        // Linux: the `.desktop` entries for every Phoenix found, ours included.
+        let clients = phoecord_installer::discover::discover_with(&cfg.clients);
+        phoecord_installer::early_access::linux_shortcuts(&env, &clients).map_err(other)?;
+    }
     Ok(version)
 }
 

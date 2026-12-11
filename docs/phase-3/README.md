@@ -85,7 +85,7 @@ PhoeCord's on-screen layer on Linux (owner's ruling, 2026-12-11). Phoenix exists
 | **3.4.2** | `phoecord-sigs` reads ELF: sections, `.text`, `.rodata`, relocations; the structural locators run on the Linux binary (`phoecord sigs <ELF>`), the SysV x86-64 calling convention where a locator reads argument registers | not assigned | ⏳ |
 | **3.4.3** | The loader as a shared object started with `LD_PRELOAD` by `phoecord launch`: its constructor, the hook engine on Linux (inline hooks with `mprotect`), the log, the IPC with the proxy, the in-process or proxy transport | not assigned | ⏳ |
 | **3.4.4** | The core hooks on Linux: gateway, settings section and pages, menus, profiles, theme; then the on-screen plugins, as on Windows | not assigned | ⏳ |
-| **3.4.5** | Installer and app: discover the Linux Phoenix, a "Discord Phoenix (PhoeCord)" `.desktop` entry, the app's tile, the `.deb`/`.rpm`/tarball ship the loader | not assigned | ⏳ |
+| **3.4.5** | Installer and app: discover the Linux Phoenix, a "Discord Phoenix (PhoeCord)" `.desktop` entry, the app's tile, the `.deb`/`.rpm`/tarball ship the loader | Claude (Nanda's session) | 🔧 **PR open (2026-12-11, `feat/linux-install`)**: discovery of `~/.config/discord*/phoenix-*/bin/discord-phoenix` (+ Flatpak config), `discord_build` platform parameter (`win`/`linux`/`osx`), `phoecord phoenix install` and the install card on Linux (own install in `~/.local/share/phoecord-phoenix/app`), `.desktop` entries logged for `uninstall`, `loader::default_source` for `libphoecord_loader.so`, packages ship it; not yet run on a real Linux PC |
 
 ## Risks
 

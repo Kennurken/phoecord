@@ -286,20 +286,36 @@ fn download_in_background(release: PhoenixRelease, data: &Path) {
 }
 
 /// `phoecord phoenix install`: the newest build of the release into Discord's own folder, and
-/// the shortcuts that start it through PhoeCord.
+/// the shortcuts that start it through PhoeCord. On Linux the build goes to
+/// `~/.local/share/phoecord-phoenix/app` and the shortcut is a `.desktop` entry.
 pub(crate) fn install_command(
     paths: &Paths,
     release: Option<PhoenixRelease>,
     l10n: &Localizer,
 ) -> Result<()> {
-    if !cfg!(windows) {
-        anyhow::bail!(l10n.t("cli-err-in-process-windows-only"));
-    }
     let cfg = Config::load_or_init(&paths.config)?;
     let release = release.unwrap_or(cfg.phoenix.release);
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
-    let discord = phoecord_installer::discover::early_access_dir(Path::new(&local));
-    if let Some(early) = phoecord_installer::discover::early_access_in(&discord) {
+    let windows = cfg!(windows);
+    let local = if windows {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
+    } else if cfg!(target_os = "linux") {
+        dirs::data_local_dir().context("cannot find the data folder (XDG_DATA_HOME)")?
+    } else {
+        anyhow::bail!(l10n.t("cli-err-in-process-windows-only"));
+    };
+    // Windows: Discord's own early access folder; Linux: any Phoenix discovery already finds
+    // (`~/.config/discord*/phoenix-*`, the Flatpak's, or one picked in `clients`).
+    let existing = if windows {
+        let discord = phoecord_installer::discover::early_access_dir(&local);
+        phoecord_installer::discover::early_access_in(&discord)
+    } else {
+        phoecord_installer::discover::discover_with(&cfg.clients)
+            .into_iter()
+            .find(|c| c.channel == phoecord_installer::Channel::Phoenix)
+    };
+    if let Some(early) =
+        existing.filter(|c| windows || phoecord_installer::discover::is_early_access(c))
+    {
         // Ordinary Discord already has Phoenix (early access): nothing to install.
         println!(
             "{}",
@@ -309,9 +325,12 @@ pub(crate) fn install_command(
                 &[("path", &early.root.display().to_string())]
             )
         );
+        if !windows {
+            linux_shortcuts(paths, &cfg);
+        }
         return Ok(());
     }
-    let app = phoecord_installer::discover::phoenix_app_dir(Path::new(&local));
+    let app = phoecord_installer::discover::own_phoenix_dir(&local);
     if discord_build::client(&app).is_some() {
         println!(
             "{}",
@@ -340,12 +359,16 @@ pub(crate) fn install_command(
     if listed || release != cfg.phoenix.release {
         chosen.save(&paths.config)?;
     }
-    let env = phoecord_installer::system::Env::system()?;
-    rules::create_shortcuts(
-        &env,
-        &phoecord_installer::system::RealSystem,
-        dirs::desktop_dir().as_deref(),
-    )?;
+    if windows {
+        let env = phoecord_installer::system::Env::system()?;
+        rules::create_shortcuts(
+            &env,
+            &phoecord_installer::system::RealSystem,
+            dirs::desktop_dir().as_deref(),
+        )?;
+    } else {
+        linux_shortcuts(paths, &chosen);
+    }
     println!(
         "{}",
         tf(
@@ -355,6 +378,18 @@ pub(crate) fn install_command(
         )
     );
     Ok(())
+}
+
+/// The Linux `.desktop` entries for the Phoenix clients `cfg` lists, best effort.
+fn linux_shortcuts(_paths: &Paths, cfg: &Config) {
+    let clients = phoecord_installer::discover::discover_with(&cfg.clients);
+    match phoecord_installer::system::Env::system()
+        .and_then(|env| phoecord_installer::early_access::linux_shortcuts(&env, &clients))
+    {
+        Ok(files) if !files.is_empty() => tracing::info!("Phoenix entries: {files:?}"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Phoenix .desktop entries: {e:#}"),
+    }
 }
 
 fn say_progress(

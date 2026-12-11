@@ -65,13 +65,41 @@ pub struct Reconciled {
 /// to `phoecord.exe` would be loaded into PhoeCord's own programs by the DLL search order.
 pub const DLL_DIR: &str = "loader";
 
+/// The Linux loader, a shared object `phoecord launch` preloads into Phoenix (`LD_PRELOAD`).
+pub const SO_NAME: &str = "libphoecord_loader.so";
+
+/// Where the packages put [`SO_NAME`] relative to `/usr/bin` (the `.deb` and `.rpm`).
+pub const PACKAGED_SO_DIR: &str = "../lib/phoecord-installer";
+
+/// The places Linux looks for [`SO_NAME`], first match wins: next to the running `phoecord` binary
+/// (the release tarball, a build from source), in its `loader` folder, and where the `.deb` and
+/// `.rpm` install it, `<prefix>/lib/phoecord-installer/`.
+fn linux_sources(dir: &Path) -> [PathBuf; 3] {
+    [
+        dir.join(SO_NAME),
+        dir.join(DLL_DIR).join(SO_NAME),
+        dir.join(PACKAGED_SO_DIR).join(SO_NAME),
+    ]
+}
+
 /// Where the DLL to install is: `version.dll` next to the running `phoecord` binary (the release
 /// `.zip`, a build from source), else in its `loader` folder (the installed copy). When neither
-/// exists, the first, so the error names the place the archive uses.
+/// exists, the first, so the error names the place the archive uses. On Linux the shared object
+/// ([`SO_NAME`]), searched in [`linux_sources`].
 pub fn default_source(env: &Env) -> PathBuf {
     let Some(dir) = env.proxy_exe.parent() else {
-        return PathBuf::from(DLL_NAME);
+        return PathBuf::from(if env.os == Os::Linux {
+            SO_NAME
+        } else {
+            DLL_NAME
+        });
     };
+    if env.os == Os::Linux {
+        return linux_sources(dir)
+            .into_iter()
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| dir.join(SO_NAME));
+    }
     let beside = dir.join(DLL_NAME);
     let installed = dir.join(DLL_DIR).join(DLL_NAME);
     if !beside.is_file() && installed.is_file() {
@@ -119,6 +147,9 @@ pub fn install_loader(
     client: &Client,
     source: &Path,
 ) -> Result<Outcome> {
+    if env.os == Os::Linux && client.channel == Channel::Phoenix {
+        return Ok(injected_at_launch(env, source));
+    }
     if env.os != Os::Windows {
         return Ok(Outcome::Unsupported(env.os));
     }
@@ -141,6 +172,10 @@ fn injected_at_launch(env: &Env, source: &Path) -> Outcome {
         };
     }
     let dir = env.proxy_exe.parent().unwrap_or(Path::new(""));
+    if env.os == Os::Linux {
+        let [beside, _, installed] = linux_sources(dir);
+        return Outcome::NothingToInject { beside, installed };
+    }
     Outcome::NothingToInject {
         beside: dir.join(DLL_NAME),
         installed: dir.join(DLL_DIR).join(DLL_NAME),
@@ -589,6 +624,49 @@ mod tests {
         // Next to the binary wins (the archive, a build from source).
         std::fs::write(dir.join(DLL_NAME), b"beside").unwrap();
         assert_eq!(default_source(&env), dir.join(DLL_NAME));
+    }
+
+    #[test]
+    fn linux_finds_the_shared_object_where_the_packages_and_the_tarball_put_it() {
+        let t = tempfile::tempdir().unwrap();
+        let env = env(Os::Linux, t.path());
+        let dir = env.proxy_exe.parent().unwrap().to_path_buf();
+        // Nowhere yet: the tarball's place, so the message names it.
+        assert_eq!(default_source(&env), dir.join(SO_NAME));
+        let packaged = dir.join(PACKAGED_SO_DIR).join(SO_NAME);
+        std::fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        std::fs::write(&packaged, b"so").unwrap();
+        assert_eq!(default_source(&env), packaged);
+        std::fs::create_dir_all(dir.join(DLL_DIR)).unwrap();
+        std::fs::write(dir.join(DLL_DIR).join(SO_NAME), b"so").unwrap();
+        assert_eq!(default_source(&env), dir.join(DLL_DIR).join(SO_NAME));
+        std::fs::write(dir.join(SO_NAME), b"so").unwrap();
+        assert_eq!(default_source(&env), dir.join(SO_NAME));
+    }
+
+    #[test]
+    fn linux_phoenix_is_injected_at_launch_and_nothing_else_is_copied() {
+        let w = World::new(Os::Linux);
+        let mut phoenix = w.client();
+        phoenix.channel = Channel::Phoenix;
+        let log = InstallLog::in_dir(&w.env.data_dir);
+        let r = install_loader(&w.env, &log, &phoenix, &w.source).unwrap();
+        assert_eq!(
+            r,
+            Outcome::InjectedAtLaunch {
+                source: w.source.clone()
+            }
+        );
+        let gone = w.env.proxy_exe.parent().unwrap().join("nowhere.so");
+        assert!(matches!(
+            install_loader(&w.env, &log, &phoenix, &gone).unwrap(),
+            Outcome::NothingToInject { .. }
+        ));
+        // Electron on Linux is still not touched.
+        assert_eq!(
+            install_loader(&w.env, &log, &w.client(), &w.source).unwrap(),
+            Outcome::Unsupported(Os::Linux)
+        );
     }
 
     #[test]

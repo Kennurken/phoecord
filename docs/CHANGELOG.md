@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- Discord Phoenix on Linux, installer side (task 3.4.5): PhoeCord finds Discord's early-access Phoenix in `~/.config/discord`, `discordptb`, `discordcanary`, `discorddevelopment` (and the Flatpak's config) from `phoenix-<version>/bin/discord-phoenix`; `phoecord phoenix install` and the app's install card download Discord's Linux package (`platform=linux` of the manifest) into `~/.local/share/phoecord-phoenix/app` when there is none; a "Discord Phoenix (PhoeCord)" entry in `~/.local/share/applications` starts it through `phoecord launch --channel phoenix` (`uninstall` removes it); the `.deb`, `.rpm` and the tarball carry `libphoecord_loader.so` for the loader that is still being written (3.4.3), and `phoecord` looks for it beside itself or in `/usr/lib/phoecord-installer`. Nothing shows on screen in Phoenix on Linux yet.
+
 ## [0.10.3] - 2026-12-11
 
 Phoenix menus get their own icons and show only the entries that fit; the profile popout loses PhoeCord's moderator and permissions sections; the chat input's plugin buttons sit beside the client's own; the PhoeCord shortcut no longer falls back to the ordinary Discord; updates install from the shortcut and the background proxy, with a toast in Discord; toasts show at all on 2.0.x; QuickDelete is removed.

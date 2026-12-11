@@ -77,6 +77,10 @@ resources = [
     { src = "../../LICENSE", target = "LICENSE" },
     { src = "../../NOTICE", target = "NOTICE" },
     { src = "../../LICENSES", target = "LICENSES" },
+    # The Linux loader, preloaded into Phoenix (3.4.5): `/usr/lib/phoecord-installer/` in the .deb,
+    # where `phoecord` looks (`loader::default_source`). The bracket keeps this a glob, so it
+    # matches nothing, and ships nothing, on Windows and macOS (the loader is a .dll or .dylib there).
+    { src = "../../target/release/libphoecord_loader.s[o]", target = "." },
 ]
 
 [package.metadata.packager.macos]
@@ -126,6 +130,8 @@ assets = [
     { source = "target/release/phoecord", dest = "/usr/bin/phoecord", mode = "755" },
     { source = "assets/linux/phoecord-installer.desktop", dest = "/usr/share/applications/phoecord-installer.desktop", mode = "644" },
     { source = "assets/icon/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/phoecord-installer.png", mode = "644" },
+    # The loader Phoenix is started with (`LD_PRELOAD`); the same place as in the .deb.
+    { source = "target/release/libphoecord_loader.so", dest = "/usr/lib/phoecord-installer/libphoecord_loader.so", mode = "755" },
     { source = "../../LICENSE", dest = "/usr/share/licenses/phoecord/LICENSE", mode = "644", doc = true },
     { source = "../../NOTICE", dest = "/usr/share/licenses/phoecord/NOTICE", mode = "644", doc = true },
     { source = "../../LICENSES/*", dest = "/usr/share/licenses/phoecord/LICENSES/", mode = "644", doc = true },

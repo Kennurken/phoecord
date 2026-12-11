@@ -289,9 +289,10 @@ impl App {
         }
     }
 
-    /// Whether PhoeCord itself can install Discord Phoenix here (Windows; the demo mode too).
+    /// Whether PhoeCord itself can install Discord Phoenix here (Windows and Linux; the demo mode
+    /// too).
     fn can_install_phoenix(&self) -> bool {
-        cfg!(windows) || self.backend.mode.is_dry()
+        cfg!(any(windows, target_os = "linux")) || self.backend.mode.is_dry()
     }
 
     /// "Discord installed somewhere else? [Choose folder…]", the caption centred on the button.
@@ -987,6 +988,7 @@ fn looked_in() -> Vec<String> {
         Os::MacOs => roots.applications.iter().map(|p| show(p)).collect(),
         _ => {
             let mut v = vec!["$PATH".to_string()];
+            v.extend(roots.config_dirs.iter().map(|p| show(&p.join("discord*"))));
             v.extend(roots.flatpak_roots.iter().map(|p| show(p)));
             v.extend(roots.snap_roots.iter().map(|p| show(p)));
             v

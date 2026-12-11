@@ -23,6 +23,10 @@ fn local_app_data() -> Option<PathBuf> {
 /// (also when an earlier build removed or retargeted it). Returns the config to go on with when
 /// it changed.
 pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<Config> {
+    if cfg!(target_os = "linux") {
+        linux_startup(cfg);
+        return None;
+    }
     if !cfg!(windows) {
         return None;
     }
@@ -63,6 +67,24 @@ pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<C
         }
     }
     changed
+}
+
+/// Linux: on a PC where PhoeCord is set up (its install log has entries) and a Phoenix is found,
+/// keeps the "Discord Phoenix (PhoeCord)" `.desktop` entries in `~/.local/share/applications`.
+fn linux_startup(cfg: &Config) {
+    let Ok(env) = Env::system() else { return };
+    if !InstallLog::in_dir(&env.data_dir)
+        .read()
+        .is_ok_and(|e| !e.is_empty())
+    {
+        return;
+    }
+    let clients = discover::discover_with(&cfg.clients);
+    match early_access::linux_shortcuts(&env, &clients) {
+        Ok(files) if !files.is_empty() => tracing::info!("Phoenix entries: {files:?}"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Phoenix .desktop entries: {e:#}"),
+    }
 }
 
 /// The "Discord Phoenix (PhoeCord)" shortcut for the early-access Phoenix, and a second one for
