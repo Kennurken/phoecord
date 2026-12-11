@@ -15,6 +15,10 @@ pub const MAX_PARTS: usize = 32;
 pub const MAX_TEXT: usize = 4000;
 /// The longest side of a [`ModalItem::Image`], in pixels; a larger one is refused.
 pub const MAX_IMAGE_SIDE: u32 = 2048;
+/// The most list lines ([`ModalItem::Entry`] and [`ModalItem::Flag`]) in a body, and in the side
+/// pane ([`Modal::side`]); they do not count against [`MAX_PARTS`] (P.1: a server has up to 250
+/// roles, a role 50-odd permissions).
+pub const MAX_ROWS: usize = 256;
 
 /// One part of a modal's body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +61,47 @@ pub enum ModalItem {
         options: Vec<String>,
         picked: Option<usize>,
     },
+    /// A line of a list to pick from (P.1, PermissionsViewer's left pane): a dot of `color`
+    /// (`0xRRGGBB`; none without), a small picture from an `https` URL (`icon`, 20 by 20), the
+    /// label, highlighted when `selected`. A click comes back as
+    /// [`UiEvent::ModalAction`](crate::UiEvent::ModalAction) with `action`; the modal stays open.
+    /// Where a host cannot draw it, the label is shown as text.
+    Entry {
+        action: String,
+        label: String,
+        color: Option<u32>,
+        icon: Option<String>,
+        selected: bool,
+    },
+    /// A line of a list of permissions or switches (P.1): a box with ✓ (`Some(true)`, green), ✕
+    /// (`Some(false)`, red) or nothing (`None`), the label, and at the right an ⓘ when `info` is
+    /// given, whose click comes back as [`UiEvent::ModalAction`](crate::UiEvent::ModalAction)
+    /// with that action (the modal stays open). `note`, when given, is shown under the line (what
+    /// the ⓘ explains). Where a host cannot draw it, the label is shown as text.
+    Flag {
+        label: String,
+        state: Option<bool>,
+        info: Option<String>,
+        note: Option<String>,
+    },
+}
+
+impl ModalItem {
+    /// Whether this is a list line ([`ModalItem::Entry`], [`ModalItem::Flag`]), counted against
+    /// [`MAX_ROWS`] instead of [`MAX_PARTS`].
+    pub fn is_row(&self) -> bool {
+        matches!(self, ModalItem::Entry { .. } | ModalItem::Flag { .. })
+    }
+
+    /// The action a click on this item reports, for those that take clicks in a modal: an
+    /// entry's, a flag's ⓘ.
+    pub fn click_action(&self) -> Option<&str> {
+        match self {
+            ModalItem::Entry { action, .. } => Some(action),
+            ModalItem::Flag { info, .. } => info.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// How a button looks.
@@ -70,6 +115,9 @@ pub enum ButtonTone {
     Plain,
     /// A red button.
     Danger,
+    /// Not in the foot but a ✕ in the panel's top right corner (P.1, Vencord's modal close); the
+    /// label is not shown. A host that has no corner draws it as a plain button.
+    Corner,
 }
 
 /// A button at the foot of a modal.
@@ -116,6 +164,11 @@ pub struct Modal {
     pub title: String,
     pub body: Vec<ModalItem>,
     pub buttons: Vec<ModalButton>,
+    /// A pane on the left of the body (P.1): when not empty the panel is drawn wide, this pane
+    /// and the body side by side, each scrolling on its own (Vencord's PermissionsViewer modal).
+    /// Usually [`ModalItem::Entry`] lines. A host that cannot draw two panes puts it above the
+    /// body.
+    pub side: Vec<ModalItem>,
 }
 
 /// Why [`Modal::check`] refused a modal.
@@ -158,7 +211,24 @@ impl Modal {
             title: title.into(),
             body: Vec::new(),
             buttons: Vec::new(),
+            side: Vec::new(),
         }
+    }
+
+    /// An item of the left pane ([`Modal::side`]).
+    pub fn with_side(mut self, item: ModalItem) -> Modal {
+        self.side.push(item);
+        self
+    }
+
+    /// The actions of the items that take clicks ([`ModalItem::click_action`]): the side pane's
+    /// first, then the body's, in order. A host numbers its clicks by this list.
+    pub fn item_actions(&self) -> Vec<&str> {
+        self.side
+            .iter()
+            .chain(&self.body)
+            .filter_map(ModalItem::click_action)
+            .collect()
     }
 
     pub fn with(mut self, item: ModalItem) -> Modal {
@@ -197,13 +267,18 @@ impl Modal {
         if self.id.is_empty() {
             return Err(ModalError::NoId);
         }
-        if self.body.len() > MAX_PARTS || self.buttons.len() > MAX_PARTS {
+        let too_many = |items: &[ModalItem]| {
+            let rows = items.iter().filter(|i| i.is_row()).count();
+            rows > MAX_ROWS || items.len() - rows > MAX_PARTS
+        };
+        if too_many(&self.body) || too_many(&self.side) || self.buttons.len() > MAX_PARTS {
             return Err(ModalError::TooMany);
         }
+        let items = || self.side.iter().chain(&self.body);
         let long = |s: &str| s.chars().count() > MAX_TEXT;
         let texts_long = long(&self.title)
             || self.buttons.iter().any(|b| long(&b.label))
-            || self.body.iter().any(|item| match item {
+            || items().any(|item| match item {
                 ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => long(t),
                 ModalItem::Field { label, .. } => long(label),
                 ModalItem::Image { url, .. } => long(url),
@@ -213,25 +288,39 @@ impl Modal {
                 ModalItem::Choice { label, options, .. } => {
                     long(label) || options.len() > MAX_PARTS || options.iter().any(|o| long(o))
                 }
+                ModalItem::Entry {
+                    action,
+                    label,
+                    icon,
+                    ..
+                } => long(action) || long(label) || icon.as_deref().is_some_and(long),
+                ModalItem::Flag {
+                    label, info, note, ..
+                } => {
+                    long(label)
+                        || info.as_deref().is_some_and(long)
+                        || note.as_deref().is_some_and(long)
+                }
             });
         if texts_long {
             return Err(ModalError::TooLong);
         }
         let side = |n: u32| (1..=MAX_IMAGE_SIDE).contains(&n);
-        let bad_image = self.body.iter().any(|item| match item {
+        let bad_url = |url: &str| !url.starts_with("https://") || url.len() <= "https://".len();
+        let bad_image = items().any(|item| match item {
             ModalItem::Image { url, width, height } => {
-                !url.starts_with("https://")
-                    || url.len() <= "https://".len()
-                    || !side(*width)
-                    || !side(*height)
+                bad_url(url) || !side(*width) || !side(*height)
             }
+            ModalItem::Entry {
+                icon: Some(url), ..
+            } => bad_url(url),
             _ => false,
         });
         if bad_image {
             return Err(ModalError::BadImage);
         }
         let mut fields = std::collections::HashSet::new();
-        for item in &self.body {
+        for item in items() {
             if let ModalItem::Field { id, .. } = item
                 && !fields.insert(id.as_str())
             {
@@ -339,5 +428,77 @@ mod tests {
             let bad = Modal::new("m", "t").image(url, w, h);
             assert_eq!(bad.check(), Err(ModalError::BadImage), "{url} {w}x{h}");
         }
+    }
+
+    fn entry(n: usize) -> ModalItem {
+        ModalItem::Entry {
+            action: format!("pick:{n}"),
+            label: format!("role {n}"),
+            color: Some(0xff0000),
+            icon: None,
+            selected: n == 0,
+        }
+    }
+
+    fn flag(n: usize) -> ModalItem {
+        ModalItem::Flag {
+            label: format!("perm {n}"),
+            state: Some(n % 2 == 0),
+            info: Some(format!("info:{n}")),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn two_panes_hold_up_to_max_rows_lines_each_beside_the_parts() {
+        let mut modal = Modal::new("m", "t").text("head");
+        for n in 0..MAX_ROWS {
+            modal = modal.with_side(entry(n)).with(flag(n));
+        }
+        assert_eq!(modal.check(), Ok(()));
+        assert_eq!(
+            modal.clone().with(flag(0)).check(),
+            Err(ModalError::TooMany)
+        );
+        assert_eq!(
+            modal.clone().with_side(entry(0)).check(),
+            Err(ModalError::TooMany)
+        );
+        // Clicks are numbered side first, then body, only for what takes them.
+        let actions = modal.item_actions();
+        assert_eq!(actions.len(), 2 * MAX_ROWS);
+        assert_eq!((actions[0], actions[MAX_ROWS]), ("pick:0", "info:0"));
+        let quiet = ModalItem::Flag {
+            label: "x".into(),
+            state: None,
+            info: None,
+            note: Some("why".into()),
+        };
+        assert_eq!(quiet.click_action(), None);
+        assert!(quiet.is_row() && !ModalItem::Text("t".into()).is_row());
+    }
+
+    #[test]
+    fn a_side_pane_is_checked_as_the_body_is() {
+        let long = Modal::new("m", "t").with_side(ModalItem::Text("x".repeat(MAX_TEXT + 1)));
+        assert_eq!(long.check(), Err(ModalError::TooLong));
+        let icon = |url: &str| {
+            Modal::new("m", "t").with_side(ModalItem::Entry {
+                action: "a".into(),
+                label: "l".into(),
+                color: None,
+                icon: Some(url.into()),
+                selected: false,
+            })
+        };
+        assert_eq!(icon("https://cdn.discordapp.com/r.webp").check(), Ok(()));
+        assert_eq!(icon("http://x/r.webp").check(), Err(ModalError::BadImage));
+        let fields = Modal::new("m", "t")
+            .field("f", "1")
+            .with_side(ModalItem::Field {
+                id: "f".into(),
+                label: "2".into(),
+            });
+        assert_eq!(fields.check(), Err(ModalError::Duplicate("f".into())));
     }
 }

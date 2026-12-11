@@ -11,7 +11,7 @@ pub mod route;
 mod val;
 
 pub use modal::{
-    ButtonTone, CloseReason, MAX_IMAGE_SIDE, Modal, ModalButton, ModalError, ModalItem,
+    ButtonTone, CloseReason, MAX_IMAGE_SIDE, MAX_ROWS, Modal, ModalButton, ModalError, ModalItem,
 };
 pub use plugin::{
     ChainHost, Event, EventKind, FilePart, FrameScript, Host, HostResponse, LOCAL_DELETE_EVENT,
