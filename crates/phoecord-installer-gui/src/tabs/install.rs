@@ -1,14 +1,16 @@
 //! The Install tab: pick a Discord, one main action, and the step-by-step progress of an install.
 
 use crate::app::{App, Dialog, Flow, PState, button_row};
-use crate::backend::ClientStatus;
+use crate::backend::{ClientStatus, Pick, Status};
 use crate::motion::{self, dur};
 use crate::theme::{self, color};
 use crate::widgets::{self, Button, Kind, Tone};
 use eframe::egui::{self, Align2, Id, Rect, Sense, StrokeKind, pos2, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_installer::Channel;
+use phoecord_installer::discover::Client;
 use phoecord_installer::install::Phase;
+use phoecord_installer::shortcut::Target;
 use phoecord_installer::system::Os;
 
 impl App {
@@ -23,7 +25,9 @@ impl App {
         }
     }
 
-    pub(crate) fn start_install(&mut self, channel: Option<Channel>, repair: bool) {
+    pub(crate) fn start_install(&mut self, target: Option<Target>, repair: bool) {
+        let channel = target.as_ref().map(|t| t.channel);
+        self.install_target = target.clone();
         let ctx = self.backend.ctx_clone();
         for i in 0..3 {
             motion::forget(&ctx, Id::new(("phase-done", i)));
@@ -34,7 +38,7 @@ impl App {
             repair,
             phases: [PState::Waiting; 3],
         };
-        self.backend.install(channel);
+        self.backend.install(target);
     }
 
     fn install_idle(&mut self, ui: &mut egui::Ui) {
@@ -66,7 +70,8 @@ impl App {
                 Some(&self.tr.t("gui-repair")),
             )
         {
-            self.start_install(self.selected.filter(|c| status.is_on(*c)), true);
+            let t = self.picked_target(&status, true);
+            self.start_install(t, true);
             return;
         }
         if status.needs_repair() {
@@ -101,14 +106,17 @@ impl App {
         } else {
             self.client_tiles(ui, &status.clients, &status);
             ui.add_space(theme::S5);
-            let sel = self.selected;
-            let sel_client = sel.and_then(|c| status.client(c)).map(|c| c.client.clone());
-            let sel_name = match (&sel_client, sel) {
+            let sel = self.selected.clone();
+            let sel_client = sel
+                .as_ref()
+                .and_then(|p| status.client_of(p))
+                .map(|c| c.client.clone());
+            let sel_name = match (&sel_client, &sel) {
                 (Some(c), _) => self.client_name(c),
-                (None, Some(c)) => self.channel_name(c),
+                (None, Some(p)) => self.channel_name(p.channel),
                 (None, None) => String::new(),
             };
-            let on = sel.is_some_and(|c| status.is_on(c));
+            let on = sel.as_ref().is_some_and(|p| status.is_pick_on(p));
             let main = if !installed {
                 self.tr.t("gui-install-action")
             } else if on {
@@ -141,12 +149,19 @@ impl App {
             }
             match button_row(ui, buttons) {
                 Some(0) if on => {
-                    if let Some(c) = sel {
-                        self.open_discord(c);
+                    if let Some(c) = &sel_client {
+                        let root = Target::of(&listed_clients(&status), c).root;
+                        self.open_discord(c.channel, root);
                     }
                 }
-                Some(0) => self.start_install(sel, false),
-                Some(1) => self.start_install(sel.filter(|c| status.is_on(*c)), true),
+                Some(0) => {
+                    let t = self.picked_target(&status, false);
+                    self.start_install(t, false);
+                }
+                Some(1) => {
+                    let t = self.picked_target(&status, true);
+                    self.start_install(t, true);
+                }
                 Some(2) => self.open_dialog(Dialog::Uninstall),
                 _ => {}
             }
@@ -338,7 +353,7 @@ impl App {
             .all(|c| phoecord_installer::discover::is_listed(&listed, c))
         {
             let names: Vec<String> = found.iter().map(|c| self.channel_name(c.channel)).collect();
-            self.selected = found.first().map(|c| c.channel);
+            self.selected = found.first().map(Pick::of);
             let t = self
                 .tr
                 .f("gui-folder-already-listed", &[("name", &names.join(", "))]);
@@ -358,7 +373,7 @@ impl App {
             Ok(()) => {
                 let names: Vec<String> =
                     found.iter().map(|c| self.channel_name(c.channel)).collect();
-                self.selected = found.first().map(|c| c.channel);
+                self.selected = found.first().map(Pick::of);
                 let t = self
                     .tr
                     .f("gui-folder-added", &[("name", &names.join(", "))]);
@@ -378,7 +393,7 @@ impl App {
         &mut self,
         ui: &mut egui::Ui,
         clients: &[ClientStatus],
-        status: &crate::backend::Status,
+        status: &Status,
     ) {
         let w = ui.available_width();
         let gap = theme::S3;
@@ -396,9 +411,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for c in row {
-                    let ch = c.client.channel;
-                    let selected = self.selected == Some(ch);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, 112.0), Sense::click());
+                    let pick = Pick::of(&c.client);
+                    let selected = self.selected.as_ref() == Some(&pick);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
                     let name = self.client_name(&c.client);
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(
@@ -409,7 +424,7 @@ impl App {
                         )
                     });
                     if resp.clicked() {
-                        self.selected = Some(ch);
+                        self.selected = Some(pick);
                     }
                     let id = resp.id;
                     let s = motion::tween(
@@ -453,13 +468,15 @@ impl App {
                         StrokeKind::Inside,
                     );
                     let inner = rect.shrink(16.0);
-                    p.text(
-                        inner.left_top(),
-                        Align2::LEFT_TOP,
-                        &name,
+                    // The title stops before the radio (ring 18 wide) and wraps to a second line.
+                    let title = p.layout(
+                        name.clone(),
                         theme::semibold(theme::T_BODY + 1.0),
                         color::TEXT,
+                        (inner.width() - RADIO_GAP).max(40.0),
                     );
+                    let title_h = title.size().y;
+                    p.galley(inner.left_top(), title, color::TEXT);
                     let ver = c
                         .client
                         .version
@@ -467,12 +484,25 @@ impl App {
                         .map(|v| self.tr.f("gui-version", &[("version", v)]))
                         .unwrap_or_else(|| self.tr.t("gui-version-unknown"));
                     p.text(
-                        inner.left_top() + vec2(0.0, 22.0),
+                        inner.left_top() + vec2(0.0, title_h + 3.0),
                         Align2::LEFT_TOP,
                         ver,
                         theme::regular(theme::T_CAPTION),
                         color::MUTED,
                     );
+                    if c.gate_only {
+                        let note = p.layout(
+                            self.tr.t("gui-tile-gate-only"),
+                            theme::regular(theme::T_CAPTION),
+                            color::WARN,
+                            inner.width(),
+                        );
+                        p.galley(
+                            inner.left_top() + vec2(0.0, title_h + 21.0),
+                            note,
+                            color::WARN,
+                        );
+                    }
                     // Radio: ring, with a dot that springs in.
                     let rc = pos2(inner.right() - 9.0, inner.top() + 9.0);
                     let dot = motion::tween(
@@ -491,9 +521,10 @@ impl App {
                         p.circle_filled(rc, 4.5 * dot, color::ROSE);
                     }
                     // Status pill, bottom left.
-                    let (txt, tone) = if status.is_on(ch) && status.needs_repair() {
+                    let on = status.is_client_on(c);
+                    let (txt, tone) = if on && status.needs_repair() {
                         (self.tr.t("gui-state-repair"), Tone::Warn)
-                    } else if status.is_on(ch) {
+                    } else if on {
                         (self.tr.t("gui-state-on"), Tone::Ok)
                     } else {
                         (self.tr.t("gui-state-off"), Tone::Neutral)
@@ -509,6 +540,12 @@ impl App {
             });
             ui.add_space(gap - ui.spacing().item_spacing.y);
         }
+    }
+
+    /// The shortcut target of the picked card, for an install; with `only_on` only when PhoeCord
+    /// is already on for it (a repair).
+    pub(crate) fn picked_target(&self, status: &Status, only_on: bool) -> Option<Target> {
+        pick_target(self.selected.as_ref(), status, only_on)
     }
 
     /// Two short facts under the main action: what PhoeCord adds, what it never does.
@@ -628,7 +665,10 @@ impl App {
                     Button::new(&back, Kind::Ghost).big(),
                 ],
             ) {
-                Some(0) => self.start_install(channel, false),
+                Some(0) => {
+                    let t = self.install_target.clone();
+                    self.start_install(t, false)
+                }
                 Some(1) => {
                     ctx.copy_text(err.clone());
                     let t = self.tr.t("gui-toast-copied");
@@ -847,7 +887,8 @@ impl App {
         match button_row(ui, b) {
             Some(0) if has_open => {
                 if let Some(c) = channel {
-                    self.open_discord(c);
+                    let root = self.install_target.as_ref().and_then(|t| t.root.clone());
+                    self.open_discord(c, root);
                 }
                 self.flow = Flow::Idle;
             }
@@ -1003,5 +1044,126 @@ pub(crate) fn app_stays_key() -> Option<&'static str> {
         Os::Windows => Some("gui-uninstall-app-windows"),
         Os::MacOs => Some("gui-uninstall-app-macos"),
         Os::Linux => None,
+    }
+}
+
+/// Height of a client card: room for a title of two lines, the version, a gate-only note and the
+/// status pill.
+const TILE_H: f32 = 132.0;
+/// Space kept free at the right of a card title for the radio.
+const RADIO_GAP: f32 = 30.0;
+
+fn listed_clients(status: &Status) -> Vec<Client> {
+    status.clients.iter().map(|c| c.client.clone()).collect()
+}
+
+/// What an install for `pick` makes a shortcut for: that exact install, with `only_on` only when
+/// PhoeCord is already on for it.
+pub(crate) fn pick_target(pick: Option<&Pick>, status: &Status, only_on: bool) -> Option<Target> {
+    let p = pick?;
+    if only_on && !status.is_pick_on(p) {
+        return None;
+    }
+    status.target_of(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Proxy;
+    use phoecord_installer::discover::Source;
+
+    fn phoenix(root: &str, version: &str) -> Client {
+        Client {
+            channel: Channel::Phoenix,
+            source: Source::Native,
+            root: root.into(),
+            exe: format!("{root}/Discord.exe").into(),
+            version: Some(version.into()),
+        }
+    }
+
+    /// The user's list: the default Phoenix first, a custom-folder Phoenix second.
+    fn status(on: [bool; 2]) -> Status {
+        let cs = [
+            phoenix("C:/L/Discord/phoenix-2.0.101321", "2.0.101321"),
+            phoenix("D:/Games/Discord/phoenix-2.0.101304", "2.0.101304"),
+        ];
+        Status {
+            clients: cs
+                .into_iter()
+                .zip(on)
+                .map(|(client, shortcut)| ClientStatus {
+                    gate_only: client.version.as_deref() == Some("2.0.101304"),
+                    client,
+                    shortcut,
+                })
+                .collect(),
+            installed: true,
+            trusted: Some(true),
+            proxy: Proxy::Stopped,
+            listen: String::new(),
+            proxy_exe: PathBuf::new(),
+            proxy_exe_found: true,
+        }
+    }
+
+    use std::path::PathBuf;
+
+    #[test]
+    fn picking_the_custom_phoenix_targets_its_own_folder() {
+        let s = status([true, false]);
+        let custom = Pick::of(&s.clients[1].client);
+        let t = pick_target(Some(&custom), &s, false).unwrap();
+        assert_eq!(t.channel, Channel::Phoenix);
+        assert_eq!(t.root.as_deref(), Some(custom.root.as_path()));
+        // The default one stays the plain channel shortcut.
+        let default = Pick::of(&s.clients[0].client);
+        assert_eq!(pick_target(Some(&default), &s, false).unwrap().root, None);
+    }
+
+    #[test]
+    fn a_card_is_on_only_for_its_own_shortcut() {
+        // Only the default Phoenix has a shortcut: the custom card must not say "on".
+        let s = status([true, false]);
+        assert!(s.is_client_on(&s.clients[0]));
+        assert!(!s.is_client_on(&s.clients[1]));
+        assert!(s.is_pick_on(&Pick::of(&s.clients[0].client)));
+        assert!(!s.is_pick_on(&Pick::of(&s.clients[1].client)));
+        // A repair of the custom card with PhoeCord off for it targets nothing.
+        let custom = Pick::of(&s.clients[1].client);
+        assert_eq!(pick_target(Some(&custom), &s, true), None);
+    }
+
+    #[test]
+    fn only_one_card_is_picked_and_the_pick_survives_a_refresh() {
+        let s = status([true, true]);
+        let custom = Pick::of(&s.clients[1].client);
+        let default = Pick::of(&s.clients[0].client);
+        assert_ne!(custom, default);
+        assert_eq!(
+            [&default, &custom]
+                .iter()
+                .filter(|p| Some(**p) == Some(&custom))
+                .count(),
+            1
+        );
+        assert_eq!(
+            crate::app::keep_pick(Some(custom.clone()), &s),
+            Some(custom)
+        );
+        // A pick that is gone falls back to a listed card.
+        let gone = Pick {
+            channel: Channel::Phoenix,
+            root: "E:/gone".into(),
+        };
+        assert_eq!(crate::app::keep_pick(Some(gone), &s), Some(default));
+    }
+
+    #[test]
+    fn only_a_build_without_hooks_is_marked_gate_only() {
+        let s = status([false, false]);
+        assert!(!s.clients[0].gate_only);
+        assert!(s.clients[1].gate_only);
     }
 }

@@ -1,7 +1,7 @@
 //! The window: header with tabs, the tab content with its transition, dialogs, toasts, the terms
 //! gate, and the messages coming back from background jobs.
 
-use crate::backend::{Backend, Msg, Proxy, Status};
+use crate::backend::{Backend, Msg, Pick, Proxy, Status};
 use crate::motion::{self, dur};
 use crate::packages::{self, Candidate, Installed, Store};
 use crate::text::Tr;
@@ -13,10 +13,11 @@ use phoecord_core::Manifest;
 use phoecord_installer::Channel;
 use phoecord_installer::discover::Client;
 use phoecord_installer::install::{Phase, PhaseState};
+use phoecord_installer::shortcut::Target;
 use phoecord_installer::uninstall::UninstallReport;
 use phoecord_proxy::config::Config;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,7 +138,10 @@ pub struct App {
     pub terms_viewing: bool,
     pub terms_at_end: bool,
     pub flow: Flow,
-    pub selected: Option<Channel>,
+    /// The card picked on the Install tab: one exact install (channel and folder).
+    pub selected: Option<Pick>,
+    /// What the running (or last) install makes a shortcut for, kept for "Try again" and "Open".
+    pub install_target: Option<Target>,
     // Plugins tab.
     pub store: Store,
     pub packages: Vec<Installed>,
@@ -232,6 +236,7 @@ impl App {
             terms_at_end: false,
             flow: Flow::Idle,
             selected: None,
+            install_target: None,
             store,
             packages: Vec::new(),
             builtin,
@@ -340,10 +345,10 @@ impl App {
     }
 
     /// Start `c` through PhoeCord, once at a time; the answer comes as [`Msg::Launched`].
-    pub fn open_discord(&mut self, c: Channel) {
+    pub fn open_discord(&mut self, c: Channel, client: Option<PathBuf>) {
         if !self.launching {
             self.launching = true;
-            self.backend.launch(c);
+            self.backend.launch(c, client);
         }
     }
 
@@ -429,14 +434,7 @@ impl App {
             }
             Msg::Status(s) => {
                 let s = *s;
-                if self.selected.is_none_or(|c| s.client(c).is_none()) {
-                    self.selected = s
-                        .clients
-                        .iter()
-                        .find(|c| s.is_on(c.client.channel))
-                        .or(s.clients.first())
-                        .map(|c| c.client.channel);
-                }
+                self.selected = keep_pick(self.selected.take(), &s);
                 self.status = Some(s);
                 self.reload_plugins();
             }
@@ -1209,6 +1207,21 @@ pub fn button_row(ui: &mut egui::Ui, buttons: Vec<Button<'_>>) -> Option<usize> 
         }
     });
     hit
+}
+
+/// The pick after a refresh: the same card when it is still listed, else the first card with
+/// PhoeCord on, else the first card.
+pub fn keep_pick(current: Option<Pick>, s: &Status) -> Option<Pick> {
+    if let Some(p) = current
+        && s.client_of(&p).is_some()
+    {
+        return Some(p);
+    }
+    s.clients
+        .iter()
+        .find(|c| s.is_client_on(c))
+        .or(s.clients.first())
+        .map(|c| Pick::of(&c.client))
 }
 
 /// Whether this client is the Phoenix that Discord installs itself (Settings, Phoenix, Switch to

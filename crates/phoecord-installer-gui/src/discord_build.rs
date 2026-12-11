@@ -115,6 +115,10 @@ pub struct State {
     cancel: Arc<AtomicBool>,
 }
 
+pub(crate) fn signatures_dir() -> PathBuf {
+    signatures()
+}
+
 fn signatures() -> PathBuf {
     phoecord_loader::signatures::default_dir(std::env::var_os("LOCALAPPDATA")).unwrap_or_default()
 }

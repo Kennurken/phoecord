@@ -351,7 +351,8 @@ impl App {
             c.add_space(theme::S4);
             let name = self
                 .selected
-                .map(|ch| self.channel_name(ch))
+                .as_ref()
+                .map(|p| self.channel_name(p.channel))
                 .unwrap_or_default();
             widgets::h1(c, self.tr.t("gui-onboard-done-title"));
             c.add_space(theme::S1);
@@ -376,8 +377,11 @@ impl App {
                         (Phase::Autostart, icon::POWER),
                         (Phase::Shortcut, icon::ROCKET_LAUNCH),
                     ] {
-                        let (title, sub) =
-                            self.phase_text(ph, mac && ph == Phase::Shortcut, self.selected);
+                        let (title, sub) = self.phase_text(
+                            ph,
+                            mac && ph == Phase::Shortcut,
+                            self.selected.as_ref().map(|p| p.channel),
+                        );
                         ui.horizontal_top(|ui| {
                             ui.label(
                                 egui::RichText::new(glyph)
@@ -423,7 +427,11 @@ impl App {
         self.go(ctx, Tab::Install);
         motion::forget(ctx, Id::new("tab-enter"));
         if install {
-            self.start_install(self.selected, false);
+            let t = match (&self.selected, &self.status) {
+                (Some(p), Some(s)) => s.target_of(p),
+                _ => None,
+            };
+            self.start_install(t, false);
         }
     }
 }

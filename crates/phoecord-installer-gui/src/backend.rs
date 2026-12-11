@@ -8,6 +8,7 @@ use phoecord_installer::discover::{Client, Source};
 use phoecord_installer::install::{Phase, PhaseState};
 use phoecord_installer::launch::Occupant;
 use phoecord_installer::log::{InstallLog, Step};
+use phoecord_installer::shortcut::Target;
 use phoecord_installer::system::{Env, Os, RealSystem, System};
 use phoecord_installer::uninstall::UninstallReport;
 use phoecord_proxy::config::{Config, Paths};
@@ -201,6 +202,49 @@ pub struct ClientStatus {
     pub client: Client,
     /// The PhoeCord shortcut for this channel exists (always true on macOS, which has none).
     pub shortcut: bool,
+    /// A Phoenix build PhoeCord has no hooks for (no signature table and the structural locators
+    /// do not find the core targets): it starts gate-only, with no plugins.
+    pub gate_only: bool,
+}
+
+/// [`ClientStatus::gate_only`] of `client`, worked out once per build (reading the exe takes
+/// seconds the first time), not for a missing file or in a dry run.
+fn gate_only_build(client: &Client, dry: bool) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Seen = Mutex<HashMap<(PathBuf, Option<String>), bool>>;
+    static SEEN: OnceLock<Seen> = OnceLock::new();
+    if dry || client.channel != Channel::Phoenix || !client.exe.is_file() {
+        return false;
+    }
+    let key = (client.exe.clone(), client.version.clone());
+    let seen = SEEN.get_or_init(Mutex::default);
+    if let Some(v) = seen.lock().ok().and_then(|m| m.get(&key).copied()) {
+        return v;
+    }
+    let dir = crate::discord_build::signatures_dir();
+    let v =
+        phoecord_installer::phoenix::gate_only::unchecked_build(&client.exe, Some(&dir)).is_some();
+    if let Ok(mut m) = seen.lock() {
+        m.insert(key, v);
+    }
+    v
+}
+
+/// The card the user picked: one exact install, not a channel (two Phoenix installs share one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub channel: Channel,
+    pub root: PathBuf,
+}
+
+impl Pick {
+    pub fn of(c: &Client) -> Pick {
+        Pick {
+            channel: c.channel,
+            root: c.root.clone(),
+        }
+    }
 }
 
 /// What the window shows; refreshed every few seconds and after every job.
@@ -222,13 +266,32 @@ impl Status {
         self.clients.iter().find(|c| c.client.channel == ch)
     }
 
-    pub fn needs_repair(&self) -> bool {
-        self.installed && self.trusted == Some(false)
+    /// The card a pick stands for (its own folder, not the first of its channel).
+    pub fn client_of(&self, p: &Pick) -> Option<&ClientStatus> {
+        self.clients
+            .iter()
+            .find(|c| c.client.channel == p.channel && c.client.root == p.root)
     }
 
-    /// PhoeCord is set up for this channel.
-    pub fn is_on(&self, ch: Channel) -> bool {
-        self.installed && self.client(ch).is_some_and(|c| c.shortcut)
+    /// PhoeCord is set up for exactly this card: its own shortcut exists.
+    pub fn is_client_on(&self, c: &ClientStatus) -> bool {
+        self.installed && c.shortcut
+    }
+
+    /// [`Status::is_client_on`] of a pick.
+    pub fn is_pick_on(&self, p: &Pick) -> bool {
+        self.client_of(p).is_some_and(|c| self.is_client_on(c))
+    }
+
+    /// What the install makes a shortcut for when `p` is picked: its channel, and its folder when
+    /// it is not the first install of that channel.
+    pub fn target_of(&self, p: &Pick) -> Option<Target> {
+        let listed: Vec<Client> = self.clients.iter().map(|c| c.client.clone()).collect();
+        self.client_of(p).map(|c| Target::of(&listed, &c.client))
+    }
+
+    pub fn needs_repair(&self) -> bool {
+        self.installed && self.trusted == Some(false)
     }
 }
 
@@ -253,18 +316,21 @@ pub fn read_status(mode: &Mode) -> Status {
         }
         _ => None,
     };
-    let mut clients: Vec<ClientStatus> = mode
-        .clients()
-        .into_iter()
+    let listed = mode.clients();
+    let mut clients: Vec<ClientStatus> = listed
+        .iter()
         .map(|client| {
             let shortcut = match &env {
-                Some(env) => match phoecord_installer::shortcut::path(env, client.channel) {
-                    Some(p) => p.exists(),
-                    None => installed,
-                },
+                // This very install's shortcut, never another install of the same channel's.
+                Some(env) => phoecord_installer::shortcut::is_set_up(env, &listed, client)
+                    .unwrap_or(installed),
                 None => false,
             };
-            ClientStatus { client, shortcut }
+            ClientStatus {
+                client: client.clone(),
+                shortcut,
+                gate_only: gate_only_build(client, mode.is_dry()),
+            }
         })
         .collect();
     clients.sort_by_key(|c| channel_rank(c.client.channel));
@@ -392,8 +458,8 @@ impl Backend {
             .expect("cannot start a thread");
     }
 
-    /// Install (or repair) PhoeCord, with a shortcut for `channel`.
-    pub fn install(&self, channel: Option<Channel>) {
+    /// Install (or repair) PhoeCord, with a shortcut for `target` (one exact install).
+    pub fn install(&self, target: Option<Target>) {
         self.spawn("install", move |b| {
             let r = (|| -> Result<()> {
                 let paths = b.mode.paths();
@@ -403,10 +469,10 @@ impl Backend {
                     bail!("missing-binary");
                 }
                 let sys = b.mode.system();
-                phoecord_installer::install::install_with_progress(
+                phoecord_installer::install::install_target_with_progress(
                     &env,
                     sys.as_ref(),
-                    channel,
+                    target.as_ref(),
                     &mut |p, s| b.send(Msg::Install(p, s)),
                 )?;
                 Ok(())
@@ -430,19 +496,30 @@ impl Backend {
 
     /// Start `channel` through PhoeCord (`phoecord launch --channel <c>`, detached) and watch the
     /// first seconds: [`Msg::Launched`] carries what `phoecord` said if it stopped.
-    pub fn launch(&self, channel: Channel) {
-        self.launch_build(channel, None);
+    pub fn launch(&self, channel: Channel, client: Option<PathBuf>) {
+        self.launch_client(channel, client, None);
     }
 
     /// [`Backend::launch`] of one Phoenix build (2.4.30): `installed` or a version kept beside it
     /// (`phoecord launch --build`); `None` leaves `[phoenix] build` to choose.
     pub fn launch_build(&self, channel: Channel, build: Option<String>) {
+        self.launch_client(channel, None, build);
+    }
+
+    /// [`Backend::launch`] of the install in folder `client` (`--client`), `None` for the first.
+    pub fn launch_client(&self, channel: Channel, client: Option<PathBuf>, build: Option<String>) {
         self.spawn("launch", move |b| {
             let r = if b.mode.is_dry() {
                 Ok(())
             } else {
-                start_client(&b.mode.paths(), &proxy_exe(), channel, build.as_deref())
-                    .map_err(Box::new)
+                start_client(
+                    &b.mode.paths(),
+                    &proxy_exe(),
+                    channel,
+                    client.as_deref(),
+                    build.as_deref(),
+                )
+                .map_err(Box::new)
             };
             b.send(Msg::Launched(r));
         });
@@ -495,6 +572,7 @@ fn start_client(
     paths: &Paths,
     exe: &Path,
     channel: Channel,
+    client: Option<&Path>,
     build: Option<&str>,
 ) -> Result<(), LaunchFailure> {
     let early = |e: anyhow::Error| LaunchFailure {
@@ -512,6 +590,9 @@ fn start_client(
         .with_context(|| format!("opening {}", log.display()))
         .map_err(early)?;
     let mut args = vec!["launch", "--channel", channel.name()];
+    if let Some(client) = client {
+        args.extend(["--client", client.to_str().unwrap_or_default()]);
+    }
     if let Some(build) = build {
         args.extend(["--build", build]);
     }
@@ -687,7 +768,7 @@ mod tests {
             t.path(),
             "echo \"listening\"; echo \"phoecord: error: Discord canary is not installed ($*)\" >&2; exit 1",
         );
-        let f = start_client(&paths, &exe, Channel::Canary, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Canary, None, None).unwrap_err();
         assert_eq!(
             f.said,
             "listening\nphoecord: error: Discord canary is not installed (launch --channel canary)"
@@ -700,10 +781,10 @@ mod tests {
     fn a_launch_that_quits_without_a_proxy_is_a_failure() {
         let t = tempfile::tempdir().unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 0");
-        let f = start_client(&paths, &exe, Channel::Stable, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Stable, None, None).unwrap_err();
         assert_eq!(f.said, "");
         let (paths, exe) = fake_launch(t.path(), "exit 3");
-        let f = start_client(&paths, &exe, Channel::Stable, None).unwrap_err();
+        let f = start_client(&paths, &exe, Channel::Stable, None, None).unwrap_err();
         assert!(f.said.contains('3'), "{}", f.said);
     }
 
@@ -738,7 +819,7 @@ mod tests {
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nphoecord test");
             }
         });
-        start_client(&paths, &exe, Channel::Stable, None).unwrap();
+        start_client(&paths, &exe, Channel::Stable, None, None).unwrap();
     }
 
     #[cfg(unix)]
@@ -746,9 +827,9 @@ mod tests {
     fn phoenix_started_in_process_quits_without_a_proxy_and_that_is_fine() {
         let t = tempfile::tempdir().unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 0");
-        start_client(&paths, &exe, Channel::Phoenix, None).unwrap();
+        start_client(&paths, &exe, Channel::Phoenix, None, None).unwrap();
         let (paths, exe) = fake_launch(t.path(), "exit 1");
-        assert!(start_client(&paths, &exe, Channel::Phoenix, None).is_err());
+        assert!(start_client(&paths, &exe, Channel::Phoenix, None, None).is_err());
     }
 
     #[test]
@@ -758,7 +839,14 @@ mod tests {
             config: t.path().join("config.toml"),
             data: t.path().join("data"),
         };
-        let f = start_client(&paths, &t.path().join("missing"), Channel::Stable, None).unwrap_err();
+        let f = start_client(
+            &paths,
+            &t.path().join("missing"),
+            Channel::Stable,
+            None,
+            None,
+        )
+        .unwrap_err();
         assert!(f.said.starts_with("starting "), "{}", f.said);
         assert_eq!(f.log, None);
     }
@@ -801,7 +889,11 @@ mod tests {
         let s = read_status(&m);
         assert!(s.installed);
         assert_eq!(s.trusted, Some(true));
-        assert!(s.is_on(Channel::Canary));
+        assert!(
+            s.clients
+                .iter()
+                .all(|c| !s.is_client_on(c) || c.client.channel == Channel::Canary)
+        );
         assert!(!s.needs_repair());
         let r = phoecord_installer::uninstall::uninstall_all(&env, sys.as_ref()).unwrap();
         assert!(r.is_clean());

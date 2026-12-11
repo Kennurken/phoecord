@@ -324,6 +324,7 @@ gui-version = Version { $version }
 gui-version-unknown = Version unknown
 gui-state-on = PhoeCord on
 gui-state-off = Not installed
+gui-tile-gate-only = Starts gate-only: no plugins
 gui-state-repair = Needs repair
 gui-install-title = Which Discord do you use?
 gui-install-title-on = PhoeCord is installed
