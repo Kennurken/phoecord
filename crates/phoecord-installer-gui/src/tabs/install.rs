@@ -102,7 +102,12 @@ impl App {
             self.client_tiles(ui, &status.clients, &status);
             ui.add_space(theme::S5);
             let sel = self.selected;
-            let sel_name = sel.map(|c| self.channel_name(c)).unwrap_or_default();
+            let sel_client = sel.and_then(|c| status.client(c)).map(|c| c.client.clone());
+            let sel_name = match (&sel_client, sel) {
+                (Some(c), _) => self.client_name(c),
+                (None, Some(c)) => self.channel_name(c),
+                (None, None) => String::new(),
+            };
             let on = sel.is_some_and(|c| status.is_on(c));
             let main = if !installed {
                 self.tr.t("gui-install-action")
@@ -150,6 +155,11 @@ impl App {
                 "gui-install-hint"
             } else if Os::current() == Os::MacOs {
                 "gui-open-hint-mac"
+            } else if sel_client
+                .as_ref()
+                .is_some_and(crate::app::is_early_access_phoenix)
+            {
+                "gui-open-hint-early-access"
             } else {
                 "gui-open-hint"
             };
@@ -393,7 +403,7 @@ impl App {
                     let ch = c.client.channel;
                     let selected = self.selected == Some(ch);
                     let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, 112.0), Sense::click());
-                    let name = self.channel_name(ch);
+                    let name = self.client_name(&c.client);
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::WidgetType::RadioButton,

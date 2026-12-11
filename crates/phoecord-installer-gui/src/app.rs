@@ -11,6 +11,7 @@ use eframe::egui::{self, Align2, Id, Rect, Sense, StrokeKind, pos2, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_core::Manifest;
 use phoecord_installer::Channel;
+use phoecord_installer::discover::Client;
 use phoecord_installer::install::{Phase, PhaseState};
 use phoecord_installer::uninstall::UninstallReport;
 use phoecord_proxy::config::Config;
@@ -544,6 +545,16 @@ impl App {
             .find(|p| p.id == id)
             .and_then(|p| p.manifest.as_ref().map(|m| m.manifest.name.clone()))
             .unwrap_or_else(|| id.to_string())
+    }
+
+    /// The name of one client: Phoenix that lives anywhere but Discord's own early-access folder
+    /// (PhoeCord's `DiscordPhoenix\app`, a folder the user chose) says so.
+    pub fn client_name(&self, c: &Client) -> String {
+        if c.channel == Channel::Phoenix && !is_early_access_phoenix(c) {
+            self.tr.t("gui-client-phoenix-elsewhere")
+        } else {
+            self.channel_name(c.channel)
+        }
     }
 
     pub fn channel_name(&self, c: Channel) -> String {
@@ -1198,4 +1209,41 @@ pub fn button_row(ui: &mut egui::Ui, buttons: Vec<Button<'_>>) -> Option<usize> 
         }
     });
     hit
+}
+
+/// Whether this client is the Phoenix that Discord installs itself (Settings, Phoenix, Switch to
+/// Phoenix): `%LOCALAPPDATA%\Discord\phoenix-<version>`. Derived from the discovered path only.
+pub fn is_early_access_phoenix(c: &Client) -> bool {
+    c.channel == Channel::Phoenix
+        && c.root
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/discord/phoenix-")
+}
+
+#[cfg(test)]
+mod early_access_tests {
+    use super::*;
+
+    fn phoenix(root: &str) -> Client {
+        Client {
+            channel: Channel::Phoenix,
+            source: phoecord_installer::discover::Source::Native,
+            root: root.into(),
+            exe: format!("{root}\\Discord.exe").into(),
+            version: None,
+        }
+    }
+
+    #[test]
+    fn early_access_is_the_discord_phoenix_folder() {
+        assert!(is_early_access_phoenix(&phoenix(
+            r"C:\Users\a\AppData\Local\Discord\phoenix-1.0.12"
+        )));
+        assert!(!is_early_access_phoenix(&phoenix(
+            r"C:\Users\a\AppData\Local\DiscordPhoenix\app"
+        )));
+        assert!(!is_early_access_phoenix(&phoenix(r"D:\Games\Phoenix")));
+    }
 }

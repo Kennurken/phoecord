@@ -88,6 +88,27 @@ impl App {
             .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // First the early access in Discord's own settings; PhoeCord's own install is the
+                // fallback below.
+                widgets::text(
+                    ui,
+                    self.tr.t("gui-phoenix-early-title"),
+                    theme::semibold(theme::T_BODY),
+                    color::TEXT,
+                );
+                widgets::caption(ui, self.tr.t("gui-phoenix-early-hint"));
+                ui.add_space(theme::S2);
+                let again = self.tr.t("gui-check-again");
+                if button_row(
+                    ui,
+                    vec![Button::new(&again, Kind::Secondary).icon(icon::ARROWS_CLOCKWISE)],
+                ) == Some(0)
+                {
+                    self.backend.refresh();
+                }
+                ui.add_space(theme::S3);
+                ui.separator();
+                ui.add_space(theme::S3);
                 widgets::text(
                     ui,
                     self.tr.t("gui-phoenix-install-title"),
