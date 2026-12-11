@@ -7,8 +7,9 @@
 //! vtable `(drop_in_place, size, align)`.
 //!
 //! `SemanticColors::get` and `SemanticColors::get_mut` are the two functions
-//! that load the exact token literals `"background-base-low"`,
-//! `"background-base-lower"`, and `"background-base-lowest"`; `get` loads a
+//! that load the exact token literals `"background-base-lowest"`,
+//! `"background-brand"` and `"text-default"` (or, where the match compares
+//! short names inline, three tokens of 33 bytes or more); `get` loads a
 //! 4-byte `u32` color in its epilogue while `get_mut` returns `&mut u32`
 //! directly.
 
@@ -362,29 +363,19 @@ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
         b"background-brand",
         b"text-default",
     ];
+    // Second route: three tokens of 33 bytes or more. Since Canary 2.0.101441 the match first
+    // switches on the name's length and compares short names inline (SSE loads and immediates,
+    // no literal at all), so `TOKENS` have no loader; a name this long is still compared by a
+    // `bcmp` call against its own literal, on every build seen (Stable 2.0.101321 included).
+    const LONG_TOKENS: [&[u8]; 3] = [
+        b"activity-timebar-progress-background",
+        b"android-navigation-bar-background",
+        b"background-app-launcher-card-default",
+    ];
 
-    // `ix.literal_bases`, not `ix.text` + an exact-range `ix.loaders`: the compiler can pack a
-    // token right after another literal's own start, so nothing loads the token's own address
-    // directly, only that earlier start's (the same packing `ix.literal` already allows for;
-    // seen live on Canary 2.0.101441, where none of `TOKENS` has a direct loader at all).
-    let exact_loaders = |needle: &[u8]| -> Vec<usize> {
-        let mut starts = Vec::new();
-        for base in ix.literal_bases(needle) {
-            starts.extend(
-                ix.loaders(base..base + 1)
-                    .into_iter()
-                    .map(|func| func.start),
-            );
-        }
-        starts.sort_unstable();
-        starts.dedup();
-        starts
-    };
-
-    let mut common = exact_loaders(TOKENS[0]);
-    for token in &TOKENS[1..] {
-        let next = exact_loaders(token);
-        common.retain(|start| next.binary_search(start).is_ok());
+    let mut common = common_loaders(ix, &TOKENS, false);
+    if common.is_empty() {
+        common = common_loaders(ix, &LONG_TOKENS, true);
     }
 
     // Count 4-byte `u32` loads across the full function (excluding string
@@ -407,7 +398,14 @@ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
 
     match scored.as_slice() {
         [(0, start)] => Ok(*start),
-        [(lo, start), (hi, _)] if lo < hi => Ok(*start),
+        [(lo, start), (hi, _)] if lo < hi && !returns_some_u32(ix, *start) => Ok(*start),
+        // Second route: where the match compares short names inline (Canary 2.0.101441), those
+        // compares are 4-byte loads too and the count no longer separates the two; `get` still
+        // ends in `Some(color)`, a 4-byte load right before the tag `1` goes to the return
+        // register, which `get_mut`, returning the pointer itself, never does.
+        [(_, a), (_, b)] if returns_some_u32(ix, *a) != returns_some_u32(ix, *b) => {
+            Ok(if returns_some_u32(ix, *a) { *b } else { *a })
+        }
         _ => {
             let addrs: Vec<usize> = scored.into_iter().map(|(_, s)| s).collect();
             Err(format!(
@@ -415,6 +413,56 @@ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
             ))
         }
     }
+}
+
+/// Whether `start` returns `Some(u32)` by a 4-byte load followed at once by the tag `1` into the
+/// return register: `SemanticColors::get`'s tail on every build seen (`mov edx, [ptr]; mov eax,
+/// 1`).
+fn returns_some_u32(ix: &Index<'_>, start: usize) -> bool {
+    let ret = ix.isa.ret();
+    ix.func(start).is_ok_and(|func| {
+        func.steps().windows(2).any(|pair| {
+            matches!(pair[0].op, Op::Load { size: 4, reg, .. } if reg != ret)
+                && matches!(pair[1].op, Op::Imm { reg, value: 1 } if reg == ret)
+        })
+    })
+}
+
+/// The functions that load every one of `tokens`, sorted. With `exact`, only a load of a
+/// token's own address counts.
+fn common_loaders(ix: &Index<'_>, tokens: &[&[u8]], exact: bool) -> Vec<usize> {
+    // Without `exact`, `ix.literal_bases`, not `ix.text` + an exact-range `ix.loaders`: the
+    // compiler can pack a token right after another literal's own start, so nothing loads the
+    // token's own address directly, only that earlier start's. In a dense pool that closest
+    // earlier load can be an unrelated function's, which the long-token route cannot afford:
+    // its literals sit among others of the same length, and the match loads each one exactly.
+    let exact_loaders = |needle: &[u8]| -> Vec<usize> {
+        let mut starts = Vec::new();
+        let bases = if exact {
+            ix.text(needle)
+        } else {
+            ix.literal_bases(needle)
+        };
+        for base in bases {
+            starts.extend(
+                ix.loaders(base..base + 1)
+                    .into_iter()
+                    .map(|func| func.start),
+            );
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+    };
+    let Some((first, rest)) = tokens.split_first() else {
+        return Vec::new();
+    };
+    let mut common = exact_loaders(first);
+    for token in rest {
+        let next = exact_loaders(token);
+        common.retain(|start| next.binary_search(start).is_ok());
+    }
+    common
 }
 
 /// Decodes `size_of::<SemanticColors>()` from the largest 4-byte-aligned field
@@ -428,8 +476,16 @@ fn decode_colors_size(ix: &Index<'_>, get_mut: usize) -> Found<usize> {
     // Flattened, since arm64 ELF builds move `self` aside in an outlined stub.
     let steps = func.flat_steps();
 
+    // The copies of `self` the prologue makes: up to the first call or branch, and never fewer
+    // than 20 steps, since a prologue saving xmm6-xmm15 first (Canary 2.0.101441) puts the copy
+    // past 20.
+    let prologue = steps
+        .iter()
+        .position(|step| matches!(step.op, Op::Call(_) | Op::Branch(_) | Op::Jump(_)))
+        .unwrap_or(steps.len())
+        .max(20);
     let mut self_regs = vec![arg0];
-    for step in steps.iter().take(20) {
+    for step in steps.iter().take(prologue) {
         if let Op::Move { dst, src } = step.op
             && src == arg0
             && !self_regs.contains(&dst)
