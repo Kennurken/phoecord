@@ -61,6 +61,8 @@ impl Plugin for ForceOwnerCrown {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => crate::state::is_one_of(name, crate::names::EVENTS),
+            // The last resort for an owner the gateway never told.
+            EventKind::RestResponse { method, route } => Names::reads_rest(method, route),
             _ => false,
         }
     }
@@ -72,8 +74,15 @@ impl Plugin for ForceOwnerCrown {
     }
 
     fn on_event(&self, _host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        if let Event::Dispatch { name, payload, .. } = event {
-            self.names.observe(name, payload);
+        match event {
+            Event::Dispatch { name, payload, .. } => self.names.observe(name, payload),
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                body,
+            } => self.names.observe_rest(method, route, body),
+            _ => {}
         }
         Verdict::Pass
     }
@@ -95,6 +104,49 @@ mod tests {
         assert!(!crown(&names, Place::MemberList, Some(10), 21));
         assert!(!crown(&names, Place::Chat, Some(10), 20));
         assert!(!crown(&names, Place::MemberList, None, 20));
+    }
+
+    #[test]
+    fn an_owner_the_gateway_never_told_is_learnt_from_the_rest_answers() {
+        let names = Names::default();
+        names.observe(
+            "READY",
+            &j(r#"{"user":{"id":"7","username":"me"},"guilds":[{"id":"10"}]}"#),
+        );
+        assert_eq!(names.owner(10), None);
+        assert!(names.owner_missing(10).contains("never"));
+        assert!(Names::reads_rest("GET", "/guilds/10"));
+        assert!(Names::reads_rest("GET", "/users/@me/guilds"));
+        assert!(!Names::reads_rest("GET", "/guilds/10/members"));
+        assert!(!Names::reads_rest("POST", "/guilds/10"));
+        names.observe_rest("GET", "/guilds/10", &j(r#"{"id":"10","owner_id":"20"}"#));
+        assert_eq!(names.owner(10), Some(20));
+        // The signed-in user's list says `owner: true` for their own servers.
+        names.observe_rest(
+            "GET",
+            "/users/@me/guilds?with_counts=true",
+            &j(r#"[{"id":"11","owner":true},{"id":"12","owner":false}]"#),
+        );
+        assert_eq!(names.owner(11), Some(7));
+        assert_eq!(names.owner(12), None);
+        assert!(crown(&names, Place::MemberList, Some(11), 7));
+    }
+
+    #[test]
+    fn the_owner_is_read_from_every_object_shape() {
+        let names = Names::default();
+        names.observe(
+            "GUILD_CREATE",
+            &j(r#"{"id":"1","properties":{"owner_id":"5"}}"#),
+        );
+        assert_eq!(names.owner(1), Some(5));
+        names.observe("GUILD_UPDATE", &j(r#"{"guild":{"id":"2","owner_id":"6"}}"#));
+        assert_eq!(names.owner(2), Some(6));
+        // An update without the owner keeps the one known.
+        names.observe("GUILD_UPDATE", &j(r#"{"id":"2","roles":[]}"#));
+        assert_eq!(names.owner(2), Some(6));
+        names.observe("GUILD_CREATE", &j(r#"{"id":"3","roles":[]}"#));
+        assert!(names.owner_missing(3).contains("no owner_id"));
     }
 
     #[test]

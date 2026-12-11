@@ -146,6 +146,35 @@ pub fn note(memory: &dyn Memory, rail: usize) {
     }
 }
 
+/// Servers whose member list was shown without a known owner, said once each.
+static NO_OWNER: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// Notes that the member list of `guild` is shown but the names model has no owner for it, so no
+/// crown is drawn there: the line to log, once per server (`None` after the first, or after
+/// [`LINES`] servers).
+pub fn owner_unknown_line(guild: u64, why: &str) -> Option<String> {
+    let mut said = NO_OWNER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if said.contains(&guild) || said.len() >= LINES as usize {
+        return None;
+    }
+    said.push(guild);
+    Some(format!(
+        "open server {guild}: owner unknown, no crown there ({why}); a GET /guilds/{guild} or \
+         /users/@me/guilds answer through the proxy would tell it"
+    ))
+}
+
+/// [`owner_unknown_line`], logged.
+pub fn owner_unknown(guild: u64, why: &str) {
+    if let Some(line) = owner_unknown_line(guild, why)
+        && let Some(log) = LOG.get()
+    {
+        log(&line);
+    }
+}
+
 /// The server that is open: `None` when none is, when the server list is not read on this build,
 /// or when what it keeps could not be read.
 pub fn current() -> Option<u64> {
@@ -307,6 +336,14 @@ mod tests {
         }
         // The value still follows.
         assert_eq!(t.current(), Some(VQ_DEV + 1));
+    }
+
+    #[test]
+    fn a_server_without_an_owner_is_said_once() {
+        let line = owner_unknown_line(VQ_DEV, "never seen").unwrap();
+        assert!(line.contains(&VQ_DEV.to_string()) && line.contains("owner unknown"));
+        assert_eq!(owner_unknown_line(VQ_DEV, "never seen"), None);
+        assert!(owner_unknown_line(OTHER, "x").is_some());
     }
 
     #[test]

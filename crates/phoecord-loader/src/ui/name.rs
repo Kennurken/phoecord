@@ -77,6 +77,14 @@ pub struct Models<'a> {
 /// `guild` (`None` outside one). A user the models never saw is left as the client draws them.
 pub fn style(models: Models<'_>, on: On, place: Place, guild: Option<u64>, user: u64) -> NameStyle {
     let mut style = NameStyle::default();
+    if on.force_owner_crown
+        && place == Place::MemberList
+        && let Some(guild) = guild
+        && models.names.owner(guild).is_none()
+    {
+        // No crown can be drawn on this server's list: say why, once.
+        crate::hooks::open_server::owner_unknown(guild, models.names.owner_missing(guild));
+    }
     if on.force_owner_crown && force_owner_crown::crown(models.names, place, guild, user) {
         style.icons.push(Icon::Crown);
     }

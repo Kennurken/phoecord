@@ -110,6 +110,8 @@ struct State {
     avatars: Bounded<u64, String>,
     members: Bounded<(u64, u64), Member>,
     servers: HashMap<u64, Server>,
+    /// The signed-in user (`READY`'s `user`): a server the REST list calls `owner: true` is theirs.
+    me: Option<u64>,
     /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
     ours: Bounded<u64, ()>,
 }
@@ -121,6 +123,7 @@ impl Default for State {
             avatars: Bounded::new(USERS),
             members: Bounded::new(MEMBERS),
             servers: HashMap::new(),
+            me: None,
             ours: Bounded::new(USERS),
         }
     }
@@ -186,12 +189,23 @@ impl State {
             .insert(id, Role { color, position });
     }
 
-    /// A server from `READY`, `GUILD_CREATE` or `GUILD_UPDATE`.
+    /// A server from `READY`, `GUILD_CREATE`, `GUILD_UPDATE` or a REST answer. The owner is
+    /// `properties.owner_id` (the new object shape), `owner_id` (the old one and REST's), a
+    /// `guild` wrapper around either, or, in `GET /users/@me/guilds`, `owner: true` (the signed-in
+    /// user).
     fn server(&mut self, g: &Val) {
+        if let Some(inner) = g.get("guild").filter(|inner| inner.get("id").is_some()) {
+            return self.server(inner);
+        }
         let Some(id) = g.id_at(&["id"]) else { return };
         let owner = g
             .id_at(&["properties", "owner_id"])
-            .or_else(|| g.id_at(&["owner_id"]));
+            .or_else(|| g.id_at(&["owner_id"]))
+            .or_else(|| {
+                (g.get("owner").and_then(Val::as_bool) == Some(true))
+                    .then_some(self.me)
+                    .flatten()
+            });
         // An unavailable server says nothing about itself.
         if owner.is_none() && g.get("roles").is_none() {
             return;
@@ -206,6 +220,11 @@ impl State {
         }
     }
 
+    /// Learns the owner of `id` from a REST answer, creating the server's entry.
+    fn owner_only(&mut self, id: u64, owner: u64) {
+        self.servers.entry(id).or_default().owner = Some(owner);
+    }
+
     fn forget_server(&mut self, id: u64) {
         self.servers.remove(&id);
         self.members.retain(|&(guild, _)| guild != id);
@@ -216,6 +235,7 @@ impl State {
             *self = State::default();
             if let Some(u) = d.get("user") {
                 self.user(u);
+                self.me = u.id_at(&["id"]);
             }
             for u in d.get("users").map(Val::as_list).unwrap_or(&[]) {
                 self.user(u);
@@ -383,10 +403,68 @@ impl Names {
         self.owner(guild) == Some(user)
     }
 
-    /// Who owns server `guild`, when the gateway has said so.
+    /// Who owns server `guild`, when the gateway (or a REST answer) has said so.
     pub fn owner(&self, guild: u64) -> Option<u64> {
         self.lock().servers.get(&guild).and_then(|s| s.owner)
     }
+
+    /// Why [`Names::owner`] is `None` for `guild`, for `loader.log`: whether the server was seen
+    /// at all.
+    pub fn owner_missing(&self, guild: u64) -> &'static str {
+        match self.lock().servers.get(&guild) {
+            None => "the server was never in READY or a GUILD_CREATE the model read",
+            Some(_) => "the server was seen, but its object has no owner_id",
+        }
+    }
+
+    /// Whether [`Names::observe_rest`] reads this REST answer: a server (`GET /guilds/{id}`) or the
+    /// signed-in user's servers (`GET /users/@me/guilds`).
+    pub fn reads_rest(method: &str, route: &str) -> bool {
+        method == "GET" && (guild_route(route).is_some() || is_my_guilds(route))
+    }
+
+    /// Reads a REST answer for [`Names::reads_rest`]: the last resort for a server whose owner the
+    /// gateway never told.
+    pub fn observe_rest(&self, method: &str, route: &str, body: &Val) {
+        if method != "GET" {
+            return;
+        }
+        let mut state = self.lock();
+        if let Some(id) = guild_route(route) {
+            if let Some(owner) = body.id_at(&["owner_id"]) {
+                state.owner_only(id, owner);
+            }
+        } else if is_my_guilds(route) {
+            for g in body.as_list() {
+                let (Some(id), Some(me)) = (g.id_at(&["id"]), state.me) else {
+                    continue;
+                };
+                if let Some(owner) = g.id_at(&["owner_id"]) {
+                    state.owner_only(id, owner);
+                } else if g.get("owner").and_then(Val::as_bool) == Some(true) {
+                    state.owner_only(id, me);
+                }
+            }
+        }
+    }
+}
+
+/// `/guilds/{id}` (a query is already cut off): the server's id.
+fn guild_route(route: &str) -> Option<u64> {
+    route
+        .split('?')
+        .next()?
+        .trim_end_matches('/')
+        .strip_prefix("/guilds/")?
+        .parse()
+        .ok()
+}
+
+fn is_my_guilds(route: &str) -> bool {
+    route
+        .split('?')
+        .next()
+        .is_some_and(|r| r.trim_end_matches('/') == "/users/@me/guilds")
 }
 
 /// The key a nickname ShowMeYourName wrote is kept by.

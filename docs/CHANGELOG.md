@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- ForceOwnerCrown: a server whose owner the gateway never named (no crown on its owner's row in the member list, seen on Phoenix 2.0.101321) now learns it from the REST answers the client makes (`GET /guilds/{id}`, `GET /users/@me/guilds` with `owner: true`) and from a `guild`-wrapped object; `loader.log` says `open server <id>: owner unknown, no crown there (…)` once per server when a member list is shown without one.
 - ForceOwnerCrown's crown (and ShowHiddenThings' timeout mark) in the member list on Discord Phoenix 2.0.x is drawn for the server that is open: it no longer follows the owner of one server into other servers' member lists, and the open server's own owner gets it. The server is read from the client's server list; while it cannot be read, no crown is drawn rather than a wrong one. `loader.log` says `open server: …` on each switch.
 
 ### Added
