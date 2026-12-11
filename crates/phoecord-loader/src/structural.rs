@@ -402,6 +402,7 @@ mod tests {
             pane_commands: miss(),
             user_menu: miss(),
             rail: miss(),
+            open_server: miss(),
             mosaic: miss(),
             image_into_any: miss(),
             view_renders: Vec::new(),

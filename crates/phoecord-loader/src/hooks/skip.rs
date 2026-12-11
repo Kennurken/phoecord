@@ -1,7 +1,7 @@
 //! `PHOECORD_SKIP`: parts of the loader left out of one launch, to find which one breaks something
 //! in the client. A comma-separated list of view render names (`app_render`,
 //! `member_row_render`, ..., `server_list`) and `observer`, `context_menu`, `patches` (every
-//! other hook and byte patch), `voice_card`, `owner_crown`.
+//! other hook and byte patch), `voice_card`, `owner_crown`, `open_server`.
 
 /// The environment variable.
 pub const VAR: &str = "PHOECORD_SKIP";
