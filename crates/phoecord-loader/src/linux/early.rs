@@ -1,6 +1,7 @@
 //! The early hooks on Linux (task 3.4.3): what `DllMain` installs before the client's code runs
-//! on Windows (`client_state`, `gateway_send_text`, the two list orders, the access gate), from
-//! the constructor before the client's `main`.
+//! on Windows (`client_state`, `gateway_send_text`, the two list orders), from the constructor
+//! before the client's `main`. The access gate is not one of them: Linux Phoenix has no access
+//! screen.
 //!
 //! Each target is placed by the cached structural result of this build ([`super::locate`]: the
 //! constructor has no time to locate anything itself, as on Windows) and hooked only when it has a
@@ -18,8 +19,7 @@ use crate::structural::Structural;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The constructor's early hooks, in install order (the access gate is apart: it has no
-/// structural name, `access_gate` searches live).
+/// The constructor's early hooks, in install order.
 pub const EARLY: [&str; 4] = [
     CLIENT_STATE,
     GATEWAY_SEND_TEXT,
@@ -52,21 +52,15 @@ pub fn status() -> &'static [String] {
 }
 
 /// Installs what can be installed, from the constructor; never panics out.
-pub fn install(gate_only: bool, data_dir: Option<std::path::PathBuf>) {
-    let lines = std::panic::catch_unwind(|| run(gate_only, data_dir))
+pub fn install(data_dir: Option<std::path::PathBuf>) {
+    let lines = std::panic::catch_unwind(|| run(data_dir))
         .unwrap_or_else(|_| vec!["early hooks: the install panicked; none is in".to_string()]);
     let _ = STATUS.set(lines);
 }
 
-fn run(gate_only: bool, data_dir: Option<std::path::PathBuf>) -> Vec<String> {
-    let mut out = vec![
-        "access_gate: not hooked: its live search reads PE sections and its detour Win64 \
-         registers; the Linux version is task 3.4.4"
-            .to_string(),
-    ];
-    if gate_only {
-        return out;
-    }
+fn run(data_dir: Option<std::path::PathBuf>) -> Vec<String> {
+    // Linux Phoenix has no access screen: there is no access gate to hook.
+    let mut out = Vec::new();
     let running = match Running::read() {
         Ok(r) => r,
         Err(e) => {

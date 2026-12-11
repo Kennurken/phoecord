@@ -1099,25 +1099,12 @@ fn phoenix_start(
             &[("path", &missing.display().to_string())]
         ));
     }
-    let gate_only = match (asked, cfg.phoenix.gate_only) {
-        (Some(on), _) => on,
-        _ if phoecord_loader::choice::gate_only_from_env() => true,
-        (None, GateOnly::On) => true,
-        // `auto` checks the build with PE-only code: a full start on Linux.
-        (None, GateOnly::Off | GateOnly::Auto) => false,
-    };
+    // Linux Phoenix has no access screen to pass: gate-only does not apply, every start is full.
+    let gate_only = asked == Some(true)
+        || phoecord_loader::choice::gate_only_from_env()
+        || cfg.phoenix.gate_only == GateOnly::On;
     if gate_only {
-        println!("{}", l10n.t("cli-phoenix-gate-only"));
-        if !has_loader {
-            anyhow::bail!(tf(
-                l10n,
-                "cli-err-in-process-no-loader",
-                &[("path", &loader.display().to_string())]
-            ));
-        }
-        return Ok(ClientStart::InProcess(linux_launch::gate_only(
-            client, &loader, also,
-        )));
+        println!("{}", l10n.t("cli-phoenix-linux-no-gate"));
     }
     let requested = l.transport.unwrap_or(cfg.phoenix.transport);
     let Some(mode) = linux_launch::mode(requested, has_loader) else {

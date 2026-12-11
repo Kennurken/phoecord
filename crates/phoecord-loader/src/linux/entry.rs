@@ -59,7 +59,8 @@ fn constructor() {
         return;
     };
     let _ = STARTED.set(Instant::now());
-    super::early::install(gate_only, crate::log::data_dir_from_env());
+    // Linux Phoenix has no access screen: gate-only does not apply, the start is a full one.
+    super::early::install(crate::log::data_dir_from_env());
     let _ = std::thread::Builder::new()
         .name("phoecord-loader".into())
         .spawn(move || {
@@ -91,7 +92,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
         None => log.log("no transport from phoecord launch: LD_PRELOAD was set by hand"),
     }
     if gate_only {
-        return log.log("gate-only: the access gate is the only hook (none on Linux yet)");
+        log.log("gate-only asked, ignored: Linux Phoenix has no access screen; a full start");
     }
     if let Some(r) = analyze(&log, launched.as_ref()) {
         report_to_proxy(&log, &r);

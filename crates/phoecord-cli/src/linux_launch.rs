@@ -11,8 +11,9 @@
 //!   `ALL_PROXY`); the loader's in-process transport needs the network detours' System V entries
 //!   (3.4.4), so `auto` does not pick it yet. `in-process`, asked for explicitly, is passed on as
 //!   on Windows and the loader logs that it cannot run it.
-//! - **Gate-only.** `--gate-only`, `[phoenix] gate_only = "on"` or a gate-only start being
-//!   restarted; `"auto"` stays a full start (the check behind it reads PE files).
+//! - **No gate-only.** Linux Phoenix has no access screen to pass, so every start is a full one;
+//!   `PHOECORD_GATE_ONLY` inherited from a Windows-style restart is removed from the client's
+//!   environment.
 //! - **Process.** Started from its install folder; the `Child` is kept so `launch` can wait for
 //!   it ([`wait_exit`]); a process that is not our child (a restart's `--after-exit`) is waited
 //!   for through `/proc`.
@@ -64,21 +65,6 @@ pub fn full(
     Some(s)
 }
 
-/// The start of a gate-only launch: no proxy, the loader told to hook the gate only.
-pub fn gate_only(
-    client: &phoecord_installer::discover::Client,
-    loader: &Path,
-    also: &[PathBuf],
-) -> Injected {
-    Injected {
-        exe: client.exe.clone(),
-        args: Vec::new(),
-        env: vec![(ENV_GATE_ONLY.to_string(), "1".to_string())],
-        dll: loader.to_path_buf(),
-        also: also.to_vec(),
-    }
-}
-
 /// `LD_PRELOAD` for a start: PhoeCord's loader first, then the user's other libraries, then what
 /// the variable already held (colon or space separated, as `ld.so` reads it).
 pub fn preload(dll: &Path, also: &[PathBuf], existing: Option<&str>) -> String {
@@ -119,6 +105,7 @@ pub fn command(
     c.args(&s.args);
     c.envs(s.env.iter().map(|(k, v)| (k, v)));
     c.env("LD_PRELOAD", preload(&s.dll, &s.also, existing_preload));
+    c.env_remove(ENV_GATE_ONLY);
     if let Some(l) = launcher {
         c.env(ENV_LAUNCHER, l);
     }
@@ -258,8 +245,6 @@ mod tests {
             Some("/c.json")
         );
         assert!(!env.contains_key("ALL_PROXY"));
-        let gate = gate_only(&client(), so, &[]);
-        assert_eq!(gate.env, vec![(ENV_GATE_ONLY.to_string(), "1".to_string())]);
     }
 
     #[test]
@@ -286,15 +271,28 @@ mod tests {
             work_dir(Path::new("/p/phoenix-2.0.1/Discord")),
             Some(PathBuf::from("/p/phoenix-2.0.1"))
         );
-        let s = gate_only(&client(), Path::new("/a/l.so"), &[]);
+        let s = full(
+            &client(),
+            Mode::Proxy,
+            Path::new("/a/l.so"),
+            Some("127.0.0.1:1"),
+            Path::new("/c"),
+            &[],
+        )
+        .unwrap();
         let c = command(&s, Some("/x.so"), Some(Path::new("/usr/bin/phoecord")));
-        let envs: HashMap<String, String> = c
+        let envs: HashMap<String, Option<String>> = c
             .get_envs()
-            .filter_map(|(k, v)| Some((k.to_str()?.into(), v?.to_str()?.into())))
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_str()?.into(),
+                    v.and_then(|v| v.to_str()).map(Into::into),
+                ))
+            })
             .collect();
-        assert_eq!(envs["LD_PRELOAD"], "/a/l.so:/x.so");
-        assert_eq!(envs[ENV_LAUNCHER], "/usr/bin/phoecord");
-        assert_eq!(envs[ENV_GATE_ONLY], "1");
+        assert_eq!(envs["LD_PRELOAD"].as_deref(), Some("/a/l.so:/x.so"));
+        assert_eq!(envs[ENV_LAUNCHER].as_deref(), Some("/usr/bin/phoecord"));
+        assert_eq!(envs[ENV_GATE_ONLY], None, "removed: no gate-only on Linux");
         assert_eq!(
             c.get_current_dir(),
             Some(Path::new("/home/u/.config/discord/phoenix-2.0.101321"))

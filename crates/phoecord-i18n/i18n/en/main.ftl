@@ -886,6 +886,7 @@ cli-discord-build-installed = Installed the supported Discord build { $version }
 cli-discord-build-running = The downloaded Discord build { $version } waits: Discord is running. Close it, then open it through PhoeCord
 cli-discord-build-failed = Warning: the downloaded Discord build could not be installed ({ $why }); starting the installed build
 cli-phoenix-started = Discord Phoenix started (process { $pid }) with the loader { $dll }
+cli-phoenix-linux-no-gate = Discord Phoenix (Linux): gate-only does not apply here (Linux Phoenix has no access screen); starting with every hook the loader has
 cli-phoenix-linux-proxy = Discord Phoenix (Linux): through the proxy, with PhoeCord's loader preloaded
 cli-phoenix-linux-in-process = Discord Phoenix (Linux): in-process was asked for, but the loader cannot run the plugin chain on Linux yet: this start's traffic does not pass PhoeCord (use --transport proxy)
 cli-phoenix-linux-no-loader = Discord Phoenix (Linux): no loader at { $path }; started through the proxy without it

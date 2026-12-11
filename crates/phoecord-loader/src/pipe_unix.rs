@@ -7,7 +7,8 @@
 //! - the folder is created `0700` and must belong to this user and be closed to everyone else, or
 //!   the server refuses to bind (another user could have prepared it in `/tmp`);
 //! - the socket file is `0600`;
-//! - every accepted connection's peer must run as this user (`SO_PEERCRED`), else it is dropped.
+//! - every accepted connection's peer must run as this user (`SO_PEERCRED`, `getpeereid` on
+//!   macOS), else it is dropped.
 //!
 //! A second server for the same path is refused while the first one answers (the name is taken,
 //! as `FILE_FLAG_FIRST_PIPE_INSTANCE` makes it on Windows); a socket file nobody answers on (a
@@ -92,7 +93,8 @@ fn private_dir(dir: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The user id of the process at the other end of `s`.
+/// The user id of the process at the other end of `s` (`SO_PEERCRED`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     use std::os::fd::AsRawFd;
     // SAFETY: `ucred` is plain data, zeroed; `getsockopt` writes at most `len` bytes into it, and
@@ -112,6 +114,18 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
         }
         Ok(cred.uid)
     }
+}
+
+/// The user id of the process at the other end of `s` (`getpeereid`, macOS and the BSDs).
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: both out-pointers are to locals that outlive the call; `s` is an open socket.
+    if unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
 }
 
 /// The server end of the socket: hands out one connected stream per client.

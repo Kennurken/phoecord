@@ -129,8 +129,10 @@ fn follow(
     }
     let signatures = signatures();
     let passes = |b: &rules::Build| {
-        // `--gate-only` needs no hook: the newest will do.
+        // `--gate-only` needs no hook: the newest will do. Linux has no gate-only start (no access
+        // screen) and its check reads PE files: the newest will do there too.
         l.gate_only == Some(true)
+            || cfg!(target_os = "linux")
             || rules::cached_check(&paths.data, &signatures, b, |exe| {
                 rules::passes_check(exe, &signatures)
             })

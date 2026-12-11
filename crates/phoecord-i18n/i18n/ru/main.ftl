@@ -891,6 +891,7 @@ cli-discord-build-installed = Установлена поддерживаема�
 cli-discord-build-running = Загруженная сборка Discord { $version } ждёт: Discord запущен. Закройте его и откройте через PhoeCord
 cli-discord-build-failed = Внимание: не удалось установить загруженную сборку Discord ({ $why }); запускается установленная сборка
 cli-phoenix-started = Discord Phoenix запущен (процесс { $pid }) с загрузчиком { $dll }
+cli-phoenix-linux-no-gate = Discord Phoenix (Linux): режим «только access gate» здесь не нужен (у Phoenix на Linux нет экрана доступа); запуск со всеми хуками загрузчика
 cli-phoenix-linux-proxy = Discord Phoenix (Linux): через прокси, загрузчик PhoeCord подгружен
 cli-phoenix-linux-in-process = Discord Phoenix (Linux): запрошен режим внутри процесса, но в Linux загрузчик пока не умеет запускать цепочку плагинов: трафик этого запуска идёт мимо PhoeCord (используйте --transport proxy)
 cli-phoenix-linux-no-loader = Discord Phoenix (Linux): загрузчика нет в { $path }; запущен через прокси без него
