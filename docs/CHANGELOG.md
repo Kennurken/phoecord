@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-11
+
+Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Discord's settings through its **Discord Phoenix (PhoeCord)** shortcut; the install card works again and points to early access first; PermissionsViewer and other dispatch plugins work on a proxy start; ImageZoom's lens; fixes for the launch watcher and the Phoenix download lock; macOS releases are Apple Silicon only. Known: Canary 2.0.101368 and newer start gate-only (2.4.32 is under way).
+
 ### Added
 
 - Discord Phoenix early access: PhoeCord loads in the Phoenix you switch to in Discord's settings (**Settings → Phoenix → Switch to Phoenix**). Open it with the **Discord Phoenix (PhoeCord)** shortcut (Phoenix loads no `version.dll` placed beside it, so PhoeCord starts it through `phoecord launch`, which always injects the loader); after Discord updates Phoenix the shortcut starts the new one. `phoecord uninstall` also removes a `version.dll` and `phoecord-loader.txt` an earlier 0.10.x build placed beside it. A Phoenix installed with PhoeCord before shows as "installed somewhere else" and keeps working.

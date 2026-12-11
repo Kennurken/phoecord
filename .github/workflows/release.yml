@@ -181,11 +181,17 @@ jobs:
       - name: Release notes
         run: |
           version="${GITHUB_REF_NAME#v}"
-          # The body of "## [<version>]" in docs/CHANGELOG.md, up to the next "## " heading.
-          awk -v v="$version" '
-            /^## / { on = (index($0, "## [" v "]") == 1); next }
-            on { print }
-          ' docs/CHANGELOG.md > changelog-section.md
+          # A short user-facing summary in docs/releases/<version>.md when there is one (since 0.10.2);
+          # else the body of "## [<version>]" in docs/CHANGELOG.md, up to the next "## " heading.
+          if [ -s "docs/releases/$version.md" ]; then
+            cp "docs/releases/$version.md" changelog-section.md
+            printf '\nFull list of changes: [CHANGELOG](https://github.com/%s/blob/%s/docs/CHANGELOG.md).\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> changelog-section.md
+          else
+            awk -v v="$version" '
+              /^## / { on = (index($0, "## [" v "]") == 1); next }
+              on { print }
+            ' docs/CHANGELOG.md > changelog-section.md
+          fi
           {
             if grep -q '[^[:space:]]' changelog-section.md; then
               cat changelog-section.md
