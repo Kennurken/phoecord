@@ -471,6 +471,11 @@ pub struct LaunchFailure {
 const LAUNCH_WATCH: Duration = Duration::from_secs(8);
 /// Once the proxy answers, this long alive is enough.
 const LAUNCH_SETTLE: Duration = Duration::from_secs(2);
+/// Once `launch` has already exited cleanly (so there is nothing left to watch but the proxy),
+/// this long without it answering is a failure: shorter than [`LAUNCH_WATCH`], since by then the
+/// hidden process it handed off to (`detach::relaunch_hidden`) has had the usual antivirus- or
+/// disk-caused first-run delay to get there, and no longer.
+const EXIT_GRACE: Duration = Duration::from_secs(3);
 /// Lines of `launch.log` shown in the window.
 const LAUNCH_TAIL_LINES: usize = 4;
 
@@ -478,6 +483,14 @@ const LAUNCH_TAIL_LINES: usize = 4;
 /// watch it until the proxy answers or [`LAUNCH_WATCH`] passes. A `launch` that exits on its own is a
 /// failure, unless it only handed the client to a proxy that already runs (it exits 0 then), or it
 /// started Phoenix in-process, with no proxy at all (2.2.8; it exits 0 then too).
+///
+/// Started from this window (no console of its own), `launch` itself re-execs hidden and exits at
+/// once (`detach::relaunch_hidden`), writing nothing to `log` either way: the real work, and
+/// whatever it has to say, is the hidden copy's. For every channel but Phoenix that leaves a few
+/// hundred milliseconds in which the exit is already seen but the proxy is not up yet, which this
+/// loop used to call a silent failure on the spot. It instead keeps watching for the proxy the same
+/// way it would a `launch` that stayed alive, for the same [`LAUNCH_WATCH`]: the only thing a clean
+/// exit decides right away is Phoenix's own fast path, unaffected by the proxy at all.
 fn start_client(
     paths: &Paths,
     exe: &Path,
@@ -518,33 +531,57 @@ fn start_client(
         )
     };
     let started = Instant::now();
+    // Once `child` has exited cleanly, it has nothing left to say or wait on: `exited` is when
+    // that happened, so a repeat `try_wait` on it (not something `Child` promises to answer the
+    // same way twice) is never made, and the proxy gets its own [`EXIT_GRACE`] window instead of
+    // this loop's usual [`LAUNCH_WATCH`] — the module doc's race, fixed by not deciding anything
+    // off the single check `up()` happens to get right when the exit is first seen.
+    let mut exited: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(200));
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() && (up() || channel == Channel::Phoenix) => {
+        if exited.is_none() {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() && channel == Channel::Phoenix => {
+                    return Ok(());
+                }
+                Ok(Some(status)) if status.success() => exited = Some(Instant::now()),
+                Ok(Some(status)) => {
+                    let said = std::fs::read_to_string(&log)
+                        .map(|t| log_tail(&t, LAUNCH_TAIL_LINES))
+                        .unwrap_or_default();
+                    let said = if said.is_empty() && !status.success() {
+                        status.to_string()
+                    } else {
+                        said
+                    };
+                    return Err(LaunchFailure {
+                        said,
+                        log: Some(log),
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(LaunchFailure {
+                        said: e.to_string(),
+                        log: Some(log),
+                    });
+                }
+            }
+        }
+        if let Some(exited) = exited {
+            if up() {
                 return Ok(());
             }
-            Ok(Some(status)) => {
+            if exited.elapsed() >= EXIT_GRACE {
                 let said = std::fs::read_to_string(&log)
                     .map(|t| log_tail(&t, LAUNCH_TAIL_LINES))
                     .unwrap_or_default();
-                let said = if said.is_empty() && !status.success() {
-                    status.to_string()
-                } else {
-                    said
-                };
                 return Err(LaunchFailure {
                     said,
                     log: Some(log),
                 });
             }
-            Ok(None) => {}
-            Err(e) => {
-                return Err(LaunchFailure {
-                    said: e.to_string(),
-                    log: Some(log),
-                });
-            }
+            continue;
         }
         let t = started.elapsed();
         if t >= LAUNCH_WATCH || (t >= LAUNCH_SETTLE && up()) {
@@ -668,6 +705,40 @@ mod tests {
         let (paths, exe) = fake_launch(t.path(), "exit 3");
         let f = start_client(&paths, &exe, Channel::Stable, None).unwrap_err();
         assert!(f.said.contains('3'), "{}", f.said);
+    }
+
+    /// The race the module doc describes: `launch` re-execs hidden and exits at once
+    /// (`detach::relaunch_hidden`), and the proxy it handed off to only answers a moment later —
+    /// still well inside [`EXIT_GRACE`], so this is not the silent failure it used to be.
+    #[cfg(unix)]
+    #[test]
+    fn a_clean_exit_whose_proxy_shows_up_during_the_grace_is_not_a_failure() {
+        use std::io::{Read, Write};
+        let t = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let paths = Paths {
+            config: t.path().join("config.toml"),
+            data: t.path().join("data"),
+        };
+        std::fs::write(&paths.config, format!("listen = \"{addr}\"\n")).unwrap();
+        let exe = t.path().join("phoecord");
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::thread::spawn(move || {
+            // After `launch` has already exited (the loop polls every 200ms) but well before
+            // `EXIT_GRACE` runs out.
+            std::thread::sleep(Duration::from_millis(500));
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nphoecord test");
+            }
+        });
+        start_client(&paths, &exe, Channel::Stable, None).unwrap();
     }
 
     #[cfg(unix)]

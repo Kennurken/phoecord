@@ -14,6 +14,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - A Phoenix download or install that was killed or crashed no longer blocks the next one with "another Phoenix download is running" for an hour: on Windows the download lock is now the open file itself, which the system releases when the process ends.
+- "Discord did not start" with an empty log no longer fires on an ordinary Open Discord that actually worked: `launch` re-execs itself hidden and exits at once (one window, not two), and the window used to judge success or failure by whatever `up()` answered at that exact instant — a race any antivirus scan or slow disk could lose. It now gives the proxy a few seconds to answer before calling it a failure, the same grace a `launch` that stayed alive already got.
 
 ## [0.10.1] - 2026-12-10
 
