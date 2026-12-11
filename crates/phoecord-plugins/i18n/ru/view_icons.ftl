@@ -1,5 +1,14 @@
 setting-format = Формат неанимированных изображений
+setting-format-option-webp = WebP
+setting-format-option-png = PNG
+setting-format-option-jpg = JPG
 setting-img-size = Размер изображений
+setting-img-size-option-128 = 128 px
+setting-img-size-option-256 = 256 px
+setting-img-size-option-512 = 512 px
+setting-img-size-option-1024 = 1024 px
+setting-img-size-option-2048 = 2048 px
+setting-img-size-option-4096 = 4096 px
 menu-view-avatar = Открыть аватар
 menu-view-server-avatar = Открыть аватар на сервере
 menu-view-banner = Открыть баннер

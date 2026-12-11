@@ -1,4 +1,7 @@
 setting-role-icon-file-format = Формат файла для просмотра значков ролей
+setting-role-icon-file-format-option-png = PNG
+setting-role-icon-file-format-option-webp = WebP
+setting-role-icon-file-format-option-jpg = JPG
 menu-copy-role-color = Копировать цвет роли
 menu-view-role-icon = Открыть значок роли
 menu-copy-role-id = Копировать ID роли

@@ -1,4 +1,7 @@
 setting-role-icon-file-format = File format to use when viewing role icons
+setting-role-icon-file-format-option-png = PNG
+setting-role-icon-file-format-option-webp = WebP
+setting-role-icon-file-format-option-jpg = JPG
 menu-copy-role-color = Copy Role Color
 menu-view-role-icon = View Role Icon
 menu-copy-role-id = Copy Role ID
