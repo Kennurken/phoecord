@@ -5,3 +5,4 @@ setting-unlock-pickers = Открыть выбор всех эмодзи
 setting-transform-emojis = Показывать ссылки на эмодзи как эмодзи
 setting-transform-stickers = Показывать ссылки на стикеры как стикеры
 setting-transform-compound-sentence = И внутри более длинных сообщений
+setting-stream-quality-bypass = Go Live в любом качестве (нужен перезапуск)

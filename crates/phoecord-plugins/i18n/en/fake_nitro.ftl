@@ -5,3 +5,4 @@ setting-unlock-pickers = Unlock the emoji pickers
 setting-transform-emojis = Show fake emoji links as emoji
 setting-transform-stickers = Show fake sticker links as stickers
 setting-transform-compound-sentence = Also inside longer messages
+setting-stream-quality-bypass = Go Live in any quality (restart needed)

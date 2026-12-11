@@ -2,12 +2,18 @@
 //! cannot send for real are swapped for a small linked image just before the message leaves, so
 //! they show up for everyone. The client is told you have Nitro so its pickers offer every emoji.
 //!
-//! Ported from the v0 implementation. Stickers and streaming-quality unlocks are not part of this
-//! task. The real Nitro tier is remembered here and never sent upstream: the plugin only edits
+//! Ported from the v0 implementation. The real Nitro tier is remembered here and never sent upstream: the plugin only edits
 //! what the client *receives*, and a user who really has Nitro is left completely alone.
 //!
 //! Settings (`[plugins.fake_nitro]`): `emoji_size` (default 48), `hyperlinks` (default `true`:
 //! send `[name](link)` instead of the bare link), `unlock_pickers` (default `true`).
+//!
+//! `enableStreamQualityBypass` (default `true`, as Vencord's; restart needed) is Go Live at higher
+//! resolution and frame rate without Nitro. It is not done here: the loader opens the gates of
+//! Phoenix's `ApplicationStreamSettingRequirements` tables in memory when it starts
+//! (`phoecord_loader::hooks::tweaks`, `phoecord_sigs::locate::stream::requirement_gates`; the
+//! exe on disk is never touched), so the client's own check passes for every preset. Discord's
+//! servers may still cap what is sent; see `docs/PLUGINS.md`.
 //!
 //! The plugin learns your tier from `READY`, so after switching it on press Ctrl+R once; until
 //! then it does nothing.

@@ -439,6 +439,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Bool(true),
                 "setting-unlock-pickers",
             ),
+            SettingSpec::new(
+                "enableStreamQualityBypass",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-stream-quality-bypass",
+            ),
         ],
         "fake_profile_themes" => vec![SettingSpec::new(
             "nitroFirst",
