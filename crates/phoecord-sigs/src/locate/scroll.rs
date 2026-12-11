@@ -61,7 +61,9 @@ pub struct MouseMove {
     /// `Interactivity` offset of the listener `Vec<Box<dyn Fn(..)>>`.
     pub listeners: usize,
     /// The listener `Vec`'s `push(vec, data, vtable)`. Windows folds every
-    /// boxed-listener `Vec`'s into one.
+    /// boxed-listener `Vec`'s into one. Where each registration inlines the
+    /// push (Canary 2.0.101441), the growth routine they all call instead,
+    /// which takes only the `Vec`.
     pub push: usize,
     /// `MouseMoveEvent::position`, `x` then `y`.
     pub position: usize,
@@ -411,6 +413,64 @@ struct Pushed {
     wrapper: usize,
 }
 
+/// The same pushes on builds that inline `Vec::push` into each listener's
+/// registration: a short function with the boxed listener's vtable as a
+/// constant, which grows `this + listeners` (`cap`, `ptr`, `len`) through the
+/// vector's growth routine, the first call it makes, when `len == cap`.
+/// `push` is that growth routine, which every such registration shares.
+fn inlined_pushes(ix: &Index<'_>) -> Vec<Pushed> {
+    const HEAD: usize = 24;
+    const CALL_SLOT: usize = 5;
+    // `cap`, `ptr`, `len`: the length is read two words after the start.
+    const LEN: isize = 0x10;
+    let Some(this) = ix.isa.arg(0) else {
+        return Vec::new();
+    };
+    let width = ix.image.pointer_width;
+    let wrapper_of = |step: &Step| match step.op {
+        Op::Addr { target, .. } => ix
+            .image
+            .read_usize(target + CALL_SLOT * width)
+            .filter(|&wrapper| ix.image.is_code(wrapper)),
+        _ => None,
+    };
+    ix.heads(HEAD, |head| {
+        head.iter().any(|step| wrapper_of(step).is_some())
+    })
+    .into_iter()
+    .filter(|func| func.size() <= SHORT * 2)
+    .filter_map(|func| {
+        let steps = func.steps();
+        let wrapper = steps.iter().find_map(wrapper_of)?;
+        let masks = holders(ix.isa, &steps, this);
+        let listeners = steps
+            .iter()
+            .zip(&masks)
+            .find_map(|(step, mask)| match step.op {
+                Op::Offset { base, offset, .. }
+                    if mask & 1 << base != 0 && LISTENERS.contains(&offset) =>
+                {
+                    Some(offset)
+                }
+                _ => None,
+            })?;
+        steps.iter().zip(&masks).find(|(step, mask)| {
+            matches!(step.op, Op::Load { base, offset, size: 8, .. }
+                    if *mask & 1 << base != 0 && offset == listeners + LEN)
+        })?;
+        let push = steps.iter().find_map(|step| match step.op {
+            Op::Call(target) => Some(target),
+            _ => None,
+        })?;
+        Some(Pushed {
+            push,
+            listeners,
+            wrapper,
+        })
+    })
+    .collect()
+}
+
 pub fn mouse_move(ix: &Index<'_>) -> Found<MouseMove> {
     // `add`, `lea`, `push 1; pop` and the jump on ELF builds, after macOS's
     // `push rbp; mov rbp, rsp`.
@@ -453,6 +513,11 @@ pub fn mouse_move(ix: &Index<'_>) -> Found<MouseMove> {
             })
         })
         .collect::<Vec<Pushed>>();
+    let pushes = if pushes.is_empty() {
+        inlined_pushes(ix)
+    } else {
+        pushes
+    };
     let mut drags = pushes
         .iter()
         .filter_map(|found| {
