@@ -135,6 +135,13 @@ pub const CHIP_WIDTH: f32 = 56.0;
 /// The height of a [`Surface::TypingLine`]: no more than the slot the client gives its own line
 /// (a taller one spilled over the composer in a DM).
 pub const TYPING_LINE: f32 = 16.0;
+/// How far a [`Surface::TypingLine`] sits above the bottom of its slot, as the native line's gap
+/// over the composer.
+pub const TYPING_LIFT: f32 = 6.0;
+/// How far a [`Surface::TypingLine`] starts right of its slot's left edge, so its first dot sits
+/// at the composer box's left border (the chat's 16 px side gutter; the composer's own x is not
+/// read, so tune this if it is off).
+pub const TYPING_INDENT: f32 = 16.0;
 /// The side of a [`Surface::IconButton`].
 pub const ICON_BUTTON: f32 = 32.0;
 

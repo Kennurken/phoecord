@@ -9,7 +9,8 @@
 use super::element::{Block, Builders, Child, Click, Hover as BlockHover, intern};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use crate::ui::kit::{
-    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, Size, Surface, TYPING_LINE, Tone,
+    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, Size, Surface, TYPING_INDENT, TYPING_LIFT,
+    TYPING_LINE, Tone,
 };
 
 /// How opaque each surface's tint is.
@@ -143,6 +144,13 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
             align: Some(Align::Center),
             height: Some(Length::Px(TYPING_LINE)),
             max_height: Some(Length::Px(TYPING_LINE)),
+            // Native line has a clear gap above the composer: lift ours by it.
+            margin: Some(Edges {
+                top: 0.0,
+                right: 0.0,
+                bottom: TYPING_LIFT,
+                left: TYPING_INDENT,
+            }),
             ..base
         },
         Surface::Dot { tone, size } => Style {
