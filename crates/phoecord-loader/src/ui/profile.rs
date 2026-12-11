@@ -164,8 +164,6 @@ pub const PLUGINS: &[&str] = &[
     "mutual_group_dms",
     "review_db",
     "view_icons",
-    "permissions_viewer",
-    "show_hidden_things",
     "global_badges",
     "better_activities",
 ];
@@ -501,29 +499,16 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             picture_rows(&facts.pictures, ui),
         ),
         (
-            "show_hidden_things",
-            "phoenix-profile-mod-view",
-            mod_view_rows(facts.mod_view.as_ref(), ui),
-        ),
-        (
             "better_activities",
             "phoenix-profile-activities",
             activity_rows(&facts.activities, ui),
         ),
-        // Last: it can be long.
-        (
-            "permissions_viewer",
-            "phoenix-profile-permissions",
-            permission_rows(facts, ui),
-        ),
     ]
     .into_iter()
-    // PermissionsViewer's section stays without rows on a member's profile: it holds the roles
-    // button (2.4.16), whose click runs in the proxy when the loader knows no permissions (#508).
-    .filter(|(plugin, _, rows)| {
-        (!rows.is_empty() || (*plugin == "permissions_viewer" && facts.guild.is_some()))
-            && enabled(plugin)
-    })
+    // PermissionsViewer and ShowHiddenThings have no section of their own on a profile: the
+    // roles button (P.1) is beside the client's own roles, and the profile's content is the
+    // client's alone.
+    .filter(|(plugin, _, rows)| !rows.is_empty() && enabled(plugin))
     .map(|(plugin, title, rows)| Section {
         plugin,
         // MutualGroupDMs' heading is Vencord's tab label, "N Mutual Groups".
@@ -672,58 +657,6 @@ fn picture_rows(pictures: &[(Kind, String)], ui: Ui<'_>) -> Vec<Row> {
         .collect()
 }
 
-/// `2024-05-06T07:08:09.000000+00:00` as `2024-05-06 07:08 UTC`; anything else as it is.
-fn utc_minute(iso: &str) -> String {
-    match (iso.get(..10), iso.get(11..16)) {
-        (Some(day), Some(time)) if iso.as_bytes().get(10) == Some(&b'T') => {
-            format!("{day} {time} UTC")
-        }
-        _ => iso.to_string(),
-    }
-}
-
-/// ShowHiddenThings' moderator view: what Discord's mod view shows that reaches every member.
-fn mod_view_rows(view: Option<&ModView>, ui: Ui<'_>) -> Vec<Row> {
-    let Some(view) = view else {
-        return Vec::new();
-    };
-    let mut rows = Vec::new();
-    if let Some(until) = &view.timeout_until {
-        let time = utc_minute(until);
-        rows.push(plain_row(
-            format!(
-                "⏱ {}",
-                ui("phoenix-profile-mod-timeout", &[("time", &time)])
-            ),
-            None,
-        ));
-    }
-    if let Some(joined) = &view.joined_at {
-        let time = utc_minute(joined);
-        rows.push(plain_row(
-            ui("phoenix-profile-mod-joined", &[("time", &time)]),
-            None,
-        ));
-    }
-    for flag in &view.flags {
-        let key = match flag {
-            MemberFlag::DidRejoin => "phoenix-profile-mod-rejoined",
-            MemberFlag::CompletedOnboarding => "phoenix-profile-mod-onboarded",
-            MemberFlag::BypassesVerification => "phoenix-profile-mod-bypasses",
-            MemberFlag::QuarantinedName => "phoenix-profile-mod-quarantined",
-        };
-        rows.push(plain_row(ui(key, &[]), None));
-    }
-    if let Some(until) = &view.unusual_dm_until {
-        let time = utc_minute(until);
-        rows.push(plain_row(
-            ui("phoenix-profile-mod-unusual-dms", &[("time", &time)]),
-            None,
-        ));
-    }
-    rows
-}
-
 /// BetterActivities' profile list: "Playing X" over its details and state, one row each.
 fn activity_rows(activities: &[Activity], ui: Ui<'_>) -> Vec<Row> {
     activities
@@ -744,20 +677,6 @@ fn activity_rows(activities: &[Activity], ui: Ui<'_>) -> Vec<Row> {
             plain_row(text, (!detail.is_empty()).then_some(detail))
         })
         .collect()
-}
-
-fn permission_rows(facts: &Facts, ui: Ui<'_>) -> Vec<Row> {
-    let owner = facts
-        .owner
-        .then(|| plain_row(ui("phoenix-profile-owner", &[]), None));
-    let granted = facts.permissions.iter().map(|p| {
-        let bit = p.bit.to_string();
-        plain_row(
-            ui(&labels::permission(p.bit), &[("bit", &bit)]),
-            Some(ui("phoenix-profile-granted-by", &[("role", &p.role)])),
-        )
-    });
-    owner.into_iter().chain(granted).collect()
 }
 
 #[cfg(test)]
@@ -1022,15 +941,12 @@ mod tests {
         models.fill(&mut facts, 7);
         let view = facts.mod_view.clone().unwrap();
         assert_eq!(view.flags, [MemberFlag::BypassesVerification]);
-        let rows = mod_view_rows(Some(&view), &keys);
-        assert_eq!(
-            rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
-            [
-                "phoenix-profile-mod-joined time=2024-05-06 07:08 UTC",
-                "phoenix-profile-mod-bypasses",
-            ]
+        // The model is kept for the member list's marks; no profile section draws it.
+        let all = sections(&facts, &keys, &|_| true);
+        assert!(
+            all.iter().all(|s| s.plugin != "show_hidden_things"),
+            "{all:?}"
         );
-        assert_eq!(utc_minute("not a time"), "not a time");
     }
 
     #[test]
@@ -1148,9 +1064,7 @@ mod tests {
                 ("mutual_group_dms", "phoenix-profile-groups count=1"),
                 ("review_db", "phoenix-profile-reviews"),
                 ("view_icons", "phoenix-profile-pictures"),
-                ("show_hidden_things", "phoenix-profile-mod-view"),
                 ("better_activities", "phoenix-profile-activities"),
-                ("permissions_viewer", "phoenix-profile-permissions"),
             ]
         );
         let rows: Vec<Vec<Row>> = out.into_iter().map(|s| s.rows).collect();
@@ -1185,27 +1099,9 @@ mod tests {
                         "https://cdn.discordapp.com/avatars/1/ab.png?size=4096".into()
                     ))
                 )],
-                vec![
-                    row(
-                        "⏱ phoenix-profile-mod-timeout time=2999-02-02 10:00 UTC",
-                        None,
-                        None
-                    ),
-                    row(
-                        "phoenix-profile-mod-joined time=2024-05-06 07:08 UTC",
-                        None,
-                        None
-                    ),
-                    row("phoenix-profile-mod-rejoined", None, None),
-                ],
                 vec![row(
                     "phoenix-activity-0 name=Game",
                     Some("Ranked · In a match"),
-                    None
-                )],
-                vec![row(
-                    "phoenix-permission-view-channel bit=10",
-                    Some("phoenix-profile-granted-by role=Mod"),
                     None
                 )],
             ]
@@ -1252,18 +1148,27 @@ mod tests {
     }
 
     #[test]
-    fn a_member_with_no_known_permissions_keeps_the_roles_button_section() {
+    fn permissions_and_the_mod_view_have_no_profile_section() {
         let facts = Facts {
+            guild: Some(3),
+            owner: true,
+            permissions: vec![Permission {
+                bit: 10,
+                role: "@everyone".into(),
+            }],
+            ..everything()
+        };
+        let out = sections(&facts, &keys, &|_| true);
+        assert!(
+            out.iter()
+                .all(|s| !matches!(s.plugin, "permissions_viewer" | "show_hidden_things")),
+            "{out:?}"
+        );
+        let member = Facts {
             guild: Some(3),
             ..Facts::default()
         };
-        let out = sections(&facts, &keys, &|_| true);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].plugin, "permissions_viewer");
-        assert!(out[0].rows.is_empty());
-        // No text lines for it: the button is the kit's.
-        assert!(lines(&out).is_empty());
-        assert!(sections(&facts, &keys, &|id| id != "permissions_viewer").is_empty());
+        assert!(sections(&member, &keys, &|_| true).is_empty());
     }
 
     #[test]

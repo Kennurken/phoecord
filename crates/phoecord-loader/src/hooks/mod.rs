@@ -81,6 +81,9 @@ pub mod image;
 pub mod image_zoom;
 /// The UI kit's nodes as the client's elements (task 2.4.9).
 pub mod kit_draw;
+/// Which plugin entries a context menu draws for its message or channel.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod menu_gate;
 /// What a menu hook shows and where its clicks go, on every target (`context_menu`, `chat_bar`, `shortcut`).
 pub mod menu_sink;
 pub mod sound_volume;

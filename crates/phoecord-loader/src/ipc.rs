@@ -25,6 +25,8 @@
 //! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed) |
 //! | `timeout.get` | loader → proxy | `id`, `message` |
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
+//! | `menu.show.get` | loader → proxy | `id`, `code`, `target` (a message or channel id) |
+//! | `menu.show.value` | proxy → loader | `id`, `shown` (whether that menu entry applies to the target) |
 //! | `account.get` | loader → proxy | `id` |
 //! | `account.value` | proxy → loader | `id`, `user_id?` |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
@@ -115,6 +117,13 @@ pub enum Msg {
         #[serde(default)]
         hover_only: bool,
     },
+    /// Ask whether a plugin's menu entry applies to a message or channel (`code` is
+    /// `phoecord_plugins::menu_gate::code`).
+    #[serde(rename = "menu.show.get")]
+    MenuShowGet { id: u64, code: u8, target: u64 },
+    /// The proxy's answer to `menu.show.get`.
+    #[serde(rename = "menu.show.value")]
+    MenuShowValue { id: u64, shown: bool },
     /// Ask whose account this is: the observer can miss the `READY` that says so.
     #[serde(rename = "account.get")]
     AccountGet { id: u64 },

@@ -586,7 +586,7 @@ impl KitShared {
                 inner.state.toggle(plugin, user);
                 inner.entities.get(&user).copied()
             }
-            ProfileAction::Picture { .. } | ProfileAction::ViewPermissions { .. } => {
+            ProfileAction::Picture { .. } => {
                 match (profile_ui::menu_of(&action), self.menu.get()) {
                     (Some((plugin, entry, click)), Some(menu)) => menu(plugin, entry, click),
                     // Without the plugins in the client a picture still opens in the browser.
@@ -1161,19 +1161,14 @@ mod tests {
             user: 7,
             guild: Some(3),
         };
-        let roles = ProfileAction::ViewPermissions { user: 7, guild: 3 };
         let opened = Mutex::new(Vec::<String>::new());
         let open = |url: &str| opened.lock().unwrap().push(url.into());
-        // No menu: the picture opens in the browser, the roles button does nothing.
+        // No menu: the picture opens in the browser.
         let shared = KitShared::new(false);
-        let (pk, rk) = {
-            let mut inner = shared.lock();
-            (inner.actions.key(&picture), inner.actions.key(&roles))
-        };
+        let pk = shared.lock().actions.key(&picture);
         assert_eq!(shared.press(pk, &open), None);
-        assert_eq!(shared.press(rk, &open), None);
         assert_eq!(opened.lock().unwrap().len(), 1);
-        // With a menu both run their plugin's entry, and nothing opens in the browser.
+        // With a menu it runs its plugin's entry, and nothing opens in the browser.
         let ran = Arc::new(Mutex::new(Vec::new()));
         let sink = ran.clone();
         shared.set_menu(Box::new(move |plugin, entry, click| {
@@ -1181,7 +1176,6 @@ mod tests {
         }));
         assert!(shared.has_menu());
         shared.press(pk, &open);
-        shared.press(rk, &open);
         assert_eq!(opened.lock().unwrap().len(), 1);
         let ran = ran.lock().unwrap();
         let user = MenuClick::User {
@@ -1189,13 +1183,7 @@ mod tests {
             guild_id: Some(3),
             channel_id: None,
         };
-        assert_eq!(
-            *ran,
-            [
-                ("view_icons", "view_avatar", user),
-                ("permissions_viewer", "user_permissions", user)
-            ]
-        );
+        assert_eq!(*ran, [("view_icons", "view_avatar", user)]);
     }
 
     #[test]

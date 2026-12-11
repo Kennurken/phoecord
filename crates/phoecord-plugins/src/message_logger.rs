@@ -1588,7 +1588,10 @@ hej"
         let shown = |entry| crate::menu_gate::applies("message_logger", entry, 7771);
         assert!(!shown(MENU_HISTORY) && !shown(MENU_CLEAR_MESSAGE));
         dispatch(&p, &mut h, create);
-        assert!(!shown(MENU_HISTORY) && !shown(MENU_CLEAR_MESSAGE), "no edit yet");
+        assert!(
+            !shown(MENU_HISTORY) && !shown(MENU_CLEAR_MESSAGE),
+            "no edit yet"
+        );
         dispatch(&p, &mut h, edit);
         assert!(shown(MENU_HISTORY) && shown(MENU_CLEAR_MESSAGE));
         assert!(!crate::menu_gate::applies(

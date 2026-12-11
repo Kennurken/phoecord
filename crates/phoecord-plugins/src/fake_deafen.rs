@@ -81,9 +81,7 @@ impl FakeDeafen {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("FakeDeafen".into());
-                m.menu = vec![
-                    MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar),
-                ];
+                m.menu = vec![MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar)];
                 m
             },
             state: Shared::default(),
@@ -216,9 +214,7 @@ impl Plugin for FakeDeafen {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Send { op } => *op == VOICE_STATE_UPDATE,
-            EventKind::Ui { name } => {
-*name == "chat_bar_action"
-            }
+            EventKind::Ui { name } => *name == "chat_bar_action",
             _ => false,
         }
     }

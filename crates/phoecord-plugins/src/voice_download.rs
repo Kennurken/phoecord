@@ -182,7 +182,10 @@ impl Plugin for VoiceDownload {
         match event {
             EventKind::Ui { name } => *name == "menu_action",
             EventKind::Dispatch { name } => {
-                matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE")
+                matches!(
+                    *name,
+                    "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE"
+                )
             }
             EventKind::RestResponse { method, route } => {
                 *method == "GET"

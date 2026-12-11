@@ -262,6 +262,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::MenuShowGet { id, code, target } => {
+                let shown = phoecord_plugins::menu_gate::answer(code, target);
+                if let Err(e) = reply_to(&mut writer, &Msg::MenuShowValue { id, shown }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::ProfileGet { id, user } => {
                 let (url, body) = crate::profile_cache::get(user).unzip();
                 if let Err(e) = reply_to(&mut writer, &Msg::ProfileData { id, url, body }) {
@@ -273,6 +279,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::AccountValue { .. }
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
+            | Msg::MenuShowValue { .. }
             | Msg::ProfileData { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }

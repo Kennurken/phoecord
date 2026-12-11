@@ -941,9 +941,20 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
     }
 }
 
-/// Whether `slot` belongs in the menu of `click`: PinDMs shows "Pin DM" or "Unpin DM", and
-/// PermissionsViewer's user entry needs a server (Vencord adds it only with a `guildId`).
+/// Whether `slot` belongs in the menu of `click`: PinDMs shows "Pin DM" or "Unpin DM",
+/// PermissionsViewer's user entry needs a server (Vencord adds it only with a `guildId`), and
+/// some entries fit only some messages or channels ([`super::menu_gate`]).
 fn offered(slot: &Slot, click: &MenuClick) -> bool {
+    let target = match click {
+        MenuClick::Message { message_id, .. } => Some(*message_id),
+        MenuClick::Channel { channel_id, .. } => Some(*channel_id),
+        _ => None,
+    };
+    if let Some(target) = target
+        && !super::menu_gate::applies(&slot.plugin, &slot.entry, target)
+    {
+        return false;
+    }
     match click {
         MenuClick::User { guild_id: None, .. } if slot.plugin == permissions_viewer::PLUGIN_ID => {
             false
