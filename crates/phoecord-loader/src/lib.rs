@@ -47,6 +47,7 @@ pub mod log;
 /// oneko's cat window (P.79).
 pub mod oneko_window;
 /// A server's owner the gateway never told, asked of the proxy.
+#[cfg(feature = "dll")]
 pub mod owner_fetch;
 pub mod pe;
 pub mod plan;
