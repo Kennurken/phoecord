@@ -96,7 +96,10 @@ impl App {
                 );
                 widgets::caption(ui, self.tr.t("gui-phoenix-install-hint"));
                 ui.add_space(theme::S3);
-                if self.discord_progress(ui, &step) {
+                // With no Phoenix nothing ever checks (that is the installed build's card), so the
+                // step stays `Unchecked`: here it means "nothing running", not a bar to wait on.
+                // Drawing the bar for it hid the install button for good (0.10.0, 0.10.1).
+                if !matches!(step, Step::Unchecked) && self.discord_progress(ui, &step) {
                     return;
                 }
                 self.discord_release_choice(ui, release);
