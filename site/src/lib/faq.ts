@@ -128,7 +128,7 @@ export const FAQ: Bi<Category[]> = {
       items: [
         {
           q: "How do I start Discord with PhoeCord?",
-          a: "With the early-access Phoenix (Discord's **Settings → Phoenix**) just open Discord as usual. Otherwise open Discord from the PhoeCord window or its shortcut (for example \"Discord Phoenix (PhoeCord)\"). From a terminal: `phoecord launch`, or `phoecord launch --channel canary` (also `stable`, `ptb`, `phoenix`); for Phoenix, `--release stable|canary` (Stable is the default) and `--build latest` pick the build. With several clients installed and no `--channel`, `launch` lists them and stops instead of guessing.",
+          a: "With the early-access Phoenix (Discord's **Settings → Phoenix**) open it with the **Discord Phoenix (PhoeCord)** shortcut (Start menu or desktop; PhoeCord makes it again if it is gone). Otherwise open Discord from the PhoeCord window or its shortcut. From a terminal: `phoecord launch`, or `phoecord launch --channel canary` (also `stable`, `ptb`, `phoenix`); for Phoenix, `--release stable|canary` (Stable is the default) and `--build latest` pick the build. With several clients installed and no `--channel`, `launch` lists them and stops instead of guessing.",
         },
         {
           q: "How do I turn plugins on and off?",
@@ -168,7 +168,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I get Discord Phoenix?",
-          a: "If you have early access: open Discord, then **User Settings → Phoenix → Switch to Phoenix**. Discord restarts into Phoenix and PhoeCord loads in it when you open Discord as usual (press **Check again** in the PhoeCord window if it was open). You can switch back in the same place; it applies to this PC only. No **Phoenix** page in your settings? Then use PhoeCord's installer: **Install Discord Phoenix Stable** (or choose Canary) on the **Install** tab. It downloads Discord's own package, checks its SHA-256, installs it and adds shortcuts that open it through PhoeCord. In a terminal: `phoecord phoenix install`.",
+          a: "If you have early access: open Discord, then **User Settings → Phoenix → Switch to Phoenix**. Discord restarts into Phoenix. Then start Discord through the **Discord Phoenix (PhoeCord)** shortcut (or press **Check again** in the PhoeCord window and **Open**): PhoeCord loads only when it starts Phoenix, Discord's own shortcut starts it without PhoeCord. You can switch back in the same place; it applies to this PC only. No **Phoenix** page in your settings? Then use PhoeCord's installer: **Install Discord Phoenix Stable** (or choose Canary) on the **Install** tab. It downloads Discord's own package, checks its SHA-256, installs it and adds shortcuts that open it through PhoeCord. In a terminal: `phoecord phoenix install`.",
         },
         {
           q: "Discord updated Phoenix and PhoeCord is gone. What now?",
@@ -176,7 +176,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "I installed Phoenix with PhoeCord before. What happens now?",
-          a: "It keeps working: PhoeCord shows it as **Discord Phoenix (installed somewhere else)** and you open it as before. The early-access Phoenix from Discord's settings is a separate copy with its own data, so you sign in once there. It needs no special shortcut: open Discord as usual.",
+          a: "It keeps working: PhoeCord shows it as **Discord Phoenix (installed somewhere else)** and you open it as before. The early-access Phoenix from Discord's settings is a separate copy with its own data, so you sign in once there. Open the early-access one with the **Discord Phoenix (PhoeCord)** shortcut; if both exist, the other one is \"Discord Phoenix (PhoeCord, other install)\".",
         },
         {
           q: "Which Discord Phoenix builds are supported?",
@@ -242,7 +242,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Phoenix shows \"This app isn't available for your account\".",
-          a: "Phoenix was started without PhoeCord. For the early-access Phoenix, restart Discord as usual. For one installed with PhoeCord, close it and start it from the PhoeCord window or the \"Discord Phoenix (PhoeCord)\" shortcut. If it happened after Ctrl+R (Phoenix's own restart), update to 0.9.6 or newer: since then a restart goes through PhoeCord.",
+          a: "Phoenix was started without PhoeCord. Close it and start it from the PhoeCord window or the \"Discord Phoenix (PhoeCord)\" shortcut (Discord's own shortcut starts Phoenix without PhoeCord, also after Discord updates Phoenix). If it happened after Ctrl+R (Phoenix's own restart), update to 0.9.6 or newer: since then a restart goes through PhoeCord.",
         },
         {
           q: "A console window stays open while PhoeCord runs.",
@@ -430,7 +430,7 @@ export const FAQ: Bi<Category[]> = {
       items: [
         {
           q: "Как запустить Discord с PhoeCord?",
-          a: "С Phoenix раннего доступа (Discord, **Настройки → Phoenix**) просто откройте Discord как обычно. Иначе откройте Discord из окна PhoeCord или через его ярлык (например, «Discord Phoenix (PhoeCord)»). Из терминала: `phoecord launch` или `phoecord launch --channel canary` (также `stable`, `ptb`, `phoenix`); для Phoenix `--release stable|canary` (по умолчанию Stable) и `--build latest` выбирают сборку. Если установлено несколько клиентов и `--channel` не указан, `launch` покажет список и остановится, а не будет угадывать.",
+          a: "С Phoenix раннего доступа (Discord, **Настройки → Phoenix**) откройте его ярлыком «Discord Phoenix (PhoeCord)» (меню «Пуск» или рабочий стол; PhoeCord пересоздаст его, если он пропал). Иначе откройте Discord из окна PhoeCord или через его ярлык (например, «Discord Phoenix (PhoeCord)»). Из терминала: `phoecord launch` или `phoecord launch --channel canary` (также `stable`, `ptb`, `phoenix`); для Phoenix `--release stable|canary` (по умолчанию Stable) и `--build latest` выбирают сборку. Если установлено несколько клиентов и `--channel` не указан, `launch` покажет список и остановится, а не будет угадывать.",
         },
         {
           q: "Как включать и выключать плагины?",
@@ -470,7 +470,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как получить Discord Phoenix?",
-          a: "Если у вас есть ранний доступ: откройте Discord, затем **Настройки → Phoenix → Switch to Phoenix**. Discord перезапустится в Phoenix, и PhoeCord загрузится в нём, когда вы откроете Discord как обычно (если окно PhoeCord было открыто, нажмите в нём **Проверить снова**). Вернуться можно там же; это действует только на этом ПК. Нет страницы **Phoenix** в настройках? Тогда установщик PhoeCord: на вкладке **Установка** **Установить Discord Phoenix Stable** (или выберите Canary). Он скачает пакет самого Discord, сверит SHA-256, установит его и добавит ярлыки, открывающие его через PhoeCord. Из терминала: `phoecord phoenix install`.",
+          a: "Если у вас есть ранний доступ: откройте Discord, затем **Настройки → Phoenix → Switch to Phoenix**. Discord перезапустится в Phoenix. Потом запустите Discord ярлыком «Discord Phoenix (PhoeCord)» (или нажмите в окне PhoeCord **Проверить снова** и **Открыть**): PhoeCord загружается, только когда сам запускает Phoenix, а собственный ярлык Discord запускает его без PhoeCord. Вернуться можно там же; это действует только на этом ПК. Нет страницы **Phoenix** в настройках? Тогда установщик PhoeCord: на вкладке **Установка** **Установить Discord Phoenix Stable** (или выберите Canary). Он скачает пакет самого Discord, сверит SHA-256, установит его и добавит ярлыки, открывающие его через PhoeCord. Из терминала: `phoecord phoenix install`.",
         },
         {
           q: "Discord обновил Phoenix, и PhoeCord пропал. Что делать?",
@@ -478,7 +478,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Я раньше ставил Phoenix через PhoeCord. Что теперь?",
-          a: "Он продолжит работать: PhoeCord покажет его как **Discord Phoenix (установлен в другом месте)**, открывайте его как раньше. Phoenix раннего доступа из настроек Discord — отдельная копия со своими данными, так что войти в аккаунт там нужно один раз. Особый ярлык ему не нужен: открывайте Discord как обычно.",
+          a: "Он продолжит работать: PhoeCord покажет его как **Discord Phoenix (установлен в другом месте)**, открывайте его как раньше. Phoenix раннего доступа из настроек Discord — отдельная копия со своими данными, так что войти в аккаунт там нужно один раз. Phoenix раннего доступа открывайте ярлыком «Discord Phoenix (PhoeCord)»; если есть оба, второй называется «Discord Phoenix (PhoeCord, other install)».",
         },
         {
           q: "Какие сборки Discord Phoenix поддерживаются?",
@@ -544,7 +544,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Phoenix показывает «This app isn't available for your account».",
-          a: "Phoenix запущен без PhoeCord. Для Phoenix раннего доступа перезапустите Discord как обычно. Для установленного через PhoeCord закройте его и запустите из окна PhoeCord или ярлыком «Discord Phoenix (PhoeCord)». Если это случилось после Ctrl+R (собственного перезапуска Phoenix), обновитесь до 0.9.6 или новее: с тех пор перезапуск идёт через PhoeCord.",
+          a: "Phoenix запущен без PhoeCord. Закройте его и запустите из окна PhoeCord или ярлыком «Discord Phoenix (PhoeCord)» (собственный ярлык Discord запускает Phoenix без PhoeCord, в том числе после обновления Phoenix). Если это случилось после Ctrl+R (собственного перезапуска Phoenix), обновитесь до 0.9.6 или новее: с тех пор перезапуск идёт через PhoeCord.",
         },
         {
           q: "Пока работает PhoeCord, открыто окно консоли.",
