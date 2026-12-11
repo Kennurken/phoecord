@@ -96,6 +96,7 @@ pub const KNOWN: &[&str] = &[
     "font_changer",
     "more_quick_reactions",
     "hide_composer_buttons",
+    "character_counter",
     "client_theme",
     "no_mosaic",
     "call_timer",
@@ -1878,6 +1879,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingKind::Bool,
             Val::Bool(true),
             "setting-hide-composer-gift",
+        )],
+        "character_counter" => vec![SettingSpec::new(
+            "colorEffects",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-character-counter-color-effects",
         )],
         "client_theme" => vec![SettingSpec::new(
             "color",

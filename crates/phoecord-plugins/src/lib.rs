@@ -24,6 +24,7 @@ pub mod block_keywords;
 pub mod blur_nsfw;
 mod bounded;
 pub mod call_timer;
+pub mod character_counter;
 pub mod clear_urls;
 pub mod client_theme;
 pub mod collapse_channels;
@@ -1185,6 +1186,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "ru",
         include_str!("../i18n/ru/hide_composer_buttons.ftl"),
     ),
+    (
+        "character_counter",
+        "en",
+        include_str!("../i18n/en/character_counter.ftl"),
+    ),
+    (
+        "character_counter",
+        "ru",
+        include_str!("../i18n/ru/character_counter.ftl"),
+    ),
 ];
 
 /// Hand [`I18N`] to the host's plugin strings, which answer `Host::t`.
@@ -1204,6 +1215,7 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// rewrite, nothing sent, nothing written, no network. Each one below was read for that:
 ///
 /// - `blur_nsfw`: which channels are age-restricted and which messages carry media (the blur).
+/// - `character_counter`: the account's Nitro tier (the composer's limit).
 /// - `call_timer`: when the user's own voice call began (the timer above the account panel).
 /// - `typing_indicator`: who is typing (the typing line).
 /// - `typing_tweaks`: the typing line's options, and the names model it shares.
@@ -1246,6 +1258,7 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 pub const OBSERVER_PLUGINS: &[&str] = &[
     "blur_nsfw",
     "call_timer",
+    "character_counter",
     "typing_indicator",
     "typing_tweaks",
     "platform_indicators",
@@ -1544,6 +1557,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         }),
         Box::new(force_owner_crown::ForceOwnerCrown::new()),
         Box::new(call_timer::CallTimer::with_call(call_timer::shared_call())),
+        Box::new(character_counter::CharacterCounter::new()),
         Box::new(spotify_controls::SpotifyControls::with_player(
             spotify_controls::shared_player(),
         )),

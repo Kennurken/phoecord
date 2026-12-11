@@ -229,6 +229,7 @@ plugin-desc-client_theme = Один цвет для всего клиента: �
 plugin-desc-fix_codeblock_gap = Убирает пустую строку между блоком кода и текстом под ним
 plugin-desc-image_link = Не прячет ссылки на картинки в сообщениях, даже если в сообщении больше ничего нет
 plugin-desc-no_mosaic = Картинки сообщения друг под другом вместо сетки (Phoenix, нужен перезапуск)
+plugin-desc-character_counter = Счётчик символов в поле ввода сообщения (Phoenix)
 plugin-desc-hide_composer_buttons = Скрывает кнопку подарка Nitro в строке сообщения (Phoenix)
 plugin-desc-no_accidental_calls = Скрывает кнопки звонка в шапке ЛС; звонок — через меню «+» или правый клик (Phoenix)
 plugin-desc-collapse_channels = Держит колонку каналов узкой, фиксированной ширины (Phoenix)
