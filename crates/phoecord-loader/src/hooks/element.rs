@@ -1152,6 +1152,93 @@ impl Builders {
         unsafe { self.pinned(mem, out, children, at, true) }
     }
 
+    /// Puts `children` in a row just left of the element at `out`, which keeps its place: a new
+    /// flex-row `div` that does not shrink holds the element (so it is as large as the element)
+    /// and an absolutely placed row with the children, its right edge on the element's left edge
+    /// (`right: 100%`) and as high as the element, the children centred in it and `gap` pixels
+    /// apart. For the chat bar's plugin buttons beside the client's own input buttons: they
+    /// follow the client's row wherever the chat input puts it. `Ok(false)`, with the element left
+    /// as it was, when there is nothing to add, no styling, or a fresh `Div` does not look as
+    /// expected.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn beside(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        gap: f32,
+    ) -> Result<bool, ElementError> {
+        let Some(styling) = self.styling.filter(|_| self.layout) else {
+            return Ok(false);
+        };
+        if children.is_empty() {
+            return Ok(false);
+        }
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        if self.text.is_none() && children.iter().any(|c| matches!(c, Child::Text(_))) {
+            return Err(ElementError::NoText);
+        }
+        let location = (&raw const LOCATION) as usize;
+        let mut root = DivSlot([0; 0x90]);
+        let mut holder = DivSlot([0; 0x90]);
+        let root_style = Style {
+            flex: Some(style::Direction::Row),
+            shrink: Some(0.0),
+            ..Style::default()
+        };
+        let holder_style = Style {
+            flex: Some(style::Direction::Row),
+            align: Some(style::Align::Center),
+            gap: Some(gap),
+            inset: Some([Some(0.0), None, Some(0.0), None]),
+            ..Style::default()
+        };
+        // SAFETY: forwarded from the caller's contract; both `Div`s have just been made, and
+        // their styles are theirs. Nothing is moved until both took their styles: a `Div` given
+        // up here stays in the frame's arena unused.
+        let styled = unsafe {
+            (self.div)(address(&mut root), location);
+            (self.div)(address(&mut holder), location);
+            let root_at = (styling.style)(address(&mut root)) as *mut u8;
+            let holder_at = (styling.style)(address(&mut holder)) as *mut u8;
+            let fresh = length_unset(holder_at, STYLE_RIGHT);
+            let written = fresh
+                && style::write(root_at, &root_style)
+                && style::write(holder_at, &holder_style);
+            if written {
+                set_length(holder_at, STYLE_RIGHT, RELATIVE, 1.0);
+            }
+            written
+        };
+        if !styled {
+            return Ok(false);
+        }
+        // SAFETY: as in `mark`: each value is moved once, and `original` is moved into the root
+        // before `out` is written over.
+        unsafe {
+            for child in children {
+                let mut element = self.make(*child)?;
+                (self.push_child)(address(&mut holder) + CHILDREN, address(&mut element));
+            }
+            let mut element = AnySlot([0; 4]);
+            (self.into_any)(address(&mut element), address(&mut holder));
+            let list = address(&mut root) + CHILDREN;
+            (self.push_child)(list, address(&mut original));
+            (self.push_child)(list, address(&mut element));
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(true)
+    }
+
     unsafe fn pinned(
         &self,
         mem: &dyn Memory,
@@ -2106,6 +2193,76 @@ mod tests {
         assert_eq!(pinned.bottom, (PIXELS, 88.0));
         assert_eq!(pinned.right, (PIXELS, 24.0));
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn children_beside_an_element_sit_left_of_it_as_high_as_it() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.beside(&mem, at, &[Child::EmptyDiv], 6.0) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let pinned = &looks
+            .iter()
+            .find(|l| l.layout.position == ABSOLUTE)
+            .expect("one div is pinned")
+            .layout;
+        assert_eq!(
+            pinned.right,
+            (RELATIVE, 1.0),
+            "its right edge on the left one"
+        );
+        assert_eq!((pinned.top, pinned.bottom), ((PIXELS, 0.0), (PIXELS, 0.0)));
+        assert_eq!(pinned.left.0, NO_LENGTH);
+        let root = &looks
+            .iter()
+            .find(|l| l.layout.position != ABSOLUTE && l.layout.display == FLEX_DISPLAY)
+            .expect("the root is a flex row")
+            .layout;
+        assert_ne!(root.direction, COLUMN);
+        assert_eq!(
+            root.width.0, NO_LENGTH,
+            "as wide as the element, not its parent"
+        );
+        let calls = stand_in::take();
+        let pushes: Vec<_> = calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Push { children, child } => Some((*children, *child)),
+                _ => None,
+            })
+            .collect();
+        let root_list = pushes.last().unwrap().0;
+        let into_root: Vec<_> = pushes.iter().filter(|(l, _)| *l == root_list).collect();
+        assert_eq!(into_root.len(), 2);
+        assert_eq!(
+            into_root[0].1, ORIGINAL,
+            "the element first, keeping its place"
+        );
+        assert_ne!(out, ORIGINAL, "`out` holds the new root");
+
+        // Without styling the element is left as it was.
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        let plain = Builders {
+            styling: None,
+            ..stand_in::BUILDERS
+        };
+        // SAFETY: as above.
+        let done = unsafe { plain.beside(&mem, at, &[Child::EmptyDiv], 6.0) };
+        assert_eq!(done, Ok(false));
+        assert_eq!(out, ORIGINAL);
     }
 
     #[test]

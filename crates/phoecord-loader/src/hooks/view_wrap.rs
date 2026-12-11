@@ -377,10 +377,12 @@ mod detour_tests {
                 window: usize,
                 cx: usize,
                 fifth: usize,
+                sixth: usize,
             ) -> usize {
                 // SAFETY: the test passes a valid buffer.
                 unsafe {
-                    (out as *mut usize).write(black_box($base + state + window + cx + fifth))
+                    (out as *mut usize)
+                        .write(black_box($base + state + window + cx + fifth + 100 * sixth))
                 };
                 out
             }
@@ -397,17 +399,17 @@ mod detour_tests {
         let at = &raw mut out as usize;
         // The second argument is the view, the third the window.
         // SAFETY: `out` is a valid buffer for every stand-in.
-        let back = unsafe { black_box(render)(at, 1, 2, 3, 0) };
+        let back = unsafe { black_box(render)(at, 1, 2, 3, 0, 0) };
         assert_eq!(back, at);
         out
     }
 
-    /// As [`render`], with a fifth argument.
-    fn render_with(render: Render, fifth: usize) -> usize {
+    /// As [`render`], with a fifth and a sixth argument.
+    fn render_with(render: Render, fifth: usize, sixth: usize) -> usize {
         let mut out = 0usize;
         let at = &raw mut out as usize;
         // SAFETY: `out` is a valid buffer for every stand-in.
-        unsafe { black_box(render)(at, 1, 2, 3, fifth) };
+        unsafe { black_box(render)(at, 1, 2, 3, fifth, sixth) };
         out
     }
 
@@ -439,8 +441,8 @@ mod detour_tests {
                 "b after out=1006 state=1 window=2 cx=3",
             ]
         );
-        // The fifth argument (on the stack) reaches the original through the detour.
-        assert_eq!(render_with(composer, 40), 1046);
+        // The fifth and sixth arguments (on the stack) reach the original through the detour.
+        assert_eq!(render_with(composer, 40, 5), 1546);
         take(&journal);
         set.uninstall_all().unwrap();
         assert_eq!(render(composer), 1006);
