@@ -393,20 +393,37 @@ pub(crate) struct Copied {
 /// to `rdi`.
 #[cfg(desktop_locators)]
 pub(crate) fn rep_movsb(ix: &Index<'_>, step: &Step) -> bool {
-    matches!(step.native, Native::X86(iced_x86::Mnemonic::Movsb))
-        && ix
-            .image
-            .read(step.at, usize::from(step.len))
-            .is_some_and(|code| {
-                iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE)
-                    .decode()
-                    .has_rep_prefix()
-            })
+    rep_movs_unit(ix, step) == Some(1)
 }
 
-/// Every copy of a constant length: x86 `rep movsb` (into `rdi`, `rcx`
-/// bytes), or `memcpy(dest, src, len)` through a call, a tail jump or an
-/// arm64 `br` veneer.
+/// The per-iteration byte width of `step` if it is an x86 `rep movs{b,w,d,q}`
+/// (`rcx` iterations of that width, `rsi` to `rdi`): a fixed-size copy the
+/// compiler is as free to lower to the wider forms as to `movsb`, by the
+/// copy's own alignment and size (seen live: `rep movsq` copying a page
+/// row's closure into its box on Canary 2.0.101441, where every build this
+/// was written against used `movsb`).
+#[cfg(desktop_locators)]
+pub(crate) fn rep_movs_unit(ix: &Index<'_>, step: &Step) -> Option<usize> {
+    let width = match step.native {
+        Native::X86(iced_x86::Mnemonic::Movsb) => 1,
+        Native::X86(iced_x86::Mnemonic::Movsw) => 2,
+        Native::X86(iced_x86::Mnemonic::Movsd) => 4,
+        Native::X86(iced_x86::Mnemonic::Movsq) => 8,
+        _ => return None,
+    };
+    ix.image
+        .read(step.at, usize::from(step.len))
+        .is_some_and(|code| {
+            iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE)
+                .decode()
+                .has_rep_prefix()
+        })
+        .then_some(width)
+}
+
+/// Every copy of a constant length: an x86 `rep movs{b,w,d,q}` (into `rdi`,
+/// `rcx` iterations of that width), or `memcpy(dest, src, len)` through a
+/// call, a tail jump or an arm64 `br` veneer.
 #[cfg(desktop_locators)]
 pub(crate) fn copies(ix: &Index<'_>, steps: &[Step], regs: &[Regs]) -> Vec<Copied> {
     const RDI: Reg = 7;
@@ -428,11 +445,13 @@ pub(crate) fn copies(ix: &Index<'_>, steps: &[Step], regs: &[Regs]) -> Vec<Copie
             {
                 return None;
             }
-            let (to, from, bytes) = match step.native {
-                _ if rep_movsb(ix, step) => (RDI, RSI, RCX),
-                Native::Arm64(Insn::Br { .. }) => (dest, src, len),
-                _ if flow::calls(step) || matches!(step.op, Op::Jump(_)) => (dest, src, len),
-                _ => return None,
+            let (to, from, bytes, unit) = match rep_movs_unit(ix, step) {
+                Some(unit) => (RDI, RSI, RCX, unit),
+                None => match step.native {
+                    Native::Arm64(Insn::Br { .. }) => (dest, src, len, 1),
+                    _ if flow::calls(step) || matches!(step.op, Op::Jump(_)) => (dest, src, len, 1),
+                    _ => return None,
+                },
             };
             let Val::Imm(bytes) = regs[at][usize::from(bytes)] else {
                 return None;
@@ -441,10 +460,95 @@ pub(crate) fn copies(ix: &Index<'_>, steps: &[Step], regs: &[Regs]) -> Vec<Copie
                 step: at,
                 dest: regs[at][usize::from(to)],
                 src: regs[at][usize::from(from)],
-                len: usize::try_from(bytes).ok()?,
+                len: usize::try_from(bytes).ok()?.checked_mul(unit)?,
             })
         })
         .collect()
+}
+
+#[cfg(all(test, desktop_locators))]
+mod rep_movs_tests {
+    use super::copies;
+    use crate::image::{DataHits, Format, Image, Pdata, Segment};
+    use crate::index::Isa;
+    use std::borrow::Cow;
+
+    const BASE: usize = 0x1_4000_0000;
+    const TEXT: usize = BASE + 0x1000;
+
+    /// An image whose one function at `TEXT` is `code`.
+    fn image(code: &[u8]) -> Image<'static> {
+        let text = code.to_vec();
+        let mut pdata = Vec::new();
+        pdata.extend(((TEXT - BASE) as u32).to_le_bytes());
+        pdata.extend(((TEXT + code.len() - BASE) as u32).to_le_bytes());
+        pdata.extend(0u32.to_le_bytes());
+        let len = pdata.len();
+        let seg = |addr, bytes: Vec<u8>, executable| Segment {
+            addr,
+            bytes: Cow::Owned(bytes),
+            executable,
+            writable: false,
+        };
+        Image {
+            path: "mock.exe".into(),
+            format: Format::Pe,
+            build_id: None,
+            segments: vec![seg(TEXT, text, true), seg(BASE + 0x9000, pdata, false)],
+            eh_frame_hdr: None,
+            arm_exidx: None,
+            pdata: Pdata::new(0x8664, BASE, BASE + 0x9000, len),
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        }
+    }
+
+    /// The lengths [`copies`] finds in `code`, placed at `TEXT`.
+    fn lens_of(code: &[u8]) -> Vec<usize> {
+        let image = Box::leak(Box::new(image(code)));
+        let isa = Isa::X86_64 { win64: true };
+        let ix = Box::leak(Box::new(super::Index::new(image, isa)));
+        let func = ix.func(TEXT).expect("the one function in the mock image");
+        let steps = func.steps();
+        let regs = super::regs_of(ix, &steps);
+        copies(ix, &steps, &regs)
+            .into_iter()
+            .map(|c| c.len)
+            .collect()
+    }
+
+    #[test]
+    fn rep_movsb_is_still_found_as_before() {
+        // mov ecx, 0x60 ; rep movsb
+        let code = [0xB9, 0x60, 0x00, 0x00, 0x00, 0xF3, 0xA4];
+        assert_eq!(lens_of(&code), vec![0x60]);
+    }
+
+    #[test]
+    fn rep_movsq_is_found_scaled_by_its_8_byte_width() {
+        // mov ecx, 0xC ; rep movsq -- seen live building a page row's closure into its box on
+        // Canary 2.0.101441, where every build this was written against used `rep movsb`.
+        let code = [0xB9, 0x0C, 0x00, 0x00, 0x00, 0xF3, 0x48, 0xA5];
+        assert_eq!(lens_of(&code), vec![0x60]);
+    }
+
+    #[test]
+    fn rep_movsw_and_movsd_are_found_scaled_too() {
+        // mov ecx, 0x30 ; rep movsw (0x30 * 2 = 0x60)
+        let w = [0xB9, 0x30, 0x00, 0x00, 0x00, 0xF3, 0x66, 0xA5];
+        assert_eq!(lens_of(&w), vec![0x60]);
+        // mov ecx, 0x18 ; rep movsd (0x18 * 4 = 0x60)
+        let d = [0xB9, 0x18, 0x00, 0x00, 0x00, 0xF3, 0xA5];
+        assert_eq!(lens_of(&d), vec![0x60]);
+    }
+
+    #[test]
+    fn a_plain_sse_movsd_with_no_rep_prefix_is_not_a_copy() {
+        // movsd xmm0, xmm1 -- shares `rep movsd`'s mnemonic text but carries no rep prefix.
+        let code = [0xF2, 0x0F, 0x10, 0xC1, 0xC3];
+        assert_eq!(lens_of(&code), Vec::<usize>::new());
+    }
 }
 
 /// Binaries built from one Rust tree.
