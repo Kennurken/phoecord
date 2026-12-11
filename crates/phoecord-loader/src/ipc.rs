@@ -155,6 +155,18 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_id: Option<u64>,
     },
+    /// Ask who owns a server: the loader's names model reads the gateway only, and a server it
+    /// never read an owner for has no crown. The proxy reads the REST answers too.
+    #[serde(rename = "owner.get")]
+    OwnerGet { id: u64, guild: u64 },
+    /// The proxy's answer to `owner.get`; no `owner` when it does not know either.
+    #[serde(rename = "owner.value")]
+    OwnerValue {
+        id: u64,
+        guild: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<u64>,
+    },
     /// Ask for the profile answer of a user the client got: on the proxy transport only the
     /// proxy sees it, and the loader's profile sections are made from it.
     #[serde(rename = "profile.get")]

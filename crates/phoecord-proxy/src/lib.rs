@@ -401,6 +401,28 @@ impl ipc::UiHost for Proxy {
         self.engine.shared.account.lock().ok()?.user_id
     }
 
+    fn guild_owner(&self, guild: u64) -> Option<u64> {
+        let names = phoecord_plugins::names::shared_names();
+        if let Some(owner) = names.owner(guild) {
+            return Some(owner);
+        }
+        // The gateway never told: ask Discord as the client's own session.
+        let route = format!("/guilds/{guild}");
+        let answer = self.net.rest("GET", &route, None, None).ok()?;
+        if !(200..300).contains(&answer.status) {
+            tracing::info!("owner of server {guild}: GET {route} answered {}", answer.status);
+            return None;
+        }
+        let body = answer.body?;
+        names.observe_rest("GET", &route, &body);
+        let owner = names.owner(guild);
+        tracing::info!(
+            "owner of server {guild}: not in the gateway, asked Discord: {}",
+            if owner.is_some() { "found" } else { "no owner_id in the answer" }
+        );
+        owner
+    }
+
     fn menu_items(&self) -> Vec<phoecord_loader::ipc::MenuItem> {
         self.engine
             .menu_items()

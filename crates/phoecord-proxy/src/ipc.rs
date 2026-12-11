@@ -42,6 +42,10 @@ pub trait UiHost: Send + Sync {
         None
     }
     fn menu_action(&self, plugin: &str, entry: &str, click: &ipc::Click) -> Result<(), String>;
+    /// Who owns server `guild`, from what the gateway and REST answers told, or by asking Discord.
+    fn guild_owner(&self, _guild: u64) -> Option<u64> {
+        None
+    }
     /// What the user did with a window of one of the proxy's plugins.
     fn modal_event(&self, _plugin: &str, _event: phoecord_core::UiEvent<'_>) -> Result<(), String> {
         Err("no plugin chain here".into())
@@ -248,6 +252,12 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::OwnerGet { id, guild } => {
+                let owner = UI.get().and_then(|ui| ui.guild_owner(guild));
+                if let Err(e) = reply_to(&mut writer, &Msg::OwnerValue { id, guild, owner }) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::MenuGet { id } => {
                 let items = UI.get().map(|ui| ui.menu_items()).unwrap_or_default();
                 if let Err(e) = reply_to(&mut writer, &Msg::MenuItems { id, items }) {
@@ -299,6 +309,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             Msg::MenuItems { .. }
             | Msg::PluginsList { .. }
             | Msg::AccountValue { .. }
+            | Msg::OwnerValue { .. }
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
             | Msg::MenuShowValue { .. }

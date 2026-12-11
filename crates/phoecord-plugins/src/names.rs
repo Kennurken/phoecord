@@ -398,6 +398,12 @@ impl Names {
         self.lock().ours.get(&ours(nick)).is_some()
     }
 
+    /// Records `owner` as the owner of `guild`, as told by something other than a gateway event
+    /// the model reads (the proxy's answer to the loader, which cannot read REST answers).
+    pub fn set_owner(&self, guild: u64, owner: u64) {
+        self.lock().owner_only(guild, owner);
+    }
+
     /// Whether `user` owns server `guild`; `false` when the owner is not known.
     pub fn is_owner(&self, guild: u64, user: u64) -> bool {
         self.owner(guild) == Some(user)
