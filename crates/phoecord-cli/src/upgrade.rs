@@ -1,14 +1,19 @@
 //! PhoeCord's own updates (task 2.4.5): `phoecord upgrade`, `phoecord stop`, and the automatic
-//! update at the start of `phoecord run`. The logic is `phoecord_installer::update`; this file only
-//! prints.
+//! update: at the start of `phoecord run`, before `phoecord launch` starts the client, and every
+//! [`update::RECHECK_EVERY`] in a running `phoecord run` while no Discord uses it (owner,
+//! 2026-12-11). The logic is `phoecord_installer::update`; this file only prints.
 
 use crate::tf;
 use anyhow::Result;
 use phoecord_i18n::Localizer;
 use phoecord_installer::system::{Env, RealSystem};
-use phoecord_installer::update::{self, Checked, HttpFetch, Updater, Who};
+use phoecord_installer::update::{self, Checked, HttpFetch, LaunchSkip, Relaunch, Updater, Who};
 use phoecord_proxy::config::{Config, Paths};
 use std::path::PathBuf;
+
+/// Set on the launch `phoecord resume-launch` starts after an install: it never installs again
+/// (a setup that failed must not hold the user's click up a second time).
+pub const ENV_RESUMED: &str = "PHOECORD_RESUMED";
 
 /// The installer window, next to this binary.
 fn window_exe() -> PathBuf {
@@ -28,14 +33,17 @@ fn auto_enabled(paths: &Paths) -> bool {
     Config::load(&paths.config).map_or(true, |c| update::auto_enabled(&c.extra))
 }
 
-/// Start of `phoecord run` (autostart): say what was updated, install a downloaded update, and
-/// check for a new one in the background. `true`: an update is being installed, exit now (the
-/// setup or launchd starts the new `phoecord run`).
-pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
-    let fetch = HttpFetch;
-    let u = updater(paths, &fetch);
+fn autostart_installed() -> bool {
+    Env::system()
+        .ok()
+        .as_ref()
+        .is_some_and(phoecord_installer::autostart::is_installed)
+}
+
+/// Records an update that went in; one line about it. The window and Discord's toast tell the
+/// user (and mark it shown).
+fn say_applied(u: &Updater<'_>, l10n: &Localizer) {
     if let Ok(Some(a)) = u.settle() {
-        // The window shows it too (and marks it shown); here it is one log line.
         println!(
             "{}",
             tf(
@@ -45,16 +53,27 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
             )
         );
     }
+}
+
+/// Start of `phoecord run` (autostart): say what was updated, install a downloaded update, and
+/// check for a new one in the background ([`watch_updates`]). `true`: an update is being
+/// installed, exit now (the setup or launchd starts the new `phoecord run`).
+pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
+    let fetch = HttpFetch;
+    let u = updater(paths, &fetch);
+    say_applied(&u, l10n);
     if !auto_enabled(paths) {
         return false;
     }
     match u.ready() {
         Ok(Some((p, file))) => {
-            let env = Env::system().ok();
-            let autostart = env
-                .as_ref()
-                .is_some_and(phoecord_installer::autostart::is_installed);
-            match update::plan(&u.kind, &file, Who::Proxy, &window_exe(), autostart) {
+            match update::plan(
+                &u.kind,
+                &file,
+                Who::Proxy,
+                &window_exe(),
+                autostart_installed(),
+            ) {
                 Some(actions) => {
                     println!(
                         "{}",
@@ -80,16 +99,25 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
         Ok(None) => {}
         Err(e) => tracing::warn!("update not applied: {e:#}"),
     }
-    let data = paths.data.clone();
-    std::thread::spawn(move || {
+    let paths = Paths {
+        config: paths.config.clone(),
+        data: paths.data.clone(),
+    };
+    std::thread::spawn(move || watch_updates(paths));
+    false
+}
+
+/// The running `phoecord run`'s background check: now, then every [`update::RECHECK_EVERY`]
+/// ([`Updater::check`] still reaches GitHub at most once a day). A ready download is installed
+/// when nobody uses this proxy ([`apply_while_idle`]).
+fn watch_updates(paths: Paths) {
+    loop {
         let fetch = HttpFetch;
-        let exe = std::env::current_exe().unwrap_or_default();
-        match Updater::system(&data, &exe, &fetch).check(update::now(), false) {
+        let u = updater(&paths, &fetch);
+        match u.check(update::now(), false) {
             Ok(Checked::Ready(p)) => {
-                tracing::info!(
-                    "PhoeCord {} downloaded; installed at the next start",
-                    p.version
-                )
+                tracing::info!("PhoeCord {} is downloaded", p.version);
+                apply_while_idle(&paths, &u);
             }
             Ok(Checked::Manual { version, page }) => {
                 tracing::info!("PhoeCord {version} is out: {page}")
@@ -97,8 +125,157 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
             Ok(_) => {}
             Err(e) => tracing::warn!("update check: {e:#}"),
         }
-    });
-    false
+        std::thread::sleep(std::time::Duration::from_secs(update::RECHECK_EVERY));
+    }
+}
+
+/// Installs the ready download from the running proxy when no Discord uses it
+/// ([`update::proxy_may_apply`]). On success this process exits: the setup stops it anyway, and
+/// the setup (`/LAUNCHPROXY`) or launchd starts the new `phoecord run`.
+fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
+    let auto = auto_enabled(paths);
+    let loaders = phoecord_proxy::ipc::loader_connections();
+    if !update::proxy_may_apply(auto, loaders, false) {
+        return;
+    }
+    // `ready` hashes the file again and skips a download that failed to install twice.
+    let Ok(Some((p, file))) = u.ready() else {
+        return;
+    };
+    if !update::proxy_may_apply(auto, loaders, update::discord_running()) {
+        tracing::info!(
+            "PhoeCord {} waits: Discord is running; it installs once Discord is closed",
+            p.version
+        );
+        return;
+    }
+    let Some(actions) = update::plan(
+        &u.kind,
+        &file,
+        Who::Proxy,
+        &window_exe(),
+        autostart_installed(),
+    ) else {
+        return;
+    };
+    tracing::info!("installing PhoeCord {}: no Discord is running", p.version);
+    let restart = || stop_all().map(|_| ());
+    let _ = u.begin_apply();
+    match update::execute(&actions, &restart) {
+        Ok(_) => std::process::exit(0),
+        Err(e) => {
+            let why = format!("{e:#}");
+            let _ = u.record_error(&why);
+            tracing::warn!("the update could not be installed: {why}");
+        }
+    }
+}
+
+/// Start of `phoecord launch` (the "Discord Phoenix (PhoeCord)" shortcut): a downloaded, verified
+/// update is installed first when no Discord runs ([`update::apply_at_launch`]); the setup then
+/// starts this launch again through the new build (`/LAUNCHCLIENT`, [`resume_launch`]). `env` is
+/// what picked the client and must come back with it. `true`: the setup took over, exit now.
+/// Any failure is logged and kept for the window, and the client starts with this build.
+pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String)>) -> bool {
+    let fetch = HttpFetch;
+    let u = updater(paths, &fetch);
+    say_applied(&u, l10n);
+    if std::env::var_os(ENV_RESUMED).is_some() {
+        return false;
+    }
+    let auto = auto_enabled(paths);
+    let ready = if auto {
+        u.ready().unwrap_or_else(|e| {
+            tracing::warn!("update not applied: {e:#}");
+            None
+        })
+    } else {
+        None
+    };
+    // Listing the processes takes a moment: only when there is something to install.
+    let running = ready.is_some() && update::discord_running();
+    let (p, file) = match (
+        update::apply_at_launch(auto, ready.is_some(), running),
+        ready,
+    ) {
+        (Ok(()), Some(r)) => r,
+        (Err(LaunchSkip::ClientRunning), Some((p, _))) => {
+            println!(
+                "{}",
+                tf(
+                    l10n,
+                    "cli-upgrade-later-client-running",
+                    &[("version", &p.version)]
+                )
+            );
+            return false;
+        }
+        _ => return false,
+    };
+    let Some(actions) = update::plan(
+        &u.kind,
+        &file,
+        Who::Launch,
+        &window_exe(),
+        autostart_installed(),
+    ) else {
+        return false;
+    };
+    let Some(args) = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string().ok())
+        .collect::<Option<Vec<_>>>()
+    else {
+        tracing::warn!("update not applied at launch: an argument is not Unicode");
+        return false;
+    };
+    let relaunch = Relaunch {
+        args,
+        env,
+        at: update::now(),
+    };
+    if let Err(e) = update::save_relaunch(&paths.data, &relaunch) {
+        tracing::warn!("update not applied at launch: {e:#}");
+        return false;
+    }
+    println!(
+        "{}",
+        tf(
+            l10n,
+            "cli-upgrade-installing-launch",
+            &[("version", &p.version)]
+        )
+    );
+    let restart = || stop_all().map(|_| ());
+    let _ = u.begin_apply();
+    match update::execute(&actions, &restart) {
+        Ok(_) => true,
+        Err(e) => {
+            let why = format!("{e:#}");
+            let _ = u.record_error(&why);
+            let _ = update::take_relaunch(&paths.data, update::now());
+            eprintln!("{}", tf(l10n, "cli-upgrade-failed", &[("why", &why)]));
+            false
+        }
+    }
+}
+
+/// `phoecord resume-launch` (the setup's `/LAUNCHCLIENT`): start the launch that handed over to
+/// the update, with its arguments and environment, through this (new) build. It never installs
+/// an update itself ([`ENV_RESUMED`]).
+pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
+    let Some(r) = update::take_relaunch(&paths.data, update::now())
+        .filter(|r| r.args.iter().any(|a| a == "launch"))
+    else {
+        println!("{}", l10n.t("cli-resume-launch-none"));
+        return Ok(());
+    };
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(&r.args).envs(r.env).env(ENV_RESUMED, "1");
+    phoecord_proxy::process::hide_console(&mut cmd);
+    cmd.spawn()?;
+    Ok(())
 }
 
 /// `phoecord upgrade`: check now (ignoring the daily limit) and download a newer release.

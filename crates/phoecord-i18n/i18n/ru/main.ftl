@@ -777,10 +777,13 @@ cmd-upgrade = Проверить новый релиз PhoeCord сейчас и 
 cli-stop-none = Прокси PhoeCord не запущен
 cli-upgrade-applied = PhoeCord обновлён с { $from } до { $to }
 cli-upgrade-installing = Устанавливается PhoeCord { $version }; прокси запустится снова, когда установка закончится
+cli-upgrade-installing-launch = Устанавливается PhoeCord { $version }; Discord запустится, когда установка закончится
+cli-upgrade-later-client-running = PhoeCord { $version } скачан; он установится, когда Discord не будет запущен
+cli-resume-launch-none = Запускать нечего: ни один запуск не ждёт обновления
 cli-upgrade-failed = Обновление не установилось: { $why }
 cli-upgrade-use-window = PhoeCord { $version } скачан. Откройте окно PhoeCord, чтобы установить его (оно спросит пароль)
 cli-upgrade-up-to-date = PhoeCord { $version } — самая новая версия
-cli-upgrade-ready = PhoeCord { $version } скачан и сверен с SHA256SUMS. Он установится при следующем запуске окна PhoeCord или `phoecord run`
+cli-upgrade-ready = PhoeCord { $version } скачан и сверен с SHA256SUMS. Он установится при следующем запуске Discord через PhoeCord, если другой Discord не открыт, или при запуске окна PhoeCord или `phoecord run`
 cli-upgrade-auto-off = Автообновления выключены (`[update] auto = false` в config.toml), поэтому он подождёт, пока вы их не включите или не установите его сами
 cli-upgrade-manual = Вышел PhoeCord { $version }. Эта копия не обновляется сама; скачайте его на { $page }
 cli-upgrade-refused = обновление отклонено: { $why }
@@ -854,6 +857,7 @@ cli-phoenix-install-there = Discord Phoenix уже установлен в { $pa
 cli-phoenix-installed = Discord Phoenix { $version } установлен в { $path }. Откройте его ярлыком «Discord Phoenix (PhoeCord)» или командой: phoecord launch --channel phoenix
 cli-arg-release = Какой релиз Discord Phoenix брать: stable (по умолчанию) или canary; важнее, чем [phoenix] release в config.toml
 cmd-phoenix-update = Скачать самую новую сборку релиза Discord Phoenix для следующего запуска
+cmd-resume-launch = Запустить Discord так, как просил запуск, уступивший место обновлению PhoeCord (его вызывает установщик)
 cli-phoenix-update-downloading = Discord Phoenix: скачивается самая новая сборка { $release } ({ $pct }%)
 cli-phoenix-update-done = Discord Phoenix: сборка { $release } { $version } скачана и сверена с SHA-256 от Discord
 cli-phoenix-update-current = Discord Phoenix: у { $release } уже самая новая сборка, { $version }
@@ -969,6 +973,10 @@ overlay-notice-features-off =
         [few] На этой сборке Discord отключены { $count } функции.
        *[many] На этой сборке Discord отключено { $count } функций.
     }
+overlay-update-applied-title = PhoeCord обновлён до { $version }
+overlay-update-applied-body = Что нового: { $link }
+overlay-update-ready-title = PhoeCord { $version } готов
+overlay-update-ready-body = Он установится при следующем запуске Discord.
 
 # Phoenix: what a deleted or edited message's row shows (task 2.3.4)
 phoenix-message-deleted = Удалено

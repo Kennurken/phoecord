@@ -50,6 +50,15 @@ pub trait UiHost: Send + Sync {
 
 static UI: std::sync::OnceLock<Arc<dyn UiHost>> = std::sync::OnceLock::new();
 
+/// Loader connections served now, by every pipe server of this process.
+static LOADERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many loaders (one per Discord Phoenix running through this proxy) are connected now. A
+/// running `phoecord run` installs a downloaded update only at zero (task 2.4.5, 2026-12-11).
+pub fn loader_connections() -> usize {
+    LOADERS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The chain behind `menu.get` and `menu_action` for every loader connection (set once).
 pub fn set_ui(ui: Arc<dyn UiHost>) {
     let _ = UI.set(ui);
@@ -359,9 +368,11 @@ pub fn spawn_on(pipe_name: &str, config: PathBuf, sink: Sink) {
                 let spawned = std::thread::Builder::new()
                     .name("phoecord-ipc-conn".into())
                     .spawn(move || {
+                        LOADERS.fetch_add(1, Ordering::SeqCst);
                         let reader = std::io::BufReader::new(&conn);
                         let end = serve_connection(reader, &conn, &settings, &sink);
                         tracing::debug!("loader connection {end}");
+                        LOADERS.fetch_sub(1, Ordering::SeqCst);
                         mine.fetch_sub(1, Ordering::SeqCst);
                     });
                 if spawned.is_err() {

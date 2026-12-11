@@ -204,6 +204,9 @@ enum Cmd {
         #[arg(long, value_enum)]
         release: Option<ReleaseArg>,
     },
+    /// Starts the launch that handed over to a PhoeCord update again (the setup runs it).
+    #[command(hide = true)]
+    ResumeLaunch,
     Uninstall,
     Stop,
     Upgrade,
@@ -366,7 +369,9 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
     };
     // A shortcut, autostart or double click gives `run` and `launch` a console window of their own:
     // they start again without one (`detach`).
-    if matches!(cmd, Cmd::Run | Cmd::Launch { .. }) && detach::relaunch_hidden(&paths.data) {
+    if matches!(cmd, Cmd::Run | Cmd::Launch { .. } | Cmd::ResumeLaunch)
+        && detach::relaunch_hidden(&paths.data)
+    {
         return Ok(());
     }
     match cmd {
@@ -428,6 +433,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::PhoenixUpdate { release } => {
             phoenix_release::update_command(&paths, release.map(Into::into), l10n)
         }
+        Cmd::ResumeLaunch => upgrade::resume_launch(&paths, l10n),
         Cmd::Uninstall => uninstall(l10n),
         Cmd::Stop => upgrade::stop(l10n),
         Cmd::Upgrade => upgrade::run(&paths, l10n),
@@ -613,9 +619,20 @@ async fn run(
     lang_flag: Option<String>,
 ) -> Result<()> {
     // Autostart's `run` is the moment to install a downloaded PhoeCord update (2.4.5): nothing is
-    // running through it yet. `launch` never updates, a client is about to start.
+    // running through it yet. `launch` installs one too when no Discord runs (2026-12-11), and
+    // the setup starts this launch again through the new build.
     if launch.is_none() && upgrade::at_run_start(&paths, l10n) {
         return Ok(());
+    }
+    if launch.is_some() {
+        let env: Vec<(String, String)> = std::env::var(ENV_CLIENT)
+            .ok()
+            .map(|v| (ENV_CLIENT.to_string(), v))
+            .into_iter()
+            .collect();
+        if upgrade::at_launch_start(&paths, l10n, env) {
+            return Ok(());
+        }
     }
     // `run` is what autostart starts and `launch` starts the client: both keep the loader in place,
     // before Discord can load the DLL.

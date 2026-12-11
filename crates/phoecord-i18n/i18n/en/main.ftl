@@ -772,10 +772,13 @@ cmd-upgrade = Check for a new PhoeCord release now and download it (it is instal
 cli-stop-none = No PhoeCord proxy is running
 cli-upgrade-applied = PhoeCord was updated from { $from } to { $to }
 cli-upgrade-installing = Installing PhoeCord { $version }; the proxy starts again when it is done
+cli-upgrade-installing-launch = Installing PhoeCord { $version }; Discord starts when it is done
+cli-upgrade-later-client-running = PhoeCord { $version } is downloaded; it installs when no Discord is running
+cli-resume-launch-none = Nothing to start: no launch is waiting for an update
 cli-upgrade-failed = The update could not be installed: { $why }
 cli-upgrade-use-window = PhoeCord { $version } is downloaded. Open the PhoeCord window to install it (it asks for your password)
 cli-upgrade-up-to-date = PhoeCord { $version } is the newest release
-cli-upgrade-ready = PhoeCord { $version } is downloaded and checked against SHA256SUMS. It is installed the next time the PhoeCord window or `phoecord run` starts
+cli-upgrade-ready = PhoeCord { $version } is downloaded and checked against SHA256SUMS. It is installed the next time you start Discord through PhoeCord while no Discord runs, or when the PhoeCord window or `phoecord run` starts
 cli-upgrade-auto-off = Automatic updates are off (`[update] auto = false` in config.toml), so it waits until you turn them on or install it yourself
 cli-upgrade-manual = PhoeCord { $version } is out. This copy is not updated automatically; download it from { $page }
 cli-upgrade-refused = the update was refused: { $why }
@@ -849,6 +852,7 @@ cli-phoenix-install-there = Discord Phoenix is already installed in { $path }
 cli-phoenix-installed = Discord Phoenix { $version } is installed in { $path }. Open it with the "Discord Phoenix (PhoeCord)" shortcut or: phoecord launch --channel phoenix
 cli-arg-release = Which Discord Phoenix release to follow: stable (default) or canary; overrides [phoenix] release in config.toml
 cmd-phoenix-update = Download the newest build of a Discord Phoenix release for the next start
+cmd-resume-launch = Start Discord the way the launch that handed over to a PhoeCord update asked (the setup runs it)
 cli-phoenix-update-downloading = Discord Phoenix: downloading the newest { $release } build ({ $pct }%)
 cli-phoenix-update-done = Discord Phoenix: { $release } build { $version } downloaded and checked against Discord's SHA-256
 cli-phoenix-update-current = Discord Phoenix: { $release } is already at its newest build, { $version }
@@ -961,6 +965,10 @@ overlay-notice-features-off =
         [one] { $count } feature is off on this Discord build.
        *[other] { $count } features are off on this Discord build.
     }
+overlay-update-applied-title = PhoeCord updated to { $version }
+overlay-update-applied-body = What's new: { $link }
+overlay-update-ready-title = PhoeCord { $version } is ready
+overlay-update-ready-body = It installs the next time you start Discord.
 
 # Phoenix: what a deleted or edited message's row shows (task 2.3.4)
 phoenix-message-deleted = Deleted
