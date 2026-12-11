@@ -228,8 +228,9 @@ fn copies(ix: &Index<'_>, target: usize, regs: &flow::Regs) -> bool {
 
 /// The picker's render loads the search input's id, `gif-search`, and builds
 /// the bar from functions favorites mode's header calls too: callees of the
-/// render with exactly one other caller, itself called from a callee of the
-/// render. Older builds return the finished bar from one builder. 2498 only
+/// render with exactly one other caller, itself called from the render or a
+/// callee of it (Canary 2.0.101441 calls favorites mode's header straight
+/// from the render). Older builds return the finished bar from one builder. 2498 only
 /// styles the bar there and adds the input and icon after it through two
 /// `Div::child` copies (two calls each, where the builder makes more), so the
 /// last of those in the render returns the finished bar. Only calls before
@@ -254,10 +255,11 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
                 return false;
             };
             other.callers().iter().any(|caller| {
-                caller
-                    .callers()
-                    .iter()
-                    .any(|grand| grand.start == render.start)
+                caller.start == render.start
+                    || caller
+                        .callers()
+                        .iter()
+                        .any(|grand| grand.start == render.start)
                     || calls.contains(&caller.start)
             })
         })
@@ -265,7 +267,7 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
     // macOS also shares the ids of the bar's items, which call nothing.
     let (children, builders): (Vec<_>, Vec<_>) = found
         .into_iter()
-        .filter_map(|callee| Some((callee, hot_calls(&ix.function(callee)?))))
+        .filter_map(|callee| Some((callee, hot_calls(ix, &ix.function(callee)?))))
         .filter(|&(_, hot)| hot > 0)
         .partition(|&(_, hot)| hot <= 2);
     let children = children
@@ -314,8 +316,9 @@ fn search_bar(ix: &Index<'_>, render: &Func<'_>) -> Found<(usize, bool)> {
 /// The calls `func` makes before its first return or tail jump, with arm64
 /// outlined stubs in place. Linux builds place the landing pads, which drop
 /// locals and resume unwinding, after it, and macOS ends in a jump to an
-/// outlined epilogue.
-fn hot_calls(func: &Func<'_>) -> usize {
+/// outlined epilogue. A linked `memcpy` does not count: Canary 2.0.101441
+/// copies a `Div::child`'s result with one where Stable has `rep movsb`.
+fn hot_calls(ix: &Index<'_>, func: &Func<'_>) -> usize {
     let steps = func.flat_steps();
     let end = steps
         .iter()
@@ -327,7 +330,7 @@ fn hot_calls(func: &Func<'_>) -> usize {
         .unwrap_or(steps.len());
     steps[..end]
         .iter()
-        .filter(|step| matches!(step.op, Op::Call(_)))
+        .filter(|step| matches!(step.op, Op::Call(target) if !ix.is_block_copy(target)))
         .count()
 }
 
