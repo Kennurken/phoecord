@@ -11,6 +11,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Linux (3.4.3): `phoecord launch --channel phoenix` starts Discord Phoenix with PhoeCord's loader preloaded (`libphoecord_loader.so`, `LD_PRELOAD`) and the proxy in front. The loader starts, finds its targets, writes `~/.local/share/phoecord/loader.log` and reports to the proxy; it changes nothing on screen yet (3.4.4).
 - PinDMs groups pinned DMs into categories, as Vencord's: each with a name, a colour and its own collapsible section in the DM list (a header above its first DM; a click on it collapses or opens the category, the ✎ opens its dialog). A DM's menu has "Pin DMs › New category" (the DM goes into "Pin Category N" at once, and a dialog lets you name and colour it, move it up or down, or delete it), "Pin DMs › <category>" for the first five categories, and "Pin DMs › Unpin DM" and "Pin DMs › Edit category" on a pinned DM. Phoenix's menus have no submenus PhoeCord can build yet (2.4.33), so these lines stand in for Vencord's "Pin DMs" submenu. Existing pins move into a category "Pinned"; the headers can be turned off (`categoryHeaders`, after a restart), and then the pinned DMs are only moved up with a 📌 as before.
 
+### Removed
+
+- MutualGroupDMs: its "N Mutual Groups" section in the profile popout is gone. Phoenix's own full profile already has a "Mutual Groups" tab with the same list.
+- BetterActivities: the "Activities" section in a profile is gone, with its settings `userPopout` and `allActivitiesStyle`. Phoenix's own profile card already shows the activity, so the section only repeated it.
+
 ## [0.10.3] - 2026-12-11
 
 Phoenix menus get their own icons and show only the entries that fit; the profile popout loses PhoeCord's moderator and permissions sections; the chat input's plugin buttons sit beside the client's own; the PhoeCord shortcut no longer falls back to the ordinary Discord; updates install from the shortcut and the background proxy, with a toast in Discord; toasts show at all on 2.0.x; QuickDelete is removed.
@@ -30,10 +35,6 @@ Phoenix menus get their own icons and show only the entries that fit; the profil
 - #497: PhoeCord's entries in Phoenix's message, user and channel menus show their own icon (copy, trash, clock, download...) instead of the speaker of "Speak Message"; plugins pick one with `MenuEntry::with_icon` (`icon = "Copy"` in `[[menu]]`, Plugin API v1, additive).
 
 ### Removed
-
-- MutualGroupDMs: its "N Mutual Groups" section in the profile popout is gone. Phoenix's own full profile already has a "Mutual Groups" tab with the same list.
-
-- BetterActivities: the "Activities" section in a profile is gone, with its settings `userPopout` and `allActivitiesStyle`. Phoenix's own profile card already shows the activity, so the section only repeated it.
 
 - QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
 
