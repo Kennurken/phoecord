@@ -450,7 +450,9 @@ mod tests {
         let out = chain.rest_request(&mut h, "PATCH", "/channels/9/messages/5", Some(&mut edit));
         assert_eq!(out, Outcome::Changed);
         assert_eq!(edit.str_at(&["content"]), Some("the"));
-        assert_eq!(h.logs.len(), 1, "{:?}", h.logs);
+        // (The runtime also logs a plugin run that took 5 ms or more, "slow: ...": not counted.)
+        let logs: Vec<_> = h.logs.iter().filter(|l| !l.starts_with("slow: ")).collect();
+        assert_eq!(logs.len(), 1, "{:?}", h.logs);
 
         let mut same = j(r#"{"content":"fine"}"#);
         let out = chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut same));
