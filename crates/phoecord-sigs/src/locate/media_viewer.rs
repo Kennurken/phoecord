@@ -187,22 +187,30 @@ fn built_flags(ix: &Index<'_>, steps: &[Step]) -> Found<([isize; 2], isize)> {
     Ok(([zoom + 1, zoom + 2], hide))
 }
 
-/// Whether `steps` write `avatar` as `avat` and then `ar` right after it, or
-/// load the literal to copy it.
+/// Whether `steps` write `avatar` as `avat` and `ar` right after it, in
+/// either order, or load the literal to copy it.
 fn names_avatar(ix: &Index<'_>, steps: &[Step]) -> bool {
     let copied = steps.iter().any(|step| {
         matches!(step.op, Op::Addr { target, .. }
          if ix.image.read(target, AVATAR.len()) == Some(AVATAR))
     });
+    // `(value, offset)` of each store through one base register.
+    let store = |step: &Step, want: u64, size: u8| match step.op {
+        Op::Store {
+            value: Value::Imm(value),
+            base,
+            offset,
+            size: len,
+        } if value == want && len == size => Some((base, offset)),
+        _ => None,
+    };
     copied
         || steps.windows(2).any(|pair| {
-            matches!(
-               (pair[0].op, pair[1].op),
-               (
-                  Op::Store { value: Value::Imm(AVAT), base, offset, size: 4 },
-                  Op::Store { value: Value::Imm(AR), base: next, offset: after, size: 2 },
-               ) if next == base && after == offset + 4
-            )
+            let forwards = store(&pair[0], AVAT, 4).zip(store(&pair[1], AR, 2));
+            let backwards = store(&pair[1], AVAT, 4).zip(store(&pair[0], AR, 2));
+            forwards.is_some_and(|((base, at), (next, after))| next == base && after == at + 4)
+                || backwards
+                    .is_some_and(|((base, at), (next, after))| next == base && after == at + 4)
         })
 }
 
