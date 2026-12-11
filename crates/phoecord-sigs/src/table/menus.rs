@@ -154,6 +154,14 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
             .and_then(|f| f.server_dispatch.clone())
             .map(rva),
     ));
+    names.push((
+        "server_menu_submenu".to_owned(),
+        found
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|f| f.server_submenu.clone())
+            .map(rva),
+    ));
     names
 }
 
@@ -189,6 +197,9 @@ pub struct TargetMenuFound {
     /// Discord 2.0.x's server menu id dispatcher (`server_menu_dispatch`), which a click on one
     /// of its entries goes to by the entry's element id.
     pub server_dispatch: Found<usize>,
+    /// Discord 2.0.x's server menu submenu builder (`server_menu_submenu`), which fills the items
+    /// of the submenu a record flagged at [`SERVER_SUBMENU_AT`] opens, by that record's element id.
+    pub server_submenu: Found<usize>,
 }
 
 /// Discord 2.0.x's server menu record size and where its item constructor writes the element id
@@ -198,6 +209,12 @@ const SERVER_ID_AT: u64 = 0x1a0;
 const SERVER_LABEL_AT: u64 = 0x1b8;
 /// The element id of the server menu's "Mark As Read" on 2.0.x.
 const SERVER_ANCHOR_ID: &[u8] = b"mark-guild-read";
+/// The byte the server builder sets to 1 on a record that opens a submenu ("Mute Server",
+/// "Notification Settings", "Server Settings" on 2.0.101321); `hooks::context_menu`'s
+/// `SERVER_SUBMENU_FLAG`.
+const SERVER_SUBMENU_AT: isize = 0x47b;
+/// The element id of the server menu's "Notification Settings", a submenu.
+const SERVER_SUBMENU_ID: &[u8] = b"guild-notifications";
 
 /// Whether the server builder's item constructor (the call right after it loads
 /// `mark-guild-read`) writes the element id at [`SERVER_ID_AT`] and the label at
@@ -264,6 +281,49 @@ fn server_dispatcher(ix: &Index<'_>, builder: usize) -> Found<usize> {
     crate::one("server menu id dispatcher", &found)
 }
 
+/// The server menu's submenu builder, `fn(out: &mut Vec<Item>, _, _, id_ptr, id_len)`: the one
+/// function other than the builder and the dispatcher that loads `guild-notifications` (it
+/// compares the id of the record whose submenu opens with each of the menu's submenus). Taken
+/// only when the builder flags that record at [`SERVER_SUBMENU_AT`] right after building it.
+fn server_submenu(ix: &Index<'_>, builder: usize, dispatcher: usize) -> Found<usize> {
+    const REACH: usize = 16;
+    let ids = ix.text(SERVER_SUBMENU_ID);
+    let steps = ix.func(builder)?.steps();
+    let (at, id) = steps
+        .iter()
+        .enumerate()
+        .find_map(|(at, step)| match step.op {
+            Op::Addr { target, .. } if ids.contains(&target) => Some((at, target)),
+            _ => None,
+        })
+        .ok_or("the server builder loads no guild-notifications")?;
+    let flagged = steps[at + 1..].iter().take(REACH).any(|step| {
+        matches!(
+            step.op,
+            Op::Store {
+                offset: SERVER_SUBMENU_AT,
+                size: 1,
+                ..
+            }
+        )
+    });
+    if !flagged {
+        return Err(format!(
+            "the server builder sets no submenu flag at {SERVER_SUBMENU_AT:#x} after guild-notifications"
+        ));
+    }
+    // The id the builder itself loads: the string has other copies elsewhere.
+    let mut found = ix
+        .loaders(id..id + 1)
+        .iter()
+        .map(|f| f.start)
+        .filter(|&start| start != builder && start != dispatcher)
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one("server menu submenu builder", &found)
+}
+
 /// Decodes [`TargetMenuFound`] from the builders [`locate::menu::menu_builders`] finds.
 ///
 /// - push: the callee the builder calls most that copies one record (`rep movsb` of a constant
@@ -283,8 +343,12 @@ pub fn target_menu_sites(ix: &Index<'_>, item_size: usize) -> Found<TargetMenuFo
         (Ok(_), Ok(())) => vec![item_size, SERVER_RECORD],
         _ => vec![item_size],
     };
+    let server_submenu = server_dispatch
+        .clone()
+        .and_then(|dispatcher| server_submenu(ix, server, dispatcher));
     Ok(TargetMenuFound {
         server_dispatch,
+        server_submenu,
         user: sites(ix, user, item_size, |func, _| user_anchor(ix, func)),
         channel: sites(ix, channel, item_size, |func, push| {
             let helper = channel_helper.clone()?;
