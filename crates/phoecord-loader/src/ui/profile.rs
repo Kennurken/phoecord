@@ -484,11 +484,6 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             platform_rows(&facts.platforms, ui),
         ),
         (
-            "mutual_group_dms",
-            "phoenix-profile-groups",
-            group_rows(&facts.mutual_groups, ui),
-        ),
-        (
             "review_db",
             "phoenix-profile-reviews",
             reviews.unwrap_or_default(),
@@ -613,20 +608,6 @@ fn platform_rows(platforms: &[(Platform, Status)], ui: Ui<'_>) -> Vec<Row> {
                 ui(labels::platform(platform), &[]),
                 Some(ui(labels::status(status), &[])),
             )
-        })
-        .collect()
-}
-
-fn group_rows(groups: &[Group], ui: Ui<'_>) -> Vec<Row> {
-    groups
-        .iter()
-        .map(|g| Row {
-            text: g.title.clone(),
-            detail: Some(ui(
-                "phoenix-profile-group-members",
-                &[("count", &g.members.to_string())],
-            )),
-            action: Some(Action::OpenChannel(g.channel_id)),
         })
         .collect()
 }
@@ -1035,7 +1016,6 @@ mod tests {
                 ("show_connections", "phoenix-profile-connections"),
                 ("user_voice_show", "phoenix-profile-voice"),
                 ("platform_indicators", "phoenix-profile-platforms"),
-                ("mutual_group_dms", "phoenix-profile-groups count=1"),
                 ("review_db", "phoenix-profile-reviews"),
                 ("view_icons", "phoenix-profile-pictures"),
             ]

@@ -161,7 +161,6 @@ pub fn nodes(
             "view_icons" => pictures(user, facts, section, ctx),
             "show_connections" => connections(user, facts, section, ctx),
             "global_badges" => badges(user, section, ctx),
-            "mutual_group_dms" => groups(facts, section, ctx),
             _ => rows(section),
         };
         if body.is_empty() {
@@ -292,33 +291,6 @@ fn badges(user: u64, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
         })
         .collect();
     vec![Node::row(6.0, buttons).wrap_children()]
-}
-
-/// The side of a group's icon beside its name.
-const GROUP_ICON: f32 = 20.0;
-
-/// MutualGroupDMs: each group's icon (the client's image element, where there is one and the
-/// group has an icon) before its name and member count.
-fn groups(facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
-    let lines = facts
-        .mutual_groups
-        .iter()
-        .zip(&section.rows)
-        .map(|(group, row)| {
-            let mut parts = Vec::new();
-            if ctx.images
-                && let Some(url) = &group.icon
-            {
-                parts.push(Node::image(url.clone(), GROUP_ICON, GROUP_ICON));
-            }
-            parts.push(Node::text(row.text.clone(), Tone::Text, Size::Small));
-            if let Some(detail) = &row.detail {
-                parts.push(Node::text(detail.clone(), Tone::Muted, Size::Caption));
-            }
-            Node::row(6.0, parts)
-        })
-        .collect();
-    vec![Node::column(4.0, lines)]
 }
 
 fn rows(section: &Section) -> Vec<Node> {
@@ -693,63 +665,5 @@ mod tests {
                 "https://badges.vencord.dev/a.png".into()
             ))]
         );
-    }
-
-    #[test]
-    fn a_group_shows_its_icon_before_its_name_where_pictures_can_be_drawn() {
-        let facts = Facts {
-            mutual_groups: vec![
-                crate::ui::profile::Group {
-                    channel_id: 9,
-                    title: "Raid night".into(),
-                    members: 3,
-                    icon: Some("https://cdn.discordapp.com/channel-icons/9/abc.png?size=64".into()),
-                },
-                crate::ui::profile::Group {
-                    channel_id: 10,
-                    title: "No icon".into(),
-                    members: 2,
-                    icon: None,
-                },
-            ],
-            ..Facts::default()
-        };
-        let all = sections(&facts, &keys, &|_| true);
-        let section = all.iter().find(|s| s.plugin == "mutual_group_dms").unwrap();
-        for images in [true, false] {
-            let mut f = fixture(false);
-            let mut ctx = Ctx {
-                motions: &mut f.motions,
-                actions: &mut f.actions,
-                now: Instant::now(),
-                ui: &keys,
-                clickable: true,
-                menus: false,
-                images,
-            };
-            let out = groups(&facts, section, &mut ctx);
-            let Node::Box(column) = &out[0] else {
-                panic!("a column")
-            };
-            let Node::Box(first) = &column.children[0] else {
-                panic!("a row")
-            };
-            assert_eq!(
-                matches!(first.children[0], Node::Image { .. }),
-                images,
-                "the icon only where pictures can be drawn"
-            );
-            let Node::Box(second) = &column.children[1] else {
-                panic!("a row")
-            };
-            assert!(
-                !matches!(second.children[0], Node::Image { .. }),
-                "no icon, no picture"
-            );
-            assert_eq!(
-                out[0].texts()[..2],
-                ["Raid night", "phoenix-profile-group-members count=3"]
-            );
-        }
     }
 }

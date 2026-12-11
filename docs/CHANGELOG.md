@@ -31,6 +31,8 @@ Phoenix menus get their own icons and show only the entries that fit; the profil
 
 ### Removed
 
+- MutualGroupDMs: its "N Mutual Groups" section in the profile popout is gone. Phoenix's own full profile already has a "Mutual Groups" tab with the same list.
+
 - BetterActivities: the "Activities" section in a profile is gone, with its settings `userPopout` and `allActivitiesStyle`. Phoenix's own profile card already shows the activity, so the section only repeated it.
 
 - QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
