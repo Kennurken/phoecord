@@ -248,9 +248,11 @@ fn decide(
     if in_process {
         return menu_gate::answer(code, target);
     }
-    if let Some(kind) = Kind::of_code(code)
-        && pushed(kind, target).is_some()
-    {
+    let Some(kind) = Kind::of_code(code) else {
+        // Nothing gates this entry.
+        return true;
+    };
+    if pushed(kind, target).is_some() {
         return menu_gate::answer_from(code, target, |k, id| pushed(k, id).unwrap_or(false));
     }
     ask((code, target)).unwrap_or(false)
