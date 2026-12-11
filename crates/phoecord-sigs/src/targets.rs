@@ -419,12 +419,18 @@ impl Targets {
             && self.layouts.settings_page_byte.is_ok()
     }
 
-    /// Runs every target's locator on `ix`, an x86-64 Windows image whose function table carries
-    /// its image base.
+    /// Runs every target's locator on `ix`: an x86-64 Windows image whose function table carries
+    /// its image base, or an x86-64 Linux ELF (System V), a PIE linked at 0, whose RVAs are its
+    /// link addresses (task 3.4.2).
     pub fn locate(ix: &Index<'_>) -> Targets {
-        let not_x86 = || "not an x86-64 Windows image".to_owned();
+        let not_x86 = || "not an x86-64 Windows or Linux image".to_owned();
         let base = match (ix.isa, ix.image.pdata) {
             (Isa::X86_64 { win64: true }, Some(pdata)) => pdata.image_base,
+            (Isa::X86_64 { win64: false }, None)
+                if ix.image.format == crate::image::Format::Elf =>
+            {
+                0
+            }
             _ => {
                 return Targets {
                     http: Err(not_x86()),

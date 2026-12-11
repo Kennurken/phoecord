@@ -36,10 +36,13 @@ pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("{e}"))
         .with_context(|| tf(l10n, "cli-sigs-err-parse", &[("path", &path)]))?;
     let image = parsed.image();
-    if parsed.machine() != Machine::X86_64 || image.pdata.is_none() {
-        anyhow::bail!(tf(l10n, "cli-sigs-not-windows", &[("path", &path)]));
-    }
-    let ix = Index::new(image, Isa::X86_64 { win64: true });
+    // Windows Phoenix (PE64 with `.pdata`, Win64) or Linux Phoenix (ELF, System V; task 3.4.2).
+    let win64 = match (&parsed, parsed.machine()) {
+        (BinaryFile::Pe(_), Machine::X86_64) if image.pdata.is_some() => true,
+        (BinaryFile::Elf(_), Machine::X86_64) if image.eh_frame_hdr.is_some() => false,
+        _ => anyhow::bail!(tf(l10n, "cli-sigs-not-windows", &[("path", &path)])),
+    };
+    let ix = Index::new(image, Isa::X86_64 { win64 });
     let (found, targets) = check::desktop(image, &ix);
     for line in lines(&found, addresses, l10n) {
         println!("{line}");
