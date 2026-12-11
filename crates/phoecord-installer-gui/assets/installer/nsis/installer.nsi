@@ -522,6 +522,17 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; PhoeCord: `/LAUNCHCLIENT` runs `phoecord resume-launch`, which reads the arguments the launch
+; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11).
+!macro PhoeCordResumeLaunch
+  ClearErrors
+  ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
+  ${IfNot} ${Errors}
+  ${AndIf} ${FileExists} "$INSTDIR\phoecord.exe"
+    Exec '"$INSTDIR\phoecord.exe" resume-launch'
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -645,7 +656,19 @@ Function .onInstSuccess
   ${GetOptions} $CMDLINE "/LAUNCHPROXY" $R0
   IfErrors proxy_done 0
     Exec '"$INSTDIR\phoecord.exe" run'
+    ; The client's launch below finds this proxy instead of starting its own.
+    Sleep 1500
   proxy_done:
+
+  ; PhoeCord: `/LAUNCHCLIENT` (an update `phoecord launch` handed over to) starts Discord the way
+  ; that click asked, through the new phoecord.exe.
+  !insertmacro PhoeCordResumeLaunch
+FunctionEnd
+
+; PhoeCord: an update that fails still ends the user's click with Discord open, through the
+; phoecord.exe that is there.
+Function .onInstFailed
+  !insertmacro PhoeCordResumeLaunch
 FunctionEnd
 
 Function un.onInit

@@ -1721,6 +1721,19 @@ mod tests {
     }
 
     #[test]
+    fn the_setup_template_reads_every_switch() {
+        let nsi = include_str!("../../phoecord-installer-gui/assets/installer/nsis/installer.nsi");
+        for switch in [NSIS_RELAUNCH, NSIS_RUN_PROXY, NSIS_RUN_CLIENT] {
+            assert!(
+                nsi.contains(&format!("${{GetOptions}} $CMDLINE \"{switch}\"")),
+                "{switch}"
+            );
+        }
+        assert!(nsi.contains("phoecord.exe\" resume-launch"));
+        assert!(nsi.contains("Function .onInstFailed"));
+    }
+
+    #[test]
     fn a_launch_installs_only_with_auto_a_download_and_no_client() {
         assert_eq!(apply_at_launch(true, true, false), Ok(()));
         assert_eq!(
