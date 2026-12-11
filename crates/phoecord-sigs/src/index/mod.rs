@@ -332,16 +332,29 @@ impl<'img> Index<'img> {
 
     /// Whether `addr` starts a statically linked `memcpy` or `memmove`, which
     /// PE arm64 builds call directly where ELF and Mach-O go through an import.
-    /// Its first block compares `x0 - x1` with the length to catch overlap.
+    /// Its first block compares `x0 - x1` with the length to catch overlap. On
+    /// Win64, where the MSVC one is called directly too (Canary 2.0.101441 calls
+    /// it between a switch row's setters), it returns its destination first and
+    /// then compares the length: `mov rax, rcx; lea r10, [__ImageBase]; cmp r8, 0xf`.
     #[must_use]
     pub fn is_block_copy(&self, addr: usize) -> bool {
         self.func(addr).is_ok_and(|func| {
-            func.steps().iter().take(8).any(|step| {
+            let steps = func.steps();
+            let arm64 = steps.iter().take(8).any(|step| {
                 matches!(
                    step.native,
                    op::Native::Arm64(Insn::Other(word)) if word & 0xFFFF_FFE0 == 0xCB01_0000
                 )
-            })
+            });
+            let win64 = matches!(self.isa, Isa::X86_64 { win64: true })
+                && steps
+                    .first()
+                    .is_some_and(|step| step.op == Op::Move { dst: 0, src: 1 })
+                && steps
+                    .iter()
+                    .take(4)
+                    .any(|step| matches!(step.op, Op::Cmp { reg: 8, .. }));
+            arm64 || win64
         })
     }
 
