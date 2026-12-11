@@ -516,10 +516,18 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
         .steps()
         .iter()
         .find_map(|step| {
-            // Windows arm64 prologues first store -2 into the frame's UnwindHelp
-            // slot.
+            // Windows arm64 prologues first store -2 into the frame's UnwindHelp slot. A newer
+            // build (seen live, Canary 2.0.101441) no longer loads the entry's size into a
+            // register at all -- it stores it straight to the stack as a `RawVec`-growth call's
+            // own argument (`mov qword ptr [rsp+20h], 0A8h` right before the call), so that store
+            // is checked too, not only a register load.
             match step.op {
                 Op::Imm { value, .. } if value != u64::MAX - 1 => usize::try_from(value).ok(),
+                Op::Store {
+                    value: Value::Imm(value),
+                    size: 8,
+                    ..
+                } if value != u64::MAX - 1 => usize::try_from(value).ok(),
                 _ => None,
             }
         })
@@ -532,7 +540,7 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
     } else {
         1
     };
-    let (click_vtable, click_offset) = row_steps
+    let candidates: Vec<(usize, usize)> = row_steps
         .iter()
         .enumerate()
         .filter_map(|(at, step)| {
@@ -548,6 +556,9 @@ pub fn settings_sidebar_rows(ix: &Index<'_>, page_offset: usize) -> Found<Sideba
             })??;
             Some((target, usize::try_from(offset).ok()?))
         })
+        .collect();
+    let (click_vtable, click_offset) = candidates
+        .into_iter()
         .next_back()
         .ok_or("Log Out's row stores no click vtable")?;
     if click_offset < 8 || click_offset + 8 > entry_size {
