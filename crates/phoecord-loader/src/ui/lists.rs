@@ -14,10 +14,15 @@
 //! What can be done there: reorder, in both lists. Adding is not: a DM row for a channel the
 //! client dropped (a closed DM) is drawn empty and opens nothing, and a second rail entry for a
 //! server flickers and opens nothing (live runs 9 and 12). Decorations: a pin after the name of a
-//! pinned DM ([`dm_mark`]); the DM row's state holds its
-//! channel id ([`DM_ROW_STATE`]).
+//! pinned DM ([`dm_mark`]), or with PinDMs' categories drawn, each category's header above its
+//! first DM ([`dm_header`]) and the DMs of a collapsed one left out; the DM row's state holds its
+//! channel id ([`DM_ROW_STATE`]). Since a row cannot be added, a header is part of its first DM's
+//! row, and it sits under the client's own "Direct Messages" header, not above it as Vencord's.
 //!
 //! A plugin counts when it was on at start ([`On`]); PinDMs' pins are read live.
+
+use crate::ui::kit::{Node, Press, Size, Surface, Tone};
+use phoecord_plugins::pin_dms::Header;
 
 /// The size of one rail item, as the clone is passed it.
 pub const RAIL_ITEM: usize = 0x48;
@@ -36,6 +41,55 @@ pub const DM_ROW_STATE: usize = 0x1b0;
 pub struct On {
     pub pin_dms: bool,
     pub better_folders: bool,
+}
+
+/// What a click on a category's header does, as its key less the headers' base: the category's
+/// index times [`HEADER_KEYS`], plus one of these.
+pub const KEY_TOGGLE: usize = 0;
+/// Opens the category's dialog.
+pub const KEY_EDIT: usize = 1;
+/// How many keys each header takes.
+pub const HEADER_KEYS: usize = 2;
+
+/// The header of the category at `index`, Vencord's section header: its name in its colour with
+/// the chevron (a click collapses or opens it), then an edit mark (a click opens the category's
+/// dialog, Vencord's "Edit Category").
+pub fn dm_header(index: usize, header: &Header) -> Node {
+    let chevron = if header.collapsed {
+        "\u{25b8}"
+    } else {
+        "\u{25be}"
+    };
+    let toggle = Press {
+        id: format!("phoecord-dm-head-{index}"),
+        key: index * HEADER_KEYS + KEY_TOGGLE,
+    };
+    let edit = Press {
+        id: format!("phoecord-dm-head-{index}-edit"),
+        key: index * HEADER_KEYS + KEY_EDIT,
+    };
+    Node::row(
+        6.0,
+        vec![
+            Node::stack(
+                crate::ui::kit::Axis::Row,
+                4.0,
+                vec![
+                    Node::text(header.name.clone(), Tone::Rgb(header.color), Size::Caption),
+                    Node::text(chevron, Tone::Muted, Size::Caption),
+                ],
+            )
+            .press(toggle),
+            Node::text("\u{270e}", Tone::Muted, Size::Caption).press(edit),
+        ],
+    )
+    .surface(Surface::Inset)
+    .fill()
+}
+
+/// The category index and action of a header click's key (less the headers' base).
+pub fn header_click(key: usize) -> (usize, usize) {
+    (key / HEADER_KEYS, key % HEADER_KEYS)
 }
 
 /// What one rail item is: a server (first word all ones) or a folder.
@@ -194,6 +248,34 @@ mod tests {
         assert_eq!(rail_order(&items[..RAIL_ITEM + 1], BOTH), None);
         assert_eq!(rail_order(&[folder(2), server(1)].concat(), BOTH), None);
         assert_eq!(rail_order(&[], BOTH), None);
+    }
+
+    #[test]
+    fn a_category_header_names_it_in_its_colour_with_two_clicks() {
+        let header = Header {
+            name: "Work".into(),
+            color: 0x5865F2,
+            collapsed: false,
+        };
+        let node = dm_header(3, &header);
+        assert_eq!(node.texts(), ["Work", "\u{25be}", "\u{270e}"]);
+        let keys: Vec<usize> = node.presses().iter().map(|p| p.key).collect();
+        assert_eq!(
+            keys,
+            [3 * HEADER_KEYS + KEY_TOGGLE, 3 * HEADER_KEYS + KEY_EDIT]
+        );
+        assert_eq!(header_click(keys[0]), (3, KEY_TOGGLE));
+        assert_eq!(header_click(keys[1]), (3, KEY_EDIT));
+        let ids: Vec<&str> = node.presses().iter().map(|p| p.id.as_str()).collect();
+        assert_ne!(ids[0], ids[1], "every clickable box has an id of its own");
+        let closed = dm_header(
+            0,
+            &Header {
+                collapsed: true,
+                ..header
+            },
+        );
+        assert_eq!(closed.texts()[1], "\u{25b8}");
     }
 
     #[test]
