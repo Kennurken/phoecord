@@ -8,6 +8,8 @@ mod detach;
 mod dev;
 mod early_access;
 mod help;
+#[cfg(target_os = "linux")]
+mod linux_launch;
 mod log;
 mod phoenix_release;
 mod selftest;
@@ -732,8 +734,7 @@ async fn run(
         let started = Instant::now();
         // This proxy serves the Phoenix it started: it stops when that Phoenix ends, however it
         // ends (closed, crashed, killed in Task Manager), like a launch of an Electron client.
-        let exited =
-            tokio::task::spawn_blocking(move || phoecord_installer::phoenix::wait_exit(pid));
+        let exited = tokio::task::spawn_blocking(move || wait_exit(pid));
         tokio::select! {
             r = &mut server => return r?,
             _ = interrupted() => return Ok(()),
@@ -801,10 +802,19 @@ async fn run(
 /// already gone cannot be waited for, which is the same thing. The pause lets its single-instance
 /// lock, and the proxy of its own launch, go too.
 fn wait_for_old_client(pid: u32) {
-    if let Err(e) = phoecord_installer::phoenix::wait_exit(pid) {
+    if let Err(e) = wait_exit(pid) {
         tracing::debug!("not waiting for process {pid}: {e:#}");
     }
     std::thread::sleep(Duration::from_secs(2));
+}
+
+/// Blocks until the Phoenix process `pid` ends: through its handle on Windows, as our child or
+/// through `/proc` on Linux.
+fn wait_exit(pid: u32) -> Result<u32> {
+    #[cfg(target_os = "linux")]
+    return linux_launch::wait_exit(pid);
+    #[cfg(not(target_os = "linux"))]
+    phoecord_installer::phoenix::wait_exit(pid)
 }
 
 /// Ctrl+C. Without a console (started by the installer window) there is no Ctrl+C to wait for and
@@ -984,6 +994,7 @@ fn build_env(build: Option<&str>, data: Option<&Path>) -> Vec<(String, String)> 
 }
 
 /// The start of the Phoenix in `client`: gate-only, or the transport [`phoenix::choose`] picks.
+#[cfg(not(target_os = "linux"))]
 fn phoenix_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1060,6 +1071,131 @@ fn phoenix_start(
     )
 }
 
+/// The start of the Phoenix in `client` on Linux (3.4.3): the loader preloaded with the transport
+/// [`linux_launch::mode`] picks, gate-only when asked, a plain proxy start without the loader.
+#[cfg(target_os = "linux")]
+fn phoenix_start(
+    l: &Launch,
+    asked: Option<bool>,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+    listen: &str,
+    paths: &Paths,
+    l10n: &Localizer,
+) -> Result<ClientStart> {
+    use phoecord_proxy::config::GateOnly;
+    let env = phoecord_installer::system::Env::system()?;
+    let loader = linux_launch::loader_path(&env.proxy_exe);
+    let has_loader = loader.is_file();
+    let also = if l.also_inject.is_empty() {
+        &cfg.phoenix.also_inject
+    } else {
+        &l.also_inject
+    };
+    if let Some(missing) = also.iter().find(|p| !p.is_file()) {
+        anyhow::bail!(tf(
+            l10n,
+            "cli-err-also-inject-missing",
+            &[("path", &missing.display().to_string())]
+        ));
+    }
+    let gate_only = match (asked, cfg.phoenix.gate_only) {
+        (Some(on), _) => on,
+        _ if phoecord_loader::choice::gate_only_from_env() => true,
+        (None, GateOnly::On) => true,
+        // `auto` checks the build with PE-only code: a full start on Linux.
+        (None, GateOnly::Off | GateOnly::Auto) => false,
+    };
+    if gate_only {
+        println!("{}", l10n.t("cli-phoenix-gate-only"));
+        if !has_loader {
+            anyhow::bail!(tf(
+                l10n,
+                "cli-err-in-process-no-loader",
+                &[("path", &loader.display().to_string())]
+            ));
+        }
+        return Ok(ClientStart::InProcess(linux_launch::gate_only(
+            client, &loader, also,
+        )));
+    }
+    let requested = l.transport.unwrap_or(cfg.phoenix.transport);
+    let Some(mode) = linux_launch::mode(requested, has_loader) else {
+        anyhow::bail!(tf(
+            l10n,
+            "cli-err-in-process-no-loader",
+            &[("path", &loader.display().to_string())]
+        ));
+    };
+    if !has_loader {
+        println!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-linux-no-loader",
+                &[("path", &loader.display().to_string())]
+            )
+        );
+        return Ok(ClientStart::Command(
+            phoecord_installer::launch::client_command(client, listen),
+        ));
+    }
+    warm_linux_locators(client, paths, l10n);
+    let in_process = mode == phoecord_loader::choice::Mode::InProcess;
+    println!(
+        "{}",
+        l10n.t(if in_process {
+            "cli-phoenix-linux-in-process"
+        } else {
+            "cli-phoenix-linux-proxy"
+        })
+    );
+    let cache = paths.data.join(phoecord_installer::phoenix::CACHE_FILE);
+    let proxy = (!in_process).then_some(listen);
+    let start = linux_launch::full(client, mode, &loader, proxy, &cache, also)
+        .context("no loader to preload")?;
+    Ok(if in_process {
+        ClientStart::InProcess(start)
+    } else {
+        ClientStart::Injected(start)
+    })
+}
+
+/// Runs the structural locators on the client's ELF before it starts, when this build has no
+/// cached result yet, so the loader's constructor finds its targets (as `warm_structural` does on
+/// Windows). Seconds the first time; a failure is a line and the start goes on.
+#[cfg(target_os = "linux")]
+fn warm_linux_locators(
+    client: &phoecord_installer::discover::Client,
+    paths: &Paths,
+    l10n: &Localizer,
+) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use phoecord_loader::linux::locate;
+        let Some(elf) = locate::elf_exe(&client.exe, &client.root) else {
+            return;
+        };
+        let cache = locate::cache_path(&paths.data);
+        match locate::cached_or_located(Some(&cache), &elf) {
+            Ok((_, targets, _)) => println!(
+                "{}",
+                l10n.t(if targets.core_found() {
+                    "cli-phoenix-structural-ready"
+                } else {
+                    "cli-phoenix-structural-partial"
+                })
+            ),
+            Err(why) => eprintln!(
+                "{}",
+                tf(l10n, "cli-phoenix-linux-locate-failed", &[("why", &why)])
+            ),
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (client, paths, l10n);
+}
+
 /// Before a Phoenix 0.x build starts, puts back the account files a Discord 2.0.x build moved
 /// from `%LOCALAPPDATA%\DiscordPhoenix` to `%APPDATA%\DiscordPhoenix` (2.4.30): without them
 /// 0.1.0.2498 starts signed out. A failure is printed and the launch goes on.
@@ -1101,6 +1237,7 @@ fn restore_moved_data(client: &phoecord_installer::discover::Client, l10n: &Loca
 /// else, when `--gate-only`, a gate-only start before this one (Phoenix's own restart passes
 /// [`phoecord_loader::choice::ENV_GATE_ONLY`] on), `[phoenix] gate_only = "on"`, or `"auto"` on a
 /// build no signature table names. `None`: a full start. `--full` and `"off"` never go gate-only.
+#[cfg(not(target_os = "linux"))]
 fn gate_only_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1183,6 +1320,7 @@ fn apply_staged_build(data: &Path, app: &Path, l10n: &Localizer) -> bool {
 }
 
 /// The line `launch` prints about Phoenix's transport.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> String {
     use phoecord_installer::phoenix::Why;
     let why = match &c.why {
@@ -1215,6 +1353,7 @@ fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> Str
 }
 
 /// Why `--transport in-process` cannot run here, in words.
+#[cfg(not(target_os = "linux"))]
 fn unavailable_line(l10n: &Localizer, e: &phoecord_installer::phoenix::Unavailable) -> String {
     use phoecord_installer::phoenix::Why;
     match &e.0 {
@@ -1230,8 +1369,12 @@ fn unavailable_line(l10n: &Localizer, e: &phoecord_installer::phoenix::Unavailab
 /// Start Phoenix with the loader injected (`phoecord_loader::inject`, 2.1.7).
 /// Starts Phoenix with the loader injected; returns its process id.
 fn start_injected(s: &phoecord_installer::phoenix::Injected, l10n: &Localizer) -> Result<u32> {
-    let pid =
-        phoecord_installer::phoenix::spawn(s).with_context(|| l10n.t("cli-err-start-discord"))?;
+    // Linux (3.4.3): the loader is preloaded, not injected.
+    #[cfg(target_os = "linux")]
+    let spawned = linux_launch::spawn(s);
+    #[cfg(not(target_os = "linux"))]
+    let spawned = phoecord_installer::phoenix::spawn(s);
+    let pid = spawned.with_context(|| l10n.t("cli-err-start-discord"))?;
     println!(
         "{}",
         tf(
