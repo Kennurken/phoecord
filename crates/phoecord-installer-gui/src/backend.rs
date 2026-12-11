@@ -889,11 +889,24 @@ mod tests {
         let s = read_status(&m);
         assert!(s.installed);
         assert_eq!(s.trusted, Some(true));
-        assert!(
-            s.clients
-                .iter()
-                .all(|c| !s.is_client_on(c) || c.client.channel == Channel::Canary)
-        );
+        if env.os == phoecord_installer::system::Os::MacOs {
+            // macOS has no per-install shortcut and install records no target: PhoeCord starts
+            // every client through the proxy, so once installed they are all on.
+            assert!(s.clients.iter().all(|c| s.is_client_on(c)));
+        } else {
+            // Windows and Linux: only the install made for Canary has its shortcut.
+            assert!(
+                s.clients
+                    .iter()
+                    .all(|c| !s.is_client_on(c) || c.client.channel == Channel::Canary)
+            );
+            assert!(
+                s.clients
+                    .iter()
+                    .any(|c| c.client.channel == Channel::Canary && s.is_client_on(c))
+                    || !s.clients.iter().any(|c| c.client.channel == Channel::Canary)
+            );
+        }
         assert!(!s.needs_repair());
         let r = phoecord_installer::uninstall::uninstall_all(&env, sys.as_ref()).unwrap();
         assert!(r.is_clean());
