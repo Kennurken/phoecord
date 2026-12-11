@@ -166,6 +166,10 @@ pub enum Msg {
         guild: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<u64>,
+        /// What the proxy fetched of a server the gateway never carried (`id`, `owner_id`,
+        /// `roles`), for the names model; an older proxy sends none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<Value>,
     },
     /// Ask for the profile answer of a user the client got: on the proxy transport only the
     /// proxy sees it, and the loader's profile sections are made from it.

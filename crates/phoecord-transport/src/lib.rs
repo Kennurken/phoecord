@@ -386,12 +386,7 @@ impl Engine {
     fn log_ready_servers(&self, d: &Val) {
         let (ready, unavailable) = full_ready::ready_guilds(d);
         let missing = self.missing_guilds();
-        let ids = |v: &[u64]| {
-            v.iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let ids = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
         let cached = self.shared.account.lock().unwrap().cached_guilds.len();
         tracing::info!(
             "READY: {} server(s) [{}], {} unavailable [{}]; the client's IDENTIFY held {cached}; \
@@ -602,6 +597,20 @@ mod tests {
         off.set_enabled("message_logger", true).unwrap();
         e.apply(off);
         assert!(e.chain.enabled_ids().is_empty(), "a switch-off is followed");
+    }
+
+    #[test]
+    fn a_cached_server_ready_left_out_is_missing_until_its_guild_create() {
+        let e = engine();
+        let j = |s: &str| Val::from_json(serde_json::from_str(s).unwrap());
+        let mut identify = j(r#"{"op":2,"d":{"client_state":{"guild_versions":{"1":5,"2":9}}}}"#);
+        e.on_send(&mut identify);
+        e.on_dispatch(j(
+            r#"{"op":0,"t":"READY","d":{"user":{"id":"9"},"guilds":[{"id":"1"}]}}"#,
+        ));
+        assert_eq!(e.missing_guilds(), vec![2]);
+        e.learn("GUILD_CREATE", j(r#"{"id":"2","owner_id":"9","roles":[]}"#));
+        assert!(e.missing_guilds().is_empty());
     }
 
     #[test]

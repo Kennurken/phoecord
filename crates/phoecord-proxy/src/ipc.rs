@@ -46,6 +46,11 @@ pub trait UiHost: Send + Sync {
     fn guild_owner(&self, _guild: u64) -> Option<u64> {
         None
     }
+    /// What the proxy fetched of a server the gateway never carried: `id`, `owner_id` and `roles`
+    /// (the part the loader's names model reads). Already asked for by [`UiHost::guild_owner`].
+    fn guild_data(&self, _guild: u64) -> Option<phoecord_core::Val> {
+        None
+    }
     /// What the user did with a window of one of the proxy's plugins.
     fn modal_event(&self, _plugin: &str, _event: phoecord_core::UiEvent<'_>) -> Result<(), String> {
         Err("no plugin chain here".into())
@@ -254,7 +259,18 @@ pub fn serve_connection<R: BufRead, W: Write>(
             }
             Msg::OwnerGet { id, guild } => {
                 let owner = UI.get().and_then(|ui| ui.guild_owner(guild));
-                if let Err(e) = reply_to(&mut writer, &Msg::OwnerValue { id, guild, owner }) {
+                let data = UI
+                    .get()
+                    .and_then(|ui| ui.guild_data(guild))
+                    .map(|v| v.to_json())
+                    .filter(|v| v.to_string().len() < phoecord_loader::ipc::MAX_LINE / 2);
+                let reply = Msg::OwnerValue {
+                    id,
+                    guild,
+                    owner,
+                    data,
+                };
+                if let Err(e) = reply_to(&mut writer, &reply) {
                     break format!("write failed: {e}");
                 }
             }

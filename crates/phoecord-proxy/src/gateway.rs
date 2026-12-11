@@ -213,6 +213,9 @@ where
                         app.stats.decoded.fetch_add(1, Ordering::Relaxed);
                         app.record(codec, &v);
                         let d = app.on_dispatch(v);
+                        if name.as_deref() == Some("READY") && !app.engine.missing_guilds().is_empty() {
+                            app.complete_missing_guilds();
+                        }
                         t.chain = lap(&mut at);
                         sends = d.sends;
                         let out = if d.drop {

@@ -88,6 +88,9 @@ pub struct Proxy {
     pub force_decode: bool,
     /// Set by `phoecord dev record-fixtures` only (see [`Proxy::record_into`]).
     recorder: std::sync::OnceLock<record::Recorder>,
+    /// Servers the gateway never carried that were fetched over REST ([`Proxy::complete_guild`]):
+    /// each is asked once, and the answer (`None` when it failed) is kept.
+    completed: std::sync::Mutex<std::collections::HashMap<u64, Option<Val>>>,
     pub stats: Stats,
     /// The dev console's token for this start (also in `dev-token` in the data folder).
     pub dev_token: String,
@@ -142,6 +145,7 @@ impl Proxy {
             package_watcher: std::sync::Mutex::new(None),
             force_decode,
             recorder: std::sync::OnceLock::new(),
+            completed: std::sync::Mutex::new(std::collections::HashMap::new()),
             stats: Stats::default(),
             dev_token,
         }))
@@ -382,6 +386,98 @@ impl Proxy {
     }
 }
 
+/// Asks Discord for `route` as the client's own session; the JSON body of a 2xx answer.
+fn rest_body(net: &Net, guild: u64, route: &str) -> Option<Val> {
+    match net.rest("GET", route, None, None) {
+        Ok(answer) if (200..300).contains(&answer.status) => answer.body,
+        Ok(answer) => {
+            tracing::info!(
+                "server {guild}: GET {route} answered {} (nothing learnt from it)",
+                answer.status
+            );
+            None
+        }
+        Err(e) => {
+            tracing::info!("server {guild}: GET {route} failed: {e}");
+            None
+        }
+    }
+}
+
+impl Proxy {
+    /// A server the gateway never carried (the client holds it in its cache, but `READY` left it
+    /// out and no `GUILD_CREATE` came): fetches it over REST (`/guilds/{id}`, `/guilds/{id}/channels`,
+    /// and the account's own member) and lets the plugins learn it as a `GUILD_CREATE`, so
+    /// PermissionsViewer, the menu gate (channel types) and the names model know it like any other.
+    /// Asked once per server; the answer is what the loader's names model needs (`id`,
+    /// `owner_id`, `roles`), `None` when Discord did not give the server.
+    pub fn complete_guild(&self, guild: u64) -> Option<Val> {
+        if let Some(done) = self.completed.lock().ok()?.get(&guild) {
+            return done.clone();
+        }
+        let done = self.fetch_guild(guild);
+        if let Ok(mut all) = self.completed.lock() {
+            all.insert(guild, done.clone());
+        }
+        done
+    }
+
+    fn fetch_guild(&self, guild: u64) -> Option<Val> {
+        let mut d = rest_body(&self.net, guild, &format!("/guilds/{guild}"))?;
+        d.get("id")?;
+        let channels = rest_body(&self.net, guild, &format!("/guilds/{guild}/channels"));
+        let me = rest_body(
+            &self.net,
+            guild,
+            &format!("/users/@me/guilds/{guild}/member"),
+        );
+        let channel_count = channels.as_ref().map_or(0, |c| c.as_list().len());
+        if let Some(channels) = channels {
+            d.set("channels", channels);
+        }
+        d.set("members", Val::List(me.clone().into_iter().collect()));
+        let (owner, roles) = (
+            d.id_at(&["owner_id"]),
+            d.get("roles").map(|r| r.as_list().len()),
+        );
+        let mut short = Val::map();
+        short.set("id", Val::Str(guild.to_string()));
+        if let Some(owner) = owner {
+            short.set("owner_id", Val::Str(owner.to_string()));
+        }
+        if let Some(roles) = d.get("roles") {
+            short.set("roles", roles.clone());
+        }
+        self.engine.learn("GUILD_CREATE", d);
+        tracing::info!(
+            "server {guild}: not in the gateway, fetched over REST: owner {}, {} role(s), \
+             {channel_count} channel(s), own member {}; the plugins learnt it",
+            if owner.is_some() { "yes" } else { "NO" },
+            roles.unwrap_or(0),
+            if me.is_some() { "yes" } else { "NO" },
+        );
+        Some(short)
+    }
+
+    /// After a `READY`: the servers the client's cache held that neither it nor a `GUILD_CREATE`
+    /// within a few seconds carried are fetched ([`Proxy::complete_guild`]).
+    pub fn complete_missing_guilds(self: &Arc<Proxy>) {
+        let proxy = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            // A `GUILD_CREATE` after `READY` is the gateway's own answer: asked again here.
+            for guild in proxy.engine.missing_guilds() {
+                // A new `READY` reset the plugins' models: learn the server again.
+                if let Ok(mut done) = proxy.completed.lock() {
+                    done.remove(&guild);
+                }
+                let p = proxy.clone();
+                let _ = tokio::task::spawn_blocking(move || p.complete_guild(guild)).await;
+            }
+        });
+    }
+}
+
 /// Whether a chat bar switch is on: its plugin runs here, so the loader can only be told.
 fn switch_state(plugin: &str, entry: &str) -> Option<bool> {
     use phoecord_plugins::{
@@ -406,28 +502,17 @@ impl ipc::UiHost for Proxy {
         if let Some(owner) = names.owner(guild) {
             return Some(owner);
         }
-        // The gateway never told: ask Discord as the client's own session.
-        let route = format!("/guilds/{guild}");
-        let answer = self.net.rest("GET", &route, None, None).ok()?;
-        if !(200..300).contains(&answer.status) {
-            tracing::info!(
-                "owner of server {guild}: GET {route} answered {}",
-                answer.status
-            );
-            return None;
+        // The gateway never told: fetch the whole server as the client's own session.
+        let short = self.complete_guild(guild)?;
+        let owner = short.id_at(&["owner_id"]);
+        if owner.is_some() {
+            names.set_owner(guild, owner?);
         }
-        let body = answer.body?;
-        names.observe_rest("GET", &route, &body);
-        let owner = names.owner(guild);
-        tracing::info!(
-            "owner of server {guild}: not in the gateway, asked Discord: {}",
-            if owner.is_some() {
-                "found"
-            } else {
-                "no owner_id in the answer"
-            }
-        );
         owner
+    }
+
+    fn guild_data(&self, guild: u64) -> Option<Val> {
+        self.complete_guild(guild)
     }
 
     fn menu_items(&self) -> Vec<phoecord_loader::ipc::MenuItem> {

@@ -51,8 +51,15 @@ fn ask(guild: u64) {
             .and_then(|name| crate::pipe::request(&name, &Msg::OwnerGet { id: 1, guild }));
         match answer {
             Ok(Msg::OwnerValue {
-                owner: Some(owner), ..
+                owner: Some(owner),
+                data,
+                ..
             }) => {
+                if let Some(data) = data {
+                    // Roles and owner as a server object: the names model reads it as it reads
+                    // a `GUILD_UPDATE`.
+                    shared_names().observe("GUILD_UPDATE", &phoecord_core::Val::from_json(data));
+                }
                 shared_names().set_owner(guild, owner);
                 log(&format!("owner of server {guild}: learnt from the proxy"));
                 return;
