@@ -99,6 +99,7 @@ pub const KNOWN: &[&str] = &[
     "client_theme",
     "no_mosaic",
     "call_timer",
+    "pin_dms",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
@@ -867,6 +868,13 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-hide-with-spotify",
             ),
         ],
+        // Read by the loader at start: whether the DM list draws the categories' headers.
+        "pin_dms" => vec![SettingSpec::new(
+            crate::pin_dms::SETTING_HEADERS,
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-category-headers",
+        )],
         "call_timer" => vec![SettingSpec::choice(
             "format",
             vec![Val::Int(0), Val::Int(1)],

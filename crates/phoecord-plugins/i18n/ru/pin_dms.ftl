@@ -1,5 +1,28 @@
-# PinDMs (2.3.19): пункты меню.
-menu-pin-dm = Закрепить ЛС
-menu-unpin-dm = Открепить ЛС
+# PinDMs (2.3.19): пункты меню. Подменю в меню ЛС пока нет (2.4.33), поэтому подменю Vencord
+# «Pin DMs» плоское: каждая строка начинается с «Закрепить ЛС ›».
+menu-pin-dms = Закрепить ЛС
+menu-pin-dm-new = Закрепить ЛС › Новая категория
+# Строка категории: дальше идёт название категории.
+menu-pin-dm-to = Закрепить ЛС ›
+menu-unpin-dm = Закрепить ЛС › Открепить ЛС
+menu-edit-category = Закрепить ЛС › Изменить категорию
+# Клики по заголовку категории в списке ЛС; в меню не показываются.
+menu-collapse-category = Свернуть категорию
+menu-expand-category = Развернуть категорию
 pin-dms-not-a-dm = Откройте это меню в личных сообщениях, чтобы закрепить их.
 pin-dms-not-a-dm-unpin = Откройте это меню в личных сообщениях, чтобы открепить их.
+# Категории.
+pin-dms-category-name = Категория { $n }
+pin-dms-new-category = Новая категория
+pin-dms-edit-category = Изменить категорию
+pin-dms-dialog-now = Сейчас: { $name }, цвет { $color }. Пустое поле оставляет как есть.
+pin-dms-field-name = Название категории
+pin-dms-field-color = Цвет (hex, например #5865F2)
+pin-dms-swatches = Несколько цветов: { $colors }
+pin-dms-save = Сохранить
+pin-dms-move-up = Выше
+pin-dms-move-down = Ниже
+pin-dms-delete-category = Удалить категорию
+pin-dms-cancel = Отмена
+pin-dms-bad-color = «{ $color }» - не цвет; напишите его в hex, например #5865F2. Цвет оставлен прежним.
+setting-category-headers = Заголовки категорий в списке ЛС (клик сворачивает категорию; после перезапуска)
