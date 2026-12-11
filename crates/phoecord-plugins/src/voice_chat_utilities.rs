@@ -224,6 +224,28 @@ pub fn is_voice_channel(id: u64) -> bool {
         .is_none_or(|c| VOICE_KINDS.contains(&c.kind))
 }
 
+/// The channels known not to be voice or stage channels: the ones [`is_voice_channel`] says no
+/// to, which the loader's copy of the menu gate holds.
+pub fn non_voice_channels() -> Vec<u64> {
+    shared_guilds()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .channels()
+        .filter(|c| !VOICE_KINDS.contains(&c.kind))
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Gateway events that change which channels are known and of which kind.
+const CHANNEL_EVENTS: &[&str] = &[
+    "READY",
+    "GUILD_CREATE",
+    "GUILD_DELETE",
+    "CHANNEL_CREATE",
+    "CHANNEL_UPDATE",
+    "CHANNEL_DELETE",
+];
+
 impl State {
     fn guild_of(&self, host: &dyn Host, channel: u64) -> Option<u64> {
         host.channel_guild(channel)
@@ -701,6 +723,9 @@ impl Plugin for VoiceChatUtilities {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .observe(name, d);
+                    if is_one_of(name, CHANNEL_EVENTS) {
+                        crate::menu_gate::changed();
+                    }
                 }
                 if is_one_of(name, VoiceStates::EVENTS) {
                     st.voice.observe(name, d);

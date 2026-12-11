@@ -209,6 +209,10 @@ impl Guilds {
     pub fn channel(&self, id: u64) -> Option<&Channel> {
         self.channels.get(&id)
     }
+    /// Every channel known, in no particular order.
+    pub fn channels(&self) -> impl Iterator<Item = &Channel> {
+        self.channels.values()
+    }
     /// All guilds, sorted by name.
     pub fn guilds(&self) -> Vec<&Guild> {
         let mut v: Vec<_> = self.guilds.values().collect();

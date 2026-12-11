@@ -363,10 +363,20 @@ impl Marks {
         candidates.into_iter().find(|&id| !self.is_deleted(id))
     }
 
+    /// Every marked message, the one set longest ago first: what the loader's copy of the menu
+    /// gate holds.
+    pub fn ids(&self) -> Vec<u64> {
+        self.lock().order.iter().copied().collect()
+    }
+
     fn remove(&self, id: u64) -> Option<Mark> {
-        let mut map = self.lock();
-        let mark = map.items.remove(&id)?;
-        map.order.retain(|&known| known != id);
+        let mark = {
+            let mut map = self.lock();
+            let mark = map.items.remove(&id)?;
+            map.order.retain(|&known| known != id);
+            mark
+        };
+        crate::menu_gate::changed();
         Some(mark)
     }
 
@@ -383,6 +393,8 @@ impl Marks {
             };
             map.items.remove(&oldest);
         }
+        drop(map);
+        crate::menu_gate::changed();
     }
 }
 

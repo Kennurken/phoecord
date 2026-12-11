@@ -50,6 +50,8 @@ impl VoiceIds {
             {
                 g.0.remove(&old);
             }
+            drop(g);
+            crate::menu_gate::changed();
         }
     }
 
@@ -57,7 +59,15 @@ impl VoiceIds {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.0.remove(&id) {
             g.1.retain(|i| *i != id);
+            drop(g);
+            crate::menu_gate::changed();
         }
+    }
+
+    /// Every voice message kept, oldest first: what the loader's copy of the menu gate holds.
+    pub fn ids(&self) -> Vec<u64> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.1.iter().copied().collect()
     }
 
     /// Whether `id` is a voice message that was seen.
