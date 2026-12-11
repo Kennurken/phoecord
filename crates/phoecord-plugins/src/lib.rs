@@ -1708,6 +1708,87 @@ mod tests {
         }
     }
 
+    /// A plugin that wants a gateway dispatch must say it wants the gateway: the proxy decodes
+    /// the gateway only when an enabled plugin does, so otherwise it never sees the dispatch
+    /// whenever it is the only such plugin on (PermissionsViewer on a fresh config had no
+    /// servers at all).
+    #[test]
+    fn plugins_that_want_a_dispatch_want_the_gateway() {
+        const DISPATCHES: &[&str] = &[
+            "READY",
+            "READY_SUPPLEMENTAL",
+            "SESSIONS_REPLACE",
+            "CALL_CREATE",
+            "CALL_DELETE",
+            "CHANNEL_CREATE",
+            "CHANNEL_UPDATE",
+            "CHANNEL_DELETE",
+            "CHANNEL_RECIPIENT_ADD",
+            "CHANNEL_RECIPIENT_REMOVE",
+            "GUILD_CREATE",
+            "GUILD_UPDATE",
+            "GUILD_DELETE",
+            "GUILD_EMOJIS_UPDATE",
+            "GUILD_STICKERS_UPDATE",
+            "GUILD_JOIN_REQUEST_UPDATE",
+            "GUILD_MEMBER_ADD",
+            "GUILD_MEMBER_UPDATE",
+            "GUILD_MEMBER_REMOVE",
+            "GUILD_MEMBER_LIST_UPDATE",
+            "GUILD_MEMBERS_CHUNK",
+            "GUILD_ROLE_CREATE",
+            "GUILD_ROLE_UPDATE",
+            "GUILD_ROLE_DELETE",
+            "MESSAGE_CREATE",
+            "MESSAGE_UPDATE",
+            "MESSAGE_DELETE",
+            "MESSAGE_DELETE_BULK",
+            "MESSAGE_ACK",
+            "MESSAGE_REACTION_ADD",
+            "MESSAGE_REACTION_REMOVE",
+            "MESSAGE_REACTION_REMOVE_ALL",
+            "MESSAGE_REACTION_REMOVE_EMOJI",
+            "PRESENCE_UPDATE",
+            "PRESENCES_REPLACE",
+            "RELATIONSHIP_ADD",
+            "RELATIONSHIP_UPDATE",
+            "RELATIONSHIP_REMOVE",
+            "STREAM_CREATE",
+            "STREAM_UPDATE",
+            "STREAM_DELETE",
+            "THREAD_CREATE",
+            "THREAD_UPDATE",
+            "THREAD_DELETE",
+            "THREAD_LIST_SYNC",
+            "THREAD_MEMBERS_UPDATE",
+            "TYPING_START",
+            "USER_UPDATE",
+            "USER_GUILD_SETTINGS_UPDATE",
+            "USER_SETTINGS_PROTO_UPDATE",
+            "VOICE_STATE_UPDATE",
+            "VOICE_STATE_UPDATE_BATCH",
+        ];
+        let mut deaf = Vec::new();
+        for p in super::builtin() {
+            if p.wants_gateway() {
+                continue;
+            }
+            let wanted: Vec<&str> = DISPATCHES
+                .iter()
+                .copied()
+                .filter(|&name| p.wants(&phoecord_core::EventKind::Dispatch { name }))
+                .collect();
+            if !wanted.is_empty() {
+                deaf.push(format!("{} ({})", p.manifest().id, wanted.join(", ")));
+            }
+        }
+        assert!(
+            deaf.is_empty(),
+            "want dispatches but not the gateway: {}",
+            deaf.join("; ")
+        );
+    }
+
     #[test]
     fn ids_are_unique() {
         let mut ids: Vec<_> = super::builtin()
