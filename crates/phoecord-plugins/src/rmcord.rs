@@ -1136,11 +1136,24 @@ fn step(host: &mut dyn Host, st: &mut State) {
                     return;
                 }
                 if r.status == Some(400) && code == Some(50083) {
-                    if job.unarchived.insert(channel) && unarchive(host, job, channel) {
-                        // The same message again, now that the thread is open.
-                        let delay = job.delays.delete;
-                        again(host, job, delay);
-                        return;
+                    if job.unarchived.insert(channel) {
+                        match unarchive(host, job, channel) {
+                            Opened::Yes => {
+                                // The same message again, now that the thread is open.
+                                let delay = job.delays.delete;
+                                again(host, job, delay);
+                                return;
+                            }
+                            Opened::Limited(wait) => {
+                                // Asked again after the wait, as a rate-limited delete is.
+                                job.unarchived.remove(&channel);
+                                job.delays.delete = job.delays.delete.max(wait);
+                                job.delays.since_throttle = 0;
+                                again(host, job, wait * 2.0);
+                                return;
+                            }
+                            Opened::No => {}
+                        }
                     }
                     let text = t(host, "rmcord-log-archived", &[]);
                     note(host, job, text);
@@ -1334,11 +1347,27 @@ fn search_limited(host: &mut dyn Host, job: &mut Job, r: &Resp) {
 
 /// Opens an archived thread again (`archived: false` needs only the right to send there, unless
 /// the thread is locked), so its messages can be deleted. Whether it opened.
-fn unarchive(host: &mut dyn Host, job: &mut Job, thread: u64) -> bool {
+fn unarchive(host: &mut dyn Host, job: &mut Job, thread: u64) -> Opened {
     let body = Val::Map(vec![(Val::Str("archived".into()), Val::Bool(false))]);
-    let ok = host
-        .rest("PATCH", &format!("/channels/{thread}"), Some(&body))
-        .is_ok_and(|r| (200..300).contains(&r.status));
+    let (status, retry_after) =
+        match host.rest("PATCH", &format!("/channels/{thread}"), Some(&body)) {
+            Ok(r) => (
+                r.status,
+                r.body
+                    .as_ref()
+                    .and_then(|b| b.get("retry_after"))
+                    .and_then(num),
+            ),
+            // A local refusal of the host's limiter is a 429, as for the other calls.
+            Err(e) => match retry_in(&e) {
+                Some(x) => (429, Some(x)),
+                None => (0, None),
+            },
+        };
+    if status == 429 {
+        return Opened::Limited(retry_after.filter(|x| *x > 0.0).unwrap_or(2.0) * 1000.0);
+    }
+    let ok = (200..300).contains(&status);
     let key = if ok {
         "rmcord-log-unarchived"
     } else {
@@ -1346,7 +1375,15 @@ fn unarchive(host: &mut dyn Host, job: &mut Job, thread: u64) -> bool {
     };
     let text = t(host, key, &[("id", &thread.to_string())]);
     note(host, job, text);
-    ok
+    if ok { Opened::Yes } else { Opened::No }
+}
+
+/// Whether an archived thread opened again.
+enum Opened {
+    Yes,
+    No,
+    /// Rate limited: try again after this many milliseconds.
+    Limited(f64),
 }
 
 /// A channel's search is done: in a server, its threads come next (listed once), else the next
@@ -2840,6 +2877,33 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("Opened archived thread 9 again"))
         );
+    }
+
+    #[test]
+    fn a_rate_limited_unarchive_is_asked_again_not_given_up() {
+        let p = plugin();
+        let mut h = host()
+            .answer_once("GET", &SEARCH[4..], 200, &page(&hit("100", "hi"), 1))
+            .answer("GET", &SEARCH[4..], 200, &page("", 0))
+            .answer_once(
+                "DELETE",
+                "/channels/9/messages/100",
+                400,
+                r#"{"code":50083}"#,
+            )
+            .answer_once(
+                "DELETE",
+                "/channels/9/messages/100",
+                400,
+                r#"{"code":50083}"#,
+            )
+            .answer("DELETE", "/channels/9/messages/100", 204, "null")
+            .answer_once("PATCH", "/channels/9", 429, r#"{"retry_after":1}"#)
+            .answer("PATCH", "/channels/9", 200, r#"{"id":"9"}"#);
+        run(&p, &mut h, &[("action", "start"), ("channels", "9")]);
+        drain(&p, &mut h, 30);
+        assert_eq!(deletes(&h).len(), 3);
+        assert!(status(&p, &mut h).contains("deleted 1 of 1, failed 0"));
     }
 
     #[test]

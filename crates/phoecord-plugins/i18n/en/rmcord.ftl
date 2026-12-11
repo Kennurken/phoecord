@@ -57,7 +57,7 @@ rmcord-log-failed = Not deleted in { $channel } ({ $when }), { $reason }: { $con
 
 # The channel menu entry and its windows
 menu-rmcord-delete = Delete My Messages
-rmcord-confirm = Delete all your messages in { $channel }? This cannot be undone.
+rmcord-confirm = Delete all your messages in { $channel } (and in its threads)? This cannot be undone.
 rmcord-window-delete = Delete
 rmcord-window-cancel = Cancel
 rmcord-window-stop = Stop

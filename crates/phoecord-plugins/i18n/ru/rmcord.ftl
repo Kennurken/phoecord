@@ -57,7 +57,7 @@ rmcord-log-failed = Не удалено в { $channel } ({ $when }), { $reason }
 
 # Пункт меню канала и его окна
 menu-rmcord-delete = Удалить мои сообщения
-rmcord-confirm = Удалить все ваши сообщения в { $channel }? Отменить это нельзя.
+rmcord-confirm = Удалить все ваши сообщения в { $channel } (и в его ветках)? Отменить это нельзя.
 rmcord-window-delete = Удалить
 rmcord-window-cancel = Отмена
 rmcord-window-stop = Остановить
