@@ -752,8 +752,6 @@ impl<M: Memory + Send + Sync + 'static> ProfileClient for PhoenixProfile<M> {
         // The setting a plugin's profile section also needs, on by default.
         let gate = match plugin {
             "user_voice_show" => Some("showInUserProfileModal"),
-            // BetterActivities' `userPopout` (P.70).
-            "better_activities" => Some("userPopout"),
             _ => None,
         };
         self.config.is_enabled(plugin)

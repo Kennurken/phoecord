@@ -30,6 +30,8 @@ Phoenix menus get their own icons and show only the entries that fit; the profil
 
 ### Removed
 
+- BetterActivities: the "Activities" section in a profile is gone, with its settings `userPopout` and `allActivitiesStyle`. Phoenix's own profile card already shows the activity, so the section only repeated it.
+
 - QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
 
 ## [0.10.2] - 2026-12-11

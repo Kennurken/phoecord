@@ -20,8 +20,9 @@
 //! activity gets the default icon. Traffic is never changed.
 //!
 //! Settings (`[plugins.better_activities]`): `memberList` (true), `iconSize` (15, 10 to 20),
-//! `specialFirst` (true), `renderGifs` (true), `userPopout` (true), `allActivitiesStyle`
-//! (`carousel` or `list`; the profile lists them either way). Not ported:
+//! `specialFirst` (true), `renderGifs` (true). Vencord's profile list (`userPopout`,
+//! `allActivitiesStyle`) is removed: Phoenix's own profile card already shows the activity, so
+//! the list only repeated it (owner, 2026-12-11). Not ported:
 //! `removeGameActivityStatus` (the client's own activity line has no hook) and the tooltips
 //! (`hideTooltip`; no hover on pinned icons).
 

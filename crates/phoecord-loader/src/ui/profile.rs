@@ -498,11 +498,6 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
             "phoenix-profile-pictures",
             picture_rows(&facts.pictures, ui),
         ),
-        (
-            "better_activities",
-            "phoenix-profile-activities",
-            activity_rows(&facts.activities, ui),
-        ),
     ]
     .into_iter()
     // PermissionsViewer and ShowHiddenThings have no section of their own on a profile: the
@@ -653,28 +648,6 @@ fn picture_rows(pictures: &[(Kind, String)], ui: Ui<'_>) -> Vec<Row> {
             text: ui(labels::picture(*kind), &[]),
             detail: None,
             action: Some(Action::OpenUrl(url.clone())),
-        })
-        .collect()
-}
-
-/// BetterActivities' profile list: "Playing X" over its details and state, one row each.
-fn activity_rows(activities: &[Activity], ui: Ui<'_>) -> Vec<Row> {
-    activities
-        .iter()
-        .map(|a| {
-            let text = match a.kind {
-                0 | 1 | 2 | 3 | 5 => ui(
-                    &format!("phoenix-activity-{}", a.kind),
-                    &[("name", &a.name)],
-                ),
-                _ => a.name.clone(),
-            };
-            let detail = [a.details.as_deref(), a.state.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            plain_row(text, (!detail.is_empty()).then_some(detail))
         })
         .collect()
 }
@@ -1065,7 +1038,6 @@ mod tests {
                 ("mutual_group_dms", "phoenix-profile-groups count=1"),
                 ("review_db", "phoenix-profile-reviews"),
                 ("view_icons", "phoenix-profile-pictures"),
-                ("better_activities", "phoenix-profile-activities"),
             ]
         );
         let rows: Vec<Vec<Row>> = out.into_iter().map(|s| s.rows).collect();
@@ -1099,11 +1071,6 @@ mod tests {
                     Some(Action::OpenUrl(
                         "https://cdn.discordapp.com/avatars/1/ab.png?size=4096".into()
                     ))
-                )],
-                vec![row(
-                    "phoenix-activity-0 name=Game",
-                    Some("Ranked · In a match"),
-                    None
                 )],
             ]
         );
@@ -1310,43 +1277,5 @@ mod tests {
             assert!(!all.contains("phoenix-"), "{lang}: {all}");
             assert!(!all.contains("{$"), "{lang}: {all}");
         }
-    }
-
-    #[test]
-    fn activities_read_as_the_client_says_them_with_details_under() {
-        let rows = activity_rows(
-            &[
-                Activity {
-                    kind: 2,
-                    name: "Spotify".into(),
-                    details: Some("Song".into()),
-                    state: Some("Artist".into()),
-                    ..Activity::default()
-                },
-                Activity {
-                    kind: 0,
-                    name: "Game".into(),
-                    ..Activity::default()
-                },
-                Activity {
-                    kind: 9,
-                    name: "Odd".into(),
-                    ..Activity::default()
-                },
-            ],
-            &keys,
-        );
-        assert_eq!(
-            rows,
-            [
-                row(
-                    "phoenix-activity-2 name=Spotify",
-                    Some("Song · Artist"),
-                    None
-                ),
-                row("phoenix-activity-0 name=Game", None, None),
-                row("Odd", None, None),
-            ]
-        );
     }
 }

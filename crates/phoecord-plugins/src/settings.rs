@@ -169,18 +169,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Bool(true),
                 "setting-ba-render-gifs",
             ),
-            SettingSpec::new(
-                "userPopout",
-                SettingKind::Bool,
-                Val::Bool(true),
-                "setting-ba-user-popout",
-            ),
-            SettingSpec::choice(
-                "allActivitiesStyle",
-                vec![Val::Str("carousel".into()), Val::Str("list".into())],
-                Val::Str("carousel".into()),
-                "setting-ba-style",
-            ),
         ],
         "auto_dnd_while_playing" => vec![SettingSpec::choice(
             "statusToSet",
