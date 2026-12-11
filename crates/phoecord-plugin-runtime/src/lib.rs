@@ -13,6 +13,34 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+/// A plugin run that takes this long is logged (through the host, under the plugin's name).
+pub const SLOW_PLUGIN: Duration = Duration::from_millis(5);
+
+/// An event kind for a log line; all-digit route segments (ids) are written as `{id}`.
+fn describe(kind: &EventKind) -> String {
+    let shape = |route: &str| {
+        route
+            .split('/')
+            .map(|s| {
+                if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+                    "{id}"
+                } else {
+                    s
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    match kind {
+        EventKind::RestRequest { method, route } => format!("request {method} {}", shape(route)),
+        EventKind::RestResponse { method, route } => format!("answer {method} {}", shape(route)),
+        EventKind::Dispatch { name } => (*name).to_string(),
+        EventKind::Send { op } => format!("send op {op}"),
+        EventKind::Ui { name } => format!("ui {name}"),
+        _ => format!("{kind:?}"),
+    }
+}
+
 /// One plugin's run of one event, handed to the chain's observer (the dev console).
 pub struct RunRecord<'a> {
     pub plugin: &'a str,
@@ -226,9 +254,19 @@ impl Chain {
         for p in plugins.iter().map(Arc::as_ref).filter(|p| p.wants(kind)) {
             host.begin_plugin(&p.manifest().id);
             host.set_fetch_hosts(&p.manifest().fetch);
-            let started = observer.as_ref().map(|_| Instant::now());
+            let started = Instant::now();
             let result = catch_unwind(AssertUnwindSafe(|| call(p, &mut *host)));
-            if let (Some(obs), Some(started)) = (&observer, started) {
+            let took = started.elapsed();
+            if took >= SLOW_PLUGIN {
+                // Everything in the chain waits for this plugin: the frame or request, and on the
+                // gateway every frame after it.
+                host.log(&format!(
+                    "slow: {:.1} ms on {}",
+                    took.as_secs_f64() * 1e3,
+                    describe(kind)
+                ));
+            }
+            if let Some(obs) = &observer {
                 let verdict = match &result {
                     Ok(Verdict::Pass) => "pass".into(),
                     Ok(Verdict::Changed) => "changed".into(),
@@ -242,7 +280,7 @@ impl Chain {
                     plugin: &p.manifest().id,
                     kind,
                     verdict,
-                    elapsed: started.elapsed(),
+                    elapsed: took,
                 });
             }
             let verdict = match result {
@@ -534,6 +572,47 @@ mod tests {
         fn on_event(&self, _: &mut dyn Host, _: Event<'_>) -> Verdict {
             panic!("boom")
         }
+    }
+
+    struct Sleeps(Manifest, Duration);
+
+    impl Plugin for Sleeps {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+        fn wants(&self, _: &EventKind) -> bool {
+            true
+        }
+        fn on_event(&self, _: &mut dyn Host, _: Event<'_>) -> Verdict {
+            std::thread::sleep(self.1);
+            Verdict::Pass
+        }
+    }
+
+    #[test]
+    fn a_slow_plugin_run_is_logged() {
+        let mut h = NullHost::default();
+        let chain = Chain::new(vec![
+            fixed("quick", Verdict::Pass),
+            Box::new(Sleeps(
+                manifest("slow"),
+                SLOW_PLUGIN + Duration::from_millis(2),
+            )),
+        ]);
+        let mut body = Val::map();
+        chain.rest_request(
+            &mut h,
+            "POST",
+            "/channels/1100000000000000002/messages",
+            Some(&mut body),
+        );
+        assert_eq!(h.logs.len(), 1, "{:?}", h.logs);
+        assert!(
+            h.logs[0].starts_with("slow: ")
+                && h.logs[0].ends_with(" ms on request POST /channels/{id}/messages"),
+            "{:?}",
+            h.logs
+        );
     }
 
     #[test]
