@@ -157,6 +157,10 @@ fn settings_page_not_run() -> Found<SettingsPageFns> {
     Err("not located by this locator code".to_owned())
 }
 
+fn stream_gates_not_run() -> Found<Vec<Patch>> {
+    Err("not run on this cached result".into())
+}
+
 fn open_server_not_run() -> Found<OpenServer> {
     Err("not located by this locator code".to_owned())
 }
@@ -263,6 +267,11 @@ pub struct Tweaks {
     /// StreamerModeOnStream: the client's own `set_streamer_mode(enabled, automatic, cx)`
     /// (`locate::streamer_mode`), which `Host::set_streamer_mode` calls. Not a patch.
     pub streamer_mode: Found<usize>,
+    /// FakeNitro `enableStreamQualityBypass`: one 4-byte patch per gated row of Phoenix's static
+    /// `ApplicationStreamSettingRequirements` tables (`locate::stream::requirement_gates`), each
+    /// opening the row's premium gates, in address order.
+    #[serde(default = "stream_gates_not_run")]
+    pub stream_gates: Found<Vec<Patch>>,
     /// The `Svg` element builders, as RVAs: what draws PhoeCord's icon buttons with the client's
     /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
     pub svg: Found<crate::locate::svg::SvgBuilders>,
@@ -283,6 +292,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "onboarding_delay",
     "round_down",
     "streamer_mode",
+    "stream_gates",
     "svg",
 ];
 
@@ -303,6 +313,7 @@ impl Tweaks {
             onboarding_delay: Err(why.to_owned()),
             round_down: Err(why.to_owned()),
             streamer_mode: Err(why.to_owned()),
+            stream_gates: Err(why.to_owned()),
             svg: Err(why.to_owned()),
         }
     }
@@ -327,6 +338,8 @@ impl Tweaks {
             onboarding_delay: onboarding::delay_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             round_down: relative_time::floor_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             streamer_mode: streamer_mode::set_streamer_mode(ix).map(rva),
+            stream_gates: crate::locate::stream::requirement_gates(ix)
+                .map(|all| all.into_iter().map(|p| Patch::of(p, rva)).collect()),
             svg: crate::locate::svg::svg_builders(ix).map(|s| crate::locate::svg::SvgBuilders {
                 new: rva(s.new),
                 path: rva(s.path),
@@ -408,6 +421,18 @@ impl Tweaks {
                 self.streamer_mode
                     .as_ref()
                     .map(|v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "stream_gates",
+                self.stream_gates
+                    .as_ref()
+                    .map(|all| {
+                        all.iter()
+                            .map(|p| format!("{:#010x}", p.site))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
                     .map_err(Clone::clone),
             ),
             (

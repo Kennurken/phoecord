@@ -7,6 +7,7 @@ use crate::arm64::Insn;
 use crate::{
     Found,
     index::{Func, Index, Native, Op, Reg},
+    locate::CodePatch,
 };
 
 /// The first 3 rows (Source at 60, 30 and 15 FPS) of Phoenix's static
@@ -24,6 +25,82 @@ const TABLE_HEAD: [u8; 48] = {
 };
 /// 18 rows of 16 bytes.
 const TABLE_LEN: usize = 18 * 16;
+
+/// A row of that table is 16 bytes: `width: u32` (0 is Source), `fps: u32`, a
+/// byte at +8 (`0xFF`: any, else it must equal the caller's), then the gates
+/// `meetsApplicationStreamRequirements` reads: +9 and +10 are an `Option` of
+/// the premium type the row asks for (1, then the type), +11 is 1 on a row
+/// that only a high-tier account gets (Source), +12 is 1 on a row that asks
+/// for a premium feature. A row whose +9, +11 and +12 are all 0 is allowed
+/// to any account (the 720p and 480p rows below 60 FPS ship that way).
+const ROW: usize = 16;
+/// Offset in a row of the four bytes `[tag, tier, source, feature]`.
+const GATES: usize = 9;
+
+/// The four gate bytes of `row`, opened: no required tier, not Source-only, no
+/// premium feature. `None` when the row is not shaped as read from Stable
+/// 2.0.101321, so a layout change turns the unlock off instead of writing at
+/// a guess.
+fn open_row(row: &[u8]) -> Option<[u8; 4]> {
+    let fps = u32::from_le_bytes(row[4..8].try_into().ok()?);
+    let shaped = [5, 15, 30, 60].contains(&fps)
+        && matches!(row[8], 0 | 1 | 0xFF)
+        && row[GATES] <= 1
+        && row[GATES + 1] <= 2
+        && row[GATES + 2] <= 1
+        && row[GATES + 3] <= 1
+        && row[ROW - 3..].iter().all(|&b| b == 0);
+    shaped.then_some([0, row[GATES + 1], 0, 0])
+}
+
+/// `(offset in the table, shipped bytes, patched bytes)` of one row's gates.
+pub type RowPatch = (usize, [u8; 4], [u8; 4]);
+
+/// Where in `table` (the bytes of the whole table) to write what, to open
+/// every row: `(offset, shipped, patched)` for each row that is not open
+/// already. An error when a row is not shaped as expected or none needs it.
+pub fn open_rows(table: &[u8]) -> Result<Vec<RowPatch>, String> {
+    if table.len() != TABLE_LEN {
+        return Err(format!("the table is {} bytes", table.len()));
+    }
+    let mut rows = Vec::new();
+    for (n, row) in table.as_chunks::<ROW>().0.iter().enumerate() {
+        let open = open_row(row).ok_or_else(|| format!("row {n} is {row:02x?}"))?;
+        let shipped: [u8; 4] = row[GATES..GATES + 4].try_into().map_err(|_| "row")?;
+        if shipped != open {
+            rows.push((n * ROW + GATES, shipped, open));
+        }
+    }
+    if rows.is_empty() {
+        return Err("every row is open already".into());
+    }
+    Ok(rows)
+}
+
+/// The patches that open every row of every copy of the requirements table
+/// (Windows Stable and Canary link two, one per crate using it) that some
+/// function loads: four bytes per row, each inside the row's 16 bytes, so a
+/// store of one patch is indivisible. Writing all of them lets any account
+/// pass `meetsApplicationStreamRequirements` for every preset.
+pub fn requirement_gates(ix: &Index<'_>) -> Found<Vec<CodePatch>> {
+    let mut patches = Vec::new();
+    for table in ix.image.find_data(&TABLE_HEAD) {
+        if ix.loads_of(table..table + TABLE_LEN).is_empty() {
+            continue;
+        }
+        let bytes = ix
+            .image
+            .read(table, TABLE_LEN)
+            .ok_or_else(|| format!("{table:#x} is unmapped"))?;
+        for (offset, _, open) in open_rows(bytes).map_err(|e| format!("table {table:#x}: {e}"))? {
+            patches.push(CodePatch::at(ix, table + offset, &open)?);
+        }
+    }
+    if patches.is_empty() {
+        return Err("stream requirements table matched 0 times".into());
+    }
+    Ok(patches)
+}
 
 /// The premium features for Go Live's mid (720p 60 FPS, 1080p) and high
 /// (1440p, Source) tiers.
@@ -248,5 +325,89 @@ fn perk_offsets(ix: &Index<'_>, func: Func<'_>) -> Option<(u8, u8)> {
     match offsets[..] {
         [mid, high] => Some((mid, high)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Stable 2.0.101321's table, as read from its image.
+    fn shipped() -> Vec<u8> {
+        let rows: [(u32, u32, [u8; 8]); 18] = [
+            (0, 60, [0xff, 0, 0, 1, 0, 0, 0, 0]),
+            (0, 30, [0xff, 0, 0, 1, 0, 0, 0, 0]),
+            (0, 15, [0xff, 0, 0, 1, 0, 0, 0, 0]),
+            (0, 5, [1, 0, 0, 0, 0, 0, 0, 0]),
+            (1440, 60, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (1440, 30, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (1440, 15, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (1080, 60, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (1080, 30, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (1080, 15, [0xff, 1, 2, 0, 1, 0, 0, 0]),
+            (720, 60, [0xff, 1, 1, 0, 1, 0, 0, 0]),
+            (720, 30, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+            (720, 15, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+            (720, 5, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+            (480, 60, [0xff, 1, 1, 0, 1, 0, 0, 0]),
+            (480, 30, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+            (480, 15, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+            (480, 5, [0xff, 0, 0, 0, 0, 0, 0, 0]),
+        ];
+        rows.iter()
+            .flat_map(|(w, f, tail)| {
+                [w.to_le_bytes(), f.to_le_bytes()]
+                    .concat()
+                    .into_iter()
+                    .chain(tail.iter().copied())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_shipped_table_starts_with_the_search_head() {
+        assert_eq!(shipped().len(), TABLE_LEN);
+        assert_eq!(shipped()[..48], TABLE_HEAD);
+    }
+
+    #[test]
+    fn every_gated_row_is_opened_and_the_free_ones_are_left() {
+        let rows = open_rows(&shipped()).unwrap();
+        // Source at 60, 30 and 15 FPS, 1440p and 1080p (6 rows), 720p and 480p at 60 FPS.
+        let at: Vec<usize> = rows.iter().map(|r| r.0 / ROW).collect();
+        assert_eq!(at, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 14]);
+        assert!(rows.iter().all(|r| r.0 % ROW == GATES));
+        let (_, shipped, open) = rows[3];
+        assert_eq!((shipped, open), ([1, 2, 0, 1], [0, 2, 0, 0]));
+        let (_, shipped, open) = rows[0];
+        assert_eq!((shipped, open), ([0, 0, 1, 0], [0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn applying_the_patches_opens_every_gate_the_check_reads() {
+        let mut table = shipped();
+        for (at, _, open) in open_rows(&table).unwrap() {
+            table[at..at + 4].copy_from_slice(&open);
+        }
+        for row in table.as_chunks::<ROW>().0.iter() {
+            assert_eq!((row[9], row[11], row[12]), (0, 0, 0), "{row:02x?}");
+        }
+        // Width, FPS and the any-tier byte are never touched.
+        assert_eq!(table[..9], shipped()[..9]);
+        assert_eq!(open_rows(&table), Err("every row is open already".into()));
+    }
+
+    #[test]
+    fn a_table_of_another_shape_is_refused() {
+        let mut table = shipped();
+        table[3 * ROW + 13] = 9;
+        assert!(open_rows(&table).unwrap_err().starts_with("row 3 is"));
+        let mut table = shipped();
+        table[4 * ROW + 10] = 7;
+        assert!(open_rows(&table).is_err());
+        let mut table = shipped();
+        table[ROW + 4] = 61;
+        assert!(open_rows(&table).is_err());
+        assert!(open_rows(&shipped()[..TABLE_LEN - 1]).is_err());
     }
 }

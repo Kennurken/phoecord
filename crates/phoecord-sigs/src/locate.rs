@@ -644,6 +644,17 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "stream gates",
+        families: DESKTOP,
+        run: |ix| {
+            stream::requirement_gates(ix).map(|patches| {
+                let sites: Vec<String> = patches.iter().map(|p| format!("{:#x}", p.site)).collect();
+                format!("{} rows at {}", patches.len(), sites.join(", "))
+            })
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "message context menu",
         families: DESKTOP,
         run: |ix| menu::message_context_menu(ix).map(|menu| format!("{menu:x?}")),
