@@ -129,9 +129,12 @@ struct Launch {
     /// `--release`; `None`: `[phoenix] release`.
     release: Option<PhoenixRelease>,
     /// `--client`: the client in this folder (PhoeCord's own Phoenix install next to the
-    /// early-access one); `None`: the first of the channel. A restart of a client started this
-    /// way gets it back from [`ENV_CLIENT`].
+    /// early-access one, or a build kept beside it); `None`: the first of the channel. A folder
+    /// that holds no such client is an error, never another client.
     client: Option<std::path::PathBuf>,
+    /// The folder a restarted client was picked by ([`ENV_CLIENT`]): unlike `--client`, one that
+    /// is gone (Discord replaced an early-access build) falls back to the first of the channel.
+    restart_client: Option<std::path::PathBuf>,
 }
 
 /// The folder a launch's client was picked by (`--client`), passed to the client so Phoenix's own
@@ -347,6 +350,26 @@ fn describe_error(e: &anyhow::Error, l10n: &Localizer) -> String {
             }
         };
     }
+    if let Some(b) = e.downcast_ref::<phoecord_installer::launch::BuildError>() {
+        use phoecord_installer::launch::BuildError;
+        return match b {
+            BuildError::Missing { version, kept } => tf(
+                l10n,
+                "cli-err-phoenix-build-missing",
+                &[("version", version), ("builds", &kept.join(", "))],
+            ),
+            BuildError::NoClient(dir) => tf(
+                l10n,
+                "cli-err-phoenix-client-missing",
+                &[("dir", &dir.display().to_string())],
+            ),
+            BuildError::Conflict { client, build } => tf(
+                l10n,
+                "cli-err-phoenix-build-conflict",
+                &[("client", client), ("build", build)],
+            ),
+        };
+    }
     if e.downcast_ref::<phoecord_installer::launch::NoDiscord>()
         .is_some()
     {
@@ -406,7 +429,11 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
                 build,
                 release: release.map(Into::into),
                 // A restart of a client picked by its folder comes back to that folder.
-                client: client.or_else(|| std::env::var_os(ENV_CLIENT).map(Into::into)),
+                restart_client: client
+                    .is_none()
+                    .then(|| std::env::var_os(ENV_CLIENT).map(Into::into))
+                    .flatten(),
+                client,
             };
             runtime()?.block_on(run(paths, Some(launch), l10n, lang_flag(resolved)))
         }
@@ -867,7 +894,11 @@ fn client_start(
     use phoecord_installer::discover::is_early_access;
     use phoecord_installer::launch::choose_in;
     let clients = phoecord_installer::discover::discover_with(&cfg.clients);
-    let is_phoenix = l.command.is_empty() && l.channel == Some(Channel::Phoenix);
+    // `--client` and `--build` are Phoenix's: without a channel they still mean Phoenix, not
+    // the Phoenix ordinary Discord was switched to (which runs only its own build).
+    let is_phoenix = l.command.is_empty()
+        && (l.channel == Some(Channel::Phoenix)
+            || (l.channel.is_none() && (l.client.is_some() || l.build.is_some())));
     // Ordinary Discord switched to Phoenix in its settings: its own shortcut starts Phoenix, and
     // so does PhoeCord, never Electron behind the user's back.
     let switched = (!is_phoenix && l.command.is_empty())
@@ -884,9 +915,24 @@ fn client_start(
         )?));
     }
     let want = Some(Channel::Phoenix);
-    let mut client = match switched {
-        Some(c) => c,
-        None => choose_in(&clients, want, l.client.as_deref())?,
+    // An explicit folder or build is started exactly, or not at all (2.4.32: `--build` of a
+    // Canary kept beside PhoeCord's install started the early-access Stable instead).
+    let requested = if is_phoenix {
+        phoecord_installer::launch::phoenix_requested(
+            &clients,
+            l.client.as_deref(),
+            l.build.as_deref(),
+        )?
+    } else {
+        None
+    };
+    let build = requested
+        .as_ref()
+        .map_or(l.build.clone(), |r| r.build.clone());
+    let mut client = match (switched, requested) {
+        (Some(c), _) => c,
+        (None, Some(r)) => r.client,
+        (None, None) => choose_in(&clients, want, l.restart_client.as_deref())?,
     };
     if is_early_access(&client) {
         return early_access_start(l, cfg, &client, listen, paths, l10n);
@@ -896,11 +942,15 @@ fn client_start(
         let clients = phoecord_installer::discover::discover_with(&cfg.clients);
         client = choose_in(&clients, want, Some(&client.root))?;
     }
-    let picked_root = l.client.as_ref().map(|_| client.root.clone());
+    let picked_root = l
+        .client
+        .as_ref()
+        .or(l.restart_client.as_ref())
+        .map(|_| client.root.clone());
     let migrated = phoenix_release::migrate(cfg, &client, paths, l10n);
     let cfg = migrated.as_ref().unwrap_or(cfg);
     let installed = client.clone();
-    let picked = phoenix_release::pick_build(l, cfg, &mut client, paths, l10n);
+    let picked = phoenix_release::pick_build(l, build.as_deref(), cfg, &mut client, paths, l10n);
     restore_moved_data(&client, l10n);
     let asked = l.gate_only.or(picked.gate_only.then_some(true));
     let start = phoenix_start(l, asked, cfg, &client, listen, paths, l10n)?;
@@ -1870,12 +1920,30 @@ mod tests {
             build: None,
             release: None,
             client: None,
+            restart_client: None,
         };
         let e = match client_start(&launch, &Config::default(), &paths, "127.0.0.1:1", &l10n) {
             Err(e) => e,
             Ok(_) => panic!("in-process accepted for Canary"),
         };
         assert_eq!(e.to_string(), l10n.t("cli-err-transport-phoenix-only"));
+    }
+
+    #[test]
+    fn a_missing_phoenix_build_says_which_builds_are_here() {
+        use phoecord_installer::launch::BuildError;
+        let l10n = Localizer::new("en");
+        let e = anyhow::Error::new(BuildError::Missing {
+            version: "2.0.1".into(),
+            kept: vec!["2.0.101321".into(), "2.0.101441".into()],
+        });
+        let said = describe_error(&e, &l10n);
+        assert!(
+            said.contains("2.0.1 ") && said.contains("2.0.101321, 2.0.101441"),
+            "{said}"
+        );
+        let e = anyhow::Error::new(BuildError::NoClient("C:/nowhere".into()));
+        assert!(describe_error(&e, &l10n).contains("C:/nowhere"));
     }
 
     #[test]

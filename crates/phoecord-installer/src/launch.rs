@@ -802,7 +802,11 @@ mod tests {
         let m = machine();
         assert_eq!(phoenix_requested(&m.clients, None, None), Ok(None));
         for b in ["latest", "installed", ""] {
-            assert_eq!(phoenix_requested(&m.clients, None, Some(b)), Ok(None), "{b}");
+            assert_eq!(
+                phoenix_requested(&m.clients, None, Some(b)),
+                Ok(None),
+                "{b}"
+            );
         }
     }
 
@@ -873,7 +877,10 @@ mod tests {
             version: "2.0.999999".into(),
             kept: vec!["2.0.101321".into(), "2.0.101441".into()],
         });
-        assert_eq!(phoenix_requested(&m.clients, None, Some("2.0.999999")), missing);
+        assert_eq!(
+            phoenix_requested(&m.clients, None, Some("2.0.999999")),
+            missing
+        );
         // The early-access client runs only its own build.
         assert!(matches!(
             phoenix_requested(&m.clients, Some(&m.early.root), Some("2.0.101441")),

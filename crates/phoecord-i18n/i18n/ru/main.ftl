@@ -300,6 +300,9 @@ cli-uninstall-stop-failed = не удалось остановить работ�
 cli-arg-channel = Какой Discord запустить: stable, ptb, canary или phoenix (нужно, если установлено несколько; Phoenix запускается только по имени)
 cli-err-channel-not-installed = Discord { $channel } не установлен
 cli-err-phoenix-not-installed = Discord Phoenix не установлен. Установите его командой phoecord phoenix install (или на вкладке «Установка» приложения PhoeCord). PhoeCord ищет его в %LOCALAPPDATA%\DiscordPhoenix\app; если ваш лежит в другом месте: phoecord launch -- C:\путь\к\Discord.exe
+cli-err-phoenix-build-missing = сборки Discord Phoenix { $version } на этом ПК нет, поэтому ничего не запущено. Сборки здесь: { $builds }. Укажите одну из них в --build или --build latest для новейшей сборки релиза.
+cli-err-phoenix-client-missing = в { $dir } нет Discord Phoenix, поэтому ничего не запущено. Укажите папку установки Phoenix или сборки в DiscordPhoenix\phoecord-builds.
+cli-err-phoenix-build-conflict = --client указывает на сборку Discord Phoenix { $client }, а --build просит { $build }; укажите что-то одно.
 cli-err-several-clients = установлено несколько клиентов Discord, поэтому ни один не выбран за вас. Укажите --channel:
     { $list }
 cli-proxy-reused = Прокси PhoeCord (версия { $version }) уже работает на { $listen }; запускаю Discord через него.
