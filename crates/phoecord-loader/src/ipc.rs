@@ -27,6 +27,8 @@
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
 //! | `menu.show.get` | loader → proxy | `id`, `code`, `target` (a message or channel id) |
 //! | `menu.show.value` | proxy → loader | `id`, `shown` (whether that menu entry applies to the target) |
+//! | `menu.gate.sub` | loader → proxy | `id`; the proxy keeps this connection and pushes `menu.gate.push` lines on it until it closes |
+//! | `menu.gate.push` | proxy → loader | `kind`, `reset?`, `add`, `remove` (ids of one set of `phoecord_plugins::menu_gate::Kind`; `reset` replaces the set) |
 //! | `account.get` | loader → proxy | `id` |
 //! | `account.value` | proxy → loader | `id`, `user_id?` |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
@@ -124,6 +126,25 @@ pub enum Msg {
     /// The proxy's answer to `menu.show.get`.
     #[serde(rename = "menu.show.value")]
     MenuShowValue { id: u64, shown: bool },
+    /// Subscribe to the menu gate's data: this connection stays open and the proxy pushes the
+    /// sets of `phoecord_plugins::menu_gate::Kind` on it, so the loader decides which menu entries
+    /// fit a target at once, with no `menu.show.get` per target. An older proxy drops the
+    /// connection (an unknown `type`), and the loader keeps asking.
+    #[serde(rename = "menu.gate.sub")]
+    MenuGateSub { id: u64 },
+    /// A change to one set the menu gate decides from (pushed on a `menu.gate.sub` connection).
+    /// `reset` first empties the set (the whole set follows, in as many lines as it needs); `add`
+    /// and `remove` are ids. A line with nothing in it is a keep-alive.
+    #[serde(rename = "menu.gate.push")]
+    MenuGatePush {
+        kind: u8,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
     /// Ask whose account this is: the observer can miss the `READY` that says so.
     #[serde(rename = "account.get")]
     AccountGet { id: u64 },
@@ -161,6 +182,41 @@ pub enum Msg {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// The most ids one `menu.gate.push` line carries (20 digits and a comma each fit [`MAX_LINE`]
+/// with room to spare).
+pub const GATE_CHUNK: usize = 2_500;
+
+/// The `menu.gate.push` lines that make `kind` go from one set to the other: `reset` starts with
+/// the whole set in `add`, else `add` and `remove` are the difference. Always at least one line.
+pub fn gate_lines(kind: u8, reset: bool, add: &[u64], remove: &[u64]) -> Vec<Msg> {
+    let mut out = Vec::new();
+    for (i, chunk) in add.chunks(GATE_CHUNK).enumerate() {
+        out.push(Msg::MenuGatePush {
+            kind,
+            reset: reset && i == 0,
+            add: chunk.to_vec(),
+            remove: Vec::new(),
+        });
+    }
+    for chunk in remove.chunks(GATE_CHUNK) {
+        out.push(Msg::MenuGatePush {
+            kind,
+            reset: false,
+            add: Vec::new(),
+            remove: chunk.to_vec(),
+        });
+    }
+    if reset && add.is_empty() {
+        out.push(Msg::MenuGatePush {
+            kind,
+            reset: true,
+            add: Vec::new(),
+            remove: Vec::new(),
+        });
+    }
+    out
 }
 
 /// One plugin for the settings tab, its setting labels already in the user's language.
@@ -724,6 +780,39 @@ pub fn describe_connection(hello: &Msg, status: Option<&Msg>) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use phoecord_core::{ButtonTone, CloseReason, Modal, ModalButton, UiEvent};
+
+    #[test]
+    fn a_whole_gate_set_fits_in_lines_and_a_reset_comes_first_once() {
+        let ids: Vec<u64> = (0..7_000).map(|i| u64::MAX - i).collect();
+        let lines = super::gate_lines(3, true, &ids, &[]);
+        assert_eq!(lines.len(), 3);
+        let mut got = Vec::new();
+        for (i, m) in lines.iter().enumerate() {
+            // Every line is a legal line of the pipe, the longest ids included.
+            let wire = super::encode_line(m).unwrap();
+            let super::Msg::MenuGatePush {
+                kind,
+                reset,
+                add,
+                remove,
+            } = super::decode_line(&wire).unwrap()
+            else {
+                panic!("{m:?}");
+            };
+            assert_eq!((kind, reset, remove.is_empty()), (3, i == 0, true));
+            got.extend(add);
+        }
+        assert_eq!(got, ids);
+    }
+
+    #[test]
+    fn an_empty_reset_is_one_line_and_a_delta_with_nothing_is_none() {
+        assert_eq!(super::gate_lines(1, true, &[], &[]).len(), 1);
+        assert!(super::gate_lines(1, false, &[], &[]).is_empty());
+        let lines = super::gate_lines(2, false, &[5], &[6, 7]);
+        assert_eq!(lines.len(), 2);
+        assert!(matches!(&lines[1], super::Msg::MenuGatePush { remove, .. } if remove == &[6, 7]));
+    }
 
     #[test]
     fn rows_and_dropdowns_cross_the_pipe() {

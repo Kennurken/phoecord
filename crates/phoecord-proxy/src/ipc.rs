@@ -13,9 +13,12 @@
 use crate::config::Config;
 use phoecord_loader::ipc::{self, Msg, Read1};
 use serde_json::Value;
+use phoecord_plugins::menu_gate::{self, Kind};
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Where loader settings live in `config.toml`: `[loader]`.
 pub const SECTION: &str = "loader";
@@ -278,6 +281,15 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::MenuGateSub { .. } => {
+                // This connection now only carries pushes, until the loader goes.
+                let end = serve_gate(
+                    &mut writer,
+                    &phoecord_plugins::menu_gate::snapshot,
+                    GATE_TICK,
+                );
+                break end;
+            }
             Msg::ProfileGet { id, user } => {
                 let (url, body) = crate::profile_cache::get(user).unzip();
                 if let Err(e) = reply_to(&mut writer, &Msg::ProfileData { id, url, body }) {
@@ -290,6 +302,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
             | Msg::MenuShowValue { .. }
+            | Msg::MenuGatePush { .. }
             | Msg::ProfileData { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }
@@ -309,6 +322,74 @@ pub fn serve_connection<R: BufRead, W: Write>(
     };
     announce(&hello, &status, &mut announced);
     end
+}
+
+/// How long the push of the menu gate's sets waits for a change before it sends a keep-alive (a
+/// dead loader is found by the failed write) and looks again whatever was said.
+const GATE_TICK: Duration = Duration::from_secs(10);
+/// After a change, how long to wait for more of them: a burst of messages is one push.
+const GATE_DEBOUNCE: Duration = Duration::from_millis(50);
+
+/// What this connection's loader holds of each set of the menu gate.
+#[derive(Default)]
+struct GatePusher {
+    sent: HashMap<Kind, HashSet<u64>>,
+}
+
+impl GatePusher {
+    /// The lines that bring the loader's copy to what `snapshot` says now: each set whole the
+    /// first time, then only the difference. Empty when nothing changed.
+    fn next(&mut self, snapshot: &dyn Fn(Kind) -> Vec<u64>) -> Vec<Msg> {
+        let mut out = Vec::new();
+        for kind in Kind::ALL {
+            let mut now = snapshot(kind);
+            if now.len() > kind.cap() {
+                now.drain(..now.len() - kind.cap());
+            }
+            let now_set: HashSet<u64> = now.iter().copied().collect();
+            match self.sent.get(&kind) {
+                None => out.extend(ipc::gate_lines(kind as u8, true, &now, &[])),
+                Some(sent) => {
+                    let add: Vec<u64> = now.iter().copied().filter(|i| !sent.contains(i)).collect();
+                    let mut remove: Vec<u64> =
+                        sent.iter().copied().filter(|i| !now_set.contains(i)).collect();
+                    remove.sort_unstable();
+                    out.extend(ipc::gate_lines(kind as u8, false, &add, &remove));
+                }
+            }
+            self.sent.insert(kind, now_set);
+        }
+        out
+    }
+}
+
+/// Pushes the sets of the menu gate to the loader on `writer`: all of them at once, then the
+/// difference after each change, until a write fails. Returns why it ended, for the log.
+fn serve_gate<W: Write>(
+    writer: &mut W,
+    snapshot: &dyn Fn(Kind) -> Vec<u64>,
+    tick: Duration,
+) -> String {
+    let mut pusher = GatePusher::default();
+    loop {
+        // Read the counter first: a change while this round runs makes the wait return at once.
+        let seen = menu_gate::generation();
+        let mut lines = pusher.next(snapshot);
+        if lines.is_empty() {
+            lines.push(Msg::MenuGatePush {
+                kind: Kind::VoiceMessages as u8,
+                reset: false,
+                add: Vec::new(),
+                remove: Vec::new(),
+            });
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("gate push: write failed: {e}");
+        }
+        if menu_gate::wait_changed(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
 }
 
 fn reply_to<W: Write>(w: &mut W, m: &Msg) -> std::io::Result<()> {
@@ -421,6 +502,122 @@ mod tests {
             .collect();
         let logged = logged.lock().unwrap().clone();
         (end, logged, replies)
+    }
+
+    fn sets(
+        voice: &'static [u64],
+        logged: &'static [u64],
+        text: &'static [u64],
+    ) -> impl Fn(Kind) -> Vec<u64> {
+        move |k| {
+            match k {
+                Kind::VoiceMessages => voice,
+                Kind::LoggedMessages => logged,
+                Kind::NonVoiceChannels => text,
+            }
+            .to_vec()
+        }
+    }
+
+    fn pushes(msgs: &[Msg], kind: Kind) -> Vec<(bool, Vec<u64>, Vec<u64>)> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                Msg::MenuGatePush {
+                    kind: k,
+                    reset,
+                    add,
+                    remove,
+                } if *k == kind as u8 => Some((*reset, add.clone(), remove.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_gate_push_sends_every_set_whole_first_then_only_the_difference() {
+        let mut p = GatePusher::default();
+        let first = p.next(&sets(&[1, 2], &[], &[9]));
+        assert_eq!(
+            pushes(&first, Kind::VoiceMessages),
+            vec![(true, vec![1, 2], vec![])]
+        );
+        // An empty set is still said, so the loader knows it is known.
+        assert_eq!(
+            pushes(&first, Kind::LoggedMessages),
+            vec![(true, vec![], vec![])]
+        );
+        assert_eq!(
+            pushes(&first, Kind::NonVoiceChannels),
+            vec![(true, vec![9], vec![])]
+        );
+        assert!(p.next(&sets(&[1, 2], &[], &[9])).is_empty());
+        let next = p.next(&sets(&[2, 3], &[], &[9]));
+        assert_eq!(
+            pushes(&next, Kind::VoiceMessages),
+            vec![(false, vec![3], vec![]), (false, vec![], vec![1])]
+        );
+        assert_eq!(next.len(), 2);
+    }
+
+    /// A writer that takes `left` lines and then fails, as a closed pipe does.
+    struct Limited {
+        left: usize,
+        lines: Vec<u8>,
+    }
+
+    impl Write for Limited {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.left -= 1;
+            self.lines.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_subscribed_loader_gets_the_sets_at_once_and_keep_alives_until_the_pipe_breaks() {
+        let mut w = Limited {
+            left: 5,
+            lines: Vec::new(),
+        };
+        let end = serve_gate(&mut w, &sets(&[7], &[8], &[]), Duration::from_millis(5));
+        assert!(end.contains("write failed"), "{end}");
+        let msgs: Vec<Msg> = w
+            .lines
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(|l| ipc::decode_line(l).unwrap())
+            .collect();
+        // Three sets whole, then keep-alives with nothing in them.
+        assert_eq!(msgs.len(), 5);
+        assert_eq!(
+            pushes(&msgs, Kind::VoiceMessages)[0],
+            (true, vec![7], vec![])
+        );
+        assert!(matches!(
+            &msgs[4],
+            Msg::MenuGatePush { reset: false, add, remove, .. } if add.is_empty() && remove.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_subscription_turns_the_connection_into_a_push_that_ends_with_the_pipe() {
+        // The script ends after the subscription: the loop is the gate push, not a reader.
+        let input = script(&[Msg::MenuGateSub { id: 1 }]);
+        let logged: Sink = Arc::new(|_| {});
+        let mut w = Limited {
+            left: 1,
+            lines: Vec::new(),
+        };
+        let settings = ConfigSettings::new(temp("gate-sub"));
+        let end = serve_connection(Cursor::new(input), &mut w, &settings, &logged);
+        assert!(end.contains("write failed"), "{end}");
+        assert!(!w.lines.is_empty());
     }
 
     fn hello() -> Msg {

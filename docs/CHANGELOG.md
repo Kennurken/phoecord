@@ -14,6 +14,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - OnePingPerDM: the second and later messages of an unread DM no longer show Discord's "silent message" bell. The quiet flag is still set for the notification, then the client gets a `MESSAGE_UPDATE` of that message with the flags Discord sent.
+- Right-clicking a message no longer shows PhoeCord's entries for a moment and then takes some away: "Download voice message", MessageLogger's history entries and "Voice Tools" are decided on the first frame. The proxy now pushes the data (which messages are voice, which MessageLogger kept, which channels are text) to the loader ahead of time, and an entry it cannot decide yet is left out instead of drawn and removed. Tested on stand-ins; the live check is in the PR.
 
 ### Removed
 

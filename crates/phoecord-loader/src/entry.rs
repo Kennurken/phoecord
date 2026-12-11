@@ -3437,6 +3437,7 @@ fn modal_surface(
         deliver.clone(),
     );
     relay_windows();
+    crate::hooks::menu_gate::start();
     let memory = || crate::hooks::detour::ProcessMemory;
     let modals = crate::ui::modal::shared();
     // SAFETY: the builders are the client's own, and the client is only given to the view-render
