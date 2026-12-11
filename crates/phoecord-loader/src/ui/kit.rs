@@ -134,7 +134,7 @@ pub enum Hover {
 pub const CHIP_WIDTH: f32 = 56.0;
 /// The height of a [`Surface::TypingLine`]: no more than the slot the client gives its own line
 /// (a taller one spilled over the composer in a DM).
-pub const TYPING_LINE: f32 = 18.0;
+pub const TYPING_LINE: f32 = 16.0;
 /// The side of a [`Surface::IconButton`].
 pub const ICON_BUTTON: f32 = 32.0;
 

@@ -50,7 +50,7 @@ const MOST: usize = 64;
 /// or a few words in, as the member row.
 const ELEMENT_AT: [usize; 2] = [0, 0x40];
 /// The avatars' side, in px.
-const AVATAR: f32 = 14.0;
+const AVATAR: f32 = 12.0;
 
 /// Who types, read from the view at `view`: the server (`None` in a DM) and the typers' ids.
 /// `None` when the words there are not that layout.
@@ -134,7 +134,7 @@ pub fn track<M: Memory + Send + Sync + 'static>(hooks: &mut ViewHooks, memory: M
 /// How long each of the three dots stays lit, in ms (Discord's own dots step about this fast).
 pub const STEP_MS: u32 = 300;
 /// The dots' side.
-const DOT: f32 = 4.0;
+const DOT: f32 = 3.0;
 
 /// Which dot is lit at `now`.
 pub fn lit_at(now: u32) -> u32 {
@@ -143,7 +143,7 @@ pub fn lit_at(now: u32) -> u32 {
 
 /// The line as kit nodes, in this order on one row centred across its height: Discord's three
 /// dots (`lit` bright), then each typer's avatar (only when `images`) and name, and the plugin's
-/// words, all at the 14 px of the client's own line. The dots are ours: the client's own element
+/// words, all at the 12 px of the client's own small typing text. The dots are ours: the client's own element
 /// is one piece (dots and words), so it cannot be kept without its words.
 pub fn row(parts: &[Part], images: bool, lit: u32) -> Node {
     let dots = (0..3)
@@ -159,7 +159,7 @@ pub fn row(parts: &[Part], images: bool, lit: u32) -> Node {
                 avatar,
             } => {
                 let tone = color.map_or(Tone::Text, Tone::Rgb);
-                let name = Node::text(name.clone(), tone, Size::Body);
+                let name = Node::text(name.clone(), tone, Size::Small);
                 children.push(match (images, avatar) {
                     (true, Some(url)) => {
                         Node::row(4.0, vec![Node::image(url.clone(), AVATAR, AVATAR), name])
@@ -167,7 +167,7 @@ pub fn row(parts: &[Part], images: bool, lit: u32) -> Node {
                     _ => name,
                 });
             }
-            Part::Text(text) => children.push(Node::text(text.clone(), Tone::Muted, Size::Body)),
+            Part::Text(text) => children.push(Node::text(text.clone(), Tone::Muted, Size::Small)),
         }
     }
     Node::row(4.0, children).surface(Surface::TypingLine)
@@ -546,7 +546,7 @@ mod tests {
             "no room above: the client's slot is all there is"
         );
         assert_eq!(style.max_height, style.height);
-        // The avatar and its name are one centred row; every word is the client's 14 px.
+        // The avatar and its name are one centred row; every word is the client's 12 px.
         let person = b.children[1].boxed().unwrap();
         assert_eq!(
             crate::hooks::kit_draw::boxed_style(person).align,
@@ -555,7 +555,7 @@ mod tests {
         let Node::Text { size, tone, .. } = &person.children[1] else {
             panic!("name");
         };
-        assert_eq!((*size, *tone), (Size::Body, Tone::Rgb(0xFF0000)));
+        assert_eq!((*size, *tone), (Size::Small, Tone::Rgb(0xFF0000)));
         // Without avatars: dots, then the bare name.
         assert_eq!(shape(&row(&parts[..1], false, 0)), "[[D D D] T(Annie)]");
     }
