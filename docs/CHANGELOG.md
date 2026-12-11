@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- CharacterCounter (P.29, Phoenix, off by default): a small "152/2000" at the chat input's bottom right, counted in UTF-16 units like Vencord (4000 with your real Nitro, else 2000; yellow, orange and red from 50, 75 and 90 percent, `colorEffects`). It finds the composer's text field by itself and says in `loader.log` why when it cannot. Not run on Phoenix yet.
+
 ### Fixed
 
 - Ctrl+R restarts Phoenix with PhoeCord on Stable 2.0.101321 (owner, live): Phoenix's own Ctrl+R (`nav::Restart`, "Ctrl/Cmd+R, where the Electron app reloads", in the exe's strings) did nothing there, so PhoeCord's key hook takes Ctrl+R (no Shift or Alt, in the chat or with a text field focused, once per press) and restarts the client through `phoecord launch`, as "Restart now" in PhoeCord's settings does; `loader.log` says `shortcuts: Ctrl+R, restarting Phoenix through PhoeCord`. Only in a client `phoecord launch` started; otherwise the key stays Phoenix's. The FAQ's "A plugin does nothing" answer names both ways to restart. Not yet run live.

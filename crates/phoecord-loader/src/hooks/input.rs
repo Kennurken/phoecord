@@ -404,6 +404,103 @@ impl Inputs {
     }
 }
 
+/// How far into `ComposerView` the composer's text field is looked for.
+const COMPOSER_SCAN: usize = 0x1000;
+
+/// The composer's own text field (P.29, CharacterCounter): its entity found inside `ComposerView`
+/// by what every `FieldState` entity shares, and its text read as [`Inputs::draw`] reads its own.
+///
+/// An `Entity` is four words: an id, and what all entities of one type in one app share (the
+/// entity map and the type id). The first read makes one reference field with the client's own
+/// constructor, and the view's first [`COMPOSER_SCAN`] bytes are searched for four words that
+/// agree with it in three and differ in one (the id). A match is a `FieldState` entity of the
+/// same app, whatever else is stored there. Exactly one must be found; none or several turn the
+/// reader off with a reason, since reading an entity of another type would abort the client.
+#[derive(Default)]
+pub struct ComposerField {
+    reference: Option<Entity>,
+    /// The offset of the entity in the view, once found.
+    at: Option<usize>,
+}
+
+impl ComposerField {
+    /// The offset found; `None` before it is.
+    pub fn offset(&self) -> Option<usize> {
+        self.at
+    }
+
+    /// The draft in the composer whose view is at `view`, during that view's render.
+    /// `Ok(None)` when nothing can be read this time (the entity is gone).
+    ///
+    /// # Safety
+    /// As [`Inputs::draw`]; `view` is the render's `&mut self`, and `app` and `window` are the
+    /// render's own.
+    pub unsafe fn read(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        view: usize,
+        app: usize,
+        window: usize,
+    ) -> Result<Option<String>, String> {
+        if app == 0 || window == 0 {
+            return Err("no app or window in the render".to_owned());
+        }
+        let agrees = |words: &[usize; 4], with: &Entity| {
+            let same = words.iter().zip(with.0).filter(|(a, b)| **a == *b).count();
+            same == 3 && words.iter().zip(with.0).any(|(a, b)| *a != b && *a != 0)
+        };
+        let reference = match self.reference {
+            Some(r) => r,
+            None => {
+                let mut entity = Entity([0; 4]);
+                // SAFETY: the caller's contract.
+                unsafe { (inputs.new)(address(&mut entity), app, window) };
+                self.reference = Some(entity);
+                entity
+            }
+        };
+        let read_at = |at: usize| -> Option<[usize; 4]> {
+            Some([
+                mem.word(view + at)?,
+                mem.word(view + at + 8)?,
+                mem.word(view + at + 16)?,
+                mem.word(view + at + 24)?,
+            ])
+        };
+        let at = match self.at {
+            Some(at) => at,
+            None => {
+                let found: Vec<usize> = (0..COMPOSER_SCAN)
+                    .step_by(8)
+                    .filter(|at| read_at(*at).is_some_and(|w| agrees(&w, &reference)))
+                    .collect();
+                match found[..] {
+                    [at] => {
+                        self.at = Some(at);
+                        at
+                    }
+                    [] => {
+                        return Err(format!(
+                            "no text field entity in the first {COMPOSER_SCAN:#x} bytes of the composer view"
+                        ));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "several text field entities in the composer view, at {found:x?}"
+                        ));
+                    }
+                }
+            }
+        };
+        let Some(words) = read_at(at).filter(|w| agrees(w, &reference)) else {
+            return Ok(None);
+        };
+        // SAFETY: the caller's contract; the entity agrees with a field this client made.
+        Ok(unsafe { inputs.text(mem, &Entity(words), app) })
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod stand_in {
     //! A client with input states: [`type_into`] is the user.

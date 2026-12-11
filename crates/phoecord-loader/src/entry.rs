@@ -3587,6 +3587,109 @@ fn account_surface(
     hooks.add(crate::found::View::AccountPanel, surface);
 }
 
+/// CharacterCounter on the composer (P.29): registered only when `[plugins.character_counter]`
+/// is enabled at start and the functions it draws and reads with are found. The frame functions
+/// are optional: without them the count moves only when the composer is drawn anyway.
+#[cfg(target_arch = "x86_64")]
+fn character_counter_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{character_counter, element, frames::Frames, input::Inputs};
+    use phoecord_transport::config::{Config, Paths};
+    const ID: &str = phoecord_plugins::character_counter::PLUGIN_ID;
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(ID) {
+        return;
+    }
+    let effects = plugin_flag(&config, ID, "colorEffects", true);
+    let found = scan
+        .element_builders()
+        .and_then(|b| Ok((b, scan.element_text()?, scan.element_styling()?)))
+        .and_then(|all| {
+            scan.element_layout()?;
+            Ok(all)
+        });
+    let (builders, text, styling) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("character counter: off ({e})")),
+    };
+    let input = match scan.element_input() {
+        Ok(input) => input,
+        Err(e) => return log.log(&format!("character counter: off, no text field ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and
+    // the style's layout was located in it.
+    let (builders, inputs) = unsafe {
+        (
+            element::Builders::at(
+                base + builders.rva as usize,
+                base + builders.target.push_child_rva as usize,
+                base + builders.target.into_any_rva as usize,
+            )
+            .with_text(base + text.rva as usize)
+            .with_styling(element::Styling::at(
+                base + styling.rva as usize,
+                base + styling.target.interactivity_rva as usize,
+                base + styling.target.default_style_rva as usize,
+                base + styling.target.alloc_rva as usize,
+            ))
+            .with_layout(),
+            Inputs::at(
+                base + input.rva as usize,
+                base + input.target.bar_rva as usize,
+                base + input.target.into_any_rva as usize,
+                base + input.target.read_rva as usize,
+                base + input.target.value_rva as usize,
+                base + input.target.dealloc_rva as usize,
+                // Only the bar's size, which reading a field does not use.
+                0,
+            ),
+        )
+    };
+    let frames = match scan.frame_requests() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        Ok(found) => Some(unsafe {
+            Frames::at(
+                base + found.rva as usize,
+                base + found.target.notify_rva as usize,
+                found.target.callbacks,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("character counter: no motion ({e})"));
+            None
+        }
+    };
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let own = phoecord_plugins::character_counter::shared_tier();
+    let settings = character_counter::Settings {
+        effects,
+        tier: Box::new(move || phoecord_plugins::character_counter::real_tier(&own)),
+        enabled: Box::new(|| {
+            crate::start::engine()
+                .map(|e| e.cfg().is_enabled(ID))
+                .unwrap_or(true)
+        }),
+    };
+    // SAFETY: the functions are the client's own, and the hook goes on `ComposerView`'s render
+    // only.
+    let hook = unsafe {
+        character_counter::CharacterCounterHook::new(
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            frames,
+            inputs,
+            settings,
+            out,
+        )
+    };
+    hooks.add(crate::found::View::Composer, hook);
+}
+
 /// The call timer on the account panel (2.3.16): registered only when `[plugins.call_timer]` is
 /// enabled at start and the functions it draws with are found. The frame functions are optional:
 /// without them the time moves only when the panel is drawn anyway.
@@ -6315,6 +6418,7 @@ fn install_view_wraps(
             voice_row_surface(&mut hooks, &scan, base, log);
             dm_pin_surface(&mut hooks, &scan, base, log);
             chat_bar_surface(&mut hooks, &scan, base, log);
+            character_counter_surface(&mut hooks, &scan, base, log);
             typing_surface(&mut hooks, &scan, base, log);
             typing_row_surface(&mut hooks, &scan, base, log);
             streamer_mode_surface(&mut hooks, &scan, base, log);

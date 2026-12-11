@@ -195,11 +195,8 @@ impl Plugin for CharacterCounter {
             if let Some(user) = user
                 && (name == "READY" || user.id_at(&["id"]) == host.self_id())
             {
-                self.tier.set(
-                    user.get("premium_type")
-                        .and_then(Val::as_i64)
-                        .unwrap_or(0),
-                );
+                self.tier
+                    .set(user.get("premium_type").and_then(Val::as_i64).unwrap_or(0));
             }
         }
         Verdict::Pass
@@ -277,7 +274,12 @@ mod tests {
             ..Rec::default()
         };
         assert_eq!(tier.get(), None);
-        feed(&p, &mut h, "READY", r#"{"user":{"id":"7","premium_type":2}}"#);
+        feed(
+            &p,
+            &mut h,
+            "READY",
+            r#"{"user":{"id":"7","premium_type":2}}"#,
+        );
         assert_eq!(tier.get(), Some(2));
         feed(&p, &mut h, "USER_UPDATE", r#"{"id":"8","premium_type":0}"#);
         assert_eq!(tier.get(), Some(2));

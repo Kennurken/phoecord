@@ -63,7 +63,7 @@ Every task here is independent: no task waits on another task, on another develo
 | **P.26** | AddAttachments | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.27** | BetterGifPicker | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
 | **P.28** | BetterUploadButton | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
-| **P.29** | CharacterCounter | everything | chat input, message rows, reactions, pickers | — | 1.x | 3.2.1 | ⏳ |
+| **P.29** | CharacterCounter | a live check (2.5.1): the counter shows and follows typing; the composer entity is found | chat input | Nanda | 1.x | 3.2.1 | ✅ PR open, not run on Phoenix |
 | **P.30** | CopyEmojiMarkdown | everything | chat input, message rows, reactions, pickers | ctyzc | 1.x | 3.2.1 | ✅ |
 | **P.31** | CopyFileContents | everything | chat input, message rows, reactions, pickers | ctyzc | 1.x | 3.2.1 | ✅ |
 | **P.32** | DontRoundMyTimestamps | a live check (2.5.1): a `<t:…:R>` timestamp 7.6 years back reads "7 years ago" | chat input, message rows, reactions, pickers | ken | 1.x | 3.2.1 | ✅ merged (#499, in 0.10.0) |

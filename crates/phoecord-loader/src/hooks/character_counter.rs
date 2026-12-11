@@ -1,0 +1,389 @@
+//! CharacterCounter (task P.29; Vencord: CharacterCounter): after `ComposerView`'s render, a small
+//! muted "152/2000" pinned over the render's root at the chat input's bottom right
+//! ([`Builders::overlay`]), coloured as the count nears the limit.
+//!
+//! The text is the composer's own field, found by [`ComposerField`] (an entity inside the view,
+//! checked against a field this client made) and read as the loader's own text fields are. The
+//! limit is the tier's ([`phoecord_plugins::character_counter::limit_for`]).
+//!
+//! The count is drawn as pieces of fixed strings (one per digit and the slash) in a flex row,
+//! like the call timer's time, because a text element's string is never freed. Each render asks
+//! for the next one a third of a second on ([`Frames::request_in`]), so the count follows typing
+//! even when the client does not redraw the composer for every key. Without the style layout the
+//! pieces would stack, so then nothing is drawn.
+//!
+//! Off for the rest of the run, with its reason in the log, when a target is missing: the
+//! builders, the text field's functions, or an entity in `ComposerView` that can be told from the
+//! rest (the first render of a composer says which).
+
+use crate::hooks::abi::Memory;
+use crate::hooks::element::{Block, Builders, Child, ElementError, Placement, holds_element};
+use crate::hooks::frames::{Frames, has_come, now_ms};
+use crate::hooks::guard::LogFn;
+use crate::hooks::input::{ComposerField, Inputs};
+use crate::hooks::style::{Align, Direction, Hsla, Length, Style};
+use crate::hooks::view_wrap::{RenderCall, ViewHook};
+use phoecord_plugins::character_counter::{Counter, Tone};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+/// How soon the composer is asked to render again.
+const REFRESH: Duration = Duration::from_millis(300);
+
+/// Vencord's `bottom: 4px; right: 11px`.
+const AT: Placement = Placement {
+    top: 4.0,
+    right: 11.0,
+    from_bottom: true,
+    from_left: false,
+};
+
+static DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// The pieces of "`count`/`limit`".
+pub fn pieces(count: usize, limit: usize) -> Vec<&'static str> {
+    let digits = |n| {
+        Counter::digits(n)
+            .into_iter()
+            .map(|d| DIGITS[usize::from(d)])
+    };
+    digits(count)
+        .chain(std::iter::once("/"))
+        .chain(digits(limit))
+        .collect()
+}
+
+/// The colours: Discord's muted grey, yellow, orange and red.
+fn colour(tone: Tone) -> Hsla {
+    Hsla::rgb(
+        match tone {
+            Tone::Muted => 0x949ba4,
+            Tone::Yellow => 0xf0b232,
+            Tone::Orange => 0xf57a31,
+            Tone::Red => 0xf23f42,
+        },
+        1.0,
+    )
+}
+
+fn row_style(tone: Tone) -> Style {
+    Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        height: Some(Length::Px(16.0)),
+        text_size: Some(12.0),
+        text_color: Some(colour(tone)),
+        ..Style::default()
+    }
+}
+
+/// What the hook reads: whether `colorEffects` is on and the account's tier.
+pub struct Settings {
+    pub effects: bool,
+    pub tier: Box<dyn Fn() -> Option<i64> + Send + Sync>,
+    /// Whether the plugin is still on (switched off on the settings page mid-run).
+    pub enabled: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// The surface.
+pub struct CharacterCounterHook<M> {
+    memory: M,
+    builders: Builders,
+    frames: Option<Frames>,
+    inputs: Inputs,
+    field: Mutex<ComposerField>,
+    settings: Settings,
+    log: LogFn,
+    off: AtomicBool,
+    drawn: AtomicBool,
+    /// When the next frame is due ([`now_ms`]); 0 when none is pending.
+    due: AtomicU32,
+}
+
+impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
+    /// # Safety
+    /// `builders` (with text, styling and layout), `inputs` and `frames` must be the client's own
+    /// functions, and the hook registered only on `ComposerView`'s render in that client.
+    pub unsafe fn new(
+        memory: M,
+        builders: Builders,
+        frames: Option<Frames>,
+        inputs: Inputs,
+        settings: Settings,
+        log: LogFn,
+    ) -> Self {
+        CharacterCounterHook {
+            memory,
+            builders,
+            frames,
+            inputs,
+            field: Mutex::default(),
+            settings,
+            log,
+            off: AtomicBool::new(false),
+            drawn: AtomicBool::new(false),
+            due: AtomicU32::new(0),
+        }
+    }
+
+    fn turn_off(&self, why: &str) {
+        if !self.off.swap(true, Ordering::AcqRel) {
+            (self.log)(&format!("character counter: off ({why})"));
+        }
+    }
+
+    fn ask_for_next_frame(&self, call: &RenderCall) {
+        let Some(frames) = &self.frames else {
+            return;
+        };
+        let now = now_ms();
+        let due = self.due.load(Ordering::Acquire);
+        if due != 0 && !has_come(now, due) {
+            return;
+        }
+        let deadline = now.wrapping_add(REFRESH.as_millis() as u32).max(1);
+        // SAFETY: the window and context of the render that is running now.
+        if unsafe { frames.request_in(&self.memory, call.window, call.cx, REFRESH) }.is_ok() {
+            self.due.store(deadline, Ordering::Release);
+        }
+    }
+}
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
+    fn after(&self, call: &RenderCall) {
+        if self.off.load(Ordering::Acquire) || !(self.settings.enabled)() {
+            return;
+        }
+        self.ask_for_next_frame(call);
+        // The render's `&mut Context` starts with the `&mut App`.
+        let Some(app) = self.memory.word(call.cx) else {
+            return self.turn_off("the render's context is not readable");
+        };
+        let text = {
+            let mut field = self.field.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: `new`'s contract: the functions are the client's own, and this runs right
+            // after `ComposerView`'s render, on the UI thread, with that render's arguments.
+            unsafe { field.read(&self.inputs, &self.memory, call.state, app, call.window) }
+        };
+        let text = match text {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(why) => return self.turn_off(&why),
+        };
+        let Some(counter) = Counter::of(&text, (self.settings.tier)(), self.settings.effects)
+        else {
+            return;
+        };
+        // Checked before anything is built: an element made for nothing would never be dropped.
+        if !holds_element(&self.memory, call.out) {
+            return self.turn_off("the render's output is not an element");
+        }
+        let children: Vec<Child> = pieces(counter.count, counter.limit)
+            .into_iter()
+            .map(Child::Text)
+            .collect();
+        let block = Block {
+            style: row_style(counter.tone),
+            children: &children,
+            ..Block::default()
+        };
+        // SAFETY: as above; the row is used once, right here.
+        let drawn = unsafe {
+            match self.builders.block(&block) {
+                Ok(built) if built.styled => {
+                    self.builders
+                        .overlay(&self.memory, call.out, &[built.element], AT)
+                }
+                Ok(_) => return self.turn_off("the style layout is not in this client"),
+                Err(e) => Err::<bool, ElementError>(e),
+            }
+        };
+        match drawn {
+            Ok(true) => {
+                if !self.drawn.swap(true, Ordering::AcqRel) {
+                    let at = self.field.lock().map(|f| f.offset()).ok().flatten();
+                    (self.log)(&format!(
+                        "character counter: drawn (composer text field at +{:#x})",
+                        at.unwrap_or(0)
+                    ));
+                }
+            }
+            Ok(false) => self.turn_off("the counter cannot be pinned in this client"),
+            Err(e) => self.turn_off(&format!("nothing added: {e:?}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::found::View;
+    use crate::hooks::element::stand_in;
+    use crate::hooks::input::stand_in::{All, INPUTS, type_into};
+    use std::sync::{Arc, Mutex};
+
+    /// Two fields exist before the hook makes its reference (state 3); the composer's entity
+    /// is the first of them, at word 3 of an 8-word view.
+    fn view_and_app() -> (Box<[usize; 8]>, Box<[usize; 1]>) {
+        for _ in 0..2 {
+            let mut entity = [0usize; 4];
+            // SAFETY: the stand-in constructor writes four words.
+            unsafe { (INPUTS.new)((&raw mut entity) as usize, 0xA99, 0x11) };
+        }
+        (
+            Box::new([1, 2, 0, 1, 0x11, 0x1D, 0x2D, 0]),
+            Box::new([0xA99usize]),
+        )
+    }
+
+    fn call(view: usize, cx: usize, out: usize) -> RenderCall {
+        RenderCall {
+            view: View::Composer,
+            out,
+            state: view,
+            window: 0x11,
+            cx,
+        }
+    }
+
+    fn texts() -> Vec<String> {
+        stand_in::take()
+            .into_iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Reads the stand-ins' memory, but fails past the end of the test's view, as a page
+    /// boundary would, so the scan sees nothing there.
+    struct Edge(std::ops::Range<usize>);
+
+    impl Memory for Edge {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            !self.0.contains(&addr) && All.read(addr, buf)
+        }
+    }
+
+    fn hook(
+        builders: Builders,
+        tier: Option<i64>,
+        view: &[usize; 8],
+    ) -> (CharacterCounterHook<Edge>, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let log: LogFn = Arc::new(move |line: &str| sink.lock().unwrap().push(line.into()));
+        let settings = Settings {
+            effects: true,
+            tier: Box::new(move || tier),
+            enabled: Box::new(|| true),
+        };
+        let end = view.as_ptr() as usize + 64;
+        // SAFETY: stand-ins; nothing is registered in a client.
+        let hook = unsafe {
+            CharacterCounterHook::new(
+                Edge(end..end + 0x1000),
+                builders,
+                None,
+                INPUTS,
+                settings,
+                log,
+            )
+        };
+        (hook, lines)
+    }
+
+    #[test]
+    fn typed_text_is_drawn_as_digit_pieces_and_nothing_when_empty() {
+        let (view, app) = view_and_app();
+        let (v, cx) = (view.as_ptr() as usize, app.as_ptr() as usize);
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let (hook, lines) = hook(stand_in::BUILDERS, Some(2), &view);
+        stand_in::take();
+        hook.after(&call(v, cx, at));
+        assert!(texts().is_empty(), "an empty composer draws nothing");
+        assert_eq!(out, [0x11, 0x22, 0x33, 0]);
+        type_into(0, "hello");
+        hook.after(&call(v, cx, at));
+        let got = texts();
+        assert_eq!(
+            got,
+            ["5", "/", "4", "0", "0", "0"],
+            "{:?}",
+            lines.lock().unwrap()
+        );
+        assert_ne!(out, [0x11, 0x22, 0x33, 0]);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains("drawn (composer text field at +0x18)"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_view_without_the_entity_turns_the_surface_off_with_its_reason() {
+        let (_, app) = view_and_app();
+        let view = [1usize, 2, 3, 4, 5, 6, 7, 8];
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let (hook, lines) = hook(stand_in::BUILDERS, None, &view);
+        let c = call(view.as_ptr() as usize, app.as_ptr() as usize, at);
+        stand_in::take();
+        hook.after(&c);
+        hook.after(&c);
+        assert!(stand_in::take().is_empty());
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("character counter: off (no text field entity"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn two_candidate_entities_are_never_guessed_between() {
+        let (_, app) = view_and_app();
+        let view = [1usize, 0x11, 0x1D, 0x2D, 2, 0x11, 0x1D, 0x2D];
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let (hook, lines) = hook(stand_in::BUILDERS, None, &view);
+        hook.after(&call(
+            view.as_ptr() as usize,
+            app.as_ptr() as usize,
+            (&raw mut out) as usize,
+        ));
+        assert!(lines.lock().unwrap()[0].contains("several text field entities"));
+    }
+
+    #[test]
+    fn pieces_spell_count_and_limit() {
+        assert_eq!(pieces(152, 2000), ["1", "5", "2", "/", "2", "0", "0", "0"]);
+        assert_eq!(pieces(4, 4000), ["4", "/", "4", "0", "0", "0"]);
+    }
+
+    #[test]
+    fn without_the_style_layout_nothing_is_drawn() {
+        let (view, app) = view_and_app();
+        let plain = Builders {
+            layout: false,
+            ..stand_in::BUILDERS
+        };
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let (hook, lines) = hook(plain, None, &view);
+        type_into(0, "x");
+        hook.after(&call(
+            view.as_ptr() as usize,
+            app.as_ptr() as usize,
+            (&raw mut out) as usize,
+        ));
+        assert_eq!(out, [0x11, 0x22, 0x33, 0]);
+        assert!(
+            lines.lock().unwrap()[0].contains("style layout"),
+            "{:?}",
+            lines.lock().unwrap()
+        );
+    }
+}
