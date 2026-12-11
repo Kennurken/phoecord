@@ -278,6 +278,7 @@ mod tests {
             pane_commands: Err("x".into()),
             user_menu: Err("x".into()),
             rail: Err("x".into()),
+            open_server: Err("x".into()),
             mosaic: Err("x".into()),
             image_into_any: Err("x".into()),
             view_renders: Vec::new(),

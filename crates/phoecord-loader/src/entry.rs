@@ -4268,7 +4268,7 @@ fn member_nodes_surface(base: usize, log: &Logger) {
     let explain: member_nodes::Explain = {
         let (names, hidden) = (names.clone(), hidden.clone());
         Box::new(move |user| {
-            let guild = names.member_list_guild();
+            let guild = crate::hooks::open_server::current();
             member_nodes::explain_row(
                 user,
                 member_nodes::RowFacts {
@@ -4292,7 +4292,7 @@ fn member_nodes_surface(base: usize, log: &Logger) {
             names: &names,
             hidden: &hidden,
         };
-        let guild = names.member_list_guild();
+        let guild = crate::hooks::open_server::current();
         let marks = crate::ui::name::style(
             models,
             on,
@@ -5078,6 +5078,79 @@ fn image_zoom_surface(
         image_zoom::ViewerZoom::new(crate::hooks::detour::ProcessMemory, layout, settings, out),
     );
     log.log("image zoom: on the media viewer");
+}
+
+/// The built-in plugins whose member list marks need the server that is open.
+#[cfg(target_arch = "x86_64")]
+const OPEN_SERVER_PLUGINS: &[&str] = &["force_owner_crown", "show_hidden_things"];
+
+/// Where the server list keeps the server that is open, when a plugin that marks the member list
+/// is on at start and the structural locator found it; the reader is configured with it. `None`
+/// (and the marks that need a server stay hidden) otherwise.
+#[cfg(target_arch = "x86_64")]
+fn open_server_target(log: &Logger) -> Option<phoecord_sigs::targets::OpenServer> {
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !OPEN_SERVER_PLUGINS.iter().any(|id| config.is_enabled(id)) {
+        return None;
+    }
+    if crate::hooks::skip::skipped("open_server") {
+        log.log("open server: off (skipped); the member list's crown and timeouts are hidden");
+        return None;
+    }
+    match structural().map(|s| &s.targets.open_server) {
+        Some(Ok(target)) => {
+            let out: crate::hooks::guard::LogFn =
+                std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+            crate::hooks::open_server::configure(target.field, out);
+            Some(*target)
+        }
+        Some(Err(e)) => {
+            log.log(&format!(
+                "open server: off ({e}); the member list's crown and timeouts are hidden"
+            ));
+            None
+        }
+        None => {
+            log.log(
+                "open server: off (no structural locators); the member list's crown and timeouts \
+                 are hidden",
+            );
+            None
+        }
+    }
+}
+
+/// The reader of the server that is open: the server list's own detour on its entry function
+/// reads it when the buttons under Home wrap it (`rail_on`), else a detour of its own is prepared
+/// in `set` on the same function.
+#[cfg(target_arch = "x86_64")]
+fn open_server_surface(
+    set: &mut crate::hook::HookSet,
+    base: usize,
+    target: phoecord_sigs::targets::OpenServer,
+    rail_on: bool,
+    log: &Logger,
+) {
+    if rail_on {
+        crate::hooks::open_server::watched();
+        log.log(&format!(
+            "open server: read by the server list's entries (Rail +{:#x})",
+            target.field
+        ));
+        return;
+    }
+    // SAFETY: `target.item` is the structural locator's match for the server list's entry
+    // function in this image, and the server list's own detours are not prepared (`rail_on`).
+    match unsafe { crate::hooks::open_server::prepare(set, base + target.item) } {
+        Ok(()) => log.log(&format!(
+            "open server: on (the server list's entries, Rail +{:#x})",
+            target.field
+        )),
+        Err(e) => log.log(&format!(
+            "open server: off ({e}); the member list's crown and timeouts are hidden"
+        )),
+    }
 }
 
 /// The built-in plugins that put a button under Home in the server list (`MenuKind::ServerList`,
@@ -6119,7 +6192,8 @@ fn install_view_wraps(
         // Not a view: its own inline hook.
         voice_user_card_surface(&scan, base, log);
         let rail_wanted = rail_wanted();
-        if hooks.is_empty() && !rail_wanted {
+        let open_server = open_server_target(log);
+        if hooks.is_empty() && !rail_wanted && open_server.is_none() {
             return false;
         }
         let Ok(mut set) = crate::hook::global().lock() else {
@@ -6152,11 +6226,17 @@ fn install_view_wraps(
         if on.contains(&View::ComposerButtons.signature()) {
             crate::hooks::chat_bar::ROW_WRAPPED.store(true, std::sync::atomic::Ordering::Release);
         }
-        if rail_wanted
+        let rail_on = rail_wanted
             && !crate::hooks::skip::skipped("server_list")
-            && rail_surface(&mut set, &scan, base, log)
-        {
+            && rail_surface(&mut set, &scan, base, log);
+        if rail_on {
             on.push("server_list");
+        }
+        if let Some(target) = open_server {
+            open_server_surface(&mut set, base, target, rail_on, log);
+            if !rail_on && crate::hooks::open_server::reading() {
+                on.push("open_server");
+            }
         }
         if on.is_empty() {
             return false;

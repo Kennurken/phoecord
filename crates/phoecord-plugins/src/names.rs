@@ -112,8 +112,6 @@ struct State {
     servers: HashMap<u64, Server>,
     /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
     ours: Bounded<u64, ()>,
-    /// The server whose member list the client shows ([`Names::member_list_guild`]).
-    list_guild: Option<u64>,
 }
 
 impl Default for State {
@@ -124,7 +122,6 @@ impl Default for State {
             members: Bounded::new(MEMBERS),
             servers: HashMap::new(),
             ours: Bounded::new(USERS),
-            list_guild: None,
         }
     }
 }
@@ -263,19 +260,6 @@ impl State {
                     self.members.remove(&(guild, user));
                 }
             }
-            "GUILD_MEMBER_LIST_UPDATE" => {
-                // A `SYNC` answers the client's own request for the list it shows; an `UPDATE` may
-                // be for a server it subscribed to earlier.
-                let sync = d
-                    .get("ops")
-                    .map(Val::as_list)
-                    .unwrap_or(&[])
-                    .iter()
-                    .any(|op| op.str_at(&["op"]) == Some("SYNC"));
-                if sync && let Some(guild) = d.id_at(&["guild_id"]) {
-                    self.list_guild = Some(guild);
-                }
-            }
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                 if let Some(u) = d.get("author") {
                     self.user(u);
@@ -380,45 +364,6 @@ impl Names {
         self.lock().ours.insert(ours(nick), ());
     }
 
-    /// Reads one client → server gateway payload: the member list the client asks for (op 14, a
-    /// server's lazy request; op 37, subscriptions, when they name one server).
-    pub fn observe_send(&self, op: i64, payload: &Val) {
-        let d = dispatch_data(payload);
-        let guild = match op {
-            14 => d.id_at(&["guild_id"]),
-            37 => match d.get("subscriptions") {
-                Some(Val::Map(subs)) if subs.len() == 1 => subs[0].0.snowflake(),
-                // Several servers at once (Discord 2.0.x keeps the others' typing and threads
-                // subscribed): the member list is the one asking for channel ranges.
-                Some(Val::Map(subs)) => {
-                    let listed = subs
-                        .iter()
-                        .filter(|(_, sub)| match sub.get("channels") {
-                            Some(Val::Map(channels)) => !channels.is_empty(),
-                            _ => false,
-                        })
-                        .filter_map(|(guild, _)| guild.snowflake())
-                        .collect::<Vec<_>>();
-                    match listed[..] {
-                        [only] => Some(only),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(guild) = guild {
-            self.lock().list_guild = Some(guild);
-        }
-    }
-
-    /// The server whose member list the client shows: the last one it asked for (op 14 or 37) or
-    /// was sent a `SYNC` of. A member row gives the user, not the server.
-    pub fn member_list_guild(&self) -> Option<u64> {
-        self.lock().list_guild
-    }
-
     /// `user`'s own nickname on `guild` (`Some(None)`: none); `None` when that membership is not
     /// known.
     pub(crate) fn real_nick(&self, guild: u64, user: u64) -> Option<Option<String>> {
@@ -485,33 +430,6 @@ mod tests {
                  "members":[{{"user":{{"id":"{BOB}","username":"bob","global_name":null}},
                               "nick":"Bobby","roles":["301","302","303"]}}]}}]}}"#
         ))
-    }
-
-    #[test]
-    fn the_member_list_is_the_one_subscription_asking_for_channel_ranges() {
-        const H: u64 = 100_000_000_000_000_002;
-        let names = Names::default();
-        // Two servers subscribed, only one with the member list's channel ranges.
-        names.observe_send(
-            37,
-            &j(&format!(
-                r#"{{"op":37,"d":{{"subscriptions":{{
-                    "{H}":{{"typing":true,"threads":true}},
-                    "{G}":{{"typing":true,"channels":{{"300":[[0,99]]}}}}}}}}}}"#
-            )),
-        );
-        assert_eq!(names.member_list_guild(), Some(G));
-        // Two with ranges: neither is taken.
-        let both = Names::default();
-        both.observe_send(
-            37,
-            &j(&format!(
-                r#"{{"op":37,"d":{{"subscriptions":{{
-                    "{H}":{{"channels":{{"1":[[0,99]]}}}},
-                    "{G}":{{"channels":{{"2":[[0,99]]}}}}}}}}}}"#
-            )),
-        );
-        assert_eq!(both.member_list_guild(), None);
     }
 
     #[test]

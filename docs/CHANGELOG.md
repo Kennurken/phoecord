@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- ForceOwnerCrown's crown (and ShowHiddenThings' timeout mark) in the member list on Discord Phoenix 2.0.x is drawn for the server that is open: it no longer follows the owner of one server into other servers' member lists, and the open server's own owner gets it. The server is read from the client's server list; while it cannot be read, no crown is drawn rather than a wrong one. `loader.log` says `open server: …` on each switch.
+
 ### Added
 
 - Discord Phoenix on Linux, installer side (task 3.4.5): PhoeCord finds Discord's early-access Phoenix in `~/.config/discord`, `discordptb`, `discordcanary`, `discorddevelopment` (and the Flatpak's config) from `phoenix-<version>/bin/discord-phoenix`; `phoecord phoenix install` and the app's install card download Discord's Linux package (`platform=linux` of the manifest) into `~/.local/share/phoecord-phoenix/app` when there is none; a "Discord Phoenix (PhoeCord)" entry in `~/.local/share/applications` starts it through `phoecord launch --channel phoenix` (`uninstall` removes it); the `.deb`, `.rpm` and the tarball carry `libphoecord_loader.so` for the loader that is still being written (3.4.3), and `phoecord` looks for it beside itself or in `/usr/lib/phoecord-installer`. Nothing shows on screen in Phoenix on Linux yet.

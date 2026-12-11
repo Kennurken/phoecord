@@ -124,6 +124,12 @@ pub struct Targets {
     /// The server list's entry function and render (`locate::rail`); the plugin buttons under
     /// Home (2.4.24). Kept apart from [`Targets::report`] like `tweaks`.
     pub rail: Found<Rail>,
+    /// The server that is open, as the server list keeps it (`locate::rail::open_server`): the
+    /// entry function, which reads it, as an RVA, and where `Rail` keeps it. The member list's
+    /// marks (ForceOwnerCrown, ShowHiddenThings) read the server from it. Kept apart from
+    /// [`Targets::report`] like `tweaks`.
+    #[serde(default = "open_server_not_run")]
+    pub open_server: Found<OpenServer>,
     /// The message's media mosaic (`locate::mosaic::mosaic`), `func` and `child` as RVAs;
     /// NoMosaic (2.4.15) detours `func`. Kept apart from [`Targets::report`] like `tweaks`.
     pub mosaic: Found<Mosaic>,
@@ -149,6 +155,20 @@ pub struct Targets {
 
 fn settings_page_not_run() -> Found<SettingsPageFns> {
     Err("not located by this locator code".to_owned())
+}
+
+fn open_server_not_run() -> Found<OpenServer> {
+    Err("not located by this locator code".to_owned())
+}
+
+/// Where the server list keeps the server that is open ([`crate::locate::rail::open_server`]):
+/// an `Option<GuildId>` in `Rail`, its tag (1 when a server is open) a whole word at `field` and
+/// the server's id at `field + 8`, read by the entry function `item` (an RVA), whose second
+/// argument is the `Rail`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OpenServer {
+    pub item: usize,
+    pub field: isize,
 }
 
 /// The server list's entry function and render, with where its list state sits (RVAs and field
@@ -452,6 +472,7 @@ impl Targets {
                     pane_commands: Err(not_x86()),
                     user_menu: Err(not_x86()),
                     rail: Err(not_x86()),
+                    open_server: Err(not_x86()),
                     mosaic: Err(not_x86()),
                     image_into_any: Err(not_x86()),
                     view_renders: Vec::new(),
@@ -539,6 +560,10 @@ impl Targets {
                     remeasure: rva(list.remeasure),
                 })
             }),
+            open_server: crate::locate::rail::open_server(ix).map(|o| OpenServer {
+                item: rva(o.item),
+                field: o.field,
+            }),
             mosaic: crate::locate::mosaic::mosaic(ix).map(|m| Mosaic {
                 func: rva(m.func),
                 child: rva(m.child),
@@ -609,6 +634,13 @@ impl Targets {
                             r.item, r.render, r.remeasure, r.field, r.borrow
                         )
                     })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "open_server",
+                self.open_server
+                    .as_ref()
+                    .map(|o| format!("entries {:#010x}, open server at +{:#x}", o.item, o.field))
                     .map_err(Clone::clone),
             ),
             (

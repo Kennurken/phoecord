@@ -80,7 +80,8 @@ pub use install::{Decorate, Explain, NodeFns, prepare};
 /// What the plugins know about one member row, for the log of the first rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowFacts {
-    /// The server whose member list is shown (`Names::member_list_guild`).
+    /// The server whose member list is shown: the one the server list has open
+    /// (`hooks::open_server::current`).
     pub guild: Option<u64>,
     /// Its owner, when the gateway said so.
     pub owner: Option<u64>,
@@ -97,7 +98,7 @@ pub fn explain_row(user: u64, facts: RowFacts) -> String {
     let mut why = Vec::new();
     if facts.crown_on || facts.timeouts_on {
         match facts.guild {
-            None => why.push("no server yet (no member list request or SYNC seen)".to_owned()),
+            None => why.push("no open server (Home, or the server list not read)".to_owned()),
             Some(guild) => why.push(format!("server {guild}")),
         }
     }
@@ -431,7 +432,7 @@ mod tests {
         };
         assert_eq!(
             explain_row(7, on),
-            "no server yet (no member list request or SYNC seen), platforms off"
+            "no open server (Home, or the server list not read), platforms off"
         );
         let known = RowFacts {
             guild: Some(5),

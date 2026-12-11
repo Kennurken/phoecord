@@ -38,6 +38,7 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | A Gateway plugin does nothing | Gateway plugins start on reconnect: press Ctrl+R in Discord |
 | Config change ignored | Look for `config not reloaded` in the log: the TOML has an error |
 | `phoecord dev console` cannot attach | "No dev token": the proxy is not running (start `phoecord run`). "refused the dev token": the proxy was restarted after the console opened; open it again. The console shows only events a plugin runs, and `replay` only events seen while it was attached |
+| ForceOwnerCrown shows no crown, or ShowHiddenThings no ⏱, in the member list (Phoenix 2.0.x) | The marks are drawn for the server the server list has open. `loader.log`: `open server: <id>` on each switch is the server read; `open server: none` is Home; `open server: off (…)` means the locator (`phoecord sigs`: `open server`) missed on this build and the marks stay hidden; `open server: unknown (…)` means the words read are not the expected `Option`: a layout change, report it with the line |
 | A WASM plugin is disabled | (1.3) It hit a time or memory limit or panicked: the log names the plugin |
 | PinDMs (Phoenix): the category headers overlap or stretch the DM rows, or a collapsed category leaves empty rows | The DM list gives every row one height (not checked live, 2.5.1). Set `categoryHeaders = false` under `[plugins.pin_dms]` in `config.toml` and restart Discord: the pinned DMs are then only moved up with a 📌, as before. `loader.log` says `pin_dms: category headers on DM rows on` or `pin_dms: pin on DM rows on`; `category headers without clicks (...)` means the headers are drawn but a click on them does nothing |
 
@@ -55,7 +56,7 @@ A debug switch: it leaves parts of the loader out of one launch. Quit Phoenix an
 $env:PHOECORD_SKIP="observer,patches"; phoecord launch --channel phoenix
 ```
 
-Names, comma-separated: the view renders (`app_render`, `profile_render`, `message_row_render`, `member_row_render`, `dm_row_render`, `composer_render`, `typing_render`, `account_panel_render`, `server_list`), `observer`, `context_menu`, `patches` (the other hooks and byte patches), `voice_card`, `owner_crown`. `loader.log` says `PHOECORD_SKIP: leaving out …`. Skip everything first; if the problem stays, it is not one of these. Otherwise halve the list until one name is left. Remove the variable afterwards (`Remove-Item Env:PHOECORD_SKIP`).
+Names, comma-separated: the view renders (`app_render`, `profile_render`, `message_row_render`, `member_row_render`, `dm_row_render`, `composer_render`, `typing_render`, `account_panel_render`, `server_list`), `observer`, `context_menu`, `patches` (the other hooks and byte patches), `voice_card`, `owner_crown`, `open_server` (the member list's crown and timeout mark then stay hidden). `loader.log` says `PHOECORD_SKIP: leaving out …`. Skip everything first; if the problem stays, it is not one of these. Otherwise halve the list until one name is left. Remove the variable afterwards (`Remove-Item Env:PHOECORD_SKIP`).
 
 ## 3. After a Discord update
 

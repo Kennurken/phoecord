@@ -4,8 +4,9 @@
 //!
 //! The row gives the user ([`member_user`]) and its element (`member_element`,
 //! `+0x40`), both from 2.4.9's member row, which pins PlatformIndicators' pills the same way
-//! (seen live on 0.1.0.2208, `phoecord-recon` #9). It does not give the server: that is the
-//! member list the client last asked for ([`Names::member_list_guild`]).
+//! (seen live on 0.1.0.2208, `phoecord-recon` #9). It does not give the server: that is the one
+//! the server list has open ([`crate::hooks::open_server::current`]); none, and no mark that
+//! needs one, while it is not known.
 //!
 //! BetterActivities' activity icons (P.70) go first in the same row: a picture per activity
 //! ([`phoecord_plugins::better_activities::Activities::icons`]), `iconSize` pixels square, or a
@@ -84,6 +85,8 @@ pub struct NameIconsHook<M> {
     hidden: Arc<Hidden>,
     on: On,
     activities: Option<ActivityRow>,
+    /// The server whose member list is shown ([`crate::hooks::open_server::current`]).
+    guild: fn() -> Option<u64>,
 }
 
 impl<M: Memory + Send + Sync + 'static> NameIconsHook<M> {
@@ -106,7 +109,17 @@ impl<M: Memory + Send + Sync + 'static> NameIconsHook<M> {
             hidden,
             on,
             activities,
+            guild: crate::hooks::open_server::current,
         }
+    }
+}
+
+impl<M> NameIconsHook<M> {
+    /// The hook reading the shown server from `guild` instead.
+    #[cfg(test)]
+    fn with_guild(mut self, guild: fn() -> Option<u64>) -> Self {
+        self.guild = guild;
+        self
     }
 }
 
@@ -115,7 +128,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for NameIconsHook<M> {
         let Some(user) = member_user(&self.memory, call.state) else {
             return;
         };
-        let guild = self.names.member_list_guild();
+        let guild = (self.guild)();
         let models = Models {
             names: &self.names,
             hidden: &self.hidden,
@@ -199,18 +212,21 @@ mod tests {
         }
     }
 
-    fn names(list: bool) -> Arc<Names> {
+    /// The names model, and the server the member list shows: G when `open`, else none.
+    fn names(open: bool) -> (Arc<Names>, fn() -> Option<u64>) {
         let names = Names::default();
         let json = format!(r#"{{"id":"{G}","owner_id":"{OWNER}","roles":[]}}"#);
         names.observe(
             "GUILD_CREATE",
             &Val::from_json(serde_json::from_str(&json).unwrap()),
         );
-        if list {
-            let json = format!(r#"{{"op":14,"d":{{"guild_id":"{G}"}}}}"#);
-            names.observe_send(14, &Val::from_json(serde_json::from_str(&json).unwrap()));
+        fn shown() -> Option<u64> {
+            Some(G)
         }
-        Arc::new(names)
+        fn none() -> Option<u64> {
+            None
+        }
+        (Arc::new(names), if open { shown } else { none })
     }
 
     const CROWN: On = On {
@@ -246,12 +262,12 @@ mod tests {
         model
     }
 
-    fn run(names: Arc<Names>, on: On, user: u64) -> ([u64; 4], Vec<String>) {
+    fn run(names: (Arc<Names>, fn() -> Option<u64>), on: On, user: u64) -> ([u64; 4], Vec<String>) {
         run_with(names, on, user, None)
     }
 
     fn run_with(
-        names: Arc<Names>,
+        (names, guild): (Arc<Names>, fn() -> Option<u64>),
         on: On,
         user: u64,
         activities: Option<ActivityRow>,
@@ -268,7 +284,8 @@ mod tests {
         // SAFETY: the stand-in builders over buffers of this test.
         let hook = unsafe {
             NameIconsHook::new(words, stand_in::BUILDERS, names, hidden(), on, activities)
-        };
+        }
+        .with_guild(guild);
         hook.after(&RenderCall {
             view: View::MemberRow,
             out: at,
@@ -300,7 +317,7 @@ mod tests {
                 &mut hooks,
                 Words::default(),
                 stand_in::BUILDERS,
-                names(true),
+                names(true).0,
                 hidden(),
                 CROWN,
                 None,
@@ -325,7 +342,7 @@ mod tests {
         assert_eq!(out, ORIGINAL, "not timed out");
         assert!(glyphs.is_empty());
         let (out, _) = run(names(false), TIMEOUTS, OTHER);
-        assert_eq!(out, ORIGINAL, "no member list asked for: no server");
+        assert_eq!(out, ORIGINAL, "no open server: no mark");
     }
 
     #[test]

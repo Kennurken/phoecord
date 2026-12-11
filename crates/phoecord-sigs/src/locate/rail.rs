@@ -71,6 +71,108 @@ pub fn item(ix: &Index<'_>) -> Found<usize> {
     Ok(home)
 }
 
+/// How many steps after the open server's tag is loaded its `cmp tag, 1`
+/// comes.
+const TAG_REACH: usize = 8;
+/// How far from the tag's load the id beside it is loaded.
+const ID_REACH: usize = 4;
+/// How far into the entry function the rail is copied into the register it keeps it in.
+const HEAD: usize = 48;
+
+/// The server that is open, as the server list keeps it to mark its entry.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct OpenServer {
+    /// The entry function ([`item`]), which reads it.
+    pub item: usize,
+    /// Where `Rail` keeps it: an `Option<GuildId>`, the tag (1 when a server
+    /// is open) as a whole word at `field`, the server's id at `field + 8`.
+    pub field: isize,
+}
+
+/// Where `Rail` keeps the server that is open, read by [`item`].
+///
+/// The entry function loads `Option<GuildId>`'s tag and id from two words of
+/// `Rail` side by side and checks the tag against 1 (`Some`) before it uses
+/// the id. Seen on Windows Stable 2.0.101321: `mov rcx, [r14+0x6d0]; mov rax,
+/// [r14+0x6d8]; ...; cmp rcx, 1`, and the server tile is handed the same two
+/// words to light up the open server's entry.
+pub fn open_server(ix: &Index<'_>) -> Found<OpenServer> {
+    let item = item(ix)?;
+    let rail = ix.isa.slot_arg(0).ok_or("no register for the rail")?;
+    let steps = ix.func(item)?.steps();
+    // The function is large and branches a lot, so a straight walk loses the rail's register to
+    // writes on other paths: the rail is the argument register and the register it is copied into
+    // at the head, before anything else is written to it.
+    let mut copies = 0_u32;
+    // The argument register itself holds the rail only until it is first written.
+    let mut kept = steps.len();
+    for (at, step) in steps.iter().enumerate().take(HEAD) {
+        if let Op::Move { dst, src } = step.op
+            && src == rail
+        {
+            copies |= 1 << dst;
+        }
+        if step.writes & 1 << rail != 0 {
+            kept = at;
+            break;
+        }
+    }
+    let held = |at: usize, reg: Reg| copies & 1 << reg != 0 || (reg == rail && at < kept);
+    // Every word read through the rail: (step, register, offset).
+    let mut words: Vec<(usize, Reg, isize)> = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size: 8,
+            } if held(at, base) => words.push((at, reg, offset)),
+            Op::LoadPair {
+                regs: [first, second],
+                base,
+                offset,
+                size: 8,
+            } if held(at, base) => {
+                words.push((at, first, offset));
+                words.push((at, second, offset + 8));
+            }
+            _ => {}
+        }
+    }
+    let mut fields = words
+        .iter()
+        .filter(|&&(load, tag, field)| {
+            let beside = words.iter().any(|&(other, _, offset)| {
+                offset == field + 8 && other.abs_diff(load) <= ID_REACH
+            });
+            beside && compared_to_one(&steps[load + 1..], tag)
+        })
+        .map(|&(_, _, field)| field)
+        .collect::<Vec<_>>();
+    fields.sort_unstable();
+    fields.dedup();
+    let field = one("the open server's field in the server list", &fields)?;
+    if std::env::var_os("PHOECORD_DEBUG_OPEN").is_some() {
+        eprintln!("DEBUG open server field {field:#x}");
+    }
+    Ok(OpenServer { item, field })
+}
+
+/// Whether `tag` is compared with 1 within [`TAG_REACH`] of `steps`, before
+/// anything writes it.
+fn compared_to_one(steps: &[Step], tag: Reg) -> bool {
+    for step in steps.iter().take(TAG_REACH) {
+        if step.op == (Op::Cmp { reg: tag, value: 1 }) {
+            return true;
+        }
+        if step.writes & 1 << tag != 0 || flow::calls(step) {
+            return false;
+        }
+    }
+    false
+}
+
 /// The server list's render, the field its `ListState` sits in and the
 /// method that forgets the heights it measured.
 ///

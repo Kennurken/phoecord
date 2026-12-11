@@ -360,6 +360,12 @@ unsafe extern "C-unwind" fn entry_detour(
     // SAFETY: `prepare` stored the trampoline before the detour could be installed; it has the
     // target's signature.
     let original: EntryFn = unsafe { std::mem::transmute(ENTRY.load(Ordering::Acquire)) };
+    // The open server, for the member list's marks, when they read it here (nothing otherwise).
+    if let Some(live) = LIVE.get() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::hooks::open_server::note(live.memory.as_ref(), rail);
+        }));
+    }
     // SAFETY: the client's own call, with the arguments it made it with.
     let returned = unsafe { original(out, rail, index, a3, a4, a5, a6, a7) };
     if index == HOME

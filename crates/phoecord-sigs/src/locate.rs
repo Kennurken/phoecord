@@ -1180,6 +1180,19 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "open server",
+        families: DESKTOP,
+        run: |ix| {
+            let found = rail::open_server(ix)?;
+            Ok(format!(
+                "entries {}, open server at self+{:#x}",
+                hookable(ix, found.item)?,
+                found.field
+            ))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "server folder grid",
         families: DESKTOP,
         run: |ix| {
