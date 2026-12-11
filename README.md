@@ -76,6 +76,23 @@ bash scripts/check.sh           # all checks (Windows: powershell -File scripts/
 
 Branches, commits and PRs: [`CONTRIBUTING.md`](CONTRIBUTING.md). Rules for people and AI agents: [`AGENTS.md`](docs/AGENTS.md). Where every file lives: [`docs/CODE_MAP.md`](docs/CODE_MAP.md). Porting a plugin into PhoeCord: [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md). Writing your own WASM plugin (Rust or TypeScript): [`docs/plugins/`](docs/plugins/README.md).
 
+## Team
+
+PhoeCord is built by a team, not by one person. [Nanda](https://github.com/Nanda070) founded the project and maintains it; everyone below develops it.
+
+| Who | Role | What they work on |
+|:---|:---|:---|
+| [Nanda](https://github.com/Nanda070) | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
+| [ken](https://github.com/Kennurken) | Main developer | The proxy, the transport and the in-process hooks inside Phoenix. |
+| [matvee](https://github.com/matveee) | Main developer | Reverse engineering, typed locators and the theme engine. |
+| [buslan](https://github.com/Buslan07) | Main developer | Client discovery, tooling and signature updates. |
+| [meeeooooowwwwwww](https://github.com/meeeooooowwwwwww) | Main developer | Channel and server lists, the chat input and theme plugins inside Phoenix. |
+| [jinjer](https://github.com/Jinjer07) | Main developer | User names and the themes picker inside Phoenix. |
+| [ctyzc](https://github.com/ctyzc) | Developer | The website and its redesign, plugin windows and menus inside Phoenix. |
+| Mark | Creative vision | Ideas and direction across Cheterin Group. |
+
+The same list is on [phoecord.dev/credits](https://phoecord.dev/credits).
+
 ## Contributors
 
 <!-- contributors:start -->
