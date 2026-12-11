@@ -65,6 +65,24 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+      # 3.4.3: the loader's shared object links, stays out of a process that is not the client,
+      # and in a stand-in client (a copy of `sleep` named and placed like Phoenix) starts its
+      # worker and writes loader.log without disturbing the process.
+      - name: Linux loader smoke test (LD_PRELOAD)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p phoecord-loader
+          so="$PWD/target/debug/libphoecord_loader.so"
+          LD_PRELOAD="$so" /bin/true
+          d=$(mktemp -d)
+          mkdir -p "$d/phoenix-2.0.1/bin"
+          cp "$(command -v sleep)" "$d/phoenix-2.0.1/bin/discord-phoenix"
+          PHOECORD_DATA="$d/data" PHOECORD_TRANSPORT=proxy LD_PRELOAD="$so" \
+            "$d/phoenix-2.0.1/bin/discord-phoenix" 5
+          cat "$d/data/loader.log"
+          grep -q "phoecord-loader .* started in .*discord-phoenix" "$d/data/loader.log"
+          grep -q "launched with transport proxy" "$d/data/loader.log"
+          grep -q "client build: version 2.0.1" "$d/data/loader.log"
 
   sdk-example:
     name: SDK example (wasm32-wasip2)
