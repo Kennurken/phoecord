@@ -298,10 +298,46 @@ fn option_string_field(ix: &Index<'_>, setter: usize) -> Option<usize> {
         })
     };
     let func = ix.func(setter).ok()?;
-    tag_load(&func).or_else(|| {
-        func.calls()
-            .into_iter()
-            .find_map(|callee| tag_load(&ix.func(callee).ok()?))
+    tag_load(&func)
+        .or_else(|| {
+            func.calls()
+                .into_iter()
+                .find_map(|callee| tag_load(&ix.func(callee).ok()?))
+        })
+        .or_else(|| field_dropped(ix, &func))
+}
+
+/// Third route for [`option_string_field`]: since Canary 2.0.101441 the description setter
+/// drops the old value first through `drop_in_place::<Option<SharedString>>`, handed
+/// `&self.field` (`lea rcx, [self + off]`), which tests the tag at its own offset 0; the field is
+/// then that `off`.
+fn field_dropped(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+    let arg0 = ix.isa.arg(0)?;
+    let steps = func.flat_steps();
+    let regs = regs_of(ix, &steps);
+    let tests_tag = |callee: usize| {
+        ix.func(callee).is_ok_and(|callee| {
+            let head = callee.head(4);
+            head.windows(2).any(|pair| {
+                matches!(pair[0].op, Op::Load { reg, base, offset: 0, size: 1 } if base == arg0
+                    && pair[1].op == (Op::Cmp { reg, value: 0xFF }))
+            })
+        })
+    };
+    steps.iter().enumerate().find_map(|(at, step)| {
+        let Op::Call(callee) = step.op else {
+            return None;
+        };
+        let set = steps[..at]
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, before)| before.writes & (1 << arg0) != 0)?;
+        let Op::Offset { reg, base, offset } = set.1.op else {
+            return None;
+        };
+        (reg == arg0 && offset > 0 && off_stack(ix, &regs[set.0], base) && tests_tag(callee))
+            .then(|| usize::try_from(offset).ok())?
     })
 }
 

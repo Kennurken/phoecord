@@ -42,6 +42,8 @@ pub struct Gpui {
     pub switch_into_div: usize,
     pub button_new: usize,
     pub action_row: usize,
+    /// `Switch::on_change`'s first allocation call: `alloc_or_oom`, or `__rust_alloc` itself
+    /// where it is inlined (Canary 2.0.101441).
     pub alloc_or_oom: usize,
     /// Discord's `Switch` label, description and `on_change` setters, and a
     /// `Button::on_click`, which the layouts are read from.
@@ -263,14 +265,25 @@ pub(crate) fn anchored<'ix>(
 /// - `<SharedString as IntoElement>::into_any_element`, a callee of a neighbour
 ///   of `div_child_div`, drops its string by comparing the tag with 0xff
 ///   (`None`) and then 0x19 (`Arc`).
-#[expect(clippy::too_many_lines, reason = "one block per builder")]
+///
+/// Second route: since Canary 2.0.101441 the Developer page describes its rows as data (the
+/// label an i18n key, the row built elsewhere), so the same read runs on another switch row
+/// still built in place, `system-start-minimized`'s, whose id is still followed by its label.
 pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
     // Just the id, not `"set-devmodeDeveloper Mode"`: Canary 2.0.101441 no longer packs an
     // English fallback right after the id (its own neighbour is `developer_mode`, the i18n key,
     // not `"Developer Mode"`), so the two are no longer one literal to search for. The id alone
     // starts at the exact same address either way (it is the same bytes, just not followed by the
     // same thing), so this is not a narrower anchor on the builds that still do pack them.
-    let (page, anchor, hit) = anchored(ix, b"set-devmode")?;
+    gpui_from(ix, b"set-devmode").or_else(|first| {
+        gpui_from(ix, b"system-start-minimizedStart Discord minimized")
+            .map_err(|second| format!("{first}; second route: {second}"))
+    })
+}
+
+#[expect(clippy::too_many_lines, reason = "one block per builder")]
+fn gpui_from(ix: &Index<'_>, row: &[u8]) -> Found<Gpui> {
+    let (page, anchor, hit) = anchored(ix, row)?;
     let steps = page.steps();
     let calls = page.calls_at();
     let gap_loads = |at: usize| {
@@ -299,11 +312,11 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
         })
         .ok_or("div_new Location not found")?;
     let [(_, div_new), (_, div_flex), (_, div_flex_col), ..] = before[new_at..] else {
-        return Err("Developer Mode row has no flex column before it".to_owned());
+        return Err("the switch row has no flex column before it".to_owned());
     };
 
     let &[(_, switch_new), ref rest @ ..] = after else {
-        return Err("Developer Mode row makes no calls".to_owned());
+        return Err("the switch row makes no calls".to_owned());
     };
     let setters = rest
         .iter()
@@ -322,12 +335,15 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
         ..,
     ] = setters[..]
     else {
-        return Err(format!("{} Developer Mode row setters", setters.len()));
+        return Err(format!("{} switch row setters", setters.len()));
     };
-    let alloc_or_oom = *ix
+    // A lone `ret` (the allocator shim's no-op) is skipped: since Canary 2.0.101441 `on_change`
+    // inlines `alloc_or_oom`, calling that shim and then `__rust_alloc` itself.
+    let alloc_or_oom = ix
         .func(switch_on_change)?
         .calls()
-        .first()
+        .into_iter()
+        .find(|&callee| ix.image.read(callee, 1) != Some(&[0xC3]))
         .ok_or("alloc_or_oom not found in Switch::on_change")?;
 
     let (logs, anchor, _) = anchored(ix, b"phoenix-upload-logs")?;
