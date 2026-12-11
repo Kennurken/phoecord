@@ -55,6 +55,25 @@ pub const HEADER_KEYS: usize = 2;
 /// the chevron (a click collapses or opens it), then an edit mark (a click opens the category's
 /// dialog, Vencord's "Edit Category").
 pub fn dm_header(index: usize, header: &Header) -> Node {
+    header_node(index, header, &header.name).fill()
+}
+
+/// The longest category name the chip over a DM row shows, in characters.
+pub const CHIP_NAME: usize = 14;
+
+/// The same header as a small chip drawn over the right of the category's first DM row: a DM
+/// row has a fixed height, so a line above it would push the row's content onto the next row.
+pub fn dm_chip(index: usize, header: &Header) -> Node {
+    let name: String = if header.name.chars().count() > CHIP_NAME {
+        let cut: String = header.name.chars().take(CHIP_NAME - 1).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        header.name.clone()
+    };
+    header_node(index, header, &name)
+}
+
+fn header_node(index: usize, header: &Header, name: &str) -> Node {
     let chevron = if header.collapsed {
         "\u{25b8}"
     } else {
@@ -75,7 +94,7 @@ pub fn dm_header(index: usize, header: &Header) -> Node {
                 crate::ui::kit::Axis::Row,
                 4.0,
                 vec![
-                    Node::text(header.name.clone(), Tone::Rgb(header.color), Size::Caption),
+                    Node::text(name, Tone::Rgb(header.color), Size::Caption),
                     Node::text(chevron, Tone::Muted, Size::Caption),
                 ],
             )
@@ -84,7 +103,6 @@ pub fn dm_header(index: usize, header: &Header) -> Node {
         ],
     )
     .surface(Surface::Inset)
-    .fill()
 }
 
 /// The category index and action of a header click's key (less the headers' base).
@@ -276,6 +294,25 @@ mod tests {
             },
         );
         assert_eq!(closed.texts()[1], "\u{25b8}");
+    }
+
+    #[test]
+    fn the_chip_has_the_headers_clicks_and_a_short_name() {
+        let header = Header {
+            name: "A very long category name".into(),
+            color: 0x5865F2,
+            collapsed: false,
+        };
+        let chip = dm_chip(1, &header);
+        assert_eq!(chip.texts()[0].chars().count(), CHIP_NAME);
+        assert!(chip.texts()[0].ends_with('\u{2026}'));
+        let keys: Vec<usize> = chip.presses().iter().map(|p| p.key).collect();
+        let full: Vec<usize> = dm_header(1, &header)
+            .presses()
+            .iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(keys, full);
     }
 
     #[test]

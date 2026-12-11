@@ -199,6 +199,10 @@ const PAGE_FRAMES: u64 = 900;
 /// For [`crate::hooks::frames::set_poller`]: marks the root view dirty once a plugin opened or
 /// closed a modal ([`crate::ui::modal::take_redraw`]); `true` then.
 pub fn redraw_if_wanted(app: usize) -> bool {
+    // A dialog's Save changes PinDMs' categories on the plugin's thread: the DM list shows them
+    // as soon as it is applied, not at the next unrelated repaint.
+    // SAFETY: the poll runs on the client's UI thread after its draw, with its own app.
+    unsafe { crate::hooks::lists::repaint_if_changed(app) };
     if !crate::ui::modal::take_redraw() {
         return false;
     }

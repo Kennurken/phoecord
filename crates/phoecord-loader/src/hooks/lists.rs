@@ -59,7 +59,8 @@ use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::kit::{Node, Size, Tone};
 use crate::ui::lists::{
-    DM_ROW_CHANNEL, DM_ROW_STATE, KEY_EDIT, KEY_TOGGLE, On, dm_header, dm_mark, header_click,
+    DM_ROW_CHANNEL, DM_ROW_STATE, KEY_EDIT, KEY_TOGGLE, On, dm_chip, dm_header, dm_mark,
+    header_click,
 };
 use phoecord_plugins::pin_dms::{MENU_COLLAPSE, MENU_EDIT, MENU_EXPAND, Pins};
 use std::sync::Arc;
@@ -71,6 +72,39 @@ pub const DM_HEADER_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (11 << 20);
 /// The entity whose render drew a pinned DM's row last, 0 before the first: what a header click
 /// asks to draw again.
 static DM_ROW: AtomicU64 = AtomicU64::new(0);
+
+/// The entities of the pinned DM rows drawn so far (a few dozen at most): what a change of the
+/// categories asks to draw again, since a row is only rendered when something marks it dirty.
+static DM_ROWS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+/// The pins' version the rows were last asked to draw again for.
+static REPAINTED: AtomicU64 = AtomicU64::new(0);
+const MAX_ROWS: usize = 256;
+
+fn remember_row(entity: u64) {
+    let mut rows = DM_ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    if !rows.contains(&entity) && rows.len() < MAX_ROWS {
+        rows.push(entity);
+    }
+}
+
+/// Marks the DM rows dirty when PinDMs' categories changed since the last time (a dialog's Save
+/// is applied by the plugin on its own thread, after the click): without it the list shows the
+/// old names until something else repaints it. `true` when it asked.
+///
+/// # Safety
+/// On the client's UI thread with its own `app`, outside a draw.
+pub unsafe fn repaint_if_changed(app: usize) -> bool {
+    let version = phoecord_plugins::pin_dms::shared_pins().version();
+    if REPAINTED.swap(version, Ordering::AcqRel) == version {
+        return false;
+    }
+    let rows: Vec<u64> = DM_ROWS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for entity in rows {
+        // SAFETY: the caller's contract; ids the client gave PhoeCord's renders.
+        unsafe { crate::hooks::frames::notify(app, entity) };
+    }
+    true
+}
 
 /// Where the element sits in what `DmRowView`'s render leaves in `out`: `+0x40`, as for the
 /// member row (`hooks::member_row::MEMBER_ELEMENT`, live) and the root view. All three renders
@@ -139,29 +173,46 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
         let Some(row) = self.pins.row(channel) else {
             return;
         };
-        if row.header.is_none() && !row.hidden {
-            return;
-        }
         if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
             DM_ROW.store(entity, Ordering::Release);
+            remember_row(entity);
+        }
+        if row.header.is_none() && !row.hidden {
+            return;
         }
         let kit = KitDraw {
             builders: &self.builders,
             key_base: DM_HEADER_KEYS,
         };
-        let header = row.header.as_ref().and_then(|h| {
-            // SAFETY: what `new` requires of the builders and of when this runs.
-            unsafe { kit.draw(&dm_header(row.index, h)) }
-        });
+        // A DM row has a fixed height: a header line above an open category's first DM pushed
+        // its content onto the next row (seen live, 2026-12-11). So an open category's header
+        // is a chip pinned over the right of the row, which moves nothing; a collapsed one
+        // replaces its (hidden) first row with the header line.
+        let chip = row.header.as_ref().filter(|_| !row.hidden);
+        let line = row.header.as_ref().filter(|_| row.hidden);
+        let node = match (chip, line) {
+            (Some(h), _) => Some(dm_chip(row.index, h)),
+            (_, Some(h)) => Some(dm_header(row.index, h)),
+            _ => None,
+        };
+        // SAFETY: what `new` requires of the builders and of when this runs.
+        let header = node.and_then(|n| unsafe { kit.draw(&n) });
         // A header that could not be drawn keeps its DMs shown: nothing is hidden without one.
         if row.header.is_some() && header.is_none() {
             return;
         }
-        let above: Vec<_> = header.into_iter().collect();
-        let composed = Composed {
-            above: &above,
-            hide: row.hidden,
-            ..Composed::default()
+        let made: Vec<_> = header.into_iter().collect();
+        let composed = if chip.is_some() {
+            Composed {
+                pinned: Some((&made, AT)),
+                ..Composed::default()
+            }
+        } else {
+            Composed {
+                above: &made,
+                hide: row.hidden,
+                ..Composed::default()
+            }
         };
         let Some(out) = call.out.checked_add(DM_ELEMENT) else {
             return;
