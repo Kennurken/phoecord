@@ -1375,6 +1375,12 @@ pub fn windows_restart_script(image: &Image<'_>) -> Found<usize> {
 /// The `ClientAccessGate` read the runtime makes answer "no gate". The
 /// blocked page calls the `signed_in && access(..) != 2` stub, whose first
 /// call is the read, and then the read itself.
+///
+/// A build whose compiler inlines that stub into the page loses the two-call
+/// shape above (2.4.32, seen first on Canary 2.0.101405): the page then calls
+/// the read directly, more than once (once for `!= 2`, again for a second
+/// check), so [`inlined_read`] takes over, keyed on the one call the page's
+/// own code compares against `2` right after, the way `!= 2` always has to.
 pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
     const STUB: usize = 64;
 
@@ -1392,7 +1398,228 @@ pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         })
         .collect::<Vec<Func<'ix>>>();
 
+    if reads.is_empty() {
+        return inlined_read(ix, &page);
+    }
     crate::one("access gate read", &reads)
+}
+
+/// [`access_gate`]'s second route, for a page that calls the read directly
+/// (its stub inlined away): the one call in the page whose very next step
+/// compares its result with the immediate `2`, the value [`NO_GATE`] answers
+/// and the only one the page's `!= 2` check can be comparing against. A
+/// second, later call to the same read for a different check (seen live as
+/// `test al, 1`) is not next to such a compare, so it does not also match.
+fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>) -> Found<Func<'ix>> {
+    // Every ISA [`Op`] decodes for here returns a value through its register 0 (`rax`, `x0` or
+    // `r0`, the [`Reg`] doc), so a `cmp` right after a call is only about that call's own result
+    // when it reads that same register, not some other value the call's bytes happen to sit next
+    // to (live: a `cmp ebp, 2` after an unrelated drop call, set up long before it).
+    const RETURN: Reg = 0;
+    let steps = page.steps();
+    let reads = steps
+        .windows(2)
+        .filter_map(|pair| match (pair[0].op, pair[1].op) {
+            (
+                Op::Call(target),
+                Op::Cmp {
+                    reg: RETURN,
+                    value: 2,
+                },
+            ) => page.through_outlined(target),
+            _ => None,
+        })
+        .filter_map(|target| ix.func(target).ok())
+        .collect::<Vec<Func<'ix>>>();
+
+    crate::one("access gate read", &reads)
+}
+
+#[cfg(test)]
+mod access_gate_tests {
+    use super::{Found, Func, Index, access_gate};
+    use crate::image::{DataHits, Format, Image, Pdata, Segment};
+    use crate::index::Isa;
+    use std::borrow::Cow;
+
+    const BASE: usize = 0x1_4000_0000;
+    const TEXT: usize = BASE + 0x1000;
+    const RDATA: usize = BASE + 0x8000;
+    const PDATA: usize = BASE + 0x9000;
+
+    #[derive(Clone, Copy)]
+    enum Insn {
+        Call(usize),
+        /// `lea rdx, [rip + disp]`, enough for [`Index::literal`] to find the loader.
+        LeaRdx(usize),
+        Raw(&'static [u8]),
+    }
+
+    fn rel32(next: usize, to: usize) -> [u8; 4] {
+        i32::try_from(to as isize - next as isize)
+            .unwrap()
+            .to_le_bytes()
+    }
+
+    /// A made-up Win64 image, just big enough for [`access_gate`]'s two routes (the pattern
+    /// `locate::transport`'s tests use for the same kind of fixture).
+    struct Mock {
+        text: Vec<u8>,
+        rdata: Vec<u8>,
+        funcs: Vec<(usize, usize)>,
+    }
+
+    impl Mock {
+        fn new() -> Mock {
+            Mock {
+                text: vec![0xCC; 0x2000],
+                rdata: vec![0; 0x100],
+                funcs: Vec::new(),
+            }
+        }
+
+        fn string(&mut self, at: usize, s: &[u8]) -> usize {
+            self.rdata[at..at + s.len()].copy_from_slice(s);
+            RDATA + at
+        }
+
+        fn func(&mut self, addr: usize, size: usize, code: &[Insn]) {
+            let mut bytes = Vec::new();
+            for insn in code {
+                let ip = addr + bytes.len();
+                match *insn {
+                    Insn::Call(to) => {
+                        bytes.push(0xE8);
+                        bytes.extend(rel32(ip + 5, to));
+                    }
+                    Insn::LeaRdx(to) => {
+                        bytes.extend([0x48, 0x8D, 0x15]);
+                        bytes.extend(rel32(ip + 7, to));
+                    }
+                    Insn::Raw(raw) => bytes.extend_from_slice(raw),
+                }
+            }
+            bytes.resize(size - 1, 0x90);
+            bytes.push(0xC3);
+            let at = addr - TEXT;
+            self.text[at..at + size].copy_from_slice(&bytes);
+            self.funcs.push((addr, addr + size));
+        }
+
+        fn image(&self) -> Image<'_> {
+            let mut funcs = self.funcs.clone();
+            funcs.sort_unstable();
+            let mut pdata = Vec::new();
+            for (start, end) in funcs {
+                pdata.extend(((start - BASE) as u32).to_le_bytes());
+                pdata.extend(((end - BASE) as u32).to_le_bytes());
+                pdata.extend(0u32.to_le_bytes());
+            }
+            let len = pdata.len();
+            let seg = |addr, bytes: Vec<u8>, executable| Segment {
+                addr,
+                bytes: Cow::Owned(bytes),
+                executable,
+                writable: false,
+            };
+            Image {
+                path: "mock.exe".into(),
+                format: Format::Pe,
+                build_id: None,
+                segments: vec![
+                    seg(TEXT, self.text.clone(), true),
+                    seg(RDATA, self.rdata.clone(), false),
+                    seg(PDATA, pdata, false),
+                ],
+                eh_frame_hdr: None,
+                arm_exidx: None,
+                pdata: Pdata::new(0x8664, BASE, PDATA, len),
+                pointer_width: 8,
+                function_starts: None,
+                data_hits: DataHits::default(),
+            }
+        }
+    }
+
+    /// `cmp al, 2`, the compare [`inlined_read`] looks for right after a call.
+    const CMP_AL_2: &[u8] = &[0x3C, 0x02];
+    /// `test al, 1`, a second check's compare, which must not also match.
+    const TEST_AL_1: &[u8] = &[0xA8, 0x01];
+
+    fn is_the_read(found: Found<Func<'_>>, reader: usize) {
+        assert_eq!(found.map(|f| f.start), Ok(reader));
+    }
+
+    #[test]
+    fn a_stub_wrapping_the_read_is_still_found() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"desktop_access_gate_blocked");
+        let (page, stub, reader) = (TEXT, TEXT + 0x100, TEXT + 0x200);
+        // The page's own calls, consecutive: the stub, then the read itself (module doc) — the
+        // stub's first call matching the second of this pair is what `access_gate` pairs up.
+        m.func(
+            page,
+            0x40,
+            &[Insn::LeaRdx(string), Insn::Call(stub), Insn::Call(reader)],
+        );
+        m.func(stub, 0x20, &[Insn::Call(reader)]);
+        m.func(reader, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        is_the_read(access_gate(&ix), reader);
+    }
+
+    #[test]
+    fn an_inlined_stub_is_found_by_the_call_a_compare_with_two_follows() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"desktop_access_gate_blocked");
+        let (page, reader) = (TEXT, TEXT + 0x100);
+        // The read called twice, as the inlined `signed_in && access(..) != 2` does live: the
+        // first time right before `cmp al, 2` (what access_gate must pick), the second right
+        // before `test al, 1` for an unrelated check (what it must not pick).
+        m.func(
+            page,
+            0x40,
+            &[
+                Insn::LeaRdx(string),
+                Insn::Call(reader),
+                Insn::Raw(CMP_AL_2),
+                Insn::Call(reader),
+                Insn::Raw(TEST_AL_1),
+            ],
+        );
+        m.func(reader, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        is_the_read(access_gate(&ix), reader);
+    }
+
+    #[test]
+    fn a_compare_of_an_older_value_next_to_an_unrelated_call_is_not_the_read() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"desktop_access_gate_blocked");
+        let (page, other, reader) = (TEXT, TEXT + 0x100, TEXT + 0x200);
+        // `cmp ebp, 2` right after `call other`: ebp was set long before the call, so this is not
+        // a check of what `other` returned, live: a drop call followed by `cmp ebp, 2` testing a
+        // value read before it. `inlined_read` must not take `other` for the gate's read.
+        const CMP_EBP_2: &[u8] = &[0x83, 0xFD, 0x02];
+        m.func(
+            page,
+            0x40,
+            &[
+                Insn::LeaRdx(string),
+                Insn::Call(other),
+                Insn::Raw(CMP_EBP_2),
+                Insn::Call(reader),
+                Insn::Raw(CMP_AL_2),
+            ],
+        );
+        m.func(other, 0x10, &[]);
+        m.func(reader, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        is_the_read(access_gate(&ix), reader);
+    }
 }
 
 /// `mov w0, #2; ret`, the access read answering "no gate".
