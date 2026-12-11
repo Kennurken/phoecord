@@ -93,6 +93,9 @@ pub enum Surface {
     Centered,
     /// A round dot, `size` px across.
     Dot { tone: Tone, size: f32 },
+    /// A solid, round-cornered fill of the tone behind a mark that needs one (a white icon on a
+    /// light background).
+    Backing(Tone),
     /// A message row's wash: the whole width, a faint tint of the tone.
     Wash(Tone),
 }

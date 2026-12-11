@@ -127,6 +127,9 @@ pub struct Facts {
     pub mod_view: Option<ModView>,
     /// Every activity but the custom status (BetterActivities' `userPopout`, P.70).
     pub activities: Vec<Activity>,
+    /// The profile's Nitro theme, `[primary, accent]` as `0xRRGGBB` (the member's own in a server
+    /// before the account's): what the sections' colours have to read on.
+    pub theme: Option<[u32; 2]>,
 }
 
 pub use phoecord_plugins::show_connections::Options as ConnectionOptions;
@@ -245,9 +248,16 @@ impl Facts {
                 })
             })
             .collect();
+        let theme = ["guild_member_profile", "user_profile"]
+            .iter()
+            .find_map(|key| {
+                let colors = body.at(&[key, "theme_colors"])?.as_list();
+                super::contrast::theme_of(colors)
+            });
         Facts {
             connections,
             badges,
+            theme,
             ..Facts::default()
         }
     }
@@ -653,6 +663,7 @@ mod tests {
     fn everything() -> Facts {
         Facts {
             badges: Vec::new(),
+            theme: None,
             guild: Some(3),
             owner: false,
             permissions: vec![Permission {

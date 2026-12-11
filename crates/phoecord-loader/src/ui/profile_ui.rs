@@ -11,9 +11,10 @@
 //! Each section fades in and slides into place a little after the one above it.
 
 use super::actions::Actions;
-use super::kit::{Node, Press, Size, Surface, Tone};
+use super::contrast::Palette;
+use super::kit::{Node, Press, Size, Surface};
 use super::motion::{ENTER, Entrance, Key, Motions};
-use super::profile::{Action, Facts, Kind, Platform, Section, Status};
+use super::profile::{Action, Facts, Kind, Platform, Section};
 use phoecord_plugins::{show_connections, view_icons};
 use phoecord_transport::menu::MenuClick;
 use std::collections::HashSet;
@@ -104,6 +105,10 @@ pub struct Ctx<'a> {
     pub menus: bool,
     /// The client's image element can be built; without it connections are not drawn.
     pub images: bool,
+    /// What the sections are drawn on: the profile's theme `[primary, accent]`, or `None` for
+    /// the client's own dark background (and for the opaque panel of a popout), where the kit's
+    /// tones are right.
+    pub theme: Option<[u32; 2]>,
 }
 
 impl Ctx<'_> {
@@ -128,14 +133,6 @@ impl Ctx<'_> {
     }
 }
 
-fn status_tone(status: Status) -> Tone {
-    match status {
-        Status::Online => Tone::Success,
-        Status::Idle => Tone::Warning,
-        Status::DoNotDisturb => Tone::Danger,
-    }
-}
-
 fn glyph(platform: Platform) -> &'static str {
     match platform {
         Platform::Desktop => "🖥",
@@ -154,14 +151,15 @@ pub fn nodes(
     _state: &ProfileState,
     ctx: &mut Ctx<'_>,
 ) -> Vec<Node> {
+    let palette = Palette::for_theme(ctx.theme);
     let mut out = Vec::with_capacity(sections.len());
     for (index, section) in sections.iter().enumerate() {
         let body = match section.plugin {
-            "platform_indicators" => platforms(facts, section, ctx),
-            "view_icons" => pictures(user, facts, section, ctx),
-            "show_connections" => connections(user, facts, section, ctx),
-            "global_badges" => badges(user, section, ctx),
-            _ => rows(section),
+            "platform_indicators" => platforms(facts, section, &palette),
+            "view_icons" => pictures(user, facts, section, &palette, ctx),
+            "show_connections" => connections(user, facts, section, &palette, ctx),
+            "global_badges" => badges(user, section, &palette, ctx),
+            _ => rows(section, &palette),
         };
         if body.is_empty() {
             continue;
@@ -169,7 +167,7 @@ pub fn nodes(
         let mut parts = vec![Node::row(6.0, body).wrap_children()];
         // Vencord's connections have no heading: the icons speak for themselves.
         if section.plugin != "show_connections" {
-            let heading = Node::text(section.title.to_uppercase(), Tone::Muted, Size::Caption);
+            let heading = Node::text(section.title.to_uppercase(), palette.muted, Size::Caption);
             parts.insert(0, heading);
         }
         let block = Node::column(6.0, parts);
@@ -179,20 +177,20 @@ pub fn nodes(
     out
 }
 
-fn platforms(facts: &Facts, section: &Section, _ctx: &mut Ctx<'_>) -> Vec<Node> {
+fn platforms(facts: &Facts, section: &Section, palette: &Palette) -> Vec<Node> {
     facts
         .platforms
         .iter()
         .zip(&section.rows)
         .map(|(&(platform, status), row)| {
-            let tone = status_tone(status);
+            let tone = palette.status(status);
             Node::row(
                 6.0,
                 vec![
                     Node::dot(tone, 8.0),
                     Node::text(
                         format!("{} {}", glyph(platform), row.text),
-                        Tone::Text,
+                        palette.text,
                         Size::Small,
                     ),
                 ],
@@ -202,7 +200,13 @@ fn platforms(facts: &Facts, section: &Section, _ctx: &mut Ctx<'_>) -> Vec<Node> 
         .collect()
 }
 
-fn pictures(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
+fn pictures(
+    user: u64,
+    facts: &Facts,
+    section: &Section,
+    palette: &Palette,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
     if !ctx.clickable {
         return Vec::new();
     }
@@ -226,7 +230,11 @@ fn pictures(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> V
                     _ => ProfileAction::OpenUrl(url.clone()),
                 };
                 let press = ctx.press(format!("pc-pf-pic-{user}-{i}"), action);
-                Some(Node::button(format!("🖼 {}", row.text), Tone::Accent, press))
+                Some(Node::button(
+                    format!("🖼 {}", row.text),
+                    palette.accent,
+                    press,
+                ))
             }
             _ => None,
         })
@@ -238,7 +246,13 @@ fn pictures(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> V
 /// none. An account of a service without a mark is left out, and so is the whole row for a
 /// client with no image element: no placeholders. Vencord's tooltip (name, verified mark) has no
 /// counterpart in the kit.
-fn connections(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
+fn connections(
+    user: u64,
+    facts: &Facts,
+    section: &Section,
+    palette: &Palette,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
     let options = facts.connection_options;
     let size = options.icon_size as f32;
     let images = ctx.images;
@@ -252,7 +266,11 @@ fn connections(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -
             Some((i, row, Node::image(url, size, size)))
         })
         .map(|(i, row, icon)| {
-            let node = Node::row(0.0, vec![icon]);
+            // The marks are white: on a light theme they sit on a dark backing.
+            let node = match palette.backing {
+                Some(tone) => Node::row(0.0, vec![icon]).surface(Surface::Backing(tone)),
+                None => Node::row(0.0, vec![icon]),
+            };
             let action = match &row.action {
                 Some(Action::OpenUrl(url)) => Some(ProfileAction::OpenUrl(url.clone())),
                 Some(Action::CopyText(text)) => Some(ProfileAction::CopyText(text.clone())),
@@ -274,7 +292,7 @@ fn connections(user: u64, facts: &Facts, section: &Section, ctx: &mut Ctx<'_>) -
 }
 
 /// GlobalBadges: each badge's name; a click opens its picture.
-fn badges(user: u64, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
+fn badges(user: u64, section: &Section, palette: &Palette, ctx: &mut Ctx<'_>) -> Vec<Node> {
     let buttons: Vec<Node> = section
         .rows
         .iter()
@@ -285,22 +303,22 @@ fn badges(user: u64, section: &Section, ctx: &mut Ctx<'_>) -> Vec<Node> {
                     format!("pc-pf-badge-{user}-{i}"),
                     ProfileAction::OpenUrl(url.clone()),
                 );
-                Node::button(row.text.clone(), Tone::Accent, press)
+                Node::button(row.text.clone(), palette.accent, press)
             }
-            _ => Node::pill(row.text.clone(), Tone::Muted),
+            _ => Node::pill(row.text.clone(), palette.muted),
         })
         .collect();
     vec![Node::row(6.0, buttons).wrap_children()]
 }
 
-fn rows(section: &Section) -> Vec<Node> {
+fn rows(section: &Section, palette: &Palette) -> Vec<Node> {
     let lines = section
         .rows
         .iter()
         .map(|row| {
-            let mut parts = vec![Node::text(row.text.clone(), Tone::Text, Size::Small)];
+            let mut parts = vec![Node::text(row.text.clone(), palette.text, Size::Small)];
             if let Some(detail) = &row.detail {
-                parts.push(Node::text(detail.clone(), Tone::Muted, Size::Caption));
+                parts.push(Node::text(detail.clone(), palette.muted, Size::Caption));
             }
             Node::row(6.0, parts)
         })
@@ -311,7 +329,8 @@ fn rows(section: &Section) -> Vec<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::profile::{Row, sections};
+    use crate::ui::kit::Tone;
+    use crate::ui::profile::{Row, Status, sections};
 
     struct Fixture {
         motions: Motions,
@@ -325,6 +344,16 @@ mod tests {
     }
 
     fn draw(f: &mut Fixture, facts: &Facts, state: &ProfileState, now: Instant) -> Vec<Node> {
+        draw_on(f, facts, state, now, None)
+    }
+
+    fn draw_on(
+        f: &mut Fixture,
+        facts: &Facts,
+        state: &ProfileState,
+        now: Instant,
+        theme: Option<[u32; 2]>,
+    ) -> Vec<Node> {
         let all = sections(facts, &keys, &|_| true);
         let mut ctx = Ctx {
             motions: &mut f.motions,
@@ -334,6 +363,7 @@ mod tests {
             clickable: true,
             menus: f.menus,
             images: true,
+            theme,
         };
         nodes(7, facts, &all, state, &mut ctx)
     }
@@ -473,6 +503,7 @@ mod tests {
             clickable: false,
             menus: false,
             images: true,
+            theme: None,
         };
         let out = nodes(7, &facts, &all, &ProfileState::default(), &mut ctx);
         assert_eq!(icon_row(&out).len(), 1);
@@ -590,8 +621,103 @@ mod tests {
                 action: None,
             }],
         };
-        let out = rows(&section);
+        let out = rows(&section, &Palette::DEFAULT);
         assert_eq!(out[0].texts(), ["ken", "GitHub"]);
+    }
+
+    /// Every text colour in `node`, the unset ones (the client's own) as `None`.
+    fn text_tones(node: &Node, out: &mut Vec<Tone>) {
+        match node {
+            Node::Text { tone, .. } => out.push(*tone),
+            Node::Box(b) => b.children.iter().for_each(|c| text_tones(c, out)),
+            _ => {}
+        }
+    }
+
+    fn themed_facts() -> Facts {
+        Facts {
+            connections: vec![
+                account("steam", "1", "gabe"),
+                account("github", "2", "octo"),
+            ],
+            badges: vec![crate::ui::profile::Badge {
+                name: "Dev".into(),
+                link: String::new(),
+            }],
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn on_a_light_theme_text_is_dark_and_the_white_icons_get_a_backing() {
+        use crate::ui::contrast::{TEXT_RATIO, ratio};
+        let pale = 0xFFF7B0;
+        let mut f = fixture(false);
+        let out = draw_on(
+            &mut f,
+            &themed_facts(),
+            &ProfileState::default(),
+            Instant::now(),
+            Some([pale, pale]),
+        );
+        let mut tones = Vec::new();
+        out.iter().for_each(|n| text_tones(n, &mut tones));
+        assert!(!tones.is_empty());
+        for tone in tones {
+            let rgb = tone.rgb().expect("a fixed colour on a theme");
+            assert!(ratio(rgb, pale) >= TEXT_RATIO, "{rgb:06x}");
+        }
+        // The connections' icons each sit on a backing.
+        let icons = icon_row(&out);
+        assert_eq!(icons.len(), 2);
+        assert!(
+            icons
+                .iter()
+                .all(|i| matches!(i.boxed().unwrap().surface, Surface::Backing(_)))
+        );
+    }
+
+    #[test]
+    fn on_a_dark_theme_or_none_the_icons_are_bare_and_none_keeps_the_kits_tones() {
+        let mut f = fixture(false);
+        let dark = draw_on(
+            &mut f,
+            &themed_facts(),
+            &ProfileState::default(),
+            Instant::now(),
+            Some([0x1E1F22, 0x2B2D31]),
+        );
+        assert!(
+            icon_row(&dark)
+                .iter()
+                .all(|i| i.boxed().unwrap().surface == Surface::Plain)
+        );
+        let none = draw(
+            &mut f,
+            &themed_facts(),
+            &ProfileState::default(),
+            Instant::now(),
+        );
+        let mut tones = Vec::new();
+        none.iter().for_each(|n| text_tones(n, &mut tones));
+        assert!(tones.iter().all(|t| matches!(t, Tone::Muted | Tone::Text)));
+    }
+
+    #[test]
+    fn the_theme_of_a_profile_answer_is_kept_and_a_members_own_wins() {
+        use phoecord_core::Val;
+        let body = |json: &str| Val::from_json(serde_json::from_str(json).unwrap());
+        let account_only = Facts::from_profile(&body(
+            r#"{"user_profile":{"theme_colors":[16775088,16775088]}}"#,
+        ));
+        assert_eq!(account_only.theme, Some([0xFFF7B0, 0xFFF7B0]));
+        let member = Facts::from_profile(&body(
+            r#"{"user_profile":{"theme_colors":[1,2]},
+            "guild_member_profile":{"theme_colors":[3,4]}}"#,
+        ));
+        assert_eq!(member.theme, Some([3, 4]));
+        let none = Facts::from_profile(&body(r#"{"user_profile":{"theme_colors":null}}"#));
+        assert_eq!(none.theme, None);
     }
 
     #[test]
@@ -647,6 +773,7 @@ mod tests {
             clickable: true,
             menus: false,
             images: false,
+            theme: None,
         };
         let out = nodes(7, &facts, &all, &ProfileState::default(), &mut ctx);
         // No letter placeholders and no account names in place of the icons.

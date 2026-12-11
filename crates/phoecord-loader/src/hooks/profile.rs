@@ -822,6 +822,12 @@ impl<M: Memory + Send + Sync + 'static> PhoenixProfile<M> {
                 clickable: kit.builders.clicks.is_some(),
                 menus: kit.shared.has_menu(),
                 images: kit.builders.images.is_some(),
+                // A popout's panel is opaque and dark: the theme is not behind the sections.
+                theme: if place == Place::Outside && self.card {
+                    None
+                } else {
+                    facts.theme
+                },
             };
             let nodes = profile_ui::nodes(user, facts, sections, state, &mut ctx);
             (nodes, motions.moving(now))

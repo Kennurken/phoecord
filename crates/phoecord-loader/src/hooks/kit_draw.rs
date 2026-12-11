@@ -145,6 +145,12 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
             shrink: Some(0.0),
             ..base
         },
+        Surface::Backing(tone) => Style {
+            padding: Some(Edges::xy(3.0, 3.0)),
+            background: tint(tone, 1.0),
+            radius: Some(6.0),
+            ..base
+        },
         Surface::Wash(tone) => Style {
             background: tint(tone, WASH_FILL),
             radius: Some(4.0),

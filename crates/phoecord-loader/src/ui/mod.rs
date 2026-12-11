@@ -44,6 +44,8 @@ pub mod chat_buttons;
 pub mod clipboard;
 pub mod clock;
 pub mod context_menu;
+#[cfg(feature = "dll")]
+pub mod contrast;
 #[cfg(all(feature = "dll", windows))]
 pub mod file_dialog;
 /// ImageZoom in the client's media viewer (task 2.3.18): the zoom and lens decisions.
