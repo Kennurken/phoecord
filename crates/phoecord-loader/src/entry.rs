@@ -3602,6 +3602,7 @@ fn character_counter_surface(
     const ID: &str = phoecord_plugins::character_counter::PLUGIN_ID;
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled(ID) {
+        log.log("character counter: not registered (the plugin is off in the config at start)");
         return;
     }
     let effects = plugin_flag(&config, ID, "colorEffects", true);

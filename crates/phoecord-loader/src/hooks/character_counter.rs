@@ -100,6 +100,10 @@ pub struct CharacterCounterHook<M> {
     log: LogFn,
     off: AtomicBool,
     drawn: AtomicBool,
+    /// Renders seen, and the log lines about reading, so a quiet run still says where it is.
+    renders: AtomicU32,
+    asked_in_vain: AtomicBool,
+    reads: AtomicU32,
     /// When the next frame is due ([`now_ms`]); 0 when none is pending.
     due: AtomicU32,
 }
@@ -116,7 +120,8 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
         settings: Settings,
         log: LogFn,
     ) -> Self {
-        CharacterCounterHook {
+        let frames_on = frames.is_some();
+        let hook = CharacterCounterHook {
             memory,
             builders,
             frames,
@@ -127,8 +132,16 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             log,
             off: AtomicBool::new(false),
             drawn: AtomicBool::new(false),
+            renders: AtomicU32::new(0),
+            asked_in_vain: AtomicBool::new(false),
+            reads: AtomicU32::new(0),
             due: AtomicU32::new(0),
-        }
+        };
+        (hook.log)(&format!(
+            "character counter: on, waiting for the composer (frame requests: {})",
+            if frames_on { "on" } else { "off" }
+        ));
+        hook
     }
 
     fn turn_off(&self, why: &str) {
@@ -148,8 +161,16 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
         }
         let deadline = now.wrapping_add(every.as_millis() as u32).max(1);
         // SAFETY: the window and context of the render that is running now.
-        if unsafe { frames.request_in(&self.memory, call.window, call.cx, every) }.is_ok() {
-            self.due.store(deadline, Ordering::Release);
+        match unsafe { frames.request_in(&self.memory, call.window, call.cx, every) } {
+            Ok(_) => self.due.store(deadline, Ordering::Release),
+            Err(e) => {
+                if !self.asked_in_vain.swap(true, Ordering::AcqRel) {
+                    (self.log)(&format!(
+                        "character counter: the next frame could not be asked for ({e:?}); \
+                         the count moves only when the composer is drawn"
+                    ));
+                }
+            }
         }
     }
 }
@@ -181,17 +202,46 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         let Some(app) = self.memory.word(call.cx) else {
             return self.turn_off("the render's context is not readable");
         };
-        let text = {
+        let renders = self.renders.fetch_add(1, Ordering::AcqRel) + 1;
+        if renders == 1 {
+            (self.log)("character counter: first composer render");
+        }
+        let (text, status) = {
             let mut field = self.field.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `new`'s contract: the functions are the client's own, and this runs right
             // after `ComposerView`'s render, on the UI thread, with that render's arguments.
-            unsafe { field.read(&self.inputs, &self.memory, call.state, app, call.window) }
+            let read =
+                unsafe { field.read(&self.inputs, &self.memory, call.state, app, call.window) };
+            let status = format!(
+                "{} (renders {renders}, misses {}, text pointer and length {:x?})",
+                field
+                    .describe()
+                    .unwrap_or_else(|| "no field found yet".to_owned()),
+                field.misses(),
+                field.words()
+            );
+            (read, status)
         };
         let text = match text {
             Ok(Some(text)) => text,
-            Ok(None) => return,
+            Ok(None) => {
+                // A few lines, not one a render: where it stands while the composer is empty.
+                if matches!(renders, 2 | 5 | 20 | 100) {
+                    (self.log)(&format!("character counter: nothing to read yet: {status}"));
+                }
+                return;
+            }
             Err(why) => return self.turn_off(&why),
         };
+        if !text.is_empty() && self.reads.fetch_add(1, Ordering::AcqRel) == 0 {
+            (self.log)(&format!(
+                "character counter: first read, {} bytes: {status}",
+                text.len()
+            ));
+        }
+        if text.is_empty() && matches!(renders, 5 | 20 | 100) {
+            (self.log)(&format!("character counter: empty draft: {status}"));
+        }
         let Some(counter) = Counter::of(&text, (self.settings.tier)(), self.settings.effects)
         else {
             return;
@@ -258,6 +308,41 @@ mod tests {
             Box::new([1, 2, 0, 1, 0x11, 0x1D, 0x2D, 0]),
             Box::new([0xA99usize]),
         )
+    }
+
+    /// The lines about drawing and turning off, without the ones saying where reading stands.
+    fn quiet(lines: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        lines
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| {
+                ![
+                    "waiting for the composer",
+                    "first composer render",
+                    "first read",
+                    "nothing to read yet",
+                    "empty draft",
+                ]
+                .iter()
+                .any(|p| l.contains(p))
+            })
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_hook_says_it_is_on_and_what_it_reads_even_when_nothing_is_drawn() {
+        let (view, app) = view_and_app();
+        let (v, cx) = (view.as_ptr() as usize, app.as_ptr() as usize);
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let (hook, lines) = hook(stand_in::BUILDERS, Some(2), &view);
+        assert!(lines.lock().unwrap()[0].starts_with("character counter: on, waiting"));
+        type_into(0, "hello");
+        hook.after(&call(v, cx, (&raw mut out) as usize));
+        let all = lines.lock().unwrap().join("\n");
+        assert!(all.contains("first composer render"), "{all}");
+        assert!(all.contains("first read, 5 bytes"), "{all}");
     }
 
     fn call(view: usize, cx: usize, out: usize) -> RenderCall {
@@ -335,14 +420,9 @@ mod tests {
         type_into(0, "hello");
         hook.after(&call(v, cx, at));
         let got = texts();
-        assert_eq!(
-            got,
-            ["5", "/", "4", "0", "0", "0"],
-            "{:?}",
-            lines.lock().unwrap()
-        );
+        assert_eq!(got, ["5", "/", "4", "0", "0", "0"], "{:?}", quiet(&lines));
         assert_ne!(out, [0x11, 0x22, 0x33, 0]);
-        let lines = lines.lock().unwrap();
+        let lines = quiet(&lines);
         assert_eq!(lines.len(), 1);
         assert!(
             lines[0].contains("drawn (composer text field at +0x18)"),
@@ -363,7 +443,7 @@ mod tests {
             hook.after(&c);
         }
         assert!(stand_in::take().is_empty());
-        let lines = lines.lock().unwrap();
+        let lines = quiet(&lines);
         assert_eq!(lines.len(), 1);
         assert!(
             lines[0].starts_with("character counter: off (no text field entity"),
@@ -382,7 +462,7 @@ mod tests {
             app.as_ptr() as usize,
             (&raw mut out) as usize,
         ));
-        assert!(lines.lock().unwrap()[0].contains("several text field entities"));
+        assert!(quiet(&lines)[0].contains("several text field entities"));
     }
 
     #[test]
@@ -411,9 +491,9 @@ mod tests {
         ));
         assert_eq!(out, [0x11, 0x22, 0x33, 0]);
         assert!(
-            lines.lock().unwrap()[0].contains("style layout"),
+            quiet(&lines)[0].contains("style layout"),
             "{:?}",
-            lines.lock().unwrap()
+            quiet(&lines)
         );
     }
 }

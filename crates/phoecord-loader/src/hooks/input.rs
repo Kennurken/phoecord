@@ -481,6 +481,8 @@ pub struct ComposerField {
     rich: Option<Entity>,
     get: Option<Option<EntityGet>>,
     misses: u32,
+    /// The pointer and length last read from a rich text state, for the log.
+    words: Option<(usize, usize)>,
 }
 
 /// One entity group seen on the way: where, and what it is.
@@ -494,6 +496,16 @@ impl ComposerField {
     /// The first offset of the path found, in the view; `None` before it is.
     pub fn offset(&self) -> Option<usize> {
         self.path.as_ref().and_then(|p| p.first().copied())
+    }
+
+    /// How many renders in a row found no field yet.
+    pub fn misses(&self) -> u32 {
+        self.misses
+    }
+
+    /// What the last read of a rich text state saw: its text pointer and length.
+    pub fn words(&self) -> Option<(usize, usize)> {
+        self.words
     }
 
     /// The path found, `+0x18` or `+0x18 -> +0x40`; `None` before it is.
@@ -739,13 +751,20 @@ impl ComposerField {
     /// # Safety
     /// As [`ComposerField::read`]; the entity of `id` is a `RichTextState` (checked by its type
     /// words by the caller).
-    unsafe fn rich_text(mem: &dyn Memory, get: EntityGet, app: usize, id: usize) -> Option<String> {
+    unsafe fn rich_text(
+        mem: &dyn Memory,
+        get: EntityGet,
+        app: usize,
+        id: usize,
+        words: &mut Option<(usize, usize)>,
+    ) -> Option<String> {
         // SAFETY: the caller's contract.
         let state = unsafe { get(app + APP_ENTITIES, id as u32, (id >> 32) as u32) };
         if state == 0 {
             return None;
         }
         let (bytes, len) = (mem.word(state + RICH_TEXT)?, mem.word(state + RICH_LEN)?);
+        *words = Some((bytes, len));
         if len > TEXT_LIMIT {
             return None;
         }
@@ -829,7 +848,9 @@ impl ComposerField {
                     }
                     // SAFETY: the caller's contract; the entity agrees with the type a field of
                     // this client holds its text in.
-                    return Ok(unsafe { Self::rich_text(mem, get, app, words[0]) });
+                    return Ok(unsafe {
+                        Self::rich_text(mem, get, app, words[0], &mut self.words)
+                    });
                 }
                 if !Self::agrees(&words, &reference) {
                     return Ok(None);
