@@ -60,10 +60,158 @@ pub fn gate_only_value(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
 }
 
-/// Whether this process was launched gate-only ([`ENV_GATE_ONLY`]).
+/// Whether this process runs gate-only: [`ENV_GATE_ONLY`] from `phoecord launch`, else, in a
+/// client nobody launched through PhoeCord (Discord's own launcher started the early-access
+/// Phoenix with the loader beside it), its [`Beside`] file says so.
 #[must_use]
 pub fn gate_only_from_env() -> bool {
-    gate_only_value(std::env::var(ENV_GATE_ONLY).ok().as_deref())
+    match std::env::var(ENV_GATE_ONLY).ok() {
+        Some(v) => gate_only_value(Some(&v)),
+        None if std::env::var_os(ENV_MODE).is_none() => {
+            beside_this_exe().is_some_and(|b| b.mode == BesideMode::GateOnly)
+        }
+        None => false,
+    }
+}
+
+/// The file PhoeCord writes next to the `version.dll` it places in an early-access Phoenix folder
+/// (`%LOCALAPPDATA%\Discord\phoenix-x.y.z\`): what a start of that client by Discord's own launcher
+/// gets, since no `phoecord launch` is there to say it in the environment. Written before the
+/// DLL, so a loader never runs there without it; a missing or unreadable file means gate-only.
+pub const BESIDE_FILE: &str = "phoecord-loader.txt";
+
+/// What [`BESIDE_FILE`] says the loader beside an early-access Phoenix does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BesideMode {
+    InProcess,
+    Proxy,
+    /// The access gate only: the build did not pass `phoecord check`.
+    GateOnly,
+}
+
+impl BesideMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            BesideMode::InProcess => "in-process",
+            BesideMode::Proxy => "proxy",
+            BesideMode::GateOnly => "gate-only",
+        }
+    }
+}
+
+/// [`BESIDE_FILE`]'s contents: `key=value` lines (`mode`, `cache`, `signatures_hash`, `proxy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub mode: BesideMode,
+    pub cache: Option<PathBuf>,
+    pub signatures_hash: Option<String>,
+    /// The proxy's address (`127.0.0.1:18463`) for [`BesideMode::Proxy`].
+    pub proxy: Option<String>,
+}
+
+impl Beside {
+    /// Parses the file's text; an unknown or missing `mode` is gate-only.
+    #[must_use]
+    pub fn parse(text: &str) -> Beside {
+        let get = |key: &str| {
+            text.lines().find_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                (k.trim() == key)
+                    .then(|| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            })
+        };
+        let mode = match get("mode").as_deref() {
+            Some("in-process") => BesideMode::InProcess,
+            Some("proxy") => BesideMode::Proxy,
+            _ => BesideMode::GateOnly,
+        };
+        Beside {
+            mode,
+            cache: get("cache").map(PathBuf::from),
+            signatures_hash: get("signatures_hash"),
+            proxy: get("proxy"),
+        }
+    }
+
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "# Written by PhoeCord next to its loader (version.dll); removed by its uninstall.\nmode={}\n",
+            self.mode.name()
+        );
+        for (k, v) in [
+            ("cache", self.cache.as_ref().map(|p| p.display().to_string())),
+            ("signatures_hash", self.signatures_hash.clone()),
+            ("proxy", self.proxy.clone()),
+        ] {
+            if let Some(v) = v {
+                out.push_str(&format!("{k}={v}\n"));
+            }
+        }
+        out
+    }
+
+    /// The file in `dir`; a folder without one is gate-only.
+    #[must_use]
+    pub fn read(dir: &Path) -> Beside {
+        Beside::parse(&fs::read_to_string(dir.join(BESIDE_FILE)).unwrap_or_default())
+    }
+
+    /// What `phoecord launch` would have said in the environment, for the transport.
+    #[must_use]
+    pub fn launched(&self) -> Option<Launched> {
+        let mode = match self.mode {
+            BesideMode::InProcess => Mode::InProcess,
+            BesideMode::Proxy => Mode::Proxy,
+            BesideMode::GateOnly => return None,
+        };
+        Some(Launched {
+            mode,
+            cache: self.cache.clone(),
+            signatures_hash: self.signatures_hash.clone(),
+        })
+    }
+}
+
+/// In an early-access Phoenix that Discord's own launcher started (no [`ENV_MODE`]) whose
+/// [`Beside`] file asks for the proxy transport: sets `HTTPS_PROXY` / `NO_PROXY` in this process
+/// before the client's own code reads them, as `phoecord launch` sets them for its child. Called
+/// from `DllMain`, before any other thread of the client runs.
+pub fn apply_beside_proxy() {
+    if std::env::var_os(ENV_MODE).is_some() {
+        return;
+    }
+    let Some(addr) = beside_this_exe()
+        .filter(|b| b.mode == BesideMode::Proxy)
+        .and_then(|b| b.proxy)
+    else {
+        return;
+    };
+    let url = format!("http://{addr}");
+    // SAFETY: called from `DllMain` at process start, while the loader lock keeps the client's
+    // other threads from running; nothing reads the environment concurrently.
+    unsafe {
+        for k in ["HTTPS_PROXY", "https_proxy"] {
+            std::env::set_var(k, &url);
+        }
+        std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+    }
+}
+
+/// [`Beside`] of this process's executable when it is an early-access Phoenix
+/// (`…\Discord\phoenix-x.y.z\`), read once. `None` for any other client.
+#[must_use]
+pub fn beside_this_exe() -> Option<Beside> {
+    static BESIDE: std::sync::OnceLock<Option<Beside>> = std::sync::OnceLock::new();
+    BESIDE
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let dir = exe.parent()?;
+            let name = dir.file_name()?.to_string_lossy().into_owned();
+            crate::version::is_early_access_dir(&name).then(|| Beside::read(dir))
+        })
+        .clone()
 }
 
 /// Where a Phoenix launch's network traffic goes. All or nothing per launch.
@@ -108,6 +256,15 @@ impl Launched {
     /// proxy-era behaviour.
     pub fn from_env() -> Option<Launched> {
         Launched::from_vars(|k| std::env::var(k).ok())
+    }
+
+    /// [`Launched::from_env`], else, in an early-access Phoenix that Discord's own launcher
+    /// started with PhoeCord's loader beside it, what [`BESIDE_FILE`] says.
+    pub fn from_env_or_beside() -> Option<Launched> {
+        if std::env::var_os(ENV_MODE).is_some() {
+            return Launched::from_env();
+        }
+        beside_this_exe().and_then(|b| b.launched())
     }
 
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Option<Launched> {
@@ -226,6 +383,34 @@ pub fn mark_failed(cache: &Path, text_hash: &str, signatures_hash: &str) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_beside_the_loader_round_trips_and_defaults_to_gate_only() {
+        let b = Beside {
+            mode: BesideMode::InProcess,
+            cache: Some(PathBuf::from(r"C:\Users\a\AppData\Roaming\phoecord\phoenix-check.json")),
+            signatures_hash: Some("abc123".into()),
+            proxy: None,
+        };
+        assert_eq!(Beside::parse(&b.render()), b);
+        let l = b.launched().unwrap();
+        assert_eq!(l.mode, Mode::InProcess);
+        assert_eq!(l.signatures_hash.as_deref(), Some("abc123"));
+        let p = Beside::parse("mode = proxy\nproxy = 127.0.0.1:18463\n");
+        assert_eq!(p.mode, BesideMode::Proxy);
+        assert_eq!(p.proxy.as_deref(), Some("127.0.0.1:18463"));
+        assert_eq!(p.launched().unwrap().mode, Mode::Proxy);
+        // No file, an empty one or an unknown mode: the access gate only.
+        for text in ["", "mode=\n", "mode=everything\n", "garbage"] {
+            let g = Beside::parse(text);
+            assert_eq!(g.mode, BesideMode::GateOnly, "{text:?}");
+            assert_eq!(g.launched(), None);
+        }
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(Beside::read(t.path()).mode, BesideMode::GateOnly);
+        std::fs::write(t.path().join(BESIDE_FILE), b.render()).unwrap();
+        assert_eq!(Beside::read(t.path()), b);
+    }
 
     fn verdict(text: &str, sigs: &str, mode: Mode) -> Verdict {
         Verdict {

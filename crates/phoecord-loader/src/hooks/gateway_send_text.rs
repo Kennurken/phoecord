@@ -99,7 +99,7 @@ mod imp {
     /// Installs the detour from `DllMain` when `phoecord launch` chose in-process; never panics
     /// out. The result is kept for [`status`].
     pub fn early_install() {
-        let in_process = crate::choice::Launched::from_env()
+        let in_process = crate::choice::Launched::from_env_or_beside()
             .is_some_and(|l| l.mode == crate::choice::Mode::InProcess);
         if !in_process {
             return;
