@@ -1750,31 +1750,51 @@ fn x86_access_enforced<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         }
     }
     let this = ix.isa.arg(0).ok_or("no first argument register")?;
-    ix.heads(3, |head| match body(ix, head) {
-        [
-            Step {
-                op: Op::Imm { reg: 0, .. },
-                ..
-            },
-            ..,
-        ] => true,
-        [
-            Step {
-                op:
-                    Op::Load {
-                        reg,
-                        base,
-                        offset: 0,
-                        size: 8,
-                    },
-                ..
-            },
-            ..,
-        ] => *reg == this && *base == this,
-        _ => false,
-    })
-    .filter(|func| x86_enforced_shape(ix, body(ix, &func.head(ENFORCED + 2)), this))
-    .one("client_access::enforced")
+    let candidates = ix
+        .heads(3, |head| match body(ix, head) {
+            [
+                Step {
+                    op: Op::Imm { reg: 0, .. },
+                    ..
+                },
+                ..,
+            ] => true,
+            [
+                Step {
+                    op:
+                        Op::Load {
+                            reg,
+                            base,
+                            offset: 0,
+                            size: 8,
+                        },
+                    ..
+                },
+                ..,
+            ] => *reg == this && *base == this,
+            _ => false,
+        })
+        .into_iter()
+        .filter_map(|func| {
+            let read = x86_enforced_shape(ix, body(ix, &func.head(ENFORCED + 2)), this)?;
+            Some((func, read))
+        })
+        .collect::<Vec<_>>();
+    // The same `enforced` keeps turning up as more than one textually different copy of itself in
+    // the same binary (2.0.101321 has three: `movzx eax, byte ptr [rax+flag]`, `mov al,
+    // [rax+flag]`, and that with `xor al, 1` after it — a monomorphized function the linker never
+    // merged). Every copy reads the same state through the same call, so what has to be unique is
+    // that call's address, not any one copy's own; the smallest copy's address is returned, so the
+    // same build always answers the same way.
+    let mut reads = candidates.iter().map(|&(_, read)| read).collect::<Vec<_>>();
+    reads.sort_unstable();
+    reads.dedup();
+    let _: usize = crate::one("client_access::enforced", &reads)?;
+    candidates
+        .into_iter()
+        .map(|(func, _)| func)
+        .min_by_key(Func::size)
+        .ok_or_else(|| "client_access::enforced matched 0 times".to_owned())
 }
 
 /// The length of an x86 `push rbp; mov rbp, rsp` opening `head`, or 0.
@@ -1801,7 +1821,7 @@ pub(crate) fn x86_frame(ix: &Index<'_>, head: &[Step]) -> usize {
 /// small offset `mov this, [this]; add this, state`, then `call read; mov al,
 /// [rax + flag]; xor al, 1; pop; ret`.
 #[cfg(desktop_locators)]
-fn x86_enforced_shape(ix: &Index<'_>, body: &[Step], this: Reg) -> bool {
+fn x86_enforced_shape(ix: &Index<'_>, body: &[Step], this: Reg) -> Option<usize> {
     use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
     let decode = |step: &Step| -> Option<Instruction> {
         let code = ix.image.read(step.at, usize::from(step.len))?;
@@ -1834,15 +1854,34 @@ fn x86_enforced_shape(ix: &Index<'_>, body: &[Step], this: Reg) -> bool {
         {
             tail
         }
-        _ => return false,
+        _ => return None,
     };
-    let [call, flag, xor, _, ret] = tail else {
-        return false;
+    // `call read; mov al, [rax + flag]`, then either `xor al, 1; <epilogue>; ret` (the flag read
+    // inverted, the shape every build had through 2.0.101329) or straight to `<epilogue>; ret`
+    // (2.0.101405: the same read, the same single flag byte, no `xor` at all — Discord moved the
+    // negation to this function's own callers, or dropped it because the flag's sense flipped at
+    // its source; either way the address is still the one every caller of `enforced()` reaches,
+    // which is all this locator promises).
+    let (call, flag, ret) = (match tail {
+        [call, flag, xor, _, ret]
+            if decode(xor).is_some_and(|insn| {
+                insn.mnemonic() == Mnemonic::Xor
+                    && insn.op0_register() == Register::AL
+                    && insn.op1_kind() == OpKind::Immediate8
+                    && insn.immediate8() == 1
+            }) =>
+        {
+            Some((call, flag, ret))
+        }
+        [call, flag, _, ret] => Some((call, flag, ret)),
+        _ => None,
+    })?;
+    let Op::Call(target) = call.op else {
+        return None;
     };
     matches!(
-        (call.op, flag.op, ret.op),
+        (flag.op, ret.op),
         (
-            Op::Call(_),
             Op::Load {
                 reg: 0,
                 base: 0,
@@ -1851,12 +1890,125 @@ fn x86_enforced_shape(ix: &Index<'_>, body: &[Step], this: Reg) -> bool {
             },
             Op::Ret
         )
-    ) && decode(xor).is_some_and(|insn| {
-        insn.mnemonic() == Mnemonic::Xor
-            && insn.op0_register() == Register::AL
-            && insn.op1_kind() == OpKind::Immediate8
-            && insn.immediate8() == 1
-    })
+    )
+    .then_some(target)
+}
+
+#[cfg(all(test, desktop_locators))]
+mod x86_access_enforced_tests {
+    use super::{Found, Func, Index, x86_access_enforced};
+    use crate::image::{DataHits, Format, Image, Pdata, Segment};
+    use crate::index::Isa;
+    use std::borrow::Cow;
+
+    const BASE: usize = 0x1_4000_0000;
+    const TEXT: usize = BASE + 0x1000;
+    const PDATA: usize = BASE + 0x9000;
+    /// Room for several wrapper copies plus their `read`s, 0x40 bytes apart.
+    const SLOT: usize = 0x40;
+
+    /// `sub rsp, 0x28; mov rcx, [rcx]; add rcx, 0x48; call read; mov al, [rax + 0x298]`, then
+    /// either `; xor al, 1; add rsp, 0x28; ret` (every build through 2.0.101329) or straight to
+    /// `; add rsp, 0x28; ret` (2.0.101405, the `xor` gone), placed at `at` so its `call`'s `rel32`
+    /// reaches `read` right wherever this copy sits.
+    fn enforced(at: usize, read: usize, xor: bool) -> Vec<u8> {
+        let mut b = vec![
+            0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x09, 0x48, 0x83, 0xC1, 0x48, 0xE8,
+        ];
+        let next = at + b.len() + 4;
+        b.extend((read as i32 - next as i32).to_le_bytes());
+        b.extend([0x8A, 0x80, 0x98, 0x02, 0x00, 0x00]);
+        if xor {
+            b.extend([0x34, 0x01]);
+        }
+        b.extend([0x48, 0x83, 0xC4, 0x28, 0xC3]);
+        b
+    }
+
+    /// One wrapper copy per `(wrapper slot, xor, read slot)` entry, each `SLOT` apart in `.text`;
+    /// a `read` is a one-byte `ret`, placed once even if several copies share its slot. Two
+    /// copies with the same read slot are one real function's duplicate caller; two with
+    /// different ones are a genuine ambiguity.
+    fn image(copies: &[(usize, bool, usize)]) -> Image<'static> {
+        let slots = copies
+            .iter()
+            .flat_map(|&(at, _, read)| [at, read])
+            .max()
+            .map_or(1, |m| m + 1);
+        let mut text = vec![0x90u8; slots * SLOT];
+        let mut funcs = Vec::new();
+        let mut reads = copies.iter().map(|&(_, _, read)| read).collect::<Vec<_>>();
+        reads.sort_unstable();
+        reads.dedup();
+        for read in reads {
+            let addr = TEXT + read * SLOT;
+            text[addr - TEXT] = 0xC3;
+            funcs.push((addr, addr + 1));
+        }
+        for &(at_slot, xor, read_slot) in copies {
+            let at = TEXT + at_slot * SLOT;
+            let read = TEXT + read_slot * SLOT;
+            let code = enforced(at, read, xor);
+            text[at - TEXT..at - TEXT + code.len()].copy_from_slice(&code);
+            funcs.push((at, at + code.len()));
+        }
+        funcs.sort_unstable();
+        let mut pdata = Vec::new();
+        for (start, end) in funcs {
+            pdata.extend(((start - BASE) as u32).to_le_bytes());
+            pdata.extend(((end - BASE) as u32).to_le_bytes());
+            pdata.extend(0u32.to_le_bytes());
+        }
+        let len = pdata.len();
+        let seg = |addr, bytes: Vec<u8>, executable| Segment {
+            addr,
+            bytes: Cow::Owned(bytes),
+            executable,
+            writable: false,
+        };
+        Image {
+            path: "mock.exe".into(),
+            format: Format::Pe,
+            build_id: None,
+            segments: vec![seg(TEXT, text, true), seg(PDATA, pdata, false)],
+            eh_frame_hdr: None,
+            arm_exidx: None,
+            pdata: Pdata::new(0x8664, BASE, PDATA, len),
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        }
+    }
+
+    fn find(copies: &[(usize, bool, usize)]) -> Found<Func<'static>> {
+        let image = Box::leak(Box::new(image(copies)));
+        let ix = Box::leak(Box::new(Index::new(image, Isa::X86_64 { win64: true })));
+        x86_access_enforced(ix)
+    }
+
+    #[test]
+    fn the_xor_al_1_shape_is_still_found() {
+        assert_eq!(find(&[(0, true, 1)]).map(|f| f.start), Ok(TEXT));
+    }
+
+    #[test]
+    fn the_shape_with_no_xor_is_found_too() {
+        assert_eq!(find(&[(0, false, 1)]).map(|f| f.start), Ok(TEXT));
+    }
+
+    #[test]
+    fn copies_of_the_same_read_are_one_answer_not_an_ambiguity() {
+        // 2.0.101321's real shape: three wrapper copies (`movzx` has no `xor` either, the same
+        // shape as `mov al`'s no-`xor` form for this locator), one shared `read`.
+        let found = find(&[(0, false, 3), (1, false, 3), (2, true, 3)]);
+        assert!(found.is_ok(), "{found:?}");
+    }
+
+    #[test]
+    fn copies_of_two_different_reads_are_a_real_ambiguity() {
+        let found = find(&[(0, false, 2), (1, true, 3)]);
+        assert!(found.is_err(), "{found:?}");
+    }
 }
 
 /// `b target` at `site`.
