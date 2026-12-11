@@ -170,6 +170,10 @@ impl Plugin for VolumeBooster {
         &self.manifest
     }
 
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::RestRequest { method, route } => *method == "PATCH" && *route == ROUTE,

@@ -420,6 +420,10 @@ impl Plugin for BetterRoleContext {
         &self.manifest
     }
 
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),

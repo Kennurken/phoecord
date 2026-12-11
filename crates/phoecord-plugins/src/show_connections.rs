@@ -339,6 +339,10 @@ impl Plugin for ShowConnections {
         &self.manifest
     }
 
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => name == &"READY",

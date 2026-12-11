@@ -304,6 +304,10 @@ impl Plugin for VcNarrator {
         &self.manifest
     }
 
+    fn wants_gateway(&self) -> bool {
+        true
+    }
+
     fn wants(&self, event: &EventKind) -> bool {
         matches!(event, EventKind::Dispatch { name } if wanted(name))
     }
