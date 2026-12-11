@@ -20,6 +20,9 @@ const DM_NAME_BOX: &[u8] = b"dm-name-bounds";
 const DM_STATUS: &[u8] = b"dm-status";
 /// How many steps before a call its arguments are set.
 const NEAR: usize = 12;
+/// How far into the row's own start its id argument's home slot can be, when it is never simply
+/// reloaded close to the template at all (`member_row_in`'s fallback).
+const HEAD: usize = 32;
 const CALL_REACH: usize = 40;
 const CHILD_REACH: usize = 400;
 const ENV_REACH: isize = 0x80;
@@ -119,7 +122,12 @@ pub fn member_row(ix: &Index<'_>) -> Found<MemberRow> {
     let (Some(env_arg), Some(id_arg)) = (isa.slot_arg(1), isa.slot_arg(2)) else {
         return Err("no argument registers".to_owned());
     };
-    let anchors = ix.text(MEMBER_ID);
+    // `ix.literal_bases`, not `ix.text`: the compiler can pack `MEMBER_ID` right after another
+    // literal's own start, so nothing loads `MEMBER_ID`'s own address directly, only that
+    // earlier one's (seen live on Canary 2.0.101441: `"mbmember-{}-{}me…"` holds it at `+2`).
+    // `member_row_in`'s own template search checks a loaded address against `anchors`, so this
+    // has to give the address something actually loads, not `MEMBER_ID`'s own occurrence.
+    let anchors = ix.literal_bases(MEMBER_ID);
     // Other views format the same id, but only the list's row hands it to the
     // closure adding the name.
     crate::locate::one_decoded("member row", loaders(ix, &anchors), |func| {
@@ -364,6 +372,22 @@ fn member_row_in(
         .and_then(|at| {
             let (reg, base, offset) = load(&code.steps[at])?;
             code.stack(at, base, offset).filter(|_| reg == id_arg)
+        })
+        // The row's own id argument is reloaded from its home slot close to the template on
+        // every build this was written against, but a newer `format_args!` codegen (seen live on
+        // Canary 2.0.101441) builds the template through hashing far from where the id last
+        // moves, past `NEAR`. The argument still gets a home slot — Win64 spills every register
+        // argument to one right at entry — so that store, found anywhere in the row's own head
+        // instead of only right before the template, is the fallback.
+        .or_else(|| {
+            code.steps
+                .iter()
+                .enumerate()
+                .take(HEAD)
+                .find_map(|(at, step)| {
+                    let (value, base, offset) = store(step)?;
+                    (value == id_arg).then(|| code.stack(at, base, offset))?
+                })
         })
         .ok_or("member row id slot not found")?;
     let mut found = Vec::new();
