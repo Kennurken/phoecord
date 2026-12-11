@@ -227,7 +227,7 @@ async fn concurrent_sends_each_get_a_connection() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn measure_send_overhead() {
-    let (up, _) = discord(Duration::ZERO).await;
+    let (up, upconns) = discord(Duration::ZERO).await;
     let (app, addr) = proxy("measure", up).await;
     let n = 500;
     // Direct: a client on a kept-alive plain connection to the stand-in.
@@ -262,4 +262,106 @@ async fn measure_send_overhead() {
         fresh.push(started.elapsed());
     }
     println!("new client connection + send:    {}", pct(fresh));
+    // One for the direct client, one for everything through the proxy.
+    println!(
+        "upstream connections opened:     {}",
+        upconns.load(Ordering::SeqCst)
+    );
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/phoenix")
+        .join(format!("{name}.json"));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    serde_json::to_vec(&v).unwrap()
+}
+
+/// What the bridge adds per `MESSAGE_CREATE` on Phoenix's wire format (`json`, `zstd-stream`):
+/// a stand-in Discord sends frames into the bridge over in-memory sockets, a client reads them
+/// and inflates. Compared with the same client reading the stand-in directly.
+/// `cargo test -p phoecord-proxy --release --test send_latency -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn measure_dispatch_overhead() {
+    use futures_util::{SinkExt, StreamExt};
+    use phoecord_proxy::codec::{Codec, Compression, Deflater, Inflater};
+    use tokio_tungstenite::WebSocketStream;
+    use tokio_tungstenite::tungstenite::{Bytes as WsBytes, Message, protocol::Role};
+
+    let codec = Codec::from_query("encoding=json&v=9&compress=zstd-stream").unwrap();
+    let ready = fixture("READY");
+    let message = fixture("MESSAGE_CREATE");
+    let rounds = 500;
+
+    async fn ws_pair() -> (
+        WebSocketStream<tokio::io::DuplexStream>,
+        WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        (
+            WebSocketStream::from_raw_socket(a, Role::Server, None).await,
+            WebSocketStream::from_raw_socket(b, Role::Client, None).await,
+        )
+    }
+
+    /// Sends READY and then `rounds` messages, one at a time; returns each message's time from
+    /// the stand-in's send to the client's inflated payload.
+    async fn run(
+        mut server: WebSocketStream<tokio::io::DuplexStream>,
+        mut client: WebSocketStream<tokio::io::DuplexStream>,
+        ready: &[u8],
+        message: &[u8],
+        rounds: usize,
+    ) -> Vec<Duration> {
+        let mut deflater = Deflater::new(Compression::Zstd).unwrap();
+        let mut inflater = Inflater::new(Compression::Zstd).unwrap();
+        let mut times = Vec::new();
+        for (i, payload) in std::iter::once(ready)
+            .chain(std::iter::repeat_n(message, rounds))
+            .enumerate()
+        {
+            let started = Instant::now();
+            let frame = deflater.push(payload).unwrap();
+            server
+                .send(Message::Binary(WsBytes::from(frame)))
+                .await
+                .unwrap();
+            let Some(Ok(Message::Binary(got))) = client.next().await else {
+                panic!("the client got no frame")
+            };
+            let plain = inflater.push(&got).unwrap().unwrap();
+            assert_eq!(plain.len(), payload.len());
+            if i > 0 {
+                times.push(started.elapsed());
+            }
+        }
+        times
+    }
+
+    let pct = |mut v: Vec<Duration>| {
+        v.sort();
+        let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
+        format!("p50 {:.3} ms, p99 {:.3} ms", at(0.5), at(0.99))
+    };
+
+    // Direct.
+    let (server, client) = ws_pair().await;
+    let direct = run(server, client, &ready, &message, rounds).await;
+
+    // Through the bridge with the owner's plugins.
+    let (up, _) = discord(Duration::ZERO).await;
+    let (app, _) = proxy("gateway", up).await;
+    let (server, proxy_up) = ws_pair().await;
+    let (proxy_client, client) = ws_pair().await;
+    let bridge = tokio::spawn(phoecord_proxy::gateway::bridge(
+        app.clone(),
+        proxy_client,
+        proxy_up,
+        codec,
+    ));
+    let through = run(server, client, &ready, &message, rounds).await;
+    bridge.abort();
+    println!("MESSAGE_CREATE direct:          {}", pct(direct));
+    println!("MESSAGE_CREATE through bridge:  {}", pct(through));
 }
