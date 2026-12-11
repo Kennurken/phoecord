@@ -4,7 +4,7 @@
 
 use crate::Proxy;
 use crate::gateway;
-use crate::rest::{self, Body, Upstream, empty, full};
+use crate::rest::{self, Body, empty, full};
 use anyhow::Result;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -132,14 +132,15 @@ async fn tunnel(
 }
 
 async fn mitm(app: Arc<Proxy>, io: TokioIo<hyper::upgrade::Upgraded>, host: String) -> Result<()> {
+    let upstream = app.host_pool(&host)?;
+    // Open a connection to the host while the client is still in its TLS handshake with us, so
+    // its first request does not wait for one (the gateway host opens its own websocket).
+    if !host.to_ascii_lowercase().contains("gateway") {
+        upstream.warm();
+    }
     let tls = tokio_rustls::TlsAcceptor::from(app.server_tls.clone())
         .accept(io)
         .await?;
-    let upstream = Arc::new(Upstream::new(
-        host.clone(),
-        app.upstream_tls.clone(),
-        app.upstream_route()?,
-    ));
     let svc = service_fn(move |req: Request<Incoming>| {
         let (app, upstream, host) = (app.clone(), upstream.clone(), host.clone());
         async move {

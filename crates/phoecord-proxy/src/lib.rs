@@ -16,12 +16,14 @@ pub mod ipc;
 pub mod live;
 pub mod modal_relay;
 pub mod multipart;
+pub mod pool;
 pub mod process;
 pub mod profile_cache;
 pub mod record;
 pub mod rest;
 pub mod server;
 pub mod timers;
+pub mod timing;
 pub mod trust;
 
 pub use phoecord_transport::{DispatchResult, Effects, Engine, RequestOutcome, SendResult};
@@ -65,6 +67,9 @@ pub struct Proxy {
     pub ca: Arc<Authority>,
     pub server_tls: Arc<rustls::ServerConfig>,
     pub upstream_tls: Arc<rustls::ClientConfig>,
+    /// Kept-alive connections to Discord's API hosts (and the CDN for BlurNSFW), shared by every
+    /// client connection.
+    pub pool: pool::Pool,
     /// Bumped on every config reload.
     pub reloads: watch::Sender<u64>,
     /// Server → client payloads made locally (`Host::emit_dispatch` from a REST event); every
@@ -128,6 +133,7 @@ impl Proxy {
             ca,
             server_tls,
             upstream_tls: upstream_tls(None),
+            pool: pool::Pool::default(),
             reloads: watch::channel(0).0,
             locals: broadcast::channel(64).0,
             live: LiveGateways::default(),
@@ -155,6 +161,13 @@ impl Proxy {
             .filter(|s| !s.trim().is_empty())
             .map(egress::Upstream::parse)
             .transpose()
+    }
+
+    /// The connection pool of `host` through the configured `upstream` route.
+    pub fn host_pool(&self, host: &str) -> anyhow::Result<Arc<pool::HostPool>> {
+        Ok(self
+            .pool
+            .host(host, &self.upstream_tls, self.upstream_route()?))
     }
 
     /// Follow `data/plugins/` with `packages`: load what is new now and on every later

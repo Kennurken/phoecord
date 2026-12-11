@@ -8,7 +8,7 @@
 //! with an error, and the client shows a broken picture instead.
 
 use crate::Proxy;
-use crate::rest::{Body, Upstream, empty, full};
+use crate::rest::{Body, empty, full};
 use anyhow::{Context, Result, bail};
 use http_body_util::{BodyExt, Limited};
 use hyper::header::{self, HeaderValue};
@@ -103,16 +103,12 @@ async fn fetch(app: &Proxy, src: &str) -> Result<Vec<u8>> {
     } else {
         path.to_string()
     };
-    let up = Upstream::new(
-        host.to_string(),
-        app.upstream_tls.clone(),
-        app.upstream_route()?,
-    );
+    let up = app.host_pool(host)?;
     let req = Request::get(path)
         .header(header::HOST, host)
         .header(header::ACCEPT, "image/png,image/jpeg,image/gif,image/webp")
         .body(empty())?;
-    let res = up.send(req).await?;
+    let (res, _) = up.send(req).await?;
     if !res.status().is_success() {
         bail!("{host} answered {}", res.status());
     }
