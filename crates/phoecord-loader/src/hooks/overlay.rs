@@ -14,9 +14,16 @@
 //! **TODO(2.3.21):** the "features off" notice has no source: [`Overlay::set_features_off`] has no
 //! caller, because the degradation plan reports every UI feature as off. Also open: styles and
 //! a dismiss button
-//! that calls [`Overlay::dismiss`] (so its label is not written). A toast shows at the root
-//! view's next render; while one is on screen the client is asked for a frame after each draw
-//! ([`WrapClient::with_frames`]), so it leaves on time.
+//! that calls [`Overlay::dismiss`] (so its label is not written).
+//!
+//! **When it is drawn:** a toast shows at the root view's next render. On Phoenix 2.0.x the root
+//! view renders only when it is notified, not when the mouse moves over the window (seen live on
+//! Stable 2.0.101321: the update toast was added and never drawn). So once the root view has
+//! rendered, a chain on the window's next-frame list ([`frames::start_watch`]) looks at the
+//! overlay after every frame and notifies the root view when a toast was added from any thread
+//! or the time of one on screen is up ([`on_frame`]). Where the chain cannot run, the client is
+//! asked for a frame after each draw while a toast is on screen ([`WrapClient::with_frames`]),
+//! so it leaves on time, as on 0.1.0.2208.
 //!
 //! **Run on Phoenix 0.1.0.2208** (ken's sandbox): the root view's output starts with no element,
 //! so the cards are appended to its content element at [`APP_CONTENT`]; before that every toast
@@ -26,13 +33,14 @@
 use crate::found::View;
 use crate::hooks::abi::Memory;
 use crate::hooks::element::{Block, Builders, Child, Placement, intern};
+use crate::hooks::frames;
 use crate::hooks::guard::LogFn;
 use crate::hooks::style::{Align, Border, Direction, Edges, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::overlay::{Overlay, OverlayView};
 use phoecord_i18n::Localizer;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 use std::time::Instant;
 
 /// What the hook asks of the running client, on its UI thread during the root view's render.
@@ -41,6 +49,11 @@ pub trait OverlayClient: Send + Sync + 'static {
     fn draw(&self, call: &RenderCall, view: &OverlayView);
     /// Asks the client to render the root view again at `at`, when a toast leaves.
     fn render_at(&self, call: &RenderCall, at: Instant);
+    /// Makes sure the overlay is looked at after every frame, between the root view's renders
+    /// ([`on_frame`]); whether it is. Then [`OverlayClient::render_at`] is not needed.
+    fn watch(&self, _call: &RenderCall) -> bool {
+        false
+    }
 }
 
 /// The one overlay of the process: the hook shows it, [`notifier`] feeds it.
@@ -88,6 +101,7 @@ impl<C: OverlayClient> OverlayHook<C> {
 
 impl<C: OverlayClient> ViewHook for OverlayHook<C> {
     fn after(&self, call: &RenderCall) {
+        let watched = self.client.watch(call);
         // The lock ends with this block: drawing never holds up a plugin that adds a toast.
         let (view, next) = {
             let mut overlay = self.overlay.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,10 +111,46 @@ impl<C: OverlayClient> ViewHook for OverlayHook<C> {
         if !view.is_empty() {
             self.client.draw(call, &view);
         }
-        if let Some(at) = next {
+        if let Some(at) = next
+            && !watched
+        {
             self.client.render_at(call, at);
         }
     }
+}
+
+/// The root view's entity id, from its last render: what [`on_frame`] notifies.
+static ROOT: AtomicU64 = AtomicU64::new(0);
+/// When [`on_frame`] last notified the root view ([`frames::now_ms`], never 0).
+static NOTIFIED: AtomicU32 = AtomicU32::new(0);
+/// How long [`on_frame`] waits for the render it asked for before it asks again.
+pub const RENOTIFY_MS: u32 = 250;
+
+/// Whether [`on_frame`] notifies the root view: the overlay `wants` a render, and the last notice
+/// (`last`, 0 for none) was at least [`RENOTIFY_MS`] before `now`.
+fn notify_due(wants: bool, now: u32, last: u32) -> bool {
+    wants && (last == 0 || frames::has_come(now, last.wrapping_add(RENOTIFY_MS)))
+}
+
+/// The watch's function ([`frames::set_watch`]), after every frame with the client's `&mut App`:
+/// notifies the root view when the process's overlay ([`shared`]) wants a render, so a toast
+/// added from any thread is drawn within a frame or two and leaves on time without input. Never
+/// waits for the overlay's lock.
+pub fn on_frame(app: usize) {
+    let wants = match shared().try_lock() {
+        Ok(overlay) => overlay.wants_render(Instant::now()),
+        Err(TryLockError::Poisoned(p)) => p.into_inner().wants_render(Instant::now()),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let now = frames::now_ms();
+    let root = ROOT.load(Ordering::Acquire);
+    if root == 0 || !notify_due(wants, now, NOTIFIED.load(Ordering::Acquire)) {
+        return;
+    }
+    NOTIFIED.store(now.max(1), Ordering::Release);
+    // SAFETY: called by the frame callback, outside a draw, with the client's `&mut App`; the id
+    // is the one the root view's render was given.
+    unsafe { frames::notify(app, root) };
 }
 
 /// The running client: its builders put an element of PhoeCord's next to the root view's.
@@ -109,9 +159,13 @@ pub struct WrapClient<M> {
     memory: M,
     log: LogFn,
     refused: AtomicBool,
-    /// The client's next-frame list (2.4.9), when located: how a toast leaves on time.
-    frames: Option<crate::hooks::frames::Frames>,
+    /// The client's next-frame list (2.4.9), when located: how a toast is drawn and leaves on
+    /// time.
+    frames: Option<frames::Frames>,
     frames_refused: AtomicBool,
+    /// Whether the watch chain's start, its refusal and the first draw have been logged.
+    watch_logged: AtomicBool,
+    drawn_logged: AtomicBool,
 }
 
 impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
@@ -126,15 +180,19 @@ impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
             refused: AtomicBool::new(false),
             frames: None,
             frames_refused: AtomicBool::new(false),
+            watch_logged: AtomicBool::new(false),
+            drawn_logged: AtomicBool::new(false),
         }
     }
 
-    /// Asks for a frame after each draw while a toast is on screen, so it leaves when its time
-    /// is up even if nothing else redraws the window.
+    /// Looks at the overlay after every frame ([`on_frame`]), so a toast added from any thread
+    /// is drawn and leaves on time without input; where that chain cannot run, asks for a frame
+    /// after each draw while a toast is on screen.
     ///
     /// # Safety
     /// `frames` are the running client's own.
-    pub unsafe fn with_frames(mut self, frames: crate::hooks::frames::Frames) -> WrapClient<M> {
+    pub unsafe fn with_frames(mut self, frames: frames::Frames) -> WrapClient<M> {
+        frames::set_watch(frames, on_frame);
         self.frames = Some(frames);
         self
     }
@@ -163,17 +221,57 @@ impl<M: Memory + Send + Sync + 'static> OverlayClient for WrapClient<M> {
         } else {
             None
         };
+        let as_cards = matches!(pinned, Some(Ok(true)));
         let wrapped = match pinned {
             Some(Ok(true)) => Ok(()),
             Some(Err(e)) => Err(e),
             // SAFETY: as above.
             _ => unsafe { self.builders.append(&self.memory, at, &lines(view)) },
         };
-        if let Err(e) = wrapped
-            && !self.refused.swap(true, Ordering::Relaxed)
-        {
-            (self.log)(&format!("overlay: the root view is left as it is ({e:?})"));
+        match wrapped {
+            Err(e) => {
+                if !self.refused.swap(true, Ordering::Relaxed) {
+                    (self.log)(&format!("overlay: the root view is left as it is ({e:?})"));
+                }
+            }
+            Ok(()) => {
+                if !self.drawn_logged.swap(true, Ordering::Relaxed) {
+                    let how = if as_cards {
+                        "pinned at the bottom right"
+                    } else {
+                        "as lines under the content"
+                    };
+                    (self.log)(&format!(
+                        "overlay: first drawn on the root view ({} card(s), {how})",
+                        view.cards.len()
+                    ));
+                }
+            }
         }
+    }
+
+    fn watch(&self, call: &RenderCall) -> bool {
+        if self.frames.is_none() {
+            return false;
+        }
+        if let Some(root) = frames::entity_of(&self.memory, call.cx) {
+            ROOT.store(root, Ordering::Release);
+        }
+        if frames::watching(frames::now_ms()) {
+            return true;
+        }
+        // SAFETY: the contract of `new` and `with_frames`: `call` is the root view's render that
+        // just returned, on the client's UI thread, with its own window.
+        let started = unsafe { frames::start_watch(call.window) };
+        if !self.watch_logged.swap(true, Ordering::Relaxed) {
+            (self.log)(if started {
+                "overlay: looked at after every frame, so a toast shows without input"
+            } else {
+                "overlay: not looked at between frames; a toast waits for the root view's next \
+                 render"
+            });
+        }
+        started
     }
 
     fn render_at(&self, call: &RenderCall, _: Instant) {
@@ -335,6 +433,9 @@ mod tests {
         wakes: Arc<Mutex<Vec<Instant>>>,
         /// Set to check that the overlay is free while the client works.
         overlay: Option<Arc<Mutex<Overlay>>>,
+        /// What `watch` answers: whether a frame chain looks at the overlay.
+        watching: bool,
+        watched: Arc<Mutex<usize>>,
     }
 
     impl Window {
@@ -354,6 +455,12 @@ mod tests {
         fn render_at(&self, _: &RenderCall, at: Instant) {
             self.check_free();
             self.wakes.lock().unwrap().push(at);
+        }
+
+        fn watch(&self, _: &RenderCall) -> bool {
+            self.check_free();
+            *self.watched.lock().unwrap() += 1;
+            self.watching
         }
     }
 
@@ -489,7 +596,11 @@ mod tests {
             panic!("{calls:?}");
         };
         assert_eq!(*last, call.out + APP_CONTENT);
-        assert!(w.lines.lock().unwrap().is_empty(), "nothing refused");
+        assert_eq!(
+            *w.lines.lock().unwrap(),
+            ["overlay: first drawn on the root view (1 card(s), pinned at the bottom right)"],
+            "nothing refused"
+        );
     }
 
     #[test]
@@ -528,7 +639,11 @@ mod tests {
                 |c| matches!(c, Call::Div { out, .. } if pushes_into(&calls, *out + CHILDREN))
             )
         );
-        assert!(w.lines.lock().unwrap().is_empty());
+        assert_eq!(
+            *w.lines.lock().unwrap(),
+            ["overlay: first drawn on the root view (1 card(s), as lines under the content)"],
+            "nothing refused"
+        );
     }
 
     fn pushes_into(calls: &[Call], list: usize) -> bool {
@@ -631,6 +746,49 @@ mod tests {
         let wakes = window.wakes.lock().unwrap();
         assert_eq!(wakes.len(), 1);
         assert!(earliest <= wakes[0] && wakes[0] <= latest);
+    }
+
+    #[test]
+    fn with_a_frame_watch_a_toast_asks_for_no_render_each_frame() {
+        let overlay = Arc::new(Mutex::new(Overlay::default()));
+        let window = Window {
+            overlay: Some(overlay.clone()),
+            watching: true,
+            ..Window::default()
+        };
+        let hook = OverlayHook::new(overlay.clone(), Localizer::new("en"), window.clone());
+        hook.after(&call());
+        assert_eq!(
+            *window.watched.lock().unwrap(),
+            1,
+            "watched from the first render"
+        );
+        overlay
+            .lock()
+            .unwrap()
+            .toast("PhoeCord updated to 0.10.2", "");
+        hook.after(&call());
+        assert_eq!(window.drawn.lock().unwrap().len(), 1);
+        assert!(
+            window.wakes.lock().unwrap().is_empty(),
+            "the watch renders again when the toast leaves"
+        );
+        assert_eq!(*window.watched.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn the_root_view_is_notified_when_wanted_and_not_again_at_once() {
+        assert!(!notify_due(false, 1000, 0));
+        assert!(notify_due(true, 1000, 0), "never notified");
+        assert!(
+            !notify_due(true, 1000, 900),
+            "the render asked for may still come"
+        );
+        assert!(notify_due(true, 1000, 1000 - RENOTIFY_MS));
+        assert!(
+            notify_due(true, 5, u32::MAX - RENOTIFY_MS),
+            "across the clock's wrap"
+        );
     }
 
     #[test]

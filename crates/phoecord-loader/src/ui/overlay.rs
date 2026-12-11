@@ -178,6 +178,16 @@ impl Overlay {
     pub fn next_change(&self) -> Option<Instant> {
         self.toasts.iter().filter_map(|t| t.until).min()
     }
+
+    /// Whether the window has to be drawn again at `now` for the overlay to be right: a toast
+    /// that is due on screen has not been drawn yet (it was added since the last render), or the
+    /// time of one on screen is up.
+    pub fn wants_render(&self, now: Instant) -> bool {
+        self.toasts
+            .iter()
+            .take(VISIBLE_TOASTS)
+            .any(|t| t.until.is_none_or(|until| until <= now))
+    }
 }
 
 /// A message with a `$count`, as a number so that the plural form follows it.
@@ -224,6 +234,29 @@ mod tests {
         let view = overlay.view(Instant::now(), &en());
         assert!(view.is_empty());
         assert_eq!(overlay.next_change(), None);
+        assert!(!overlay.wants_render(Instant::now()));
+    }
+
+    #[test]
+    fn a_new_toast_wants_a_render_until_drawn_and_again_when_it_leaves() {
+        let mut overlay = Overlay::default();
+        let start = Instant::now();
+        overlay.toast("Updated", "");
+        assert!(overlay.wants_render(start), "added from another thread");
+        overlay.view(start, &en());
+        assert!(!overlay.wants_render(start + secs(1)), "on screen");
+        assert!(
+            overlay.wants_render(start + TOAST_LIFETIME),
+            "its time is up"
+        );
+        overlay.view(start + TOAST_LIFETIME, &en());
+        assert!(!overlay.wants_render(start + TOAST_LIFETIME));
+        // A fourth waits off screen: it wants nothing until one of the three leaves.
+        for i in 0..VISIBLE_TOASTS + 1 {
+            overlay.toast(&format!("t{i}"), "");
+        }
+        overlay.view(start, &en());
+        assert!(!overlay.wants_render(start + secs(1)));
     }
 
     #[test]

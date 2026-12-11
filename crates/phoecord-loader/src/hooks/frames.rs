@@ -197,6 +197,104 @@ pub unsafe fn start_ticker(window: usize) -> bool {
     }
 }
 
+/// The same box with [`on_watch`] as its `call_once` (2.3.21 on 2.0.x): the overlay's look at
+/// each frame.
+#[cfg(all(windows, target_arch = "x86_64"))]
+static WATCH_VTABLE: VTable = VTable {
+    drop_in_place: AtomicUsize::new(0),
+    size: CLOSURE_SIZE,
+    align: 8,
+    call_once: on_watch,
+};
+
+/// What [`start_watch`]'s chain runs after each frame.
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+struct Watch {
+    frames: Frames,
+    /// Told the client's `&mut App` outside a draw.
+    run: fn(usize),
+}
+
+static WATCH: std::sync::OnceLock<Watch> = std::sync::OnceLock::new();
+/// The one chain that goes on: each box holds the number of its chain, and a box of an older
+/// chain ends it at its next call, so a chain started again never runs twice per frame.
+static WATCH_CHAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// When the chain last ran ([`now_ms`], never 0); 0 before it ever ran.
+static WATCH_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A chain not run for this long has ended (the window went, or a push was refused).
+pub const WATCH_STALE_MS: u32 = 1000;
+
+/// Sets what [`start_watch`] runs. The first one set stays.
+pub fn set_watch(frames: Frames, run: fn(usize)) {
+    let _ = WATCH.set(Watch { frames, run });
+}
+
+/// Whether the watch chain ran within [`WATCH_STALE_MS`] of `now` ([`now_ms`]).
+pub fn watching(now: u32) -> bool {
+    let seen = WATCH_SEEN.load(Ordering::Acquire);
+    seen != 0 && !has_come(now, seen.wrapping_add(WATCH_STALE_MS))
+}
+
+/// Starts a chain on `window`'s frames that runs [`set_watch`]'s function after every frame,
+/// whether or not anything is drawn: how something a thread of PhoeCord's changes reaches the
+/// screen without input (the overlay's toasts on 2.0.x, whose root view renders only when it is
+/// notified). An older chain ends at its next call. `false` when no watch is set or nothing was
+/// pushed.
+///
+/// # Safety
+/// On the client's UI thread with its own window.
+pub unsafe fn start_watch(window: usize) -> bool {
+    let Some(watch) = WATCH.get() else {
+        return false;
+    };
+    let chain = WATCH_CHAIN.fetch_add(1, Ordering::AcqRel) + 1;
+    // The process memory reader exists on Windows x64 only, where the client runs.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        // SAFETY: the caller's contract.
+        unsafe {
+            watch.frames.push(
+                &crate::hooks::detour::ProcessMemory,
+                window,
+                chain,
+                &WATCH_VTABLE,
+            )
+        }
+        .is_ok()
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (watch, window, chain);
+        false
+    }
+}
+
+/// The watch's callback: ends an older chain, else runs [`Watch::run`] and goes on the list
+/// again.
+#[cfg(all(windows, target_arch = "x86_64"))]
+unsafe extern "C-unwind" fn on_watch(data: usize, window: usize, app: usize) {
+    // SAFETY: as `on_next_frame`: the box `start_watch` or this callback gave the client, its
+    // first word the chain's number.
+    let chain = unsafe { (data as *const u64).read() };
+    let Some(watch) = WATCH.get() else { return };
+    if chain != WATCH_CHAIN.load(Ordering::Acquire) {
+        return;
+    }
+    WATCH_SEEN.store(now_ms().max(1), Ordering::Release);
+    // Called from a client callback: a panic must not leave it.
+    let _ = std::panic::catch_unwind(|| (watch.run)(app));
+    // SAFETY: the client's UI thread, after its draw, with its own window; the list is checked
+    // for a borrow before the push.
+    let _ = unsafe {
+        watch.frames.push(
+            &crate::hooks::detour::ProcessMemory,
+            window,
+            chain,
+            &WATCH_VTABLE,
+        )
+    };
+}
+
 /// What [`poll`] asks each frame, and the frames it asks with.
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 struct Poller {
@@ -699,6 +797,46 @@ mod tests {
         }
         assert!(NOTIFIED.lock().unwrap().contains(&(0xA77, 77, 4)));
         assert_eq!(list.len, 2);
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    static WATCHED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn watched(app: usize) {
+        WATCHED.lock().unwrap().push(app);
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn the_watch_runs_after_every_frame_and_a_new_chain_ends_the_old_one() {
+        let (window, list, items) = setup();
+        let w = window.0.as_ptr() as usize;
+        set_watch(frames(), watched);
+        // SAFETY: stand-ins and buffers of this test.
+        assert!(unsafe { start_watch(w) });
+        assert_eq!(list.len, 1);
+        let [first, vtable] = items[0];
+        assert_eq!(vtable, (&raw const WATCH_VTABLE) as usize);
+        // A frame: the function runs with the app, and the box is on the list again.
+        // SAFETY: the vtable PhoeCord wrote, with the box the stand-in made.
+        unsafe { (WATCH_VTABLE.call_once)(first, w, 0xB01) };
+        assert!(WATCHED.lock().unwrap().contains(&0xB01));
+        assert!(watching(now_ms()));
+        assert!(!watching(now_ms().wrapping_add(WATCH_STALE_MS + 1)));
+        assert_eq!(list.len, 2);
+        let [second, vtable] = items[1];
+        assert_eq!(vtable, (&raw const WATCH_VTABLE) as usize);
+        // Started again: the old chain's box ends it without running or pushing.
+        // SAFETY: as above.
+        assert!(unsafe { start_watch(w) });
+        assert_eq!(list.len, 3);
+        unsafe { (WATCH_VTABLE.call_once)(second, w, 0xB02) };
+        assert!(!WATCHED.lock().unwrap().contains(&0xB02));
+        assert_eq!(list.len, 3);
+        let [third, _] = items[2];
+        unsafe { (WATCH_VTABLE.call_once)(third, w, 0xB03) };
+        assert!(WATCHED.lock().unwrap().contains(&0xB03));
+        assert_eq!(list.len, 4);
     }
 
     #[test]
