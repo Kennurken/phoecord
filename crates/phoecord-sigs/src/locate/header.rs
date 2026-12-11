@@ -133,7 +133,10 @@ pub fn message_header(ix: &Index<'_>) -> Found<MessageHeader> {
 /// Whether `func` wraps its second argument as a node child: a zero tag and
 /// the handle 8 bytes after it, both on the stack.
 fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
-    const HEAD: usize = 8;
+    // 16, not 8: since Canary 2.0.101441 the wrapper has a frame (`push rbp`, `lea rbp`, the
+    // `-2` unwind marker) and builds its argument through a second pointer, so the tag and the
+    // handle are stored at its 11th and 12th steps.
+    const HEAD: usize = 16;
     let Some(child) = ix.isa.arg(1) else {
         return false;
     };
@@ -234,25 +237,30 @@ fn name_site(
                 .all(|caller| builders.contains(&caller.start));
         only.then_some(callers.len())
     };
-    // `(producer, callers)` for the producer whose result is `child` there.
-    let source = |at: usize| {
-        let (_, producer) = feeder(isa, steps, at, child)?;
+    // `(producer, callers)` for the producer whose result is `child` there. With `wrapped`
+    // (the second route, tried only when the first finds no name at all), the result went
+    // through one builder method first (`self -> Self`, as Canary 2.0.101441's first builder
+    // sets an element id on it), so the producer is what fed that method its `self`.
+    let source = |at: usize, wrapped: bool| {
+        let (from, producer) = feeder(isa, steps, at, child)?;
+        let producer = if wrapped {
+            feeder(isa, steps, from, node)?.1
+        } else {
+            producer
+        };
         Some((producer, only_builders(producer)?))
     };
     let regs = regs_of(ix, steps);
-    // `(call, producer, callers, frame)`, the frame from `builder`'s entry.
     let mut names = Vec::new();
-    for (at, step) in steps.iter().enumerate() {
-        if step.op != Op::Call(child_node) {
-            continue;
+    // The helper route before the direct one, each first strict, then `wrapped`.
+    for (through_helper, wrapped) in [(true, false), (true, true), (false, false), (false, true)] {
+        if !names.is_empty() {
+            break;
         }
-        if let Some((producer, callers)) = source(at) {
-            names.push((*step, producer, callers, frame_at(isa, &regs[at])));
-        }
-    }
-    // From build 2383 each builder hands the name second to a helper only it
-    // calls, which styles it and then adds it.
-    if names.is_empty() {
+        // Each builder hands the name second to a helper only it calls, which styles it and
+        // then adds it (every build since 2383); tried first, since a builder can also add
+        // another child a builder-only producer made straight (Canary 2.0.101441's first does).
+        //
         // An x86-64 call pushes the return address below the caller's stack.
         let pushed = if matches!(isa, Isa::X86_64 { .. }) {
             8
@@ -260,6 +268,9 @@ fn name_site(
             0
         };
         for (at, step) in steps.iter().enumerate() {
+            if !through_helper {
+                break;
+            }
             let Op::Call(helper) = step.op else {
                 continue;
             };
@@ -270,7 +281,7 @@ fn name_site(
             if callers.is_empty() || callers.iter().any(|caller| caller.start != builder) {
                 continue;
             }
-            let Some((producer, users)) = source(at) else {
+            let Some((producer, users)) = source(at, wrapped) else {
                 continue;
             };
             let inner = helper.flat_steps();
@@ -291,6 +302,17 @@ fn name_site(
                         .zip(frame_at(isa, &inner_regs[site]))
                         .map(|(sp, at)| sp + at);
                     names.push((*call, producer, users, frame));
+                }
+            }
+        }
+        // Before build 2383 the builder added the name itself.
+        if !through_helper {
+            for (at, step) in steps.iter().enumerate() {
+                if step.op != Op::Call(child_node) {
+                    continue;
+                }
+                if let Some((producer, callers)) = source(at, wrapped) {
+                    names.push((*step, producer, callers, frame_at(isa, &regs[at])));
                 }
             }
         }
@@ -586,7 +608,8 @@ pub struct NameStyle {
     pub typography: usize,
     /// The name's text style, before a setting adds to it for bolder names.
     pub style: u32,
-    /// `scale(px: f32) -> f32`, applying Discord's zoom to a size.
+    /// `scale(px: f32) -> f32`, applying Discord's zoom to a size; where that is inlined
+    /// (Canary 2.0.101441), the call reading the zoom factor the height is multiplied by.
     pub scale: usize,
     /// `line_height(node, px: f32) -> node`.
     pub line_height: usize,
@@ -800,6 +823,21 @@ fn converts_color(ix: &Index<'_>, func: usize, push_child: usize) -> bool {
         && regs[set][usize::from(color)] == into
 }
 
+/// Whether `func` loads through its argument `index` in its first steps, as a pointer.
+fn derefs_arg(ix: &Index<'_>, func: usize, index: usize) -> bool {
+    const HEAD: usize = 16;
+    let (Some(arg), Ok(func)) = (ix.isa.arg(index), ix.func(func)) else {
+        return false;
+    };
+    let mut derefs = false;
+    flow::follow(ix.isa, &func.head(HEAD), arg, |step, holds| {
+        if let Op::Load { base, .. } = step.op {
+            derefs |= holds(base);
+        }
+    });
+    derefs
+}
+
 /// Locates [`NodeText`] from the header builders `header` found.
 ///
 /// `child_node` tags its child 0 and pushes it with one call; the text push
@@ -814,52 +852,35 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
         return Err("no argument registers".to_owned());
     };
     let child_node = ix.func(header.child_node)?;
-    let push_child = child_node.call(0)?;
     let kind_of = |steps: &[Step]| {
         steps.iter().find_map(|step| match step.op {
             Op::Addr { reg, target } if reg == kind_arg => Some(target),
             _ => None,
         })
     };
-    let child_kind = kind_of(&child_node.head(HEAD)).ok_or("child_node passes no node kind")?;
-    // (push, its size, whether it passes child_node's own kind rather than a
-    // copy)
-    let pushes = push_child
-        .flat_callers()
-        .iter()
-        .filter_map(|func| {
-            let steps = func.head(HEAD);
-            let regs = regs_of(ix, &steps);
-            let tags_text = steps.iter().zip(&regs).any(|(step, regs)| {
-                matches!(
-                   step.op,
-                   Op::Store { value: Value::Imm(1), base, offset: 0, size: 4 }
-                      if matches!(regs[usize::from(base)], Val::Stack(_))
-                )
-            });
-            let kind = kind_of(&steps)?;
-            let own = kind == child_kind;
-            (tags_text && (own || rows::same_code(ix, kind, child_kind))).then_some((
-                func.start,
-                func.end - func.start,
-                own,
-            ))
-        })
-        .collect::<Vec<_>>();
-    let owns = pushes
-        .iter()
-        .filter(|&&(_, _, own)| own)
-        .map(|&(push, ..)| push)
-        .collect::<Vec<_>>();
-    // 100825 builds keep a copy of the push and its kind per crate, and none
-    // in child_node's: any copy works as long as they are all the one function.
-    let push = if owns.is_empty() && pushes.windows(2).all(|pair| pair[0].1 == pair[1].1) {
-        pushes
-            .first()
-            .map(|&(push, ..)| push)
-            .ok_or("node push_text matched 0 times")?
-    } else {
-        one("node push_text", &owns)?
+    // Second route: since Canary 2.0.101441 `child_node` passes no node kind (the push is
+    // monomorphized) and borrows the node first, so its push is the call handed the slot it
+    // tagged 0, not its first call, and a text push is told by its tag alone.
+    let child_kind = kind_of(&child_node.head(HEAD));
+    let push_child = match child_kind {
+        Some(_) => child_node.call(0)?,
+        None => ix.func(
+            tagged_pushes(ix, &child_node.head(HEAD), 0)
+                .pop()
+                .ok_or("child_node passes no node kind and pushes no slot it tagged 0")?,
+        )?,
+    };
+    let push = match child_kind {
+        Some(child_kind) => kinded_push(ix, &push_child, child_kind, HEAD, kind_of)?,
+        // Every crate keeps a copy of the text push, inlined out of the generic one; the one in
+        // `child_node`'s own crate sits nearest it, as it does where the kind is passed.
+        None => push_child
+            .flat_callers()
+            .iter()
+            .filter(|func| tagged_pushes(ix, &func.flat_steps(), 1).contains(&push_child.start))
+            .map(|func| func.start)
+            .min_by_key(|start| start.abs_diff(child_node.start))
+            .ok_or("node push_text matched 0 times")?,
     };
 
     let builders = builders(header);
@@ -902,8 +923,105 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
             colors.iter().filter(|&&(other, _)| other == func).count() == builders.len()
         })
         .collect::<Vec<_>>();
+    let mut shared = shared;
+    shared.sort_unstable();
+    shared.dedup();
+    // Second route: since Canary 2.0.101441 another shared setter has the same two-call shape
+    // (a `SharedString` one), its conversion reading through its argument; `text_color`'s takes
+    // the `u32` itself.
+    if shared.len() > 1 {
+        shared.retain(|&func| {
+            straight_calls(ix, func)
+                .first()
+                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, 1))
+        });
+    }
     let color = only(shared, "node text_color")?;
     Ok(NodeText { new, color, push })
+}
+
+/// The text push where `child_node` passes its node kind: a caller of `push_child` that tags its
+/// child 1 and passes the same kind, or a copy of it.
+fn kinded_push(
+    ix: &Index<'_>,
+    push_child: &crate::index::Func<'_>,
+    child_kind: usize,
+    head: usize,
+    kind_of: impl Fn(&[Step]) -> Option<usize>,
+) -> Found<usize> {
+    // (push, its size, whether it passes child_node's own kind rather than a
+    // copy)
+    let pushes = push_child
+        .flat_callers()
+        .iter()
+        .filter_map(|func| {
+            let steps = func.head(head);
+            let regs = regs_of(ix, &steps);
+            let tags_text = steps.iter().zip(&regs).any(|(step, regs)| {
+                matches!(
+                   step.op,
+                   Op::Store { value: Value::Imm(1), base, offset: 0, size: 4 }
+                      if matches!(regs[usize::from(base)], Val::Stack(_))
+                )
+            });
+            let kind = kind_of(&steps)?;
+            let own = kind == child_kind;
+            (tags_text && (own || rows::same_code(ix, kind, child_kind))).then_some((
+                func.start,
+                func.end - func.start,
+                own,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let owns = pushes
+        .iter()
+        .filter(|&&(_, _, own)| own)
+        .map(|&(push, ..)| push)
+        .collect::<Vec<_>>();
+    // 100825 builds keep a copy of the push and its kind per crate, and none
+    // in child_node's: any copy works as long as they are all the one function.
+    if owns.is_empty() && pushes.windows(2).all(|pair| pair[0].1 == pair[1].1) {
+        pushes
+            .first()
+            .map(|&(push, ..)| push)
+            .ok_or_else(|| "node push_text matched 0 times".to_owned())
+    } else {
+        one("node push_text", &owns)
+    }
+}
+
+/// The calls in `steps` whose second argument points at a stack slot a 4-byte `tag` was stored
+/// to before it: how a node push is handed its tagged child (`{ tag, child }`).
+fn tagged_pushes(ix: &Index<'_>, steps: &[Step], tag: u64) -> Vec<usize> {
+    let mut pushes = Vec::new();
+    let Some(arg) = ix.isa.arg(1) else {
+        return pushes;
+    };
+    let regs = regs_of(ix, steps);
+    let mut tagged = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        match step.op {
+            Op::Store {
+                value: Value::Imm(value),
+                base,
+                offset,
+                size: 4,
+            } if value == tag => {
+                if let Val::Stack(sp) = regs[at][usize::from(base)] {
+                    tagged.push(sp + offset);
+                }
+            }
+            Op::Call(callee) => {
+                if let Val::Stack(sp) = regs[at][usize::from(arg)]
+                    && tagged.contains(&sp)
+                {
+                    pushes.push(callee);
+                }
+            }
+            _ => {}
+        }
+    }
+    pushes
 }
 
 /// Locates [`NameStyle`] in the header builders or the calls they make.
@@ -959,7 +1077,11 @@ fn styles_name(ix: &Index<'_>, func: usize) -> Option<NameStyle> {
             return None;
         }
         let after = &steps[at + 2 + call..steps.len().min(at + HEIGHT + call)];
-        after.windows(2).enumerate().find_map(|(load, pair)| {
+        let height_at = |target: usize| {
+            let height = f32::from_le_bytes(ix.image.read(target, 4)?.try_into().ok()?);
+            (8.0..=64.0).contains(&height).then_some(height)
+        };
+        let first = after.windows(2).enumerate().find_map(|(load, pair)| {
             let (
                 Op::Global {
                     target,
@@ -970,17 +1092,47 @@ fn styles_name(ix: &Index<'_>, func: usize) -> Option<NameStyle> {
             else {
                 return None;
             };
-            let height = f32::from_le_bytes(ix.image.read(target, 4)?.try_into().ok()?);
+            let height = height_at(target)?;
             let line_height = after[load + 2..].iter().find_map(|step| match step.op {
                 Op::Call(callee) => Some(callee),
                 _ => None,
             })?;
-            (8.0..=64.0).contains(&height).then_some(NameStyle {
+            Some(NameStyle {
                 typography,
                 style,
                 scale,
                 line_height,
                 height,
+            })
+        });
+        // Second route: since Canary 2.0.101441 `scale` is inlined, `height * zoom` with the
+        // zoom read by a call and the height multiplied in from its constant (`mulss`), so
+        // the height is a load that no call follows at once; `scale` is then that zoom read.
+        first.or_else(|| {
+            after.iter().enumerate().find_map(|(load, step)| {
+                let Op::Global {
+                    target,
+                    store: false,
+                } = step.op
+                else {
+                    return None;
+                };
+                let height = height_at(target)?;
+                let scale = after[..load].iter().rev().find_map(|step| match step.op {
+                    Op::Call(callee) => Some(callee),
+                    _ => None,
+                })?;
+                let line_height = after[load + 1..].iter().find_map(|step| match step.op {
+                    Op::Call(callee) => Some(callee),
+                    _ => None,
+                })?;
+                Some(NameStyle {
+                    typography,
+                    style,
+                    scale,
+                    line_height,
+                    height,
+                })
             })
         })
     })

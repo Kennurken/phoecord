@@ -238,6 +238,17 @@ pub fn follow(
             copies &= !isa.caller_saved();
         }
         spills.retain(|&(base, _)| step.writes & 1 << base == 0);
+        // A slot another value is stored over no longer holds the copy (Canary 2.0.101441's
+        // header builder stores two different names to one slot, on two paths).
+        if spill.is_none() {
+            match step.op {
+                Op::Store { base, offset, .. } => spills.retain(|&slot| slot != (base, offset)),
+                Op::StorePair { base, offset, .. } => {
+                    spills.retain(|&slot| slot != (base, offset) && slot != (base, offset + 8));
+                }
+                _ => {}
+            }
+        }
         spills.extend(spill);
         if let Some(dst) = alias {
             copies |= 1 << dst;
