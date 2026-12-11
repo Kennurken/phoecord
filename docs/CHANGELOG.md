@@ -7,6 +7,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - ForceOwnerCrown: a server whose owner the gateway never named (no crown on its owner's row in the member list, seen on Phoenix 2.0.101321) now learns it from the REST answers the client makes (`GET /guilds/{id}`, `GET /users/@me/guilds` with `owner: true`) and from a `guild`-wrapped object; `loader.log` says `open server <id>: owner unknown, no crown there (…)` once per server when a member list is shown without one.
+- PinDMs categories in the DM list (live test 2026-12-11): an open category's header is a small chip over the right of its first DM row instead of a line above it, which pushed that row's content onto the next DM (a collapsed category still shows its header line in place of its row); the list repaints at once after a category dialog's Save and after an unpin, so a renamed category or a deleted header no longer stays until something else repaints; `loader.log`/proxy log say `pin_dms: dialog <action>: name …, colour …` on each dialog button.
+- PinDMs: "Pin DMs › Edit categories" is in every DM menu and lists all categories (empty ones too); a click opens that category's dialog, where it can be renamed, recoloured, moved or deleted.
 - ForceOwnerCrown's crown (and ShowHiddenThings' timeout mark) in the member list on Discord Phoenix 2.0.x is drawn for the server that is open: it no longer follows the owner of one server into other servers' member lists, and the open server's own owner gets it. The server is read from the client's server list; while it cannot be read, no crown is drawn rather than a wrong one. `loader.log` says `open server: …` on each switch.
 
 ### Added

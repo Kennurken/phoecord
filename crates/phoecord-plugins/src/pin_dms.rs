@@ -57,6 +57,8 @@ const MENU_NEW: &str = "pin_dm_new";
 const MENU_TO: &str = "pin_dm_to_";
 const MENU_UNPIN: &str = "unpin_dm";
 pub const MENU_EDIT: &str = "edit_category";
+/// "Pin DMs › Edit categories": the list of all categories, empty ones too.
+const MENU_MANAGE: &str = "manage_categories";
 /// A click on a category's header in the DM list: collapse it. Never shown in a menu.
 pub const MENU_COLLAPSE: &str = "collapse_category";
 /// A click on a collapsed category's header: open it. Never shown in a menu.
@@ -95,6 +97,12 @@ const MAX_PINNED: usize = categories::MAX_PINNED;
 const MAX_DMS: usize = 5000;
 /// The category dialog.
 const DIALOG: &str = "category";
+/// The list of all categories, each with a button that opens its dialog.
+const LIST: &str = "categories";
+/// A list button's id: this prefix and the category's index.
+const LIST_EDIT: &str = "edit_";
+/// The most categories the list has a button for.
+const LIST_MAX: usize = 12;
 const FIELD_NAME: &str = "name";
 const FIELD_COLOR: &str = "color";
 const SAVE: &str = "save";
@@ -114,6 +122,9 @@ pub enum Line {
     Unpin,
     /// "Pin DMs › Edit category": the dialog of the DM's category (Vencord's header menu).
     Edit,
+    /// "Pin DMs › Edit categories": every category in a list, so one with no DM (no header, no
+    /// pinned DM's menu) can still be renamed, moved or deleted.
+    Manage,
     /// A header click: collapse the category of the channel.
     Collapse,
     /// A header click: open it again.
@@ -128,6 +139,7 @@ impl Line {
             Line::To(i) => format!("{MENU_TO}{i}"),
             Line::Unpin => MENU_UNPIN.into(),
             Line::Edit => MENU_EDIT.into(),
+            Line::Manage => MENU_MANAGE.into(),
             Line::Collapse => MENU_COLLAPSE.into(),
             Line::Expand => MENU_EXPAND.into(),
         }
@@ -139,6 +151,7 @@ impl Line {
             MENU_NEW => Line::New,
             MENU_UNPIN => Line::Unpin,
             MENU_EDIT => Line::Edit,
+            MENU_MANAGE => Line::Manage,
             MENU_COLLAPSE => Line::Collapse,
             MENU_EXPAND => Line::Expand,
             _ => {
@@ -152,14 +165,15 @@ impl Line {
 /// The lines of a DM's menu, in order: Vencord's "Pin DMs" submenu, flat. On a DM not pinned
 /// (or not known: the click looks it up), "New category" and one line per category, the first
 /// [`MENU_CATEGORIES`] (the rest are reached by moving them up in the dialog); on a pinned one
-/// "Unpin DM" and "Edit category". When Phoenix's menu gets submenus (2.4.33), these become the
+/// "Unpin DM" and "Edit category"; both end with "Edit categories". When Phoenix's menu gets submenus (2.4.33), these become the
 /// submenu's items.
 pub fn menu_lines(cats: &[Category], channel: Option<u64>) -> Vec<Line> {
     if channel.is_some_and(|c| categories::is_pinned(cats, c)) {
-        return vec![Line::Unpin, Line::Edit];
+        return vec![Line::Unpin, Line::Edit, Line::Manage];
     }
     let mut lines = vec![Line::New];
     lines.extend((0..cats.len().min(MENU_CATEGORIES)).map(Line::To));
+    lines.push(Line::Manage);
     lines
 }
 
@@ -269,7 +283,7 @@ impl Pins {
             Line::Unpin => categories::unpin(cats, channel),
             Line::Collapse => categories::set_collapsed(cats, channel, true),
             Line::Expand => categories::set_collapsed(cats, channel, false),
-            Line::New | Line::Edit => false,
+            Line::New | Line::Edit | Line::Manage => false,
         })
     }
 
@@ -582,6 +596,7 @@ impl PinDms {
         m.menu.extend([
             user(Line::Unpin, "menu-unpin-dm").with_icon("PinUprightSlash"),
             user(Line::Edit, "menu-edit-category").with_icon("Wrench"),
+            user(Line::Manage, "menu-manage-categories").with_icon("Wrench"),
             user(Line::Collapse, "menu-collapse-category").with_icon("EyeSlash"),
             user(Line::Expand, "menu-expand-category").with_icon("Eye"),
         ]);
@@ -879,12 +894,54 @@ impl PinDms {
                 self.edit(host, channel, true);
             }
             Line::Edit => self.edit(host, channel, false),
+            Line::Manage => self.manage(host),
             // Applied by the loader already where it shares this model: whatever it returns,
             // the store is written.
             _ => {
                 self.pins.apply(line, channel);
                 self.save(host);
             }
+        }
+    }
+
+    /// Opens the list of all categories: a button each (its dialog has Delete), so an empty
+    /// category, which has no header and no pinned DM's menu, can still be reached.
+    fn manage(&self, host: &mut dyn Host) {
+        let cats = self.pins.categories();
+        let text = if cats.is_empty() {
+            host.t("pin-dms-list-empty", &[])
+        } else {
+            host.t("pin-dms-list-hint", &[])
+        };
+        let mut modal = Modal::new(LIST, host.t("pin-dms-list-title", &[])).text(text);
+        for (i, cat) in cats.iter().take(LIST_MAX).enumerate() {
+            let label = host.t(
+                "pin-dms-list-item",
+                &[("name", &cat.name), ("n", &cat.channels.len().to_string())],
+            );
+            modal = modal.button(ModalButton::new(format!("{LIST_EDIT}{i}"), label));
+        }
+        modal = modal.button(ModalButton::new(CANCEL, host.t("pin-dms-close", &[])));
+        if let Err(e) = host.open_modal(modal) {
+            host.log(&format!("pin_dms: no category list on this host ({e})"));
+        }
+    }
+
+    /// A button of the list: opens that category's dialog.
+    fn list_pressed(&self, host: &mut dyn Host, action: &str) {
+        let Some(i) = action
+            .strip_prefix(LIST_EDIT)
+            .and_then(|i| i.parse::<usize>().ok())
+        else {
+            return;
+        };
+        let cats = self.pins.categories();
+        if let Some(cat) = cats.get(i) {
+            let dialog = Dialog {
+                id: cat.id.clone(),
+                ..Dialog::default()
+            };
+            self.open_dialog(host, dialog);
         }
     }
 
@@ -1018,7 +1075,20 @@ impl Plugin for PinDms {
             UiEvent::ModalAction {
                 modal: DIALOG,
                 action,
-            } => self.press(host, action),
+            } => {
+                let (name, color) = self
+                    .dialog()
+                    .as_ref()
+                    .map_or((None, None), |d| (d.name.clone(), d.color.clone()));
+                host.log(&format!(
+                    "pin_dms: dialog {action}: name {name:?}, colour {color:?}"
+                ));
+                self.press(host, action);
+            }
+            UiEvent::ModalAction {
+                modal: LIST,
+                action,
+            } => self.list_pressed(host, action),
             UiEvent::ModalClosed {
                 modal: DIALOG,
                 reason,
@@ -1144,6 +1214,39 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_category_is_reached_from_every_menu_and_can_be_deleted() {
+        let mut h = modal_host();
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        click(&p, &mut h, NEW, None, Some(10));
+        click(&p, &mut h, MENU_UNPIN, None, Some(10));
+        assert_eq!(stored(&h).len(), 1, "unpinning keeps the empty category");
+        assert!(p.pins.shows(MENU_MANAGE, 7, None, Some(11)));
+        assert!(p.pins.shows(MENU_MANAGE, 7, None, Some(10)));
+        click(&p, &mut h, MENU_MANAGE, None, Some(11));
+        let list = h.modals.last().unwrap();
+        assert_eq!(list.id, LIST);
+        assert!(list.buttons.iter().any(|b| b.id == "edit_0"));
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: LIST,
+                action: "edit_0",
+            },
+        );
+        assert_eq!(h.modals.last().unwrap().id, DIALOG);
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: DELETE,
+            },
+        );
+        assert!(stored(&h).is_empty());
+    }
+
+    #[test]
     fn a_recipient_comes_from_the_channel_or_readys_users() {
         let full = j(r#"{"id":"5","type":1,"recipients":[{"id":"7","username":"bo"}]}"#);
         assert_eq!(
@@ -1176,17 +1279,20 @@ mod tests {
         cats[0].channels.push(10);
         assert_eq!(
             menu_lines(&cats, Some(30)),
-            [Line::New, Line::To(0), Line::To(1)]
+            [Line::New, Line::To(0), Line::To(1), Line::Manage]
         );
         assert_eq!(
             menu_lines(&cats, None),
-            [Line::New, Line::To(0), Line::To(1)],
+            [Line::New, Line::To(0), Line::To(1), Line::Manage],
             "a DM not known reads as not pinned"
         );
-        assert_eq!(menu_lines(&cats, Some(10)), [Line::Unpin, Line::Edit]);
-        assert_eq!(menu_lines(&[], Some(30)), [Line::New]);
+        assert_eq!(
+            menu_lines(&cats, Some(10)),
+            [Line::Unpin, Line::Edit, Line::Manage]
+        );
+        assert_eq!(menu_lines(&[], Some(30)), [Line::New, Line::Manage]);
         let many: Vec<Category> = (0..9).map(|i| Category::new(i.to_string(), "c")).collect();
-        assert_eq!(menu_lines(&many, Some(30)).len(), 1 + MENU_CATEGORIES);
+        assert_eq!(menu_lines(&many, Some(30)).len(), 2 + MENU_CATEGORIES);
         // Every line's entry is declared, and reads back as the same line.
         let p = PinDms::with_model(Arc::new(Pins::default()));
         for line in [
@@ -1194,6 +1300,7 @@ mod tests {
             Line::To(4),
             Line::Unpin,
             Line::Edit,
+            Line::Manage,
             Line::Collapse,
             Line::Expand,
         ] {

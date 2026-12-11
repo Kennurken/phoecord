@@ -98,7 +98,8 @@ pub unsafe fn repaint_if_changed(app: usize) -> bool {
     if REPAINTED.swap(version, Ordering::AcqRel) == version {
         return false;
     }
-    let rows: Vec<u64> = DM_ROWS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Taken: a row that is still pinned when it draws again registers itself again.
+    let rows: Vec<u64> = std::mem::take(&mut *DM_ROWS.lock().unwrap_or_else(|e| e.into_inner()));
     for entity in rows {
         // SAFETY: the caller's contract; ids the client gave PhoeCord's renders.
         unsafe { crate::hooks::frames::notify(app, entity) };
@@ -308,6 +309,10 @@ pub fn route_headers(
             // SAFETY: a click handler runs on the client's UI thread, outside a draw, with the
             // window the client passed it.
             unsafe { crate::hooks::modal::watch(window) };
+        }
+        // SAFETY: as below, a click handler on the UI thread with the client's app.
+        if unsafe { repaint_if_changed(app) } {
+            return;
         }
         let entity = DM_ROW.load(Ordering::Acquire);
         if entity != 0 {
@@ -829,8 +834,8 @@ mod tests {
         pins.click_now("pin_dm_to_0", 0, None, Some(31));
         let (out, texts) = run_with(PINS, 30, true, pins.clone());
         assert_ne!(out, ORIGINAL, "the row was composed");
-        // The test host answers a string with its key.
-        assert_eq!(texts, ["pin-dms-category-name", "\u{25be}", "\u{270e}"]);
+        // The test host answers a string with its key; the chip cuts a long name.
+        assert_eq!(texts, ["pin-dms-categ\u{2026}", "\u{25be}", "\u{270e}"]);
         // The second DM of the category: no header, nothing to do while it is open.
         let (out, texts) = run_with(PINS, 31, true, pins.clone());
         assert_eq!((out, texts.len()), (ORIGINAL, 0));
