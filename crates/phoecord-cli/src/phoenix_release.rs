@@ -65,9 +65,10 @@ pub(crate) fn migrate(
 }
 
 /// The Phoenix build to start. A build kept beside the installed one replaces `client`'s
-/// executable.
+/// executable. `build` is `--build`, or the version of the kept build `--client` named.
 pub(crate) fn pick_build(
     l: &Launch,
+    build: Option<&str>,
     cfg: &Config,
     client: &mut Client,
     paths: &Paths,
@@ -75,7 +76,7 @@ pub(crate) fn pick_build(
 ) -> Picked {
     let restarted = std::env::var(phoecord_loader::choice::ENV_BUILD).ok();
     let wanted = rules::wanted(
-        l.build.as_deref(),
+        build,
         restarted.as_deref(),
         l.release.is_some(),
         cfg.phoenix.build.as_deref(),

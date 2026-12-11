@@ -295,6 +295,9 @@ cli-uninstall-stop-failed = could not stop a running PhoeCord proxy: { $why }
 cli-arg-channel = Which Discord to start: stable, ptb, canary or phoenix (needed when more than one is installed; Phoenix is only started when named)
 cli-err-channel-not-installed = Discord { $channel } is not installed
 cli-err-phoenix-not-installed = Discord Phoenix is not installed. Install it with: phoecord phoenix install (or the Install tab of the PhoeCord app). PhoeCord looks for it in %LOCALAPPDATA%\DiscordPhoenix\app; if yours is elsewhere: phoecord launch -- C:\path\to\Discord.exe
+cli-err-phoenix-build-missing = Discord Phoenix build { $version } is not on this PC, so nothing was started. Builds here: { $builds }. Pass one of them to --build, or --build latest for the newest of the release.
+cli-err-phoenix-client-missing = there is no Discord Phoenix in { $dir }, so nothing was started. Pass the folder of a Phoenix install or of a build in DiscordPhoenix\phoecord-builds.
+cli-err-phoenix-build-conflict = --client is Discord Phoenix build { $client } but --build asks for { $build }; pass one of them.
 cli-err-several-clients = several Discord clients are installed, so none is picked for you. Pass --channel:
     { $list }
 cli-proxy-reused = A PhoeCord proxy (version { $version }) already runs on { $listen }; starting Discord through it.
