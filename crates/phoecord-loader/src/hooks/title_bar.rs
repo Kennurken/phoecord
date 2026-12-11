@@ -424,9 +424,13 @@ mod tests {
             || None,
         );
         buttons.refresh();
-        let (hook, lines) = surface(0xdead_0000, buttons);
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let (hook, lines) = surface(at, buttons);
+        // The stand-in memory knows `at`; the render's output is elsewhere: no element there.
         hook.after(&call(0xdead_0000));
         hook.after(&call(0xdead_0000));
+        assert_eq!(out, [0x11, 0x22, 0x33, 0]);
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("title bar buttons: off"), "{lines:?}");
