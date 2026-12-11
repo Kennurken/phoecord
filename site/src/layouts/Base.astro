@@ -1,6 +1,7 @@
 ---
 import { t, DISCORD, type Lang } from "../i18n";
-import { REPO } from "../lib/release";
+import { REPO, getRelease } from "../lib/release";
+import { structuredData } from "../lib/schema";
 import { generatedTokensCss } from "../lib/tokens";
 import TabIcon from "../components/TabIcon.astro";
 import "../styles/global.css";
@@ -24,6 +25,8 @@ const fullTitle = title ? `${title} · PhoeCord` : s.title;
 const canonical = new URL(link(path), Astro.site).href;
 const isCurrent = (p: string) => (p === "/" ? path === "/" : p === path || path.startsWith(p + "/"));
 const current = (p: string) => (isCurrent(p) ? "page" : undefined);
+const release = await getRelease();
+const jsonLd = JSON.stringify(structuredData(release.tag)).replace(/</g, "\\u003c");
 const desc = description ?? s.description;
 // The surfaces, text and flame, generated from theme.rs and assets/logo.svg at build time.
 const tokens = generatedTokensCss();
@@ -49,6 +52,7 @@ const langSwitch = { en: lang === "en", ru: lang === "ru" };
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{fullTitle}</title>
     <meta name="description" content={desc} />
+    <meta name="author" content="PhoeCord team" />
     <meta name="theme-color" content="#0E0A0B" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/onest-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
@@ -59,6 +63,7 @@ const langSwitch = { en: lang === "en", ru: lang === "ru" };
     <meta property="og:description" content={desc} />
     <meta property="og:url" content={canonical} />
     <meta property="og:type" content="website" />
+    <script type="application/ld+json" set:html={jsonLd}></script>
     <style is:inline set:html={tokens}></style>
   </head>
   <body class={bodyClass}>

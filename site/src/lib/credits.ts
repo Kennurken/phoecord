@@ -25,10 +25,13 @@ export const GROUP_LINKS: Link[] = [
   { label: "ChetTeam", href: "https://github.com/orgs/ChetTeam" },
 ];
 
+/** The contact block's label for the person who answers mail: a founder, not the only developer. */
+export const FOUNDER_ROLE: Text = { en: "Founder / maintainer", ru: "Основатель, мейнтейнер" };
+
 export const TEAM: Member[] = [
   {
     name: "Nanda",
-    role: { en: "Main developer", ru: "Main developer" },
+    role: { en: "Founder, main developer", ru: "Основатель, главный разработчик" },
     area: {
       en: "Reverse engineering of Phoenix, the Plugin API, security and releases.",
       ru: "Реверс Phoenix, Plugin API, безопасность и релизы.",
