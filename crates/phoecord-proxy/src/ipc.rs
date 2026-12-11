@@ -12,8 +12,8 @@
 
 use crate::config::Config;
 use phoecord_loader::ipc::{self, Msg, Read1};
-use serde_json::Value;
 use phoecord_plugins::menu_gate::{self, Kind};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -351,8 +351,11 @@ impl GatePusher {
                 None => out.extend(ipc::gate_lines(kind as u8, true, &now, &[])),
                 Some(sent) => {
                     let add: Vec<u64> = now.iter().copied().filter(|i| !sent.contains(i)).collect();
-                    let mut remove: Vec<u64> =
-                        sent.iter().copied().filter(|i| !now_set.contains(i)).collect();
+                    let mut remove: Vec<u64> = sent
+                        .iter()
+                        .copied()
+                        .filter(|i| !now_set.contains(i))
+                        .collect();
                     remove.sort_unstable();
                     out.extend(ipc::gate_lines(kind as u8, false, &add, &remove));
                 }

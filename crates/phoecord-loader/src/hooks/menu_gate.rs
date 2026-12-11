@@ -316,7 +316,9 @@ mod tests {
         let mut sets = Sets::default();
         sets.apply(1, true, &[1, 2, 3], &[]);
         sets.apply(1, false, &[4], &[2]);
-        let held: Vec<u64> = (1..=4).filter(|i| sets.contains(Kind::VoiceMessages, *i)).collect();
+        let held: Vec<u64> = (1..=4)
+            .filter(|i| sets.contains(Kind::VoiceMessages, *i))
+            .collect();
         assert_eq!(held, [1, 3, 4]);
         sets.apply(1, true, &[9], &[]);
         assert!(!sets.contains(Kind::VoiceMessages, 1));

@@ -35,7 +35,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::VoiceMessages, Kind::LoggedMessages, Kind::NonVoiceChannels];
+    pub const ALL: [Kind; 3] = [
+        Kind::VoiceMessages,
+        Kind::LoggedMessages,
+        Kind::NonVoiceChannels,
+    ];
 
     /// The kind of its number on the pipe.
     pub fn from_u8(n: u8) -> Option<Kind> {
