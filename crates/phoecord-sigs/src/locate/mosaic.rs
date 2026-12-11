@@ -163,25 +163,34 @@ fn count_field(func: &Func<'_>, model: u8) -> Option<usize> {
 /// second argument as a child element: `[slot] = 0; [slot + 8] = arg 1; r8 = &vtable; call push`.
 /// Thunks (`jmp`) to the builders `func` also calls a lot have no body of their own and are
 /// skipped.
+///
+/// 101441 shares this helper between two pushes in one call (an element and its sibling it adds
+/// together), so it is twice the size and makes two calls, not one, and it never reloads the
+/// vtable itself: it only forwards its own third argument untouched into both inner calls.
+/// Either sign of the vtable still counts: a fresh load (the older pattern) or the register
+/// simply never written in the helper's own body (passed straight through).
 fn child(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
+    /// Twice the one-push helper's old limit, since 101441 folds two pushes into one body.
+    const MAX_SIZE: usize = 0x80;
     let arg = ix.isa.arg(1).ok_or("no second argument register")?;
     let vtable = ix.isa.arg(2).ok_or("no third argument register")?;
     let boxes = |callee: usize| {
         let Some(f) = ix.function(callee) else {
             return false;
         };
-        if f.start != callee || f.size() > 0x40 {
+        if f.start != callee || f.size() > MAX_SIZE {
             return false;
         }
         let steps = f.steps();
         let stores_arg = steps.iter().any(|s| {
             matches!(s.op, Op::Store { value: crate::index::Value::Reg(r), offset: 8, size: 8, .. } if r == arg)
         });
-        let passes_vtable = steps
+        let loads_vtable = steps
             .iter()
             .any(|s| matches!(s.op, Op::Addr { reg, .. } if reg == vtable));
+        let forwards_vtable = steps.iter().all(|s| s.writes & (1 << vtable) == 0);
         let calls = steps.iter().filter(|s| matches!(s.op, Op::Call(_))).count();
-        stores_arg && passes_vtable && calls == 1
+        stores_arg && (loads_vtable || forwards_vtable) && (1..=2).contains(&calls)
     };
     let mut counted: Vec<(usize, usize)> = Vec::new();
     for callee in func.calls() {
