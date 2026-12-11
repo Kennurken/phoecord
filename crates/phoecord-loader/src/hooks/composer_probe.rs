@@ -1,0 +1,224 @@
+//! A debug probe for where the composer keeps the draft (`PHOECORD_DEBUG_COMPOSER=<marker>`).
+//!
+//! Off unless that variable is set to a marker of at least four characters. On each render of the
+//! composer (at most once in [`EVERY`]) it walks the composer view and the entity states reached
+//! from it ([`ComposerField::reached`]), reads the first [`STATE`] bytes of each, follows each word
+//! that looks like a pointer into a block of [`BLOCK`] bytes, and once more from that block, and
+//! logs each place where the marker's UTF-8 or UTF-16 bytes are, with the whole path: offsets and
+//! entity type words, then the pointer offsets, then the offset in the block and the words beside
+//! the pointer (a `String`'s length and capacity sit there). Type the marker into the composer
+//! after launching with the variable set; read the `composer probe:` lines in `loader.log`.
+//! Each distinct hit is logged once.
+
+use crate::hooks::abi::Memory;
+use crate::hooks::guard::LogFn;
+use crate::hooks::input::{ComposerField, Inputs};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+/// The variable naming the marker.
+pub const VAR: &str = "PHOECORD_DEBUG_COMPOSER";
+/// How often a walk runs.
+const EVERY: Duration = Duration::from_secs(3);
+/// How much of each state is read.
+const STATE: usize = 0x400;
+/// How much of each block a pointer leads to.
+const BLOCK: usize = 0x200;
+/// Entities reached, and how deep.
+const NODES: usize = 200;
+const DEPTH: usize = 4;
+/// The most block reads in one walk.
+const READS: usize = 300_000;
+/// The most walks that log their summary.
+const SUMMARIES: u32 = 40;
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn pointer_like(word: usize) -> bool {
+    word > 0x1_0000 && word < 0x8000_0000_0000 && word.is_multiple_of(8)
+}
+
+/// The probe.
+pub struct ComposerProbe {
+    utf8: Vec<u8>,
+    utf16: Vec<u8>,
+    field: ComposerField,
+    seen: HashSet<String>,
+    last: Option<Instant>,
+    summaries: u32,
+}
+
+impl ComposerProbe {
+    /// The probe the environment asks for, if it does.
+    pub fn from_env() -> Option<Self> {
+        Self::new(&std::env::var(VAR).ok()?)
+    }
+
+    /// A probe for `marker`; `None` when it is under four characters.
+    pub fn new(marker: &str) -> Option<Self> {
+        (marker.chars().count() >= 4).then(|| ComposerProbe {
+            utf8: marker.as_bytes().to_vec(),
+            utf16: marker.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            field: ComposerField::default(),
+            seen: HashSet::new(),
+            last: None,
+            summaries: 0,
+        })
+    }
+
+    fn hits(&self, bytes: &[u8]) -> Vec<(usize, &'static str)> {
+        let mut hits = Vec::new();
+        if let Some(at) = find(bytes, &self.utf8) {
+            hits.push((at, "utf8"));
+        }
+        if let Some(at) = find(bytes, &self.utf16) {
+            hits.push((at, "utf16"));
+        }
+        hits
+    }
+
+    /// One walk, when [`EVERY`] has passed since the last.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]: `view`, `app` and `window` are those of the composer's render
+    /// now running, and `inputs` are the client's own functions.
+    pub unsafe fn run(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (view, app, window): (usize, usize, usize),
+        log: &LogFn,
+    ) {
+        if self.last.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        self.last = Some(Instant::now());
+        // SAFETY: the caller's contract.
+        let nodes = match unsafe {
+            self.field
+                .reached(inputs, mem, view, app, window, (DEPTH, NODES, STATE))
+        } {
+            Ok(nodes) => nodes,
+            Err(why) => {
+                if self.seen.insert(why.clone()) {
+                    log(&format!("composer probe: {why}"));
+                }
+                return;
+            }
+        };
+        let (mut blocks, mut reads, mut found) = (HashSet::new(), 0usize, 0usize);
+        let mut state = vec![0u8; STATE];
+        let mut block = vec![0u8; BLOCK];
+        let mut inner = vec![0u8; BLOCK];
+        for (label, base) in &nodes {
+            if !mem.read(*base, &mut state) {
+                continue;
+            }
+            let report = |how: String, seen: &mut HashSet<String>, found: &mut usize| {
+                *found += 1;
+                if seen.insert(how.clone()) {
+                    log(&format!("composer probe: HIT {how}"));
+                }
+            };
+            for (at, form) in self.hits(&state) {
+                report(
+                    format!("{form} inside {label} state at +{at:#x}"),
+                    &mut self.seen,
+                    &mut found,
+                );
+            }
+            for slot in (0..STATE).step_by(8) {
+                let word = usize::from_le_bytes(state[slot..slot + 8].try_into().unwrap());
+                if !pointer_like(word) || !blocks.insert(word) || reads >= READS {
+                    continue;
+                }
+                reads += 1;
+                if !mem.read(word, &mut block) {
+                    continue;
+                }
+                let beside = |at: usize| {
+                    let w = |i: usize| {
+                        state
+                            .get(i..i + 8)
+                            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                    };
+                    format!(
+                        "words around the pointer: [-8]={:x?} [+8]={:x?} [+16]={:x?}",
+                        at.checked_sub(8).and_then(w),
+                        w(at + 8),
+                        w(at + 16)
+                    )
+                };
+                for (at, form) in self.hits(&block) {
+                    report(
+                        format!(
+                            "{form} in the block pointed to at {label} +{slot:#x}, block +{at:#x}; {}",
+                            beside(slot)
+                        ),
+                        &mut self.seen,
+                        &mut found,
+                    );
+                }
+                for inner_slot in (0..BLOCK).step_by(8) {
+                    let word2 =
+                        usize::from_le_bytes(block[inner_slot..inner_slot + 8].try_into().unwrap());
+                    if !pointer_like(word2) || !blocks.insert(word2) || reads >= READS {
+                        continue;
+                    }
+                    reads += 1;
+                    if !mem.read(word2, &mut inner) {
+                        continue;
+                    }
+                    for (at, form) in self.hits(&inner) {
+                        report(
+                            format!(
+                                "{form} two pointers deep: {label} +{slot:#x} -> block +{inner_slot:#x} -> +{at:#x}"
+                            ),
+                            &mut self.seen,
+                            &mut found,
+                        );
+                    }
+                }
+            }
+        }
+        self.summaries += 1;
+        if self.summaries <= SUMMARIES {
+            log(&format!(
+                "composer probe: walk {}: {} states, {} blocks read, {found} hits{}",
+                self.summaries,
+                nodes.len(),
+                reads,
+                if reads >= READS { " (read limit)" } else { "" }
+            ));
+            if self.summaries == 1 {
+                for (label, base) in &nodes {
+                    log(&format!("composer probe: state {base:#x} = {label}"));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_under_four_characters_leaves_the_probe_off() {
+        assert!(ComposerProbe::new("abc").is_none());
+        assert!(ComposerProbe::new("zzqq1234").is_some());
+    }
+
+    #[test]
+    fn the_marker_is_found_as_utf8_and_as_utf16() {
+        let probe = ComposerProbe::new("zzqq").unwrap();
+        let mut bytes = vec![0u8; 16];
+        bytes.extend(b"zzqq");
+        assert_eq!(probe.hits(&bytes), [(16, "utf8")]);
+        let wide: Vec<u8> = "xzzqq".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(probe.hits(&wide), [(2, "utf16")]);
+        assert!(probe.hits(&[0u8; 32]).is_empty());
+    }
+}

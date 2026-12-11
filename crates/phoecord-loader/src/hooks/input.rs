@@ -623,6 +623,73 @@ impl ComposerField {
         Err(why)
     }
 
+    /// Every entity state reached from `view` through entities of other types (depth at most
+    /// `depth`, at most `nodes` states), the view first, each with a label naming the offsets and
+    /// type words on the way: what the composer probe searches for the draft.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`].
+    pub unsafe fn reached(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        view: usize,
+        app: usize,
+        window: usize,
+        (depth, nodes, scan): (usize, usize, usize),
+    ) -> Result<Vec<(String, usize)>, String> {
+        if app == 0 || window == 0 {
+            return Err("no app or window in the render".to_owned());
+        }
+        let reference = match self.reference {
+            Some(r) => r,
+            None => {
+                let mut entity = Entity([0; 4]);
+                // SAFETY: the caller's contract.
+                unsafe { (inputs.new)(address(&mut entity), app, window) };
+                self.reference = Some(entity);
+                entity
+            }
+        };
+        let get = *self
+            .get
+            .get_or_insert_with(|| entity_get_called_by(mem, inputs.read as usize));
+        let get = get.ok_or("the entity map's get is not known in this client")?;
+        let mut out = vec![("view".to_owned(), view)];
+        let mut ids: Vec<usize> = Vec::new();
+        let mut from = 0;
+        for _ in 0..depth {
+            let upto = out.len();
+            for index in from..upto {
+                let (label, base) = out[index].clone();
+                for at in (0..scan).step_by(8) {
+                    let Some(words) = Self::quad(mem, base, at) else {
+                        continue;
+                    };
+                    let Some(kind) = Self::other_kind(&words, &reference) else {
+                        continue;
+                    };
+                    if ids.contains(&words[0]) || out.len() >= nodes {
+                        continue;
+                    }
+                    // SAFETY: the caller's contract; `app` is the render's own.
+                    let state = unsafe {
+                        get(app + APP_ENTITIES, words[0] as u32, (words[0] >> 32) as u32)
+                    };
+                    if state != 0 {
+                        ids.push(words[0]);
+                        out.push((
+                            format!("{label} +{at:#x} => ent {:x}/{:x}", kind[0], kind[1]),
+                            state,
+                        ));
+                    }
+                }
+            }
+            from = upto;
+        }
+        Ok(out)
+    }
+
     /// The draft in the composer whose view is at `view`, during that view's render.
     /// `Ok(None)` when nothing can be read this time (the entity is gone, or not found yet).
     ///
@@ -1110,6 +1177,31 @@ mod composer_walk_tests {
             "{why}"
         );
         assert!(why.contains("aa/bb x1 [10]"), "{why}");
+    }
+
+    #[test]
+    fn reached_lists_the_view_and_each_entity_of_another_type_with_its_path() {
+        let (view, child, mem) = world();
+        let mut field = ComposerField {
+            get: Some(Some(get)),
+            ..ComposerField::default()
+        };
+        // SAFETY: stand-ins.
+        let nodes = unsafe {
+            field.reached(
+                &INPUTS,
+                &mem,
+                view.as_ptr() as usize,
+                0xA99,
+                MAP,
+                (3, 10, 0x400),
+            )
+        }
+        .unwrap();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].0, "view");
+        assert_eq!(nodes[1].0, "view +0x10 => ent aa/bb");
+        assert_eq!(nodes[1].1, child.as_ptr() as usize);
     }
 
     #[test]

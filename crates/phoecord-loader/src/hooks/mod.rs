@@ -39,6 +39,7 @@ pub mod calls;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
 pub mod character_counter;
+pub mod composer_probe;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
 #[cfg(feature = "dll")]
 pub mod chat_bar;

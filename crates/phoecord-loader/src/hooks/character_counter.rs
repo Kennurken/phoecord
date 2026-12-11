@@ -17,6 +17,7 @@
 //! rest (the first render of a composer says which).
 
 use crate::hooks::abi::Memory;
+use crate::hooks::composer_probe::ComposerProbe;
 use crate::hooks::element::{Block, Builders, Child, ElementError, Placement, holds_element};
 use crate::hooks::frames::{Frames, has_come, now_ms};
 use crate::hooks::guard::LogFn;
@@ -93,6 +94,8 @@ pub struct CharacterCounterHook<M> {
     frames: Option<Frames>,
     inputs: Inputs,
     field: Mutex<ComposerField>,
+    /// `PHOECORD_DEBUG_COMPOSER`'s probe, when asked for.
+    probe: Mutex<Option<ComposerProbe>>,
     settings: Settings,
     log: LogFn,
     off: AtomicBool,
@@ -119,6 +122,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             frames,
             inputs,
             field: Mutex::default(),
+            probe: Mutex::new(ComposerProbe::from_env()),
             settings,
             log,
             off: AtomicBool::new(false),
@@ -152,6 +156,21 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
     fn after(&self, call: &RenderCall) {
+        if let Ok(mut probe) = self.probe.lock()
+            && let Some(probe) = probe.as_mut()
+            && let Some(app) = self.memory.word(call.cx)
+        {
+            // SAFETY: `new`'s contract: this runs right after `ComposerView`'s render, with that
+            // render's arguments, and `inputs` are the client's own.
+            unsafe {
+                probe.run(
+                    &self.inputs,
+                    &self.memory,
+                    (call.state, app, call.window),
+                    &self.log,
+                );
+            }
+        }
         if self.off.load(Ordering::Acquire) || !(self.settings.enabled)() {
             return;
         }
