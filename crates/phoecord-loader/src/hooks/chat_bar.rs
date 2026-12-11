@@ -95,15 +95,20 @@ const SLOT: f32 = 32.0;
 
 /// Where the plugin buttons go: over the chat input's right side, next to the client's own
 /// (gift, GIF, stickers, emoji, apps; measured live on 0.1.0.2498, 2026-12-09). The row grows
-/// leftwards from here.
+/// leftwards from here. Counted from the composer's bottom edge: a "Replying to" bar (or an
+/// attachment row) grows the composer upwards, and counted from the top the buttons sat on it.
 pub fn placement(gift_hidden: bool) -> Placement {
     Placement {
-        top: 7.0,
+        top: BOTTOM,
         right: 172.0 - if gift_hidden { SLOT } else { 0.0 },
-        from_bottom: false,
+        from_bottom: true,
         from_left: false,
     }
 }
+
+/// The buttons' bottom edge above the composer's (measured live on Stable 2.0.101321: the
+/// client's own input buttons sit 14 px above it, with or without a "Replying to" bar).
+const BOTTOM: f32 = 14.0;
 
 /// Translate's button for the state `on`, labelled `label`.
 pub fn button(on: bool, label: &str) -> Node {
