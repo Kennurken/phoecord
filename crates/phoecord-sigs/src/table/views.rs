@@ -285,12 +285,15 @@ pub fn voice_user_row(ix: &Index<'_>) -> Found<usize> {
 
 /// The offset of the first 8-byte read through the fifth argument (a stack argument, `[rsp + 0x28]`
 /// at the entry), from a prologue of pushes, `sub rsp, n` and `lea rbp, [rsp + m]`.
+///
+/// The head reaches far enough for builds that spill the other arguments and load a later stack
+/// argument first, leaving the fifth's load and its first read some 50 instructions in.
 fn fifth_arg_read(ix: &Index<'_>, func: usize) -> Found<usize> {
-    const HEAD: usize = 48;
+    const HEAD: usize = 96;
     const ARG5: i64 = 0x28;
     let code = ix
         .image
-        .read(func, 0x200)
+        .read(func, 0x400)
         .ok_or("the voice user row is not readable")?;
     let mut decoder = Decoder::with_ip(64, code, func as u64, DecoderOptions::NONE);
     let (mut pushed, mut sub, mut rbp_from_rsp) = (0_i64, 0_i64, None);
