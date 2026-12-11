@@ -1,5 +1,5 @@
-//! Plugin entries in Phoenix's context menus (tasks 2.3.5, 2.3.11): the hook. Layout and the
-//! pure steps are in [`crate::ui::context_menu`].
+//! Plugin entries in Phoenix's context menus (tasks 2.3.5, 2.3.11; the 2.0.x server menu's
+//! submenu, 2.4.33): the hook. Layout and the pure steps are in [`crate::ui::context_menu`].
 //!
 //! Every context menu (message, user, channel, server) is built the same way: one entry record at
 //! a time, appended to a `Vec` by a copy of the same small helper, on every frame while the menu
@@ -23,6 +23,13 @@
 //!
 //! The entries are read from a list a background thread refreshes ([`refresh`]); a frame never
 //! waits for the proxy.
+//!
+//! Discord 2.0.x's server menu gets one record, "PhoeCord", flagged to open a submenu as the menu's
+//! own "Notification Settings" is ([`layout::SERVER_SUBMENU_FLAG`]). The client fills a submenu
+//! when it opens by calling the menu's submenu builder with the opening record's element id; a
+//! detour on it ([`submenu_entry`]) answers PhoeCord's id with a `Vec` of PhoeCord's entries, copies
+//! of the menu's anchor pushed through the client's own push helper. A click on one goes to the
+//! menu's id dispatcher, as on any of the menu's entries.
 //!
 //! On a message MessageLogger keeps after its deletion, the message menu leaves out the actions
 //! Vencord's MessageLogger removes (task 2.4.11, [`HideDeleted`]): right after the build function
@@ -58,8 +65,11 @@ pub enum IdSource {
     /// handler; a click goes to the menu's id dispatcher at this entry, `fn(&state, _, _, guild_id,
     /// id_ptr, id_len, cx) -> action` (the id as the fifth and sixth arguments, on the stack; the
     /// server's id by value in `r9`; `al = 0xff` answers "nothing to do"). A detour on it takes
-    /// PhoeCord's ids and passes the others through.
-    Dispatcher(usize),
+    /// PhoeCord's ids and passes the others through. PhoeCord's entries there are the items of one
+    /// submenu (task 2.4.33), filled by a detour on the menu's submenu builder at `submenu`,
+    /// `fn(out: &mut Vec<Item>, _, _, id_ptr, id_len) -> &mut Vec<Item>` (the opening record's id as
+    /// the fourth and fifth arguments).
+    Dispatcher { entry: usize, submenu: usize },
 }
 
 /// One menu to hook, as absolute addresses in the running client.
@@ -157,6 +167,9 @@ struct State {
     hide: Option<(usize, HideDeleted)>,
     /// Where records keep their icon; `None`: PhoeCord's entries keep the copied record's.
     icons: Option<MenuIcons>,
+    /// The 2.0.x server menu's anchor record ("Mark As Read") as last seen, which its PhoeCord
+    /// submenu's items are copies of ([`on_submenu`]).
+    server_template: Mutex<Option<Vec<u8>>>,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -171,6 +184,8 @@ static USER_GUILD: AtomicU64 = AtomicU64::new(0);
 static USER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's id dispatcher's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
 static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The server menu's submenu builder's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
+static SUBMENU_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 /// Menus (by [`kind_index`]) whose first append was logged.
 static APPENDED: AtomicU32 = AtomicU32::new(0);
@@ -187,6 +202,8 @@ const LOG_NO_ENTRIES: u32 = 512;
 const LOG_NO_ANCHOR: u32 = 1024;
 const LOG_SECTION: u32 = 2048;
 const LOG_DUPLICATE: u32 = 4096;
+const LOG_SUBMENU: u32 = 8192;
+const LOG_NO_TEMPLATE: u32 = 16384;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -287,6 +304,7 @@ pub unsafe fn prepare(
     let mut build_call = None;
     let mut user_builder = None;
     let mut dispatcher = None;
+    let mut submenu = None;
     let mut hide = None;
     for t in targets {
         // The detour goes on the function the anchor's call enters. 2498's user menu adds its
@@ -323,8 +341,12 @@ pub unsafe fn prepare(
                 user_builder = Some(entry);
                 None
             }
-            IdSource::Dispatcher(entry) => {
+            IdSource::Dispatcher {
+                entry,
+                submenu: builder,
+            } => {
                 dispatcher = Some(entry);
+                submenu = Some(builder);
                 shape = layout::RecordShape::SERVER_2_0;
                 dispatched = true;
                 None
@@ -355,6 +377,7 @@ pub unsafe fn prepare(
         item_size,
         hide,
         icons: icons.filter(|i| i.field.checked_add(2).is_some_and(|end| end <= item_size)),
+        server_template: Mutex::new(None),
     };
     if STATE.set(state).is_err() {
         return Err(HookError::Detour(
@@ -382,6 +405,13 @@ pub unsafe fn prepare(
         // register and the stack on, or returns "nothing to do" for PhoeCord's own ids.
         let hook = unsafe { set.add(entry as *const (), dispatch_entry as *const ()) }?;
         DISPATCH_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    }
+    if let Some(entry) = submenu {
+        // SAFETY: forwarded from the caller's contract: the entry of the server menu's submenu
+        // builder, whole relocatable instructions first; the detour passes every argument register
+        // and the stack on, or fills the return slot itself for PhoeCord's own submenu.
+        let hook = unsafe { set.add(entry as *const (), submenu_entry as *const ()) }?;
+        SUBMENU_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(site) = build_call {
         // SAFETY: forwarded from the caller's contract for the build call.
@@ -574,6 +604,10 @@ extern "C" fn on_dispatch(id_ptr: usize, id_len: usize, guild: u64) -> u32 {
             if !ProcessMemory.read(id_ptr, id) {
                 return 0;
             }
+            // The submenu itself: it opens, nothing is sent.
+            if layout::is_submenu_id(id) {
+                return 1;
+            }
             let slot = {
                 let slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
                 let ids: Vec<[u8; 16]> = slots.iter().map(|s| s.id).collect();
@@ -600,6 +634,116 @@ extern "C" fn on_dispatch(id_ptr: usize, id_len: usize, guild: u64) -> u32 {
             1
         },
     )
+}
+
+/// The detour on the server menu's submenu builder (Discord 2.0.x): hands the return slot
+/// (`rcx`) and the opening record's element id (`r9`, and the fifth argument at `[rsp + 0x28]` at
+/// the entry) to [`on_submenu`]. When that filled the slot (PhoeCord's submenu), it returns the
+/// slot as the builder does; otherwise it jumps to the builder with every register and the stack as
+/// they came. Alignment: four pushes and `0x28`.
+#[unsafe(naked)]
+unsafe extern "C" fn submenu_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rdx, r9",
+        "mov r8, [rsp + 0x70]",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "test eax, eax",
+        "jnz 2f",
+        "jmp qword ptr [rip + {original}]",
+        "2:",
+        "mov rax, rcx",
+        "ret",
+        hook = sym on_submenu,
+        original = sym SUBMENU_ORIGINAL,
+    );
+}
+
+/// The pointer of an empty `Vec` of records (never read: its capacity is 0, so the client's push
+/// allocates before it writes, and frees nothing).
+const EMPTY_VEC_PTR: usize = 0x10;
+
+/// When the id at `id_ptr` (`id_len` bytes) is PhoeCord's submenu ([`layout::SUBMENU_ID`]): writes
+/// a `Vec<Item>` (capacity, pointer, length) of PhoeCord's server menu entries to the return slot
+/// `out` (1). Otherwise 0, and the client's builder runs.
+extern "C" fn on_submenu(out: usize, id_ptr: usize, id_len: usize) -> u32 {
+    let Some(state) = STATE.get() else { return 0 };
+    state.breaker.guard(
+        &state.log,
+        || 0,
+        || {
+            if id_len != layout::SUBMENU_ID.len() {
+                return 0;
+            }
+            let mut id = [0u8; layout::ID_MAX];
+            let id = &mut id[..id_len];
+            if !ProcessMemory.read(id_ptr, id) || !layout::is_submenu_id(id) {
+                return 0;
+            }
+            // SAFETY: `out` is the builder's return slot, a `Vec<Item>` it would write whole: an
+            // empty one goes there first, so the slot holds a valid Vec whatever follows.
+            unsafe { (out as *mut [usize; 3]).write([0, EMPTY_VEC_PTR, 0]) };
+            fill_submenu(state, out);
+            1
+        },
+    )
+}
+
+/// Pushes PhoeCord's server menu entries into the empty `Vec<Item>` at `vec`: copies of the menu's
+/// anchor record ([`State::server_template`]) with each entry's label and element id, none opening
+/// a submenu. A click on one goes to the menu's id dispatcher ([`on_dispatch`]).
+fn fill_submenu(state: &State, vec: usize) {
+    let Some(menu) = state.menus.iter().find(|m| m.dispatched) else {
+        return;
+    };
+    let template = state
+        .server_template
+        .lock()
+        .ok()
+        .and_then(|kept| kept.clone());
+    let Some(template) = template.filter(|t| t.len() == menu.shape.size) else {
+        return once(state, LOG_NO_TEMPLATE, || {
+            "context menu: the server menu's PhoeCord submenu opened before its anchor was seen; empty"
+                .into()
+        });
+    };
+    let Ok(shown) = state.shown.try_read() else {
+        return;
+    };
+    // SAFETY: as in `append`: `menu.append` is the server menu's push helper `(vec, item)`, copying
+    // the record from `item` (growing the Vec through the client's allocator first); `vec` is a
+    // valid empty `Vec<Item>` in the builder's return slot, on the client's UI thread.
+    let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(menu.append) };
+    let click = MenuClick::Server { guild_id: 0 };
+    let mut n = 0;
+    for slot in shown
+        .iter()
+        .filter(|s| s.menu == menu.kind && offered(s, &click))
+    {
+        let mut record = menu.shape.build(
+            &template,
+            (slot.rc, state.vtable),
+            slot.label.as_ptr() as usize,
+            slot.label.len(),
+            &slot.id,
+        );
+        layout::set_submenu(&mut record, false);
+        // SAFETY: see above; `record` is a complete record on our stack for the call.
+        unsafe { push(vec, record.as_ptr()) };
+        n += 1;
+    }
+    once(state, LOG_SUBMENU, || {
+        format!("context menu: the server menu's PhoeCord submenu opened with {n} entr(y/ies)")
+    });
 }
 
 extern "C" fn on_user(user: u64, guild: u64) {
@@ -1115,9 +1259,31 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
         log_pin_menu(state, &click);
     }
     let mut n = 0;
+    if menu.dispatched {
+        // Discord 2.0.x's server menu: one "PhoeCord" record that opens a submenu, as the menu's
+        // own "Notification Settings" does; its items are filled when it opens ([`on_submenu`]),
+        // as copies of this anchor.
+        if let Ok(mut kept) = state.server_template.lock() {
+            *kept = Some(template.to_vec());
+        }
+        let Some(id) = layout::inline_id(layout::SUBMENU_ID) else {
+            return;
+        };
+        let mut parent = shape.build(
+            template,
+            (0, 0),
+            layout::SUBMENU_LABEL.as_ptr() as usize,
+            layout::SUBMENU_LABEL.len(),
+            &id,
+        );
+        layout::set_submenu(&mut parent, true);
+        // SAFETY: as below; `parent` is a complete record on our stack for the call.
+        unsafe { push(vec, parent.as_ptr()) };
+        n = 1;
+    }
     for slot in shown
         .iter()
-        .filter(|s| s.menu == menu.kind && offered(s, &click))
+        .filter(|s| !menu.dispatched && s.menu == menu.kind && offered(s, &click))
     {
         let mut record = shape.build(
             look,
