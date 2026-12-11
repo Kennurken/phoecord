@@ -11,7 +11,15 @@
 //! client's line alone, and so does a typer the names model has never seen.
 //!
 //! Needs the style functions (to hide the client's line) and the text function; the avatars need
-//! the image functions and are left out without them. Not run on Phoenix yet (live run 2).
+//! the image functions and are left out without them.
+//!
+//! Windows Stable 2.0.101321, read from the render's code (2026-12-11, not live): the render's
+//! self keeps the channel at +0x240, the server tag at +0x248 (compared with 2 first, as on 2208),
+//! the id at +0x250 and the typers' `Vec` at +0x258 (pointer +0x260, length +0x268), each typer
+//! 0x18 bytes (the clone loop steps 0x18) with the user id at +0x10; the output is the same four
+//! words at its start. That is 2208's layout moved by 0x230 (`typing_shift`, decoded from the
+//! code), so this module's reads hold there. Each reason the hook draws nothing is written once
+//! to `loader.log` (`typing line: not drawn, …`).
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
@@ -21,7 +29,9 @@ use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::context_menu::plausible_user_id;
 use crate::ui::kit::{Node, Size, Tone};
 use phoecord_plugins::typing_tweaks::Part;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// The channel the indicator is for, a `u64` (QuickReply's keys, [`shown_channel`]).
 pub const CHANNEL: usize = 0x10;
@@ -66,6 +76,24 @@ pub fn typers(memory: &impl Memory, view: usize) -> Option<(Option<u64>, Vec<u64
         ids.push(id);
     }
     Some((guild, ids))
+}
+
+/// What the words where the typers should be say, for the log when [`typers`] refuses them: the
+/// server tag, the `Vec`'s capacity, pointer and length.
+pub fn describe(memory: &impl Memory, view: usize) -> String {
+    let shift = crate::hooks::view_layout::current().typing_shift;
+    let word = |at: usize| {
+        view.checked_add(at + shift)
+            .and_then(|at| memory.word(at))
+            .map_or("unreadable".to_string(), |w| format!("{w:#x}"))
+    };
+    format!(
+        "shift {shift:#x}: server tag {}, typers cap {} ptr {} len {}",
+        word(GUILD),
+        word(TYPERS),
+        word(TYPERS + 8),
+        word(TYPERS + 16)
+    )
 }
 
 /// The channel the typing indicator was last drawn for: the one Phoenix shows, as the indicator
@@ -128,12 +156,40 @@ pub fn row(parts: &[Part], images: bool) -> Node {
     Node::row(0.0, children)
 }
 
+/// Where the hook says why it drew nothing: each distinct line once, at most [`SAID_MOST`] in all,
+/// so a frame loop does not fill `loader.log`.
+pub struct Said {
+    say: Box<dyn Fn(&str) + Send + Sync>,
+    seen: Mutex<HashSet<String>>,
+}
+
+/// The most lines [`Said`] writes.
+const SAID_MOST: usize = 24;
+
+impl Said {
+    pub fn new(say: impl Fn(&str) + Send + Sync + 'static) -> Said {
+        Said {
+            say: Box::new(say),
+            seen: Mutex::default(),
+        }
+    }
+
+    /// Writes `line` unless it was written before or the limit is reached.
+    pub fn once(&self, line: String) {
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.len() < SAID_MOST && seen.insert(line.clone()) {
+            (self.say)(&format!("typing line: {line}"));
+        }
+    }
+}
+
 /// The typing-line surface.
 pub struct TypingHook<M, L> {
     memory: M,
     builders: Builders,
     images: bool,
     line: L,
+    said: Said,
 }
 
 impl<M, L> TypingHook<M, L>
@@ -153,7 +209,15 @@ where
             builders,
             images,
             line,
+            said: Said::new(|_| {}),
         }
+    }
+
+    /// Where the hook says why it drew nothing (the loader's log).
+    #[must_use]
+    pub fn saying(mut self, say: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.said = Said::new(say);
+        self
     }
 }
 
@@ -164,9 +228,22 @@ where
 {
     fn after(&self, call: &RenderCall) {
         let Some((guild, ids)) = typers(&self.memory, call.state) else {
+            self.said.once(format!(
+                "not drawn, the view is not the layout read ({})",
+                describe(&self.memory, call.state)
+            ));
             return;
         };
+        if ids.is_empty() {
+            return;
+        }
         let Some(parts) = (self.line)(guild, &ids) else {
+            self.said.once(format!(
+                "not drawn, {} typing in {} and the plugin has no line (a typer its names model has never seen, or the plugin is off): {}",
+                ids.len(),
+                guild.map_or("a DM".to_string(), |g| format!("server {g}")),
+                ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+            ));
             return;
         };
         let Some(out) = ELEMENT_AT
@@ -174,6 +251,10 @@ where
             .filter_map(|at| call.out.checked_add(*at))
             .find(|&at| holds_element(&self.memory, at))
         else {
+            self.said.once(format!(
+                "not drawn, no element in the render's output at {:#x}",
+                call.out
+            ));
             return;
         };
         let kit = KitDraw {
@@ -183,6 +264,8 @@ where
         };
         // SAFETY: what `new` requires of the builders and of when this runs.
         let Some(drawn) = (unsafe { kit.draw(&row(&parts, self.images)) }) else {
+            self.said
+                .once("not drawn, the client refused the line's elements".into());
             return;
         };
         let below = [drawn];
@@ -192,7 +275,25 @@ where
             ..Composed::default()
         };
         // SAFETY: as above. A refusal leaves the client's line.
-        let _ = unsafe { self.builders.compose(&self.memory, out, &composed) };
+        match unsafe { self.builders.compose(&self.memory, out, &composed) } {
+            Ok(true) => {}
+            Ok(false) => {
+                self.said
+                    .once("not drawn, nothing of the line could be composed".into());
+                return;
+            }
+            Err(e) => {
+                self.said.once(format!(
+                    "not drawn, the client's line could not be replaced ({e:?})"
+                ));
+                return;
+            }
+        }
+        self.said.once(format!(
+            "drew {} typer(s) in {}",
+            ids.len(),
+            guild.map_or("a DM".to_string(), |_| "a server".to_string())
+        ));
     }
 }
 
@@ -212,7 +313,8 @@ where
     L: Fn(Option<u64>, &[u64]) -> Option<Vec<Part>> + Send + Sync + 'static,
 {
     // SAFETY: forwarded from the caller's contract.
-    let hook = unsafe { TypingHook::new(memory, builders, images, line) };
+    let hook = unsafe { TypingHook::new(memory, builders, images, line) }
+        .saying(|line| crate::log::Logger::from_env().log(line));
     hooks.add(View::Typing, hook);
 }
 
@@ -381,6 +483,71 @@ mod tests {
         let mut hooks = ViewHooks::new();
         track(&mut hooks, Words::default());
         assert_eq!(hooks.views(), [View::Typing]);
+    }
+
+    fn says(words: Words, line: fn(Option<u64>, &[u64]) -> Option<Vec<Part>>) -> Vec<String> {
+        let log = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut out = [0x11u64, 0x22, 0x33, 0];
+        let at = (&raw mut out) as usize;
+        let mut words = words;
+        for (i, w) in out.into_iter().enumerate() {
+            words.0.insert(at + i * 8, w);
+        }
+        stand_in::take();
+        let sink = log.clone();
+        // SAFETY: the stand-in builders over buffers of this test.
+        let hook = unsafe { TypingHook::new(words, stand_in::BUILDERS, false, line) }
+            .saying(move |l| sink.lock().unwrap().push(l.to_string()));
+        let call = RenderCall {
+            view: View::Typing,
+            out: at,
+            state: STATE,
+            window: 0,
+            cx: 0,
+        };
+        // A frame loop: the same reason is written once.
+        hook.after(&call);
+        hook.after(&call);
+        stand_in::take();
+        log.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn the_log_says_why_nothing_is_drawn_once() {
+        let unseen = says(view(None, &[ANN]), |_, _| None);
+        assert_eq!(unseen.len(), 1, "{unseen:?}");
+        assert!(
+            unseen[0].starts_with("typing line: not drawn, 1 typing in a DM"),
+            "{unseen:?}"
+        );
+        assert!(unseen[0].contains(&ANN.to_string()));
+        let lost = says(Words::default(), two);
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert!(lost[0].contains("not the layout read"), "{lost:?}");
+        assert!(lost[0].contains("unreadable"), "{lost:?}");
+        let drawn = says(view(Some(G), &[ANN, BOB]), two);
+        assert_eq!(drawn.len(), 1, "{drawn:?}");
+        assert!(drawn[0].contains("drew 2 typer(s)"), "{drawn:?}");
+    }
+
+    #[test]
+    fn nobody_typing_says_nothing() {
+        assert!(says(view(Some(G), &[]), two).is_empty());
+    }
+
+    #[test]
+    fn the_log_is_capped() {
+        let said = Said::new({
+            let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = n.clone();
+            move |_| {
+                seen.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        for i in 0..100 {
+            said.once(format!("reason {i}"));
+        }
+        assert_eq!(said.seen.lock().unwrap().len(), SAID_MOST);
     }
 
     #[test]

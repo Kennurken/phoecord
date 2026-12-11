@@ -4978,6 +4978,9 @@ fn typing_surface(
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled("typing_tweaks") {
+        log.log(
+            "typing line: off, TypingTweaks is not switched on in config.toml (Plugins page, then restart Discord)",
+        );
         return;
     }
     let found = match scan.element_builders() {
@@ -5022,7 +5025,11 @@ fn typing_surface(
             false
         }
     };
-    log.log("typing line: TypingTweaks on");
+    log.log(&format!(
+        "typing line: TypingTweaks on (typing view shift {:#x}, avatars {})",
+        crate::hooks::view_layout::current().typing_shift,
+        if images { "on" } else { "off" }
+    ));
     // SAFETY: the builders are the client's own, and `add` puts the hook on `TypingIndicator`'s
     // render only.
     unsafe {
