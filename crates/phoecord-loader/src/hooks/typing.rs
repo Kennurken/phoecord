@@ -24,13 +24,14 @@
 use crate::found::View;
 use crate::hooks::abi::Memory;
 use crate::hooks::element::{Builders, Composed, holds_element};
+use crate::hooks::frames::{self, has_come, now_ms};
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::context_menu::plausible_user_id;
-use crate::ui::kit::{Node, Size, Tone};
+use crate::ui::kit::{Node, Size, Surface, Tone};
 use phoecord_plugins::typing_tweaks::Part;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// The channel the indicator is for, a `u64` (QuickReply's keys, [`shown_channel`]).
@@ -130,9 +131,26 @@ pub fn track<M: Memory + Send + Sync + 'static>(hooks: &mut ViewHooks, memory: M
     hooks.add(View::Typing, ChannelTracker(memory));
 }
 
-/// The line as kit nodes; avatars only when `images`.
-pub fn row(parts: &[Part], images: bool) -> Node {
-    let mut children = Vec::with_capacity(parts.len() * 2);
+/// How long each of the three dots stays lit, in ms (Discord's own dots step about this fast).
+pub const STEP_MS: u32 = 300;
+/// The dots' side.
+const DOT: f32 = 4.0;
+
+/// Which dot is lit at `now`.
+pub fn lit_at(now: u32) -> u32 {
+    now / STEP_MS % 3
+}
+
+/// The line as kit nodes, in this order on one row centred across its height: Discord's three
+/// dots (`lit` bright), then each typer's avatar (only when `images`) and name, and the plugin's
+/// words, all at the 14 px of the client's own line. The dots are ours: the client's own element
+/// is one piece (dots and words), so it cannot be kept without its words.
+pub fn row(parts: &[Part], images: bool, lit: u32) -> Node {
+    let dots = (0..3)
+        .map(|i| Node::dot(if i == lit { Tone::Text } else { Tone::Muted }, DOT))
+        .collect();
+    let mut children = Vec::with_capacity(parts.len() + 1);
+    children.push(Node::row(2.0, dots));
     for part in parts {
         match part {
             Part::Person {
@@ -140,20 +158,40 @@ pub fn row(parts: &[Part], images: bool) -> Node {
                 color,
                 avatar,
             } => {
-                if let (true, Some(url)) = (images, avatar) {
-                    children.push(Node::row(
-                        0.0,
-                        vec![Node::image(url.clone(), AVATAR, AVATAR)],
-                    ));
-                    children.push(Node::text(" ", Tone::Muted, Size::Small));
-                }
                 let tone = color.map_or(Tone::Text, Tone::Rgb);
-                children.push(Node::text(name.clone(), tone, Size::Small));
+                let name = Node::text(name.clone(), tone, Size::Body);
+                children.push(match (images, avatar) {
+                    (true, Some(url)) => {
+                        Node::row(4.0, vec![Node::image(url.clone(), AVATAR, AVATAR), name])
+                    }
+                    _ => name,
+                });
             }
-            Part::Text(text) => children.push(Node::text(text.clone(), Tone::Muted, Size::Small)),
+            Part::Text(text) => children.push(Node::text(text.clone(), Tone::Muted, Size::Body)),
         }
     }
-    Node::row(0.0, children)
+    Node::row(4.0, children).surface(Surface::TypingLine)
+}
+
+/// The typing view's entity and when it was last drawn, for the dots' ticker.
+static VIEW: AtomicU64 = AtomicU64::new(0);
+static DRAWN_AT: AtomicU32 = AtomicU32::new(0);
+static LIT: AtomicU32 = AtomicU32::new(0);
+
+/// The ticker's step: renders the line again when the lit dot has moved on and the line is
+/// still being drawn.
+pub fn tick(app: usize, now: u32) {
+    let entity = VIEW.load(Ordering::Acquire);
+    let at = DRAWN_AT.load(Ordering::Acquire);
+    if entity == 0 || at == 0 || has_come(now, at.wrapping_add(STEP_MS * 3)) {
+        return;
+    }
+    let lit = lit_at(now);
+    if LIT.swap(lit, Ordering::AcqRel) != lit {
+        // SAFETY: called by the frame callback, outside a draw, with the client's `&mut App`
+        // and the entity of a render.
+        unsafe { frames::notify(app, entity) };
+    }
 }
 
 /// Where the hook says why it drew nothing: each distinct line once, at most [`SAID_MOST`] in all,
@@ -263,7 +301,7 @@ where
             key_base: 0,
         };
         // SAFETY: what `new` requires of the builders and of when this runs.
-        let Some(drawn) = (unsafe { kit.draw(&row(&parts, self.images)) }) else {
+        let Some(drawn) = (unsafe { kit.draw(&row(&parts, self.images, lit_at(now_ms()))) }) else {
             self.said
                 .once("not drawn, the client refused the line's elements".into());
             return;
@@ -288,6 +326,12 @@ where
                 ));
                 return;
             }
+        }
+        if let Some(entity) = frames::entity_of(&self.memory, call.cx) {
+            VIEW.store(entity, Ordering::Release);
+            DRAWN_AT.store(now_ms().max(1), Ordering::Release);
+            // SAFETY: the window of the render that is running now, on the UI thread.
+            unsafe { crate::hooks::typing_row::ensure_ticker(call.window) };
         }
         self.said.once(format!(
             "drew {} typer(s) in {}",
@@ -450,6 +494,85 @@ mod tests {
         assert_eq!(texts(&calls), ["Annie", " and ", "Bob", " are typing…"]);
     }
 
+    fn images(node: &Node) -> usize {
+        match node {
+            Node::Image { .. } => 1,
+            Node::Box(b) => b.children.iter().map(images).sum(),
+            _ => 0,
+        }
+    }
+
+    /// The node's shape: B(row), D(ot), I(mage), T(ext).
+    fn shape(node: &Node) -> String {
+        match node {
+            Node::Image { .. } => "I".into(),
+            Node::Text { text, .. } => format!("T({text})"),
+            Node::Icon { .. } => "?".into(),
+            Node::Box(b) => match b.surface {
+                Surface::Dot { .. } => "D".into(),
+                _ => format!(
+                    "[{}]",
+                    b.children.iter().map(shape).collect::<Vec<_>>().join(" ")
+                ),
+            },
+        }
+    }
+
+    #[test]
+    fn the_line_is_dots_then_avatar_name_and_words_on_one_centred_row() {
+        let parts = [
+            person("Annie", Some(0xFF0000)),
+            Part::Text(" and ".into()),
+            person("Bob", None),
+            Part::Text(" are typing…".into()),
+        ];
+        let line = row(&parts, true, 1);
+        assert_eq!(
+            shape(&line),
+            "[[D D D] [I T(Annie)] T( and ) [I T(Bob)] T( are typing…)]"
+        );
+        let b = line.boxed().unwrap();
+        assert_eq!(b.surface, Surface::TypingLine);
+        assert_eq!(b.axis, crate::ui::kit::Axis::Row);
+        // The surface centres across the row and keeps a 24 px line with room above.
+        let style = crate::hooks::kit_draw::boxed_style(b);
+        assert_eq!(style.align, Some(crate::hooks::style::Align::Center));
+        assert_eq!(
+            style.min_height,
+            Some(crate::hooks::style::Length::Px(crate::ui::kit::TYPING_LINE))
+        );
+        assert!(style.padding.unwrap().top > 0.0);
+        // The avatar and its name are one centred row; every word is the client's 14 px.
+        let person = b.children[1].boxed().unwrap();
+        assert_eq!(
+            crate::hooks::kit_draw::boxed_style(person).align,
+            Some(crate::hooks::style::Align::Center)
+        );
+        let Node::Text { size, tone, .. } = &person.children[1] else {
+            panic!("name");
+        };
+        assert_eq!((*size, *tone), (Size::Body, Tone::Rgb(0xFF0000)));
+        // Without avatars: dots, then the bare name.
+        assert_eq!(shape(&row(&parts[..1], false, 0)), "[[D D D] T(Annie)]");
+    }
+
+    #[test]
+    fn the_lit_dot_moves_every_step() {
+        let lit = |n: Node| {
+            let dots = n.boxed().unwrap().children[0].boxed().unwrap().clone();
+            dots.children
+                .iter()
+                .map(|d| match d.boxed().unwrap().surface {
+                    Surface::Dot { tone, .. } => tone == Tone::Text,
+                    _ => false,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lit(row(&[], false, 0)), [true, false, false]);
+        assert_eq!(lit(row(&[], false, lit_at(STEP_MS))), [false, true, false]);
+        assert_eq!(lit_at(STEP_MS * 3), 0);
+    }
+
     #[test]
     fn no_line_from_the_plugin_leaves_the_client_alone() {
         let (out, calls) = run(view(Some(G), &[ANN]), two);
@@ -460,10 +583,12 @@ mod tests {
     #[test]
     fn avatars_are_drawn_only_with_the_image_functions() {
         let parts = [person("Annie", None)];
-        let with = row(&parts, true);
-        let without = row(&parts, false);
+        let with = row(&parts, true, 0);
+        let without = row(&parts, false, 0);
         assert_eq!(without.texts(), ["Annie"]);
-        assert_eq!(with.texts(), [" ", "Annie"]);
+        assert_eq!(with.texts(), ["Annie"]);
+        assert_eq!(images(&with), 1);
+        assert_eq!(images(&without), 0);
     }
 
     #[test]

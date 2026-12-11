@@ -140,12 +140,29 @@ fn drawn<R>(f: impl FnOnce(&mut Drawn) -> R) -> R {
     f(guard.get_or_insert_with(Drawn::default))
 }
 
+/// Starts the ticker on `window` unless it runs (the chat's typing line needs it too).
+///
+/// # Safety
+/// `window` is the window of the render that is running now, on the UI thread.
+pub unsafe fn ensure_ticker(window: usize) {
+    let now = now_ms();
+    let last = TICKED.load(Ordering::Acquire);
+    if last == 0 || has_come(now, last.wrapping_add(STALE_MS)) {
+        // SAFETY: forwarded from the caller's contract.
+        if unsafe { frames::start_ticker(window) } {
+            TICKED.store(now.max(1), Ordering::Release);
+        }
+    }
+}
+
 /// The ticker's function ([`frames::set_ticker`]): renders again the rows that changed.
 pub fn tick(app: usize) {
     // Called from a client callback: a panic must not leave it.
     let _ = std::panic::catch_unwind(|| {
         let now = now_ms();
         TICKED.store(now.max(1), Ordering::Release);
+        // The chat's typing line moves its dots on the same ticker.
+        crate::hooks::typing::tick(app, now);
         for entity in drawn(|d| d.stale(now)) {
             // SAFETY: called by the frame callback, outside a draw, with the client's
             // `&mut App`, and an entity id a render gave.
