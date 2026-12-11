@@ -634,17 +634,44 @@ impl<'img> Index<'img> {
         let mut sites = Vec::new();
         for hit in self.text(needle) {
             let loads = self.loads_of(hit.saturating_sub(LITERAL_REACH)..hit + 1);
-            let Some(closest) = loads.iter().map(|&(_, target)| target).max() else {
+            let Some(closest) = Self::closest_literal(&loads) else {
                 continue;
             };
             sites.extend(
                 loads
-                    .iter()
-                    .filter(|&&(_, target)| target == closest)
-                    .map(|&(site, _)| site),
+                    .into_iter()
+                    .filter(|&(_, target)| target == closest)
+                    .map(|(site, _)| site),
             );
         }
         self.funcs(sites)
+    }
+
+    /// Where `needle` actually loads from: not its own address, when the compiler packed it
+    /// after another literal's start ("merges literals into one blob", [`LITERAL_REACH`]'s own
+    /// doc) and nothing loads `needle`'s own address directly, only that earlier start's. Each
+    /// [`Index::text`] hit of `needle` becomes the closest literal start at or before it that
+    /// something actually loads, deduplicated — the same rule [`Index::literal`] already uses to
+    /// find the loader, exposed here for callers that also need to recognize the load itself (a
+    /// template search matching a loaded address against `needle`'s own occurrences would miss
+    /// it the same way the old, narrower loader search did).
+    #[must_use]
+    pub fn literal_bases(&self, needle: &[u8]) -> Vec<usize> {
+        let mut bases = self
+            .text(needle)
+            .into_iter()
+            .filter_map(|hit| {
+                Self::closest_literal(&self.loads_of(hit.saturating_sub(LITERAL_REACH)..hit + 1))
+            })
+            .collect::<Vec<_>>();
+        bases.sort_unstable();
+        bases.dedup();
+        bases
+    }
+
+    /// The highest (closest to `hit`, since literals only grow forward) load target in `loads`.
+    fn closest_literal(loads: &[(usize, usize)]) -> Option<usize> {
+        loads.iter().map(|&(_, target)| target).max()
     }
 
     /// Every `(ptr, len)` pair in data that points at UTF-8 bytes in the image,
