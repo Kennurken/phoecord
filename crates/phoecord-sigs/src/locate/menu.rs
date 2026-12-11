@@ -56,11 +56,11 @@ const HEAD: usize = 40;
 /// ```
 ///
 /// arm64 copies through an outlined stub that loads the length before its
-/// `b memcpy`. Every copy must agree.
+/// `b memcpy`. Every copy must agree, or [`pick`] settles it by "Add to Group".
 pub fn submenu(ix: &Index<'_>) -> Found<SubmenuLayout> {
     let sp = ix.isa.sp();
     let len = ix.isa.arg(2).ok_or("ISA has no arg2 register")?;
-    let mut found = ix
+    let found = ix
         .heads(HEAD, |head| shape(head, sp, |_| Some(0)).is_some())
         .iter()
         .filter_map(|func| {
@@ -73,16 +73,59 @@ pub fn submenu(ix: &Index<'_>) -> Found<SubmenuLayout> {
                         _ => None,
                     })
             })
+            .map(|layout| (func.start, layout))
         })
         .collect::<Vec<_>>();
-    found.sort_unstable();
-    found.dedup();
-    match found.as_slice() {
+    let anchored = || {
+        // The element id is packed after its i18n key ("DESKTOP_ADD_TO_FRIEND_GROUPadd-to-group").
+        let calls = ix
+            .literal(ANCHOR_ID)
+            .iter()
+            .flat_map(|func| func.calls())
+            .collect::<std::collections::HashSet<_>>();
+        found
+            .iter()
+            .filter(|(start, _)| calls.contains(start))
+            .map(|&(_, layout)| layout)
+            .collect()
+    };
+    pick(found.iter().map(|&(_, layout)| layout).collect(), anchored)
+}
+
+/// The element id of the item whose constructor stands for `MenuItem::Submenu`:
+/// "Add to Group" in a DM's menu, the one traced live on Stable 2.0.101321
+/// (0x142e70dfd, ledger 2026-12-11).
+const ANCHOR_ID: &[u8] = b"add-to-group";
+
+/// One layout out of every constructor's. When they disagree, the ones
+/// `anchored` returns (called next to [`ANCHOR_ID`]) decide.
+///
+/// Canary 2.0.101441 has two submenu variants of one payload: tag 1, the one
+/// "Add to Group" builds on Stable and Canary alike, and tag 0, which "Move to
+/// Category" and the composer's "Suggestions" build there (on Stable "Move to
+/// Category" is an Action, tag 2). Their constructors are the same code but for
+/// the tag, and both builders' call slots fill an out `Vec`.
+fn pick(
+    mut layouts: Vec<SubmenuLayout>,
+    anchored: impl FnOnce() -> Vec<SubmenuLayout>,
+) -> Found<SubmenuLayout> {
+    layouts.sort_unstable();
+    layouts.dedup();
+    match layouts.as_slice() {
         [layout] => Ok(*layout),
         [] => Err("no MenuItem::submenu constructor".to_owned()),
-        layouts => Err(format!(
-            "MenuItem::submenu constructors disagree: {layouts:x?}"
-        )),
+        all => {
+            let mut anchored = anchored();
+            anchored.sort_unstable();
+            anchored.dedup();
+            match anchored.as_slice() {
+                [layout] => Ok(*layout),
+                _ => Err(format!(
+                    "MenuItem::submenu constructors disagree: {all:x?}, and {} of them are called next to add-to-group",
+                    anchored.len()
+                )),
+            }
+        }
     }
 }
 
@@ -1415,5 +1458,42 @@ mod icon_tests {
         assert_eq!(icon.id("trash"), None, "names are matched as they are");
         assert_eq!(icon.id("Speaker"), None);
         assert_eq!(icon.id(""), None);
+    }
+}
+
+#[cfg(test)]
+mod submenu_tests {
+    use super::{SubmenuLayout, pick};
+
+    const fn layout(tag: u64) -> SubmenuLayout {
+        SubmenuLayout {
+            tag,
+            builder: 8,
+            kind: 0x18,
+            kind_value: 2,
+            props: 0x30,
+            props_size: 0x1e8,
+        }
+    }
+
+    #[test]
+    fn constructors_that_agree_give_their_layout_without_the_anchor() {
+        let found = pick(vec![layout(1), layout(1)], || unreachable!());
+        assert_eq!(found, Ok(layout(1)));
+    }
+
+    #[test]
+    fn add_to_group_settles_two_variants_of_one_payload() {
+        // Canary 2.0.101441: tag 0 ("Move to Category") and tag 1 ("Add to Group").
+        let found = pick(vec![layout(0), layout(1), layout(0)], || vec![layout(1)]);
+        assert_eq!(found, Ok(layout(1)));
+    }
+
+    #[test]
+    fn no_constructor_or_no_single_anchor_is_a_miss() {
+        assert!(pick(Vec::new(), Vec::new).is_err_and(|e| e.contains("no MenuItem::submenu")));
+        let both = || vec![layout(0), layout(1)];
+        assert!(pick(vec![layout(0), layout(1)], both).is_err_and(|e| e.contains("disagree")));
+        assert!(pick(vec![layout(0), layout(1)], Vec::new).is_err_and(|e| e.contains("0 of them")));
     }
 }
