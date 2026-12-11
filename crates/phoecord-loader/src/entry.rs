@@ -6056,6 +6056,11 @@ fn install_view_wraps(
                 Err(e) => log.log(&format!("view wrap: {} off ({e})", view.signature())),
             }
         }
+        // Before the detours go live: the chat bar is drawn beside the client's button row from
+        // the first frame, and over the composer only on a build where that row is not hooked.
+        if on.contains(&View::ComposerButtons.signature()) {
+            crate::hooks::chat_bar::ROW_WRAPPED.store(true, std::sync::atomic::Ordering::Release);
+        }
         if rail_wanted
             && !crate::hooks::skip::skipped("server_list")
             && rail_surface(&mut set, &scan, base, log)

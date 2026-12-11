@@ -1,6 +1,13 @@
-//! The chat bar (tasks 2.4.11 and 2.3.15), on the view-render wrap of 2.3.10: after
-//! `ComposerView`'s render, a row of small buttons is pinned over the chat input, left of the
-//! client's own buttons.
+//! The chat bar (tasks 2.4.11 and 2.3.15), on the view-render wrap of 2.3.10: a row of small
+//! buttons over the chat input, left of the client's own buttons.
+//!
+//! Where: after the render of the client's button row (gift, GIF, stickers, emoji, apps;
+//! [`View::ComposerButtons`], found structurally on Discord 2.0.x) the row is put in a `div` with
+//! the bar pinned at its left edge ([`Builders::beside`]), so the bar follows the client's buttons:
+//! on the input's first line when the text wraps, below a "Replying to" bar or an attachment row.
+//! Where that render is not hooked (0.1.0.x, or its locator misses), the bar is pinned over
+//! `ComposerView`'s element at [`placement`], counted from the composer's bottom: right with a
+//! reply bar, over the text when it wraps. `ComposerView`'s render also gives the entity to redraw.
 //!
 //! - Translate's button (2.4.11) shows whether `autoTranslate` is on (accent when on, muted when
 //!   off) and a click flips it, as a right click on Vencord's button does. Vencord's left click
@@ -93,10 +100,11 @@ pub static GIFT_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// One of the client's input buttons: the width of its slot.
 const SLOT: f32 = 32.0;
 
-/// Where the plugin buttons go: over the chat input's right side, next to the client's own
-/// (gift, GIF, stickers, emoji, apps; measured live on 0.1.0.2498, 2026-12-09). The row grows
-/// leftwards from here. Counted from the composer's bottom edge: a "Replying to" bar (or an
-/// attachment row) grows the composer upwards, and counted from the top the buttons sat on it.
+/// Where the plugin buttons go when the client's button row is not hooked ([`ROW_WRAPPED`]): over
+/// the chat input's right side, next to the client's own (gift, GIF, stickers, emoji, apps;
+/// measured live on 0.1.0.2498, 2026-12-09). The row grows leftwards from here. Counted from the
+/// composer's bottom edge: a "Replying to" bar (or an attachment row) grows the composer upwards,
+/// and counted from the top the buttons sat on it; text of several lines still puts them over it.
 pub fn placement(gift_hidden: bool) -> Placement {
     Placement {
         top: BOTTOM,
@@ -487,51 +495,76 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
         self
     }
 
-    /// Draws the bell, its tooltip and the other buttons and pins them over the composer at
-    /// `at`: the bell nearest the client's icons, the rest left of it.
+    /// The bar's elements from left to right: the row of the text buttons, then the icons with
+    /// their tooltips, the bell last (nearest the client's icons).
     ///
     /// # Safety
-    /// As [`ViewHook::after`] of this hook.
-    unsafe fn pin(&self, out: usize, at: Placement) {
+    /// As [`ViewHook::after`] of this hook; each element is to be used once.
+    unsafe fn elements(&self) -> Vec<Child> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: CHAT_BAR_KEYS,
         };
         let (icons, rest) = self.bar.split(&self.label);
-        let mut at = at;
-        for icon in icons {
-            // SAFETY: forwarded from the caller's contract.
-            if let Some(element) = unsafe { kit.draw(&icon.node) } {
-                let tip = icon
-                    .tip
-                    .as_deref()
-                    .unwrap_or(&self.tips[usize::from(icon.on)]);
-                // SAFETY: as above; the element is used once.
-                let element = unsafe {
-                    hover_card::tipped(
-                        &self.builders,
-                        &self.memory,
-                        element,
-                        &Tip {
-                            group: "phoecord-chat-bar-tip",
-                            text: tip,
-                            width: TIP_WIDTH,
-                            top: -34.0,
-                        },
-                    )
-                };
-                // SAFETY: as above.
-                unsafe { self.pin_one(out, element, at) };
-                at.right += ICON_BUTTON + GAP;
-            }
+        let mut elements = Vec::with_capacity(icons.len() + 1);
+        // SAFETY: forwarded from the caller's contract.
+        if let Some(element) = rest.and_then(|node| unsafe { kit.draw(&node) }) {
+            elements.push(element);
         }
-        if let Some(node) = rest {
+        for icon in icons.into_iter().rev() {
             // SAFETY: as above.
-            if let Some(element) = unsafe { kit.draw(&node) } {
-                // SAFETY: as above.
-                unsafe { self.pin_one(out, element, at) };
-            }
+            let Some(element) = (unsafe { kit.draw(&icon.node) }) else {
+                continue;
+            };
+            let tip = icon
+                .tip
+                .as_deref()
+                .unwrap_or(&self.tips[usize::from(icon.on)]);
+            // SAFETY: as above; the element is used once.
+            elements.push(unsafe {
+                hover_card::tipped(
+                    &self.builders,
+                    &self.memory,
+                    element,
+                    &Tip {
+                        group: "phoecord-chat-bar-tip",
+                        text: tip,
+                        width: TIP_WIDTH,
+                        top: -34.0,
+                    },
+                )
+            });
         }
+        elements
+    }
+
+    /// Pins the bar's elements over the composer at `at`, one by one from the right: the bell
+    /// nearest the client's icons, the rest left of it. The fallback when the client's button
+    /// row is not hooked ([`ROW_WRAPPED`]).
+    ///
+    /// # Safety
+    /// As [`ViewHook::after`] of this hook.
+    unsafe fn pin(&self, out: usize, at: Placement) {
+        let mut at = at;
+        // SAFETY: forwarded from the caller's contract.
+        for element in unsafe { self.elements() }.into_iter().rev() {
+            // SAFETY: as above; each element is used once.
+            unsafe { self.pin_one(out, element, at) };
+            at.right += ICON_BUTTON + GAP;
+        }
+    }
+
+    /// Puts the bar's elements in a row just left of the client's button row at `out`, so they
+    /// follow it: on the input's first line however many lines the text has, below a "Replying
+    /// to" bar or an attachment row.
+    ///
+    /// # Safety
+    /// As [`ViewHook::after`] of this hook, `out` being the button row's render's.
+    unsafe fn beside(&self, out: usize) {
+        // SAFETY: forwarded from the caller's contract.
+        let elements = unsafe { self.elements() };
+        // SAFETY: as above. A refusal leaves the client's row as it drew it.
+        let _ = unsafe { self.builders.beside(&self.memory, out, &elements, GAP) };
     }
 
     /// # Safety
@@ -552,21 +585,39 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for ChatBarHook<M> {
         if self.builders.clicks.is_none() {
             return;
         }
-        if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
-            self.bar.entity.store(entity, Ordering::Release);
-            COMPOSER.store(entity, Ordering::Release);
+        match call.view {
+            // The row's render takes no app where a view's does: the composer's gives the entity.
+            View::ComposerButtons => {
+                // SAFETY: what `new` requires of the builders and of when this runs.
+                unsafe { self.beside(call.out) };
+            }
+            _ => {
+                if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+                    self.bar.entity.store(entity, Ordering::Release);
+                    COMPOSER.store(entity, Ordering::Release);
+                }
+                if ROW_WRAPPED.load(Ordering::Acquire) {
+                    return;
+                }
+                let at = placement(GIFT_HIDDEN.load(Ordering::Relaxed));
+                // SAFETY: what `new` requires of the builders and of when this runs.
+                unsafe { self.pin(call.out, at) };
+            }
         }
-        let at = placement(GIFT_HIDDEN.load(Ordering::Relaxed));
-        // SAFETY: what `new` requires of the builders and of when this runs.
-        unsafe { self.pin(call.out, at) };
     }
 }
 
-/// Registers the surface on [`View::Composer`].
+/// Set once the client's button row's render is wrapped ([`View::ComposerButtons`]): the bar
+/// is then drawn beside that row, and no longer pinned over the composer.
+pub static ROW_WRAPPED: AtomicBool = AtomicBool::new(false);
+
+/// Registers the surface on [`View::Composer`] (the composer's entity, and the bar pinned over
+/// it while the button row is not wrapped) and on [`View::ComposerButtons`] (the bar beside the
+/// client's buttons). Whoever prepares the wraps sets [`ROW_WRAPPED`] when the second is on.
 ///
 /// # Safety
-/// As [`ChatBarHook::new`].
-pub unsafe fn add<M: Memory + Send + Sync + 'static>(
+/// As [`ChatBarHook::new`], for each of the two renders.
+pub unsafe fn add<M: Memory + Clone + Send + Sync + 'static>(
     hooks: &mut ViewHooks,
     memory: M,
     builders: Builders,
@@ -575,8 +626,12 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
     tips: [String; 2],
 ) {
     // SAFETY: forwarded from the caller's contract.
+    let row = unsafe { ChatBarHook::new(memory.clone(), builders, bar.clone(), label.clone()) }
+        .with_tips(tips.clone());
+    // SAFETY: as above.
     let hook = unsafe { ChatBarHook::new(memory, builders, bar, label) }.with_tips(tips);
     hooks.add(View::Composer, hook);
+    hooks.add(View::ComposerButtons, row);
 }
 
 #[cfg(test)]
@@ -590,7 +645,7 @@ mod tests {
 
     const ORIGINAL: [u64; 4] = [0x11, 0x22, 0x33, 0];
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Words(HashMap<usize, u64>);
     impl Memory for Words {
         fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
@@ -690,6 +745,14 @@ mod tests {
     }
 
     fn draw(builders: Builders, bar: Arc<ChatBar>) -> ([u64; 4], Vec<stand_in::Call>) {
+        draw_on(View::Composer, builders, bar)
+    }
+
+    fn draw_on(
+        view: View,
+        builders: Builders,
+        bar: Arc<ChatBar>,
+    ) -> ([u64; 4], Vec<stand_in::Call>) {
         let mut out = ORIGINAL;
         let at = (&raw mut out) as usize;
         let mut words = Words::default();
@@ -700,7 +763,7 @@ mod tests {
         // SAFETY: the stand-in builders over buffers of this test.
         let hook = unsafe { ChatBarHook::new(words, builders, bar, "Translate".into()) };
         hook.after(&RenderCall {
-            view: View::Composer,
+            view,
             out: at,
             state: 0x4000,
             window: 0,
@@ -860,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn it_registers_on_the_composer_only() {
+    fn it_registers_on_the_composer_and_its_button_row_only() {
         let mut hooks = ViewHooks::new();
         let (_, t) = switch();
         let bar = ChatBar::new(Some(t), None, no_states());
@@ -875,7 +938,63 @@ mod tests {
                 Default::default(),
             )
         };
-        assert_eq!(hooks.views(), [View::Composer]);
+        assert_eq!(hooks.views(), [View::Composer, View::ComposerButtons]);
+    }
+
+    #[test]
+    fn on_the_button_row_the_bar_sits_left_of_the_clients_buttons_bell_last() {
+        let (bar, _clicks) = plugin_bar(
+            vec![
+                item(SILENT, "toggle", "Silent", "chat_bar"),
+                item("other", "go", "Go", "chat_bar"),
+            ],
+            Arc::new(AtomicBool::new(false)),
+        );
+        stand_in::take_looks();
+        let (out, calls) = draw_on(View::ComposerButtons, stand_in::BUILDERS, bar);
+        assert_ne!(out, ORIGINAL, "the row was wrapped");
+        let looks = stand_in::take_looks();
+        let beside = looks
+            .iter()
+            .filter(|l| l.layout.right == (crate::hooks::element::RELATIVE, 1.0))
+            .count();
+        assert_eq!(
+            beside, 1,
+            "one row, its right edge on the client row's left one"
+        );
+        // The text button comes first, the bell last: nearest the client's icons.
+        let order = texts(&calls);
+        let go = order.iter().position(|t| t == "Go").expect("Go drawn");
+        let bell = order
+            .iter()
+            .position(|t| t == "\u{1F514}")
+            .expect("the bell");
+        assert!(go < bell, "{order:?}");
+        // The client's row is the root's first child, and it keeps its words.
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, stand_in::Call::Push { child, .. } if *child == ORIGINAL)),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn on_the_button_row_with_nothing_to_show_the_row_is_left_alone() {
+        let (out, calls) = draw_on(
+            View::ComposerButtons,
+            stand_in::BUILDERS,
+            ChatBar::new(None, None, no_states()),
+        );
+        assert_eq!(out, ORIGINAL);
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn the_fallback_placement_counts_from_the_composers_bottom() {
+        let at = placement(false);
+        assert!(at.from_bottom && !at.from_left);
+        assert_eq!(placement(true).right, at.right - SLOT);
     }
 
     #[test]
