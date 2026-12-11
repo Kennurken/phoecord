@@ -146,22 +146,44 @@ pub enum ClientKind {
 }
 
 impl ClientKind {
-    /// Tells the clients apart by where the executable lives: Phoenix always installs into one
-    /// fixed folder, `%LOCALAPPDATA%\DiscordPhoenix\app\` (2.1.1), and no Electron client uses a
-    /// folder of that name. The match is on a whole path component, case-insensitive, with either
-    /// separator. `file_version` is not used to decide today (both clients carry one); it is taken
-    /// so a later rule can use it without changing callers.
+    /// Tells the clients apart by where the executable lives. Phoenix lives in one of two kinds
+    /// of folder, and no Electron client uses either name:
+    /// - PhoeCord's own install, `%LOCALAPPDATA%\DiscordPhoenix\app\` (2.1.1), and the builds
+    ///   kept beside it (`DiscordPhoenix\phoecord-builds\<version>`);
+    /// - Discord's early access inside ordinary Stable Discord,
+    ///   `%LOCALAPPDATA%\Discord\phoenix-<version>\` (2026-12-11), next to the Electron builds in
+    ///   `app-<version>`.
+    ///
+    /// The match is on a whole path component, case-insensitive, with either separator.
+    /// `file_version` is not used to decide today (both clients carry one); it is taken so a
+    /// later rule can use it without changing callers.
     pub fn of(exe_path: &str, file_version: Option<&str>) -> ClientKind {
         let _ = file_version;
-        let phoenix = exe_path
-            .split(['\\', '/'])
-            .any(|part| part.eq_ignore_ascii_case("DiscordPhoenix"));
+        let phoenix = exe_path.split(['\\', '/']).any(|part| {
+            part.eq_ignore_ascii_case("DiscordPhoenix") || is_early_access_dir(part)
+        });
         if phoenix {
             ClientKind::Phoenix
         } else {
             ClientKind::Electron
         }
     }
+}
+
+/// Whether a folder name is one Discord installs early-access Phoenix into: `phoenix-` and a
+/// dotted version (`phoenix-2.0.101321`). Discord's data folder beside it, plain `phoenix`, is
+/// not one.
+pub fn is_early_access_dir(name: &str) -> bool {
+    let Some(version) = name
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("phoenix-"))
+        .and_then(|_| name.get(8..))
+    else {
+        return false;
+    };
+    version
+        .split('.')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -262,12 +284,28 @@ mod tests {
             ClientKind::of("/home/a/.local/share/DiscordPhoenix/app/Discord", None),
             ClientKind::Phoenix
         );
+        // Early access inside ordinary Stable Discord (2026-12-11).
+        for early in [
+            r"C:\Users\a\AppData\Local\Discord\phoenix-2.0.101321\Discord.exe",
+            r"c:\users\a\appdata\local\discord\PHOENIX-2.0.101400\discord.exe",
+        ] {
+            assert_eq!(
+                ClientKind::of(early, Some("2.0.101321.0")),
+                ClientKind::Phoenix,
+                "{early}"
+            );
+        }
         for electron in [
             r"C:\Users\a\AppData\Local\Discord\app-1.0.9200\Discord.exe",
             r"C:\Users\a\AppData\Local\DiscordCanary\app-1.0.1364\DiscordCanary.exe",
             r"C:\Users\a\AppData\Local\DiscordPTB\app-1.0.1200\DiscordPTB.exe",
             // A component that only contains the name is not the Phoenix folder.
             r"C:\x\DiscordPhoenixBackup\Discord.exe",
+            // Discord's Phoenix data folder, and no version after `phoenix-`.
+            r"C:\Users\a\AppData\Local\Discord\phoenix\Discord.exe",
+            r"C:\Users\a\AppData\Local\Discord\phoenix-old\Discord.exe",
+            r"C:\Users\a\AppData\Local\Discord\phoenix-\Discord.exe",
+            r"C:\Users\a\AppData\Local\Discord\phoenix-2..1\Discord.exe",
             "",
         ] {
             assert_eq!(
