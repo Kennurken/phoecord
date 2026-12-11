@@ -363,10 +363,18 @@ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
         b"text-default",
     ];
 
+    // `ix.literal_bases`, not `ix.text` + an exact-range `ix.loaders`: the compiler can pack a
+    // token right after another literal's own start, so nothing loads the token's own address
+    // directly, only that earlier start's (the same packing `ix.literal` already allows for;
+    // seen live on Canary 2.0.101441, where none of `TOKENS` has a direct loader at all).
     let exact_loaders = |needle: &[u8]| -> Vec<usize> {
         let mut starts = Vec::new();
-        for hit in ix.text(needle) {
-            starts.extend(ix.loaders(hit..hit + 1).into_iter().map(|func| func.start));
+        for base in ix.literal_bases(needle) {
+            starts.extend(
+                ix.loaders(base..base + 1)
+                    .into_iter()
+                    .map(|func| func.start),
+            );
         }
         starts.sort_unstable();
         starts.dedup();

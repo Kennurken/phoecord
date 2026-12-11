@@ -91,7 +91,10 @@ const fn frame_reg(isa: Isa) -> Reg {
 
 /// Locates [`MessageHeader`].
 pub fn message_header(ix: &Index<'_>) -> Found<MessageHeader> {
-    let anchor = one("header-app-tag template", &ix.text(HEADER_APP_TAG))?;
+    // `ix.literal_bases`, not `ix.text`: the compiler can pack this template right after another
+    // literal's own start, so nothing loads its own address directly, only that earlier one's
+    // (seen live on Canary 2.0.101441, where `ix.text` alone finds a loader for neither).
+    let anchor = one("header-app-tag template", &ix.literal_bases(HEADER_APP_TAG))?;
     let builders = ix.flat_loaders(anchor..anchor + 1);
     if !(2..=MAX_HEADER_BUILDERS).contains(&builders.len()) {
         return Err(format!(
