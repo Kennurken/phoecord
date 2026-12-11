@@ -30,11 +30,22 @@
 //! from that slice by index, so the rows follow it. An exit stub in module assembly, with its own
 //! unwind info, carries the 16-byte return, which a Rust function cannot declare.
 //!
-//! # The pin
+//! # The pin, or the categories
 //!
 //! On the view-render wrap of `DmRowView` ([`crate::found::View::DmRow`]): a pinned DM's row gets
 //! a pin glyph pinned at its right. The row is pinned when a pinned channel id is among the
 //! words of its state ([`crate::ui::lists::DM_ROW_STATE`]); its element is at [`DM_ELEMENT`].
+//!
+//! With PinDMs' `categoryHeaders` on (the default), the glyph gives way to Vencord's sections:
+//! the first listed DM of each category gets the category's header above it
+//! ([`crate::ui::lists::dm_header`], [`Composed::above`]), and the DMs of a collapsed category are
+//! left out ([`Composed::hide`]: the row's root keeps no child, so it takes no height in a list
+//! that lays its rows out by their content). A click on a header (keys from [`DM_HEADER_KEYS`])
+//! collapses or opens the category, or opens its dialog: applied to the shared pins at once and
+//! sent to the plugin as the user-menu entry it stands for ([`route_headers`]), then the row is
+//! drawn again. **Not seen on a running Phoenix** (2.5.1): whether the DM list lays its rows out
+//! by their content (GPUI's `list`) or gives every row the first one's height (`uniform_list`)
+//! is not known; in the second case the setting turns the headers off.
 //!
 //! Each detour catches a panic and then leaves the client's own answer. Checked live on
 //! 0.1.0.2208 (in-process, test account): the rail's folders first from the first frame, "Pin
@@ -47,9 +58,19 @@ use crate::hooks::element::{Builders, Composed, Placement};
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::kit::{Node, Size, Tone};
-use crate::ui::lists::{DM_ROW_CHANNEL, DM_ROW_STATE, On, dm_mark};
-use phoecord_plugins::pin_dms::Pins;
+use crate::ui::lists::{
+    DM_ROW_CHANNEL, DM_ROW_STATE, KEY_EDIT, KEY_TOGGLE, On, dm_header, dm_mark, header_click,
+};
+use phoecord_plugins::pin_dms::{MENU_COLLAPSE, MENU_EDIT, MENU_EXPAND, Pins};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The click keys of PinDMs' category headers: a base of their own.
+pub const DM_HEADER_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (11 << 20);
+
+/// The entity whose render drew a pinned DM's row last, 0 before the first: what a header click
+/// asks to draw again.
+static DM_ROW: AtomicU64 = AtomicU64::new(0);
 
 /// Where the element sits in what `DmRowView`'s render leaves in `out`: `+0x40`, as for the
 /// member row (`hooks::member_row::MEMBER_ELEMENT`, live) and the root view. All three renders
@@ -82,12 +103,14 @@ pub fn pinned_row(mem: &dyn Memory, state: usize, pinned: &[u64]) -> Option<u64>
         .find(|id| *id != 0 && pinned.contains(id))
 }
 
-/// PinDMs' pin on a DM row.
+/// PinDMs' pin, or its category sections, on a DM row.
 pub struct DmPinHook<M> {
     memory: M,
     builders: Builders,
     pins: Arc<Pins>,
     on: On,
+    /// Draw the categories' headers and collapse them (PinDMs' `categoryHeaders`, at start).
+    headers: bool,
 }
 
 impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
@@ -95,13 +118,56 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
     /// `builders` must be the client's own functions (or stand-ins with their effects), and the
     /// hook's `after` may run only right after `DmRowView`'s render, on the thread that drew it,
     /// with the [`RenderCall`] of that render.
-    pub unsafe fn new(memory: M, builders: Builders, pins: Arc<Pins>, on: On) -> Self {
+    pub unsafe fn new(
+        memory: M,
+        builders: Builders,
+        pins: Arc<Pins>,
+        on: On,
+        headers: bool,
+    ) -> Self {
         DmPinHook {
             memory,
             builders,
             pins,
             on,
+            headers,
         }
+    }
+
+    /// The category's header above the row, the row left out when its category is collapsed.
+    fn section(&self, call: &RenderCall, channel: u64) {
+        let Some(row) = self.pins.row(channel) else {
+            return;
+        };
+        if row.header.is_none() && !row.hidden {
+            return;
+        }
+        if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+            DM_ROW.store(entity, Ordering::Release);
+        }
+        let kit = KitDraw {
+            builders: &self.builders,
+            key_base: DM_HEADER_KEYS,
+        };
+        let header = row.header.as_ref().and_then(|h| {
+            // SAFETY: what `new` requires of the builders and of when this runs.
+            unsafe { kit.draw(&dm_header(row.index, h)) }
+        });
+        // A header that could not be drawn keeps its DMs shown: nothing is hidden without one.
+        if row.header.is_some() && header.is_none() {
+            return;
+        }
+        let above: Vec<_> = header.into_iter().collect();
+        let composed = Composed {
+            above: &above,
+            hide: row.hidden,
+            ..Composed::default()
+        };
+        let Some(out) = call.out.checked_add(DM_ELEMENT) else {
+            return;
+        };
+        // SAFETY: as above. A refusal leaves the row as the client drew it.
+        let _ = unsafe { self.builders.compose(&self.memory, out, &composed) };
     }
 }
 
@@ -111,6 +177,9 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
         let Some(channel) = pinned_row(&self.memory, call.state, &pinned) else {
             return;
         };
+        if self.headers && self.on.pin_dms {
+            return self.section(call, channel);
+        }
         let Some(glyph) = dm_mark(channel, &pinned, self.on) else {
             return;
         };
@@ -137,7 +206,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
     }
 }
 
-/// Registers the pin on [`View::DmRow`].
+/// Registers the pin, or the category sections, on [`View::DmRow`].
 ///
 /// # Safety
 /// As [`DmPinHook::new`].
@@ -147,10 +216,48 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
     builders: Builders,
     pins: Arc<Pins>,
     on: On,
+    headers: bool,
 ) {
     // SAFETY: forwarded from the caller's contract.
-    let hook = unsafe { DmPinHook::new(memory, builders, pins, on) };
+    let hook = unsafe { DmPinHook::new(memory, builders, pins, on, headers) };
     hooks.add(View::DmRow, hook);
+}
+
+/// What a click on a category's header does: the user-menu entry it stands for and the channel
+/// it names (the category's first listed DM); `None` for a category that is gone or empty.
+pub fn header_action(pins: &Pins, key: usize) -> Option<(&'static str, u64)> {
+    let (index, action) = header_click(key);
+    let channel = pins.header_channel(index)?;
+    let collapsed = pins.categories().get(index)?.collapsed;
+    match action {
+        KEY_TOGGLE if collapsed => Some((MENU_EXPAND, channel)),
+        KEY_TOGGLE => Some((MENU_COLLAPSE, channel)),
+        KEY_EDIT => Some((MENU_EDIT, channel)),
+        _ => None,
+    }
+}
+
+/// Routes the headers' clicks: each is applied to `pins` at once (collapse, open) and handed to
+/// `send(entry, channel)`, which delivers it to the plugin as that user-menu entry of that
+/// channel (on a thread of its own: never the UI thread); then the DM rows are drawn again.
+/// `false` when the route could not be made.
+pub fn route_headers(
+    pins: Arc<Pins>,
+    send: impl Fn(&'static str, u64) + Send + Sync + 'static,
+) -> bool {
+    crate::hooks::click::route(DM_HEADER_KEYS, move |key, app| {
+        let Some((entry, channel)) = header_action(&pins, key) else {
+            return;
+        };
+        pins.click_now(entry, 0, None, Some(channel));
+        send(entry, channel);
+        let entity = DM_ROW.load(Ordering::Acquire);
+        if entity != 0 {
+            // SAFETY: a click handler runs on the client's UI thread with its own app, outside a
+            // draw; the id is one the client gave a render.
+            unsafe { crate::hooks::frames::notify(app, entity) };
+        }
+    })
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -457,7 +564,12 @@ mod install {
             let mut cache = DM_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
             let cache = cache.get_or_insert_with(DmCache::default);
             let pinned = pins.pinned();
-            if let Some(out) = cache.answer(ids, pins.version(), |ids| dm_order(ids, &pinned, on)) {
+            let reorder = |ids: &[u64]| {
+                // Which pinned DMs the list holds: a category's header goes above the first.
+                pins.note_listed(ids);
+                dm_order(ids, &pinned, on)
+            };
+            if let Some(out) = cache.answer(ids, pins.version(), reorder) {
                 // SAFETY: as above. The copy has the same ids and lives in the cache.
                 unsafe { *pair = [out.as_ptr() as usize, out.len()] };
             }
@@ -539,7 +651,7 @@ mod tests {
         }
     }
 
-    /// Pins channel 30 through the plugin, as a click in the menu does.
+    /// Pins channel 30 through the plugin into a new category, as a click in the menu does.
     fn pins() -> Arc<Pins> {
         use phoecord_core::{Event, Plugin, UiEvent};
         let pins = Arc::new(Pins::default());
@@ -548,7 +660,7 @@ mod tests {
         plugin.on_event(
             &mut host,
             Event::Ui(UiEvent::UserMenuAction {
-                entry: "pin_dm",
+                entry: "pin_dm_new",
                 user_id: 1,
                 guild_id: None,
                 channel_id: Some(30),
@@ -583,6 +695,10 @@ mod tests {
     }
 
     fn run(on: On, channel: u64) -> ([u64; 4], Vec<String>) {
+        run_with(on, channel, false, pins())
+    }
+
+    fn run_with(on: On, channel: u64, headers: bool, pins: Arc<Pins>) -> ([u64; 4], Vec<String>) {
         let mut out = [0u64; WORDS + 4];
         out[WORDS..].copy_from_slice(&ORIGINAL);
         let at = (&raw mut out) as usize;
@@ -593,7 +709,7 @@ mod tests {
         }
         stand_in::take();
         // SAFETY: the stand-in builders over buffers of this test.
-        let hook = unsafe { DmPinHook::new(words, stand_in::BUILDERS, pins(), on) };
+        let hook = unsafe { DmPinHook::new(words, stand_in::BUILDERS, pins, on, headers) };
         hook.after(&RenderCall {
             view: View::DmRow,
             out: at,
@@ -627,6 +743,7 @@ mod tests {
                 stand_in::BUILDERS,
                 pins(),
                 PINS,
+                true,
             )
         };
         assert_eq!(hooks.views(), [View::DmRow]);
@@ -646,6 +763,33 @@ mod tests {
             assert_eq!(out, ORIGINAL);
             assert!(glyphs.is_empty());
         }
+    }
+
+    #[test]
+    fn a_categorys_first_dm_gets_its_header_and_a_collapsed_ones_rows_go() {
+        let pins = pins();
+        pins.click_now("pin_dm_to_0", 0, None, Some(31));
+        let (out, texts) = run_with(PINS, 30, true, pins.clone());
+        assert_ne!(out, ORIGINAL, "the row was composed");
+        // The test host answers a string with its key.
+        assert_eq!(texts, ["pin-dms-category-name", "\u{25be}", "\u{270e}"]);
+        // The second DM of the category: no header, nothing to do while it is open.
+        let (out, texts) = run_with(PINS, 31, true, pins.clone());
+        assert_eq!((out, texts.len()), (ORIGINAL, 0));
+        // A click on the header collapses it: the first row keeps the header, the second goes.
+        assert_eq!(header_action(&pins, KEY_TOGGLE), Some((MENU_COLLAPSE, 30)));
+        assert_eq!(header_action(&pins, KEY_EDIT), Some((MENU_EDIT, 30)));
+        assert!(pins.click_now(MENU_COLLAPSE, 0, None, Some(30)));
+        assert_eq!(header_action(&pins, KEY_TOGGLE), Some((MENU_EXPAND, 30)));
+        let (_, texts) = run_with(PINS, 30, true, pins.clone());
+        assert_eq!(texts[1], "\u{25b8}");
+        let (out, texts) = run_with(PINS, 31, true, pins.clone());
+        assert_ne!(out, ORIGINAL, "left out");
+        assert!(texts.is_empty());
+        assert_eq!(
+            header_action(&pins, 2 * crate::ui::lists::HEADER_KEYS),
+            None
+        );
     }
 
     /// 2.4.25: an order the early install turned on stays on only once the worker confirmed it.

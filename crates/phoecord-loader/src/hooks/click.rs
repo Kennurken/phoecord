@@ -383,6 +383,7 @@ mod tests {
         bases.extend([
             ("chat bar", crate::hooks::chat_bar::CHAT_BAR_KEYS),
             ("server list", crate::hooks::server_list::RAIL_KEYS),
+            ("dm headers", crate::hooks::lists::DM_HEADER_KEYS),
         ]);
         for (i, (a, base)) in bases.iter().enumerate() {
             assert!(*base >= ROUTED_KEYS, "{a}");

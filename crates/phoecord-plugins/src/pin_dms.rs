@@ -56,7 +56,7 @@ const MENU_NEW: &str = "pin_dm_new";
 /// "Pin DMs › <name>": this prefix and the category's index.
 const MENU_TO: &str = "pin_dm_to_";
 const MENU_UNPIN: &str = "unpin_dm";
-const MENU_EDIT: &str = "edit_category";
+pub const MENU_EDIT: &str = "edit_category";
 /// A click on a category's header in the DM list: collapse it. Never shown in a menu.
 pub const MENU_COLLAPSE: &str = "collapse_category";
 /// A click on a collapsed category's header: open it. Never shown in a menu.
