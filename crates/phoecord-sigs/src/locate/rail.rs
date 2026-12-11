@@ -143,9 +143,9 @@ pub fn open_server(ix: &Index<'_>) -> Found<OpenServer> {
     let mut fields = words
         .iter()
         .filter(|&&(load, tag, field)| {
-            let beside = words.iter().any(|&(other, _, offset)| {
-                offset == field + 8 && other.abs_diff(load) <= ID_REACH
-            });
+            let beside = words
+                .iter()
+                .any(|&(other, _, offset)| offset == field + 8 && other.abs_diff(load) <= ID_REACH);
             beside && compared_to_one(&steps[load + 1..], tag)
         })
         .map(|&(_, _, field)| field)
@@ -153,9 +153,6 @@ pub fn open_server(ix: &Index<'_>) -> Found<OpenServer> {
     fields.sort_unstable();
     fields.dedup();
     let field = one("the open server's field in the server list", &fields)?;
-    if std::env::var_os("PHOECORD_DEBUG_OPEN").is_some() {
-        eprintln!("DEBUG open server field {field:#x}");
-    }
     Ok(OpenServer { item, field })
 }
 

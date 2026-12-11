@@ -164,8 +164,16 @@ mod install {
 
     /// The entry function: `(out, &Rail, index, a3, a4, a5, a6, a7) -> out`, as the server list's
     /// own detour passes it on.
-    type EntryFn =
-        unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize, usize, usize) -> usize;
+    type EntryFn = unsafe extern "C-unwind" fn(
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+    ) -> usize;
 
     static ENTRY: AtomicUsize = AtomicUsize::new(0);
 
@@ -255,10 +263,7 @@ mod tests {
             Seen::Unreadable(Some(2))
         );
         assert_eq!(read(&rail(1, 7), RAIL, FIELD), Seen::Unreadable(Some(1)));
-        assert_eq!(
-            read(&Words::default(), RAIL, FIELD),
-            Seen::Unreadable(None)
-        );
+        assert_eq!(read(&Words::default(), RAIL, FIELD), Seen::Unreadable(None));
     }
 
     #[test]
