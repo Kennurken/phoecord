@@ -26,7 +26,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - PhoeCord's sections in a profile (connections, badges, platform indicators, picture buttons, rows) read on a light Nitro profile theme: their colours are picked by contrast (WCAG 4.5:1 for text, 3:1 for icons and dots) against the profile's `theme_colors`, dark text on a light theme and light on a dark one, and the white connection icons get a dark backing on a light theme. A profile with no theme looks as before.
-- OnePingPerDM: the second and later messages of an unread DM no longer show Discord's "silent message" bell. The quiet flag is still set for the notification, then the client gets a `MESSAGE_UPDATE` of that message with the flags Discord sent.
+- OnePingPerDM: every message of an unread DM pinged again after the bell fix. The quiet flag now stays on while the DM is unread (no update right after the message, which made Phoenix notify); once you read the DM (open it, another session reads it, or you write in it) the client gets each message's original flags back, so the "silent message" bell goes. The plugin logs a line per quieted message and per restore.
 - Right-clicking a message no longer shows PhoeCord's entries for a moment and then takes some away: "Download voice message", MessageLogger's history entries and "Voice Tools" are decided on the first frame. The proxy now pushes the data (which messages are voice, which MessageLogger kept, which channels are text) to the loader ahead of time, and an entry it cannot decide yet is left out instead of drawn and removed. Tested on stand-ins; the live check is in the PR.
 
 ### Fixed

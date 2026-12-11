@@ -13,11 +13,13 @@
 //! or you write in it), and
 //! gives each further message of such a DM Discord's `SUPPRESS_NOTIFICATIONS` flag (`@silent`),
 //! so the client neither plays the sound nor shows the notification for it. Phoenix draws a bell
-//! for that flag, though, and the message was not sent `@silent`; so right after the quiet
-//! `MESSAGE_CREATE` the plugin gives the client a `MESSAGE_UPDATE` of the same message with its
-//! original flags (the notification was decided on the create; an update never notifies), and
-//! the bell goes. Only the client's copy changes; nothing is sent to Discord, and the real
-//! `MESSAGE_UPDATE`s and REST history are Discord's own, without the forced flag. Unlike Vencord, the mobile push of a quiet message
+//! for that flag, though, and the message was not sent `@silent`. Quiet first, bell second: the
+//! plugin keeps the forced flag while the DM is unread (a restoring `MESSAGE_UPDATE` right after
+//! the create made Phoenix ping again), and only once the DM is read (the client acks it, a
+//! `MESSAGE_ACK` comes, or you write in it) gives the client one `MESSAGE_UPDATE` per quiet
+//! message with its original flags, so nothing can notify and the bell goes. Only the client's
+//! copy changes; nothing is sent to Discord, and the real `MESSAGE_UPDATE`s and REST history are
+//! Discord's own, without the forced flag. Unlike Vencord, the mobile push of a quiet message
 //! is Discord's, not the client's, so it is not affected.
 
 use crate::state::{dispatch_data, dispatch_data_mut, is_one_of};
@@ -39,7 +41,12 @@ struct Track {
     types: HashMap<u64, i64>,
     /// DMs that have unread messages.
     unread: HashSet<u64>,
+    /// Per DM, the quiet messages as Discord sent them, to put back once the DM is read.
+    pending: HashMap<u64, Vec<Val>>,
 }
+
+/// The most quiet messages kept per DM (the oldest bells stay beyond it).
+const PENDING_CAP: usize = 200;
 
 /// The channel's type from the message (`channel_type`, sent with `MESSAGE_CREATE`), else as kept.
 fn channel_type(message: &Val, kept: &HashMap<u64, i64>, channel: u64) -> Option<i64> {
@@ -93,10 +100,10 @@ fn read_states(ready: &Val) -> &[Val] {
 }
 
 /// The client-only `MESSAGE_UPDATE` that puts the message back as Discord sent it.
-fn restore_flags(frame: &Val, original: Val) -> Val {
+fn restore_flags(original: Val) -> Val {
     let mut p = Val::map();
     p.set("op", Val::Int(0));
-    p.set("s", frame.get("s").cloned().unwrap_or(Val::Null));
+    p.set("s", Val::Null);
     p.set("t", Val::Str("MESSAGE_UPDATE".into()));
     p.set("d", original);
     p
@@ -151,8 +158,25 @@ impl OnePingPerDm {
         }
     }
 
-    /// A new message: when it is made quiet, the message as it was before (original flags).
-    fn message(&self, host: &dyn Host, message: &mut Val) -> Option<Val> {
+    /// The DM is read: the client gets the original flags of its quiet messages back.
+    fn flush(&self, host: &mut dyn Host, channel: u64) {
+        let originals = {
+            let mut t = self.track();
+            t.unread.remove(&channel);
+            t.pending.remove(&channel)
+        };
+        let Some(originals) = originals else { return };
+        host.log(&format!(
+            "{PLUGIN_ID}: read {channel}, restoring {} messages",
+            originals.len()
+        ));
+        for original in originals {
+            host.emit_dispatch(restore_flags(original));
+        }
+    }
+
+    /// A new message; `Some` when it was made quiet (its original is kept for the restore).
+    fn message(&self, host: &mut dyn Host, message: &mut Val) -> Option<()> {
         let channel = message.id_at(&["channel_id"])?;
         if message.get("guild_id").is_some() {
             return None;
@@ -166,7 +190,8 @@ impl OnePingPerDm {
         t.types.insert(channel, kind);
         if me.is_some() && message.id_at(&["author", "id"]) == me {
             // Sending a message reads the channel.
-            t.unread.remove(&channel);
+            drop(t);
+            self.flush(host, channel);
             return None;
         }
         let first = t.unread.insert(channel);
@@ -192,7 +217,15 @@ impl OnePingPerDm {
         }
         let original = message.clone();
         message.set("flags", Val::Int(flags | SUPPRESS_NOTIFICATIONS));
-        Some(original)
+        let id = message.id_at(&["id"]).unwrap_or(0);
+        host.log(&format!("{PLUGIN_ID}: quiet {channel} {id}"));
+        let mut t = self.track();
+        let list = t.pending.entry(channel).or_default();
+        if list.len() >= PENDING_CAP {
+            list.remove(0);
+        }
+        list.push(original);
+        Some(())
     }
 }
 
@@ -229,15 +262,11 @@ impl Plugin for OnePingPerDm {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        let (name, payload, extra) = match event {
-            Event::Dispatch {
-                name,
-                payload,
-                extra,
-            } => (name, payload, extra),
+        let (name, payload) = match event {
+            Event::Dispatch { name, payload, .. } => (name, payload),
             Event::RestRequest { method, route, .. } => {
                 if let Some(c) = acked_channel(method, route) {
-                    self.track().unread.remove(&c);
+                    self.flush(host, c);
                 }
                 return Verdict::Pass;
             }
@@ -246,14 +275,13 @@ impl Plugin for OnePingPerDm {
         match name {
             "READY" => self.ready(dispatch_data(payload)),
             "MESSAGE_CREATE" => {
-                if let Some(original) = self.message(host, dispatch_data_mut(payload)) {
-                    extra.push(restore_flags(payload, original));
+                if self.message(host, dispatch_data_mut(payload)).is_some() {
                     return Verdict::Changed;
                 }
             }
             "MESSAGE_ACK" => {
                 if let Some(c) = dispatch_data(payload).id_at(&["channel_id"]) {
-                    self.track().unread.remove(&c);
+                    self.flush(host, c);
                 }
             }
             "CHANNEL_CREATE" => {
@@ -270,6 +298,7 @@ impl Plugin for OnePingPerDm {
                     let mut t = self.track();
                     t.types.remove(&id);
                     t.unread.remove(&id);
+                    t.pending.remove(&id);
                 }
             }
             _ => {}
@@ -375,26 +404,64 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_message_is_followed_by_an_update_with_its_original_flags() {
+    fn quiet_messages_keep_the_flag_until_the_dm_is_read_then_get_their_originals() {
         let p = OnePingPerDm::new();
         let mut h = host();
         let (_, _, extra) = dispatch_x(&p, &mut h, "MESSAGE_CREATE", &message(10, 5, DM, FRIEND));
         assert!(extra.is_empty());
-        let (v, second, extra) =
-            dispatch_x(&p, &mut h, "MESSAGE_CREATE", &message(11, 5, DM, FRIEND));
-        assert_eq!(v, Verdict::Changed);
-        assert!(quiet(&second));
-        assert_eq!(extra.len(), 1);
-        let up = &extra[0];
-        assert_eq!(up.at(&["t"]).and_then(Val::as_str), Some("MESSAGE_UPDATE"));
-        assert_eq!(up.id_at(&["d", "id"]), Some(11));
-        assert_eq!(up.at(&["d", "flags"]).and_then(Val::as_i64), Some(0));
-        // A message the sender sent @silent keeps its flag and gets no update.
+        for id in [11, 12] {
+            let (v, m, extra) =
+                dispatch_x(&p, &mut h, "MESSAGE_CREATE", &message(id, 5, DM, FRIEND));
+            assert_eq!(v, Verdict::Changed);
+            assert!(quiet(&m));
+            // No update while unread: that is what made Phoenix ping.
+            assert!(extra.is_empty());
+        }
+        assert!(h.dispatched.is_empty());
+        assert!(h.logs.iter().any(|l| l == "one_ping_per_dm: quiet 5 11"));
+        // The client reads the DM: one update per quiet message, original flags.
+        ack(&p, &mut h, "/channels/5/messages/12/ack");
+        assert_eq!(h.dispatched.len(), 2);
+        for (up, id) in h.dispatched.iter().zip([11, 12]) {
+            assert_eq!(up.at(&["t"]).and_then(Val::as_str), Some("MESSAGE_UPDATE"));
+            assert_eq!(up.id_at(&["d", "id"]), Some(id));
+            assert_eq!(up.at(&["d", "flags"]).and_then(Val::as_i64), Some(0));
+        }
+        // Nothing is restored twice.
+        ack(&p, &mut h, "/channels/5/messages/12/ack");
+        assert_eq!(h.dispatched.len(), 2);
+        // A message the sender sent @silent keeps its flag and is not tracked.
         let silent =
-            r#"{"id":"12","channel_id":"5","channel_type":1,"author":{"id":"2"},"flags":4096}"#;
-        let (v, _, extra) = dispatch_x(&p, &mut h, "MESSAGE_CREATE", silent);
+            r#"{"id":"13","channel_id":"5","channel_type":1,"author":{"id":"2"},"flags":0}"#;
+        dispatch(&p, &mut h, "MESSAGE_CREATE", silent);
+        let silent =
+            r#"{"id":"14","channel_id":"5","channel_type":1,"author":{"id":"2"},"flags":4096}"#;
+        let (v, _, _) = dispatch_x(&p, &mut h, "MESSAGE_CREATE", silent);
         assert_eq!(v, Verdict::Pass);
-        assert!(extra.is_empty());
+        ack(&p, &mut h, "/channels/5/messages/14/ack");
+        assert_eq!(h.dispatched.len(), 2);
+    }
+
+    #[test]
+    fn a_message_ack_or_writing_in_the_dm_restores_too() {
+        let p = OnePingPerDm::new();
+        let mut h = host();
+        for id in [10, 11, 12] {
+            dispatch(&p, &mut h, "MESSAGE_CREATE", &message(id, 5, DM, FRIEND));
+        }
+        dispatch(
+            &p,
+            &mut h,
+            "MESSAGE_ACK",
+            r#"{"channel_id":"5","message_id":"12"}"#,
+        );
+        assert_eq!(h.dispatched.len(), 2);
+        for id in [20, 21] {
+            dispatch(&p, &mut h, "MESSAGE_CREATE", &message(id, 5, DM, FRIEND));
+        }
+        dispatch(&p, &mut h, "MESSAGE_CREATE", &message(22, 5, DM, ME));
+        assert_eq!(h.dispatched.len(), 3);
+        assert!(h.logs.iter().any(|l| l.contains("restoring 1 messages")));
     }
 
     #[test]
