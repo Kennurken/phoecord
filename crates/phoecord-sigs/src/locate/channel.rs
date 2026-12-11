@@ -25,6 +25,8 @@ const TOOLBAR_MEMBERS_ID: &[u8] = b"tb-members";
 /// The most bytes the width getter and the two small functions calling it
 /// take. The getter's third caller, which saves the width, takes 160 or more.
 const SMALL: usize = 0x60;
+/// The most bytes a width getter takes with the state read inlined into it.
+const INLINE_READ: usize = 0xc0;
 /// How far past the call answering whether an overlay covers the workspace
 /// `Workspace::render` loads the resize handle's id, or calls the helper that
 /// does.
@@ -92,8 +94,18 @@ pub fn channel_sidebar(ix: &Index<'_>) -> Found<ChannelSidebar> {
          func.size() <= SMALL
             && matches!(flat_calls(func)[..], [(_, read)] if reads.iter().any(|it| it.start == read))
             && straight(func)
+            && has_small_caller(func)
       })
       .collect::<Vec<_>>();
+    if widths.is_empty() {
+        // The read inlined into the getter: the function naming the type is
+        // the getter itself, a little over the size of the stub it replaces.
+        widths = named
+            .iter()
+            .filter(|func| func.size() <= INLINE_READ && has_small_caller(func))
+            .copied()
+            .collect();
+    }
     widths.sort_unstable_by_key(|func| func.start);
     widths.dedup_by_key(|func| func.start);
     let width = one("sidebar width getter", &widths)?;
@@ -139,6 +151,13 @@ pub fn channel_sidebar(ix: &Index<'_>) -> Found<ChannelSidebar> {
     })
 }
 
+/// Whether a small function calls `func`: the width getter's callers are the
+/// column and the publish, and a getter nobody small calls is something else
+/// reading the same state.
+fn has_small_caller(func: &Func<'_>) -> bool {
+    func.callers().iter().any(|caller| caller.size() <= SMALL)
+}
+
 /// Whether `func` runs to its one `ret` without branching, as the width
 /// getter does. A sibling reading the same state branches on its variant.
 fn straight(func: &Func<'_>) -> bool {
@@ -149,22 +168,27 @@ fn straight(func: &Func<'_>) -> bool {
             .any(|step| matches!(step.op, Op::Branch(_) | Op::Jump(_)))
 }
 
-/// Whether `func`'s first call past `width` gets a stack slot in `arg`.
+/// Whether a call in `func` past `width` gets a stack slot in `arg` (the third
+/// argument) or, once something else is called after the width, in any
+/// argument register: later builds call a helper with the `&App` first.
 fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg) -> bool {
     let steps = func.flat_steps();
     let mut past_width = false;
-    let mut passes = None;
+    let mut passes = false;
     flow::walk(ix.isa, &steps, |_, step, regs| {
         let Op::Call(callee) = step.op else {
             return;
         };
         if callee == width {
             past_width = true;
-        } else if past_width && passes.is_none() {
-            passes = Some(matches!(regs[usize::from(arg)], Val::Stack(_)));
+        } else if past_width {
+            passes |= matches!(regs[usize::from(arg)], Val::Stack(_))
+                || (0..4)
+                    .filter_map(|n| ix.isa.arg(n))
+                    .any(|reg| matches!(regs[usize::from(reg)], Val::Stack(_)));
         }
     });
-    passes == Some(true)
+    passes
 }
 
 /// The call after `publish`'s in `Workspace::render`, the function loading the
@@ -172,11 +196,18 @@ fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg) -> bool
 /// `sidebar_resize` helper that `Workspace::render` alone calls there), and
 /// its site.
 fn covered(ix: &Index<'_>, publish: usize) -> Found<HandleGate> {
+    // Later builds inline `publish` into the render, so its last call, the
+    // hand-off to the other views, stands for it there.
+    let handoff = ix.func(publish)?.calls().last().copied();
+    let publishes_in = |func: &Func<'_>| {
+        let calls = func.calls();
+        calls.contains(&publish) || handoff.is_some_and(|last| calls.contains(&last))
+    };
     let (mut load, id) = exact_load(ix, SIDEBAR_HANDLE_ID)?;
     let mut render = ix
         .function(load)
         .ok_or_else(|| format!("the sidebar handle id load at {load:#x} is in no function"))?;
-    if !render.calls().contains(&publish)
+    if !publishes_in(&render)
         && let [site] = ix.call_sites(render.start)[..]
     {
         load = site;
@@ -195,6 +226,10 @@ fn covered(ix: &Index<'_>, publish: usize) -> Found<HandleGate> {
     let after = calls
         .iter()
         .position(|&(_, callee)| callee == publish)
+        .or_else(|| {
+            let last = handoff?;
+            calls.iter().position(|&(_, callee)| callee == last)
+        })
         .ok_or_else(|| format!("{render:?} loads the sidebar handle id but never publishes"))?;
     if let Some(patch) = field_gate(ix, &steps, calls[after].0) {
         return patch.map(HandleGate::Field);
