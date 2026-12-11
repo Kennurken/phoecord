@@ -137,6 +137,9 @@ pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
             report.removed.push(Step::File { path });
         }
     }
+    for path in crate::early_access::remove_markers(&env.data_dir) {
+        report.removed.push(Step::File { path });
+    }
     let had_log = log.path().exists();
     for (i, entry) in entries.iter().enumerate().rev() {
         // The log lives in the data folder: once nothing but folders and the log are left to undo,

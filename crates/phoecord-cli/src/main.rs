@@ -623,7 +623,7 @@ async fn run(
     let cfg = Config::load_or_init(&paths.config)?;
     // Early-access Phoenix (ordinary Discord's own): PhoeCord's loader into its newest build,
     // PhoeCord's own Phoenix install into `clients` once.
-    let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
+    let cfg = early_access::startup(&paths, &cfg, l10n, launch.is_some()).unwrap_or(cfg);
     if launch.is_none() {
         // Discord updates Phoenix into a new folder while it runs: follow it from here.
         early_access::watch(
@@ -1349,7 +1349,7 @@ fn setup(
         Outcome::NotRequested => {}
     }
     // Early-access Phoenix: the loader goes beside it now, and `run` keeps it there.
-    early_access::startup(paths, &cfg, l10n);
+    early_access::startup(paths, &cfg, l10n, true);
     if clients
         .iter()
         .any(phoecord_installer::discover::is_early_access)

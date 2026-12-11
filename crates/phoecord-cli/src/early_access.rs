@@ -23,8 +23,15 @@ fn local_app_data() -> Option<PathBuf> {
 
 /// Once per start of `run` or `launch` (Windows): moves PhoeCord's own Phoenix install into
 /// `clients` the first time (saving the config), and turns the loader on for the early-access
-/// Phoenix of a PC where PhoeCord is set up. Returns the config to go on with when it changed.
-pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<Config> {
+/// Phoenix of a PC where PhoeCord is set up. With `place_now` (`launch`, `setup`) the loader is
+/// placed before this returns; `run` leaves it to [`watch`], so the check of a new build (seconds,
+/// once) does not hold up the proxy. Returns the config to go on with when it changed.
+pub(crate) fn startup(
+    paths: &Paths,
+    cfg: &Config,
+    l10n: &Localizer,
+    place_now: bool,
+) -> Option<Config> {
     if !cfg!(windows) {
         return None;
     }
@@ -65,7 +72,9 @@ pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<C
             retire_shortcuts(&env, cfg);
         }
     }
-    place(paths, cfg, l10n);
+    if place_now {
+        place(paths, cfg, l10n);
+    }
     changed
 }
 
@@ -151,8 +160,8 @@ pub(crate) fn notice_text(l10n: &Localizer, notice: &Notice) -> (String, String)
     )
 }
 
-/// `run`: looks again every [`EVERY`] on a thread of its own, with the config read fresh each
-/// time (a changed `[phoenix]` setting changes what the loader does there).
+/// `run`: places the loader now and again every [`EVERY`] on a thread of its own, with the config
+/// read fresh each time (a changed `[phoenix]` setting changes what the loader does there).
 pub(crate) fn watch(paths: Paths, lang: String) {
     if !cfg!(windows) {
         return;
@@ -162,10 +171,10 @@ pub(crate) fn watch(paths: Paths, lang: String) {
         .spawn(move || {
             let l10n = Localizer::new(&lang);
             loop {
-                std::thread::sleep(EVERY);
                 if let Ok(cfg) = Config::load(&paths.config) {
                     place(&paths, &cfg, &l10n);
                 }
+                std::thread::sleep(EVERY);
             }
         });
 }

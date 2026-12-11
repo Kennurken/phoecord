@@ -36,6 +36,8 @@ pub const CHANNEL: &str = "phoenix-early-access";
 const ADOPTED: &str = "phoenix-install-adopted";
 /// In PhoeCord's data folder: the early-access versions PhoeCord has seen, one per line.
 const SEEN: &str = "phoenix-early-access-seen";
+/// In PhoeCord's data folder: what [`retire_shortcuts`] last did (`removed`, `client=<path>`).
+const SHORTCUTS: &str = "phoenix-shortcuts-retired";
 
 /// Whether the user turned the loader on for early-access Phoenix in `discord_dir`.
 pub fn wanted(entries: &[Entry]) -> Option<PathBuf> {
@@ -235,6 +237,16 @@ pub fn remove_all(discord_dir: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     removed
 }
 
+/// Removes the small marker files this module keeps in PhoeCord's data folder (uninstall; never
+/// logged, PhoeCord's by definition). Returns those that were there.
+pub fn remove_markers(data_dir: &Path) -> Vec<PathBuf> {
+    [ADOPTED, SEEN, SHORTCUTS]
+        .iter()
+        .map(|n| data_dir.join(n))
+        .filter(|p| std::fs::remove_file(p).is_ok())
+        .collect()
+}
+
 /// Adds PhoeCord's own Phoenix (`%LOCALAPPDATA%\DiscordPhoenix\app`, discovered by default up to
 /// 0.10.x) to `clients` once, so a PC that used it keeps it after the update: launches, its
 /// kept builds and data, the shortcut. `true` when `clients` changed (the caller saves the
@@ -298,6 +310,15 @@ pub fn retire_shortcuts(
     if env.os != Os::Windows {
         return Ok(Vec::new());
     }
+    // Done once per state: a shortcut is not rewritten (a PowerShell start) on every start.
+    let marker = env.data_dir.join(SHORTCUTS);
+    let state = match phoecord_install {
+        Some(app) => format!("client={}", app.display()),
+        None => "removed".to_string(),
+    };
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(state.as_str()) {
+        return Ok(Vec::new());
+    }
     let log = InstallLog::in_dir(&env.data_dir);
     let entries = log.read()?;
     let name = crate::shortcut::name(crate::Channel::Phoenix);
@@ -326,6 +347,7 @@ pub fn retire_shortcuts(
         }
         changed.push(file);
     }
+    let _ = std::fs::write(&marker, &state);
     Ok(changed)
 }
 
@@ -526,6 +548,14 @@ mod tests {
             "{:?}",
             sys.calls()
         );
+        // Once per state: the next start rewrites nothing.
+        let calls = sys.calls().len();
+        assert!(
+            retire_shortcuts(&e, &sys, Some(&desktop), Some(&app))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(sys.calls().len(), calls);
         let gone = retire_shortcuts(&e, &sys, Some(&desktop), None).unwrap();
         assert_eq!(gone.len(), 2);
         assert!(!start.exists() && !on_desktop.exists());
