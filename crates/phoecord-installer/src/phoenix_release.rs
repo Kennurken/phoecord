@@ -731,12 +731,8 @@ mod tests {
         let local = t.path().join("local");
         let app = crate::discover::phoenix_app_dir(&local);
         let data = t.path().join("data");
-        let find = || {
-            crate::discover::discover_in(&crate::discover::Roots {
-                local_app_data: Some(local.clone()),
-                ..Default::default()
-            })
-        };
+        // PhoeCord's install is one of the user's `clients` (`early_access::list_phoecord_install`).
+        let find = || crate::discover::merge(Vec::new(), std::slice::from_ref(&app));
         assert!(find().is_empty());
         let mut http = Fake::new();
         let good = http.sha256.clone();

@@ -130,6 +130,13 @@ pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
             path: env.data_dir.join(crate::phoenix::CACHE_FILE),
         });
     }
+    // The loader in early-access Phoenix: every `Discord\phoenix-*` folder, also those Discord
+    // made after the log's last copy (the logged ones are undone below as well).
+    if let Some(discord_dir) = crate::early_access::wanted(&entries) {
+        for path in crate::early_access::remove_all(&discord_dir, &entries) {
+            report.removed.push(Step::File { path });
+        }
+    }
     let had_log = log.path().exists();
     for (i, entry) in entries.iter().enumerate().rev() {
         // The log lives in the data folder: once nothing but folders and the log are left to undo,
