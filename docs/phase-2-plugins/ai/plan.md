@@ -343,3 +343,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 ### P.82. UserVoiceShow (owner: buslan; v1.0)
 
 **Left:** the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27). **Where:** DM list, profile popout. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
+
+### P.83. PictureInPicture (owner: jinjer; 1.x)
+
+**Left:** the button on the client's own video and the hand-over of its playback (`VideoPlayer`'s pause and seek); moved from 2.3.18 so it does not hold v1.0 (ruling 2026-12-11). Its RE needs buslan's probes on Stable 2.0.101321 (jinjer has only macOS): the viewer offsets and probe v9 (`phoecord-recon` #14). **Where:** media viewer, video. **From:** 2.3.18.
