@@ -651,10 +651,7 @@ impl SilentDelete {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("SilentDelete".into());
-                m.menu = vec![
-                    MenuEntry::new(MENU_DELETE, "menu-silent-delete").with_icon("Trash"),
-                    MenuEntry::new(MENU_HISTORY, "menu-silent-delete-history").with_icon("Clock"),
-                ];
+                m.menu = vec![MenuEntry::new(MENU_DELETE, "menu-silent-delete").with_icon("Trash")];
                 m
             },
             state: Shared::new(State::default()),
@@ -1108,7 +1105,7 @@ mod tests {
     fn menu_entries_start_a_silent_delete() {
         let p = SilentDelete::new();
         let ids: Vec<&str> = p.manifest().menu.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, [MENU_DELETE, MENU_HISTORY]);
+        assert_eq!(ids, [MENU_DELETE], "no Silent Delete History entry");
         let mut h = Rec::default();
         click_menu(&p, &mut h, MENU_DELETE);
         assert_eq!(h.scheduled.len(), 1, "{:?}", h.scheduled);
@@ -1122,7 +1119,5 @@ mod tests {
             .next()
             .map(|j| j.delete_setting);
         assert!(job.is_some());
-        click_menu(&p, &mut h, MENU_HISTORY);
-        assert_eq!(h.scheduled.len(), 2);
     }
 }

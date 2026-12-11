@@ -7,4 +7,3 @@ quick_delete-failed = Не удалось удалить: { $reason }
 # Settings tab labels (2.4.2)
 setting-quick-delete-success = Уведомлять после удаления
 # Message context menu
-menu-quick-delete = Быстро удалить

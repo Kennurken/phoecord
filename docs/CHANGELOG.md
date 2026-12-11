@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Changed
+
+- Phoenix menus show only what fits: "Download voice message" on voice messages, "View Edit History" and "Clear message history" on messages MessageLogger kept something of, "Voice Tools" on voice and stage channels. "Quick Delete", "Silent Delete History", "Show hidden things" and "Turn fake deafen on" are no longer in the menus (fake deafen stays in the chat bar). A member's profile popout no longer has the PhoeCord "Permissions" and "Moderator view" sections.
+
 ### Fixed
 
 - The plugin buttons in the chat input (SilentTyping, SilentMessageToggle and others) no longer sit on the "Replying to" bar: they are placed from the input's bottom edge, level with the client's own buttons.

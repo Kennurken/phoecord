@@ -7,4 +7,3 @@ quick_delete-failed = Delete failed: { $reason }
 # Settings tab labels (2.4.2)
 setting-quick-delete-success = Notify after a message is deleted
 # Message context menu
-menu-quick-delete = Quick Delete

@@ -13,11 +13,13 @@
 //!
 //! Settings (`[plugins.quick_delete]`, off by default): `showSuccessToast` (`false`).
 //!
-//! The menu API has no per-message visibility, so the entry shows on every message.
+//! No context menu entry (owner's ruling, 2026-12-11: Vencord's QuickDelete is a click action,
+//! not a menu item); the delete itself runs when the plugin gets its `quick_delete` menu action,
+//! and a plain click on your own message does the same through MessageClickActions.
 
 use crate::state::{Bounded, dispatch_data};
 use phoecord_core::{
-    Event, EventKind, Host, HostResponse, Manifest, MenuEntry, Plugin, UiEvent, Val, Verdict,
+    Event, EventKind, Host, HostResponse, Manifest, Plugin, UiEvent, Val, Verdict,
 };
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -48,7 +50,6 @@ impl QuickDelete {
                     "Delete your own message from its menu without confirming",
                 );
                 m.authors = vec!["Cheterin Group".into()];
-                m.menu = vec![MenuEntry::new(MENU, "menu-quick-delete").with_icon("Trash")];
                 m
             },
             state: Mutex::new(State {
@@ -240,6 +241,6 @@ mod tests {
         assert!(h.notes[0].1.contains("deleted"), "{:?}", h.notes);
         click(&p, &mut h, 4);
         assert!(h.notes[1].1.contains("404"), "{:?}", h.notes);
-        assert_eq!(p.manifest().menu[0].id, MENU);
+        assert!(p.manifest().menu.is_empty(), "no context menu entry");
     }
 }
