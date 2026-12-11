@@ -109,6 +109,10 @@ pub struct Rec {
     pub rest_answers: HashMap<String, phoecord_core::plugin::HostResponse>,
     /// Every `rest` call as `("METHOD route", body)`.
     pub rest_calls: Vec<(String, Option<Val>)>,
+    /// `rest` answers given once each, in order, before [`Rec::rest_answers`] (by
+    /// `"METHOD route"`): a route that answers differently on each call.
+    pub rest_queue:
+        HashMap<String, std::collections::VecDeque<phoecord_core::plugin::HostResponse>>,
     /// Language `Host::t` answers in (`""` = English).
     pub lang: &'static str,
     /// Every `schedule` call as `(after_ms, tag)`, in order (cancelled ones stay listed).
@@ -157,6 +161,16 @@ impl Rec {
             r.body = Some(j(body));
             r
         });
+        self
+    }
+    /// Script the next `rest` answer of a route, used once (answers queue in call order).
+    pub fn answer_once(mut self, method: &str, route: &str, status: u16, body: &str) -> Rec {
+        let mut r = phoecord_core::plugin::HostResponse::new(status);
+        r.body = Some(j(body));
+        self.rest_queue
+            .entry(format!("{method} {route}"))
+            .or_default()
+            .push_back(r);
         self
     }
     /// Script a `rest` answer with a JSON body.
@@ -259,6 +273,9 @@ impl Host for Rec {
     ) -> Result<phoecord_core::plugin::HostResponse, String> {
         let key = format!("{method} {route}");
         self.rest_calls.push((key.clone(), body.cloned()));
+        if let Some(r) = self.rest_queue.get_mut(&key).and_then(|q| q.pop_front()) {
+            return Ok(r);
+        }
         Ok(self
             .rest_answers
             .get(&key)
