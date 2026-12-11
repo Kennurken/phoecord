@@ -155,11 +155,6 @@ impl App {
                 "gui-install-hint"
             } else if Os::current() == Os::MacOs {
                 "gui-open-hint-mac"
-            } else if sel_client
-                .as_ref()
-                .is_some_and(crate::app::is_early_access_phoenix)
-            {
-                "gui-open-hint-early-access"
             } else {
                 "gui-open-hint"
             };

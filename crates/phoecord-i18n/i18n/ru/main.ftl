@@ -814,9 +814,8 @@ gui-dbuild-latest-failed = { $channel }: не прочитано ({ $why })
 gui-dbuild-channel-stable = Stable
 gui-dbuild-channel-canary = Canary
 gui-phoenix-early-title = Есть ранний доступ к Phoenix?
-gui-phoenix-early-hint = Откройте Discord, затем Настройки, Phoenix, Switch to Phoenix. Discord перезапустится в Phoenix. Потом нажмите «Проверить снова» здесь.
+gui-phoenix-early-hint = Откройте Discord, затем Настройки, Phoenix, Switch to Phoenix. Discord перезапустится в Phoenix. Потом запустите Discord ярлыком «Discord Phoenix (PhoeCord)» или нажмите «Проверить снова» здесь и «Открыть».
 gui-client-phoenix-elsewhere = Discord Phoenix (установлен в другом месте)
-gui-open-hint-early-access = Открывайте Discord как обычно: PhoeCord загрузится в нём.
 gui-phoenix-install-title = Нет страницы Phoenix в настройках? Установите его через PhoeCord
 gui-phoenix-install-hint = На этом ПК нет Discord Phoenix. PhoeCord скачает пакет самого Discord, сверит SHA-256, установит туда же, куда ставит Discord, и добавит ярлыки, открывающие его через PhoeCord.
 gui-phoenix-install-action = Установить Discord Phoenix { $channel }
@@ -1410,14 +1409,9 @@ gui-theme-electron-only-animation = Анимации при наведении �
 gui-theme-electron-only-custom-css = Свой CSS
 gui-theme-electron-only-background = Фон (выбери «Картинка», чтобы перенести его)
 
-# early-access Phoenix notifications
-cli-phoenix-install-early-access = В вашем Discord уже есть Phoenix (ранний доступ, { $path }): просто открывайте Discord как обычно, PhoeCord загрузится в него
+# early-access Phoenix
+cli-phoenix-install-early-access = В вашем Discord уже есть Phoenix (ранний доступ, { $path }): ставить нечего. Открывайте его ярлыком «Discord Phoenix (PhoeCord)»
 cli-phoenix-update-early-access = Discord Phoenix: PhoeCord обновляет только свою установку; Phoenix из раннего доступа Discord обновляет сам
 cli-phoenix-install-adopted = Discord Phoenix, установленный PhoeCord ({ $path }), теперь в списке «установлен в другом месте»: работает как раньше
-cli-phoenix-early-placed = Discord Phoenix { $version } (ранний доступ): загрузчик PhoeCord лежит в { $path } ({ $mode })
-cli-phoenix-early-failed = Discord Phoenix (ранний доступ): не удалось подключить PhoeCord: { $why }
-cli-phoenix-updated-title = PhoeCord
-cli-phoenix-updated-ready = Discord обновил Phoenix до { $version }. PhoeCord уже готов к нему: если Discord открыт, перезапустите его, чтобы PhoeCord снова заработал.
-cli-phoenix-updated-unsupported = Discord обновил Phoenix до { $version }, а PhoeCord его пока не поддерживает: Discord работает без плагинов до обновления PhoeCord.
 cli-stable-is-phoenix = Discord в { $path } переключён на Phoenix в своих настройках: запускается Discord Phoenix { $version }, а не старый Discord
-cli-early-access-setup = Discord Phoenix (ранний доступ) подключён: открывайте Discord как обычно, PhoeCord загрузится в него
+cli-early-access-setup = Discord Phoenix (ранний доступ) подключён: открывайте его ярлыком «Discord Phoenix (PhoeCord)»

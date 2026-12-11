@@ -621,19 +621,9 @@ async fn run(
     // before Discord can load the DLL.
     reconcile_loader(l10n);
     let cfg = Config::load_or_init(&paths.config)?;
-    // Early-access Phoenix (ordinary Discord's own): PhoeCord's loader into its newest build,
-    // PhoeCord's own Phoenix install into `clients` once.
-    let cfg = early_access::startup(&paths, &cfg, l10n, launch.is_some()).unwrap_or(cfg);
-    if launch.is_none() {
-        // Discord updates Phoenix into a new folder while it runs: follow it from here.
-        early_access::watch(
-            Paths {
-                config: paths.config.clone(),
-                data: paths.data.clone(),
-            },
-            l10n.language().to_string(),
-        );
-    }
+    // Early-access Phoenix (ordinary Discord's own): PhoeCord's own Phoenix install into `clients`
+    // once, and the "Discord Phoenix (PhoeCord)" shortcut for it.
+    let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
     let listen = cfg.listen.clone();
     // Pick the client (and for Phoenix its transport) before anything starts: a wrong or missing
     // choice must change nothing.
@@ -902,10 +892,9 @@ fn client_start(
 
 /// The early-access Phoenix that ordinary Discord installs (`Discord\phoenix-x.y.z`), started in
 /// place: Discord, not PhoeCord, decides which build is there, so nothing is applied, downloaded
-/// or kept beside it, and its data stays Discord's own (`Discord\phoenix`). The loader
-/// `early_access::startup` placed beside the exe loads at start (nothing is injected twice);
-/// the build gets the access gate only when it does not pass `phoecord check`, as the file
-/// beside the loader says.
+/// or kept beside it, and its data stays Discord's own (`Discord\phoenix`). The loader is always
+/// injected at start (a `version.dll` beside the exe is never loaded by Phoenix); the build gets
+/// the access gate only when it does not pass `phoecord check` (`[phoenix] gate_only = auto`).
 fn early_access_start(
     l: &Launch,
     cfg: &Config,
@@ -914,23 +903,7 @@ fn early_access_start(
     paths: &Paths,
     l10n: &Localizer,
 ) -> Result<ClientStart> {
-    use phoecord_loader::choice::{Beside, BesideMode};
-    let beside = Beside::read(&client.root);
-    let gate_only = phoecord_installer::phoenix::sideloaded(&client.exe)
-        && beside.mode == BesideMode::GateOnly
-        && cfg.phoenix.gate_only != phoecord_proxy::config::GateOnly::Off;
-    if gate_only && l.gate_only.is_none() {
-        println!(
-            "{}",
-            tf(
-                l10n,
-                "cli-phoenix-newest-gate-only",
-                &[("version", client.version.as_deref().unwrap_or("?"))]
-            )
-        );
-    }
-    let asked = l.gate_only.or(gate_only.then_some(true));
-    phoenix_start(l, asked, cfg, client, listen, paths, l10n)
+    phoenix_start(l, l.gate_only, cfg, client, listen, paths, l10n)
 }
 
 /// Tells the started client which build it is, so Phoenix's restart starts it again, and gives a
@@ -1302,12 +1275,12 @@ fn setup(
             None
         }
     };
-    // The early-access Phoenix (ordinary Discord's own) gets no shortcut: ordinary Discord starts
-    // it, with PhoeCord's loader beside it (`early_access::startup` below).
+    // The early-access Phoenix (ordinary Discord's own) is started by the "Discord Phoenix
+    // (PhoeCord)" shortcut like any Phoenix; a loader DLL beside it would never be loaded.
     let early = chosen
         .as_ref()
         .is_some_and(phoecord_installer::discover::is_early_access);
-    let channel = chosen.as_ref().map(|c| c.channel).filter(|_| !early);
+    let channel = chosen.as_ref().map(|c| c.channel);
     ask_terms(l10n, lang, accept_terms)?;
     let cfg = Config::load_or_init(&paths.config)?;
     println!("{}", config_line(l10n, paths));
@@ -1348,8 +1321,8 @@ fn setup(
         ),
         Outcome::NotRequested => {}
     }
-    // Early-access Phoenix: the loader goes beside it now, and `run` keeps it there.
-    early_access::startup(paths, &cfg, l10n, true);
+    // Early-access Phoenix: the shortcut is made (or made again) now.
+    early_access::startup(paths, &cfg, l10n);
     if clients
         .iter()
         .any(phoecord_installer::discover::is_early_access)

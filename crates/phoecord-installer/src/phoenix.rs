@@ -433,26 +433,24 @@ pub fn spawn(start: &Injected) -> Result<u32> {
     let p = inject::spawn_suspended_with_env(&start.exe, &args, &env)
         .with_context(|| format!("starting {}", start.exe.display()))?;
     // Queued APCs run in order on the main thread before any of Phoenix's code: PhoeCord's
-    // loader first, then the user's other DLLs. An early-access Phoenix that holds PhoeCord's
-    // loader already loads it itself (`crate::early_access`): a second copy is never injected.
-    let own = (!sideloaded(&start.exe)).then_some(&start.dll);
-    for dll in own.into_iter().chain(&start.also) {
+    // loader first, then the user's other DLLs.
+    for dll in dlls_to_inject(start) {
         inject::queue_load_library(&p, dll)
             .with_context(|| format!("injecting {}", dll.display()))?;
     }
     Ok(inject::resume(p)?)
 }
 
-/// Whether `exe`'s folder holds the loader PhoeCord placed there for Discord's own launcher
-/// (`version.dll` with `phoecord-loader.txt` beside it, `crate::early_access`): the client loads
-/// it at start, so [`spawn`] injects nothing of PhoeCord's own. The environment it passes still
-/// wins over the file (`phoecord_loader::choice::Launched::from_env_or_beside`).
+/// The DLLs [`spawn`] queues into the suspended client, in order: PhoeCord's loader first, then
+/// the user's other DLLs. Always PhoeCord's own, whatever lies beside the exe: a Phoenix resolves
+/// its static imports from System32 only, so a `version.dll` next to it (one an earlier build
+/// placed in an early-access folder) is never loaded and does not stand in for the injection.
 #[must_use]
-pub fn sideloaded(exe: &Path) -> bool {
-    exe.parent().is_some_and(|d| {
-        d.join(crate::loader::DLL_NAME).is_file()
-            && d.join(phoecord_loader::choice::BESIDE_FILE).is_file()
-    })
+pub fn dlls_to_inject(start: &Injected) -> Vec<&Path> {
+    std::iter::once(&start.dll)
+        .chain(&start.also)
+        .map(PathBuf::as_path)
+        .collect()
 }
 
 /// Blocks until the Phoenix started by [`spawn`] as `pid` exits, however it ends (closed, crashed,
@@ -489,6 +487,28 @@ mod tests {
     use crate::Channel;
     use crate::discover::Source;
     use phoecord_loader::plan::{EntryPoint, Probe as LocatorProbe, Target};
+
+    #[test]
+    fn the_loader_is_injected_even_with_a_stale_version_dll_beside_the_exe() {
+        // An early-access folder an earlier build placed `version.dll` and its file in.
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Discord/phoenix-2.0.101321");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Discord.exe"), b"exe").unwrap();
+        std::fs::write(dir.join("version.dll"), b"phoecord loader").unwrap();
+        std::fs::write(dir.join("phoecord-loader.txt"), b"mode=in-process\n").unwrap();
+        let start = Injected {
+            exe: dir.join("Discord.exe"),
+            args: Vec::new(),
+            env: Vec::new(),
+            dll: t.path().join("phoecord/version.dll"),
+            also: vec![t.path().join("mods/a.dll")],
+        };
+        assert_eq!(
+            dlls_to_inject(&start),
+            vec![start.dll.as_path(), t.path().join("mods/a.dll").as_path()]
+        );
+    }
 
     /// Fake locator results, the way `phoecord_loader::plan` is tested: everything resolves except
     /// `missing`.

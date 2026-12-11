@@ -169,9 +169,8 @@ pub fn ensure_loader(env: &Env, source: &Path) -> Vec<Reconciled> {
             channel,
             client_dir,
         } = &e.step
-            // An earlier version recorded Phoenix too; there is nothing to copy there. The
-            // early-access Phoenix is placed by `crate::early_access::ensure`, which first
-            // decides what the loader does there.
+            // An earlier version recorded Phoenix too, and 0.10.x the early-access Phoenix
+            // (`crate::early_access::CHANNEL`); there is nothing to copy there.
             && channel != Channel::Phoenix.name()
             && channel != crate::early_access::CHANNEL
             && !wanted.iter().any(|(_, d)| d == client_dir)
@@ -200,13 +199,6 @@ fn place(log: &InstallLog, client_dir: &Path, source: &Path) -> Result<Outcome> 
             client_dir: client_dir.to_path_buf(),
         });
     };
-    place_into(log, &app, source)
-}
-
-/// Copy `source` to `app\version.dll` and log it, unless our current DLL is already there or the
-/// file there is not ours. `app` is one build's folder: an Electron `app-x.y.z`, or an
-/// early-access `phoenix-x.y.z` (`crate::early_access`).
-pub(crate) fn place_into(log: &InstallLog, app: &Path, source: &Path) -> Result<Outcome> {
     let bytes = match std::fs::read(source) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
