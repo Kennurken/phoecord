@@ -6,9 +6,9 @@
 //! loads "Collapse Roles" ([`View::ProfileRoles`], signature `profile_roles_render`). It is no view
 //! render but has a render's first arguments: `out`, then the `ProfileView` being drawn.
 //!
-//! * **Whose roles:** the `ProfileView` keeps the viewed user's id at
-//!   [`USER_ID_OFFSET`](crate::hooks::profile::USER_ID_OFFSET) (checked live on the member popout
-//!   on 0.1.0.2208); a value that is no snowflake draws nothing. The server is the one the
+//! * **Whose roles:** the `ProfileView` keeps the viewed user's id where the running build's
+//!   layout says (`view_layout::current().profile_user`: `0x1018` on 0.1.0.2208, checked live on
+//!   the member popout; `0x10a0` on 0.1.0.2498); a value that is no snowflake draws nothing. The server is the one the
 //!   client's profile request named ([`crate::hooks::profile::seen`]); without one, nothing.
 //! * **Drawing:** the builder writes the section's `AnyElement` (three words) and a flag byte at
 //!   `+0x18` to `out`. After it, the section and a "🛡" button go into a row `div`, written over
@@ -24,7 +24,7 @@ use crate::found::View;
 use crate::hooks::abi::Memory;
 use crate::hooks::element::{Block, Builders, Child, Click, ElementError, intern};
 use crate::hooks::guard::LogFn;
-use crate::hooks::profile::{ProfileMenu, USER_ID_OFFSET, is_snowflake};
+use crate::hooks::profile::{ProfileMenu, is_snowflake};
 use crate::hooks::style::{Align, Direction, Edges, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::actions::Actions;
@@ -61,15 +61,20 @@ impl Member {
     }
 }
 
-/// The member whose profile `view` (a `ProfileView`) shows, with the server `guild_of` names for
-/// that user, when the id is a snowflake at `now_ms`.
+/// The member whose profile `view` (a `ProfileView`) shows, its id at `user_at` in the view (the
+/// running build's, `view_layout::current().profile_user`; 0 when not decoded), with the server
+/// `guild_of` names for that user, when the id is a snowflake at `now_ms`.
 pub fn member(
     mem: &dyn Memory,
     view: usize,
+    user_at: usize,
     now_ms: u64,
     guild_of: impl Fn(u64) -> Option<u64>,
 ) -> Option<Member> {
-    let user = mem.word(view.checked_add(USER_ID_OFFSET)?)? as u64;
+    if user_at == 0 {
+        return None;
+    }
+    let user = mem.word(view.checked_add(user_at)?)? as u64;
     if !is_snowflake(user, now_ms) {
         return None;
     }
@@ -252,7 +257,13 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for RoleButton<M> {
         if self.off.load(Ordering::Acquire) || !self.clicks.has_menu() {
             return;
         }
-        let Some(member) = member(&self.memory, call.state, now_ms(), profile_guild) else {
+        let Some(member) = member(
+            &self.memory,
+            call.state,
+            crate::hooks::view_layout::current().profile_user,
+            now_ms(),
+            profile_guild,
+        ) else {
             return;
         };
         // SAFETY: what `new` requires, right after the builder wrote `out`.
@@ -285,6 +296,7 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::profile::USER_ID_OFFSET;
     use std::collections::HashMap;
 
     /// 2026-12-10 in Unix milliseconds.
@@ -317,7 +329,9 @@ mod tests {
 
     #[test]
     fn the_member_is_the_viewed_user_in_the_profile_server() {
-        let got = member(&view(USER), VIEW, NOW, |u| (u == USER).then_some(3));
+        let got = member(&view(USER), VIEW, USER_ID_OFFSET, NOW, |u| {
+            (u == USER).then_some(3)
+        });
         assert_eq!(
             got,
             Some(Member {
@@ -329,9 +343,20 @@ mod tests {
 
     #[test]
     fn no_snowflake_or_no_server_draws_nothing() {
-        assert_eq!(member(&view(42), VIEW, NOW, |_| Some(3)), None);
-        assert_eq!(member(&view(USER), VIEW, NOW, |_| None), None);
-        assert_eq!(member(&Bytes::default(), VIEW, NOW, |_| Some(3)), None);
+        assert_eq!(
+            member(&view(42), VIEW, USER_ID_OFFSET, NOW, |_| Some(3)),
+            None
+        );
+        assert_eq!(
+            member(&view(USER), VIEW, USER_ID_OFFSET, NOW, |_| None),
+            None
+        );
+        assert_eq!(
+            member(&Bytes::default(), VIEW, USER_ID_OFFSET, NOW, |_| Some(3)),
+            None
+        );
+        // A build whose profile layout was not decoded reads nothing.
+        assert_eq!(member(&view(USER), VIEW, 0, NOW, |_| Some(3)), None);
     }
 
     #[test]
