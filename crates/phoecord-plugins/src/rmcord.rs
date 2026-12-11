@@ -99,6 +99,8 @@ const IDLE_WINDOW: &str = "idle";
 const RUN_WINDOW: &str = "run";
 const CONFIRM: &str = "delete";
 const STOP: &str = "stop";
+const PAUSE: &str = "pause";
+const RESUME: &str = "resume";
 const CLOSE: &str = "close";
 const SEARCH_DELAY: f64 = 10_000.0;
 const DELETE_DELAY: f64 = 600.0;
@@ -120,6 +122,8 @@ const THREAD_PAGE: u32 = 100;
 const LOG_LINES: usize = 5000;
 /// Lines `log` shows.
 const LOG_SHOWN: usize = 20;
+/// A progress toast ("deleted N of total") after this many deletions.
+const TOAST_EVERY: u64 = 25;
 
 const TYPES: [&str; 8] = [
     "text", "image", "video", "link", "embed", "sound", "file", "sticker",
@@ -1488,6 +1492,17 @@ fn delete_done(host: &mut dyn Host, job: &mut Job, msg: &Val, outcome: Outcome) 
                 ch.deleted += 1;
             }
             message_log(host, job, None, msg, channel);
+            if job.progress.deleted % TOAST_EVERY == 0 {
+                let title = host.t("menu-rmcord-delete", &[]);
+                let body = host.t(
+                    "rmcord-progress",
+                    &[
+                        ("deleted", &job.progress.deleted.to_string()),
+                        ("total", &job.progress.total.to_string()),
+                    ],
+                );
+                host.notify(&title, &body);
+            }
         }
         Outcome::Gone => {
             job.gone.insert(id);
@@ -1543,8 +1558,15 @@ fn menu_clicked(host: &mut dyn Host, st: &mut State, channel: u64) {
     let title = host.t("menu-rmcord-delete", &[]);
     if st.job.as_ref().is_some_and(Job::running) {
         let status = status_reply(&*host, st);
+        let paused = st.job.as_ref().is_some_and(|j| j.paused);
+        let (flip, flip_key) = if paused {
+            (RESUME, "rmcord-window-resume")
+        } else {
+            (PAUSE, "rmcord-window-pause")
+        };
         let modal = Modal::new(RUN_WINDOW, title)
             .text(status)
+            .button(ModalButton::new(flip, host.t(flip_key, &[])))
             .button(
                 ModalButton::new(STOP, host.t("rmcord-window-stop", &[])).tone(ButtonTone::Danger),
             )
@@ -1592,8 +1614,8 @@ fn title_clicked(host: &mut dyn Host, st: &mut State, channel: Option<u64>) {
 fn pressed(host: &mut dyn Host, st: &mut State, modal: &str, action: &str) {
     let title = host.t("menu-rmcord-delete", &[]);
     match (modal, action) {
-        (RUN_WINDOW, STOP) => {
-            let said = handle(host, st, &[("action".into(), "stop".into())]);
+        (RUN_WINDOW, STOP | PAUSE | RESUME) => {
+            let said = handle(host, st, &[("action".into(), action.into())]);
             host.notify(&title, &said);
         }
         (CONFIRM_WINDOW, CONFIRM) => {
@@ -1906,6 +1928,10 @@ fn handle(host: &mut dyn Host, st: &mut State, options: &[(String, String)]) -> 
                     job.progress.paused = true;
                     let text = t(host, "rmcord-log-paused", &[]);
                     note(host, job, text);
+                    // The wait the run was in (a delete delay, a search pause) is replaced by a
+                    // poll in half a second, so the pause shows at once.
+                    host.cancel_schedule(STEP);
+                    again(host, job, 500.0);
                     t(host, "rmcord-paused", &[])
                 }
                 "resume" => {
@@ -1922,6 +1948,10 @@ fn handle(host: &mut dyn Host, st: &mut State, options: &[(String, String)]) -> 
                     job.progress.paused = false;
                     job.progress.eta = None;
                     job.progress.current = None;
+                    // Ends now, not at the next timer (a delete delay, a 10 s search pause or a
+                    // rate-limit wait): the pending step finds the run finished and does nothing.
+                    host.cancel_schedule(STEP);
+                    finish(host, job);
                     t(host, "rmcord-stopped", &[])
                 }
             }
@@ -2071,6 +2101,19 @@ impl Plugin for Rmcord {
 
     fn wants_gateway(&self) -> bool {
         true
+    }
+
+    /// While a run goes, both entries say so: the title bar's button "deleting, click to pause or
+    /// stop" (or "paused"), the channel menu's "Delete My Messages: stop or pause".
+    fn menu_label(&self, entry: &str) -> Option<&'static str> {
+        let st = self.state.lock();
+        let job = st.job.as_ref().filter(|j| j.running())?;
+        match entry {
+            TITLE_BUTTON if job.paused => Some("rmcord-title-paused"),
+            TITLE_BUTTON => Some("rmcord-title-running"),
+            MENU_DELETE => Some("menu-rmcord-running"),
+            _ => None,
+        }
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
@@ -2534,6 +2577,27 @@ mod tests {
         tick(&p, &mut h, "step");
         assert!(h.rest_calls.is_empty());
         assert!(h.logs.iter().any(|l| l.contains("Stopped by user.")));
+        assert!(run(&p, &mut h, &[("action", "stop")]).contains("No deletion is running"));
+    }
+
+    #[test]
+    fn stop_ends_the_run_at_once_and_the_labels_follow_the_run() {
+        let p = plugin();
+        assert_eq!(p.menu_label(TITLE_BUTTON), None);
+        let mut h = answer(host(), SEARCH, 200, &page(&hit("100", "hi"), 1));
+        h = h.answer("DELETE", "/channels/9/messages/100", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "9")]);
+        assert_eq!(p.menu_label(TITLE_BUTTON), Some("rmcord-title-running"));
+        assert_eq!(p.menu_label(MENU_DELETE), Some("menu-rmcord-running"));
+        run(&p, &mut h, &[("action", "pause")]);
+        assert_eq!(p.menu_label(TITLE_BUTTON), Some("rmcord-title-paused"));
+        assert!(h.cancelled.iter().any(|t| t == "step"));
+        let reply = run(&p, &mut h, &[("action", "stop")]);
+        assert_eq!(reply, "Stopped.");
+        // No timer step needed: the run is over, the toast is out, the labels are back.
+        assert!(h.logs.iter().any(|l| l.contains("Stopped by user.")));
+        assert!(!h.notes.is_empty());
+        assert_eq!(p.menu_label(TITLE_BUTTON), None);
         assert!(run(&p, &mut h, &[("action", "stop")]).contains("No deletion is running"));
     }
 
