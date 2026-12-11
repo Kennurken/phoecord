@@ -7,6 +7,8 @@
 //! and region come from `mana-gpui/src/components/selectable.rs`. x86-64 only:
 //! the layouts are read off `movups` copies [`Op`] does not decode.
 
+use std::collections::HashMap;
+
 use iced_x86::{
     Decoder, DecoderOptions, InstructionInfoFactory, Mnemonic, OpAccess, OpKind, Register,
 };
@@ -61,6 +63,9 @@ pub struct ScopeLayout {
     /// A `u64` naming the scope among its siblings, like a message id.
     pub key: usize,
 }
+
+/// The handle's bytes on 2.0.101321 and later.
+const THREE_RCS: usize = 0x18;
 
 const fn two_rcs() -> usize {
     0x10
@@ -304,6 +309,24 @@ fn text_layout(ix: &Index<'_>, into_any: &Func<'_>) -> Found<TextLayout> {
             )
         })
         .collect::<Vec<_>>();
+    if layouts.is_empty() {
+        // Builds that inline `new` into its callers build the text in their frames.
+        layouts = parents
+            .iter()
+            .chain(grandparents.iter())
+            .flat_map(|func| inline_layouts(ix, func))
+            .map(|layout| {
+                (
+                    layout.size,
+                    layout.key_tag,
+                    layout.key,
+                    layout.highlights,
+                    layout.text,
+                    layout.caller,
+                )
+            })
+            .collect();
+    }
     layouts.sort_unstable();
     layouts.dedup();
     let [(size, key_tag, key, highlights, text, caller)] = layouts[..] else {
@@ -362,8 +385,20 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
             _ => {}
         }
     }
+    layout_of(stored, &dangling, &zeroed, text)
+}
+
+/// A `SelectableText`'s layout from the stores that build it: the two stores of
+/// the caller (the key and the caller field), the one dangling pointer of the
+/// empty highlights `Vec`, the zeroed words, and where the text goes.
+fn layout_of(
+    mut stored: Vec<isize>,
+    dangling: &[isize],
+    zeroed: &[isize],
+    text: Option<isize>,
+) -> Option<TextLayout> {
     stored.sort_unstable();
-    let (&[key, caller], &[pointer]) = (stored.as_slice(), dangling.as_slice()) else {
+    let (&[key, caller], &[pointer]) = (stored.as_slice(), dangling) else {
         return None;
     };
     let highlights = pointer - 8;
@@ -381,6 +416,75 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
         text: field(text?)?,
         caller: field(caller)?,
     })
+}
+
+/// The stores that build one `SelectableText`, per stack address it starts at.
+#[derive(Default)]
+struct Built {
+    stored: Vec<isize>,
+    dangling: Vec<isize>,
+    zeroed: Vec<isize>,
+    written: Vec<isize>,
+}
+
+/// `new` inlined into a caller, which builds the text in its own frame: the
+/// same stores as `new_layout` through a stack address instead of `out`, a
+/// zero kept in a register as often as an immediate, and the text copied in
+/// right after the highlights `Vec` (`cap`, `ptr`, `len`) instead of converted
+/// in place.
+fn inline_layouts(ix: &Index<'_>, func: &Func<'_>) -> Vec<TextLayout> {
+    const VEC: isize = 0x18;
+    let mut frames = HashMap::<isize, Built>::new();
+    flow::walk(ix.isa, &func.steps(), |_, step, regs| {
+        let frame = |base: Reg| match regs[usize::from(base)] {
+            Val::Stack(at) => Some(at),
+            _ => None,
+        };
+        for access in accesses(ix, step).into_iter().filter(|access| access.write) {
+            if let Some(at) = frame(access.base) {
+                frames.entry(at).or_default().written.push(access.offset);
+            }
+        }
+        for (base, offset) in zeroes(ix, step) {
+            if let Some(at) = frame(base) {
+                frames.entry(at).or_default().zeroed.push(offset);
+            }
+        }
+        let Op::Store {
+            value,
+            base,
+            offset,
+            size: 8,
+        } = step.op
+        else {
+            return;
+        };
+        let Some(at) = frame(base) else {
+            return;
+        };
+        let built = frames.entry(at).or_default();
+        match value {
+            Value::Imm(8) => built.dangling.push(offset),
+            Value::Imm(0) => built.zeroed.push(offset),
+            Value::Reg(reg) => match regs[usize::from(reg)] {
+                Val::Imm(0) => built.zeroed.push(offset),
+                Val::Addr(at) if ix.location_at(at).is_some() => built.stored.push(offset),
+                _ => {}
+            },
+            Value::Imm(_) => {}
+        }
+    });
+    frames
+        .into_values()
+        .filter_map(|built| {
+            let text = built
+                .dangling
+                .first()
+                .map(|pointer| pointer - 8 + VEC)
+                .filter(|text| built.written.contains(text));
+            layout_of(built.stored, &built.dangling, &built.zeroed, text)
+        })
+        .collect()
 }
 
 /// `and qword ptr [base + offset], 0`, which zeroes a field as `mov` does.
@@ -813,8 +917,18 @@ fn scope_layout(ix: &Index<'_>, scope_new: &Func<'_>) -> Found<ScopeLayout> {
             key,
         });
     }
-    let [handle, second] = of(Field::Other, 8)[..] else {
-        return Err(fail());
+    // Two `Rc`s, or a tag then three when the clone is inlined as plain stores
+    // (2.0.101441), as 2.0.101321's out-pointer clone is not.
+    let mut words = of(Field::Other, 8);
+    words.sort_unstable();
+    let (handle, handle_len) = match words[..] {
+        [handle, second] if second == handle + 8 => (handle, two_rcs()),
+        [tag, handle, second, third]
+            if handle == tag + 8 && second == handle + 8 && third == second + 8 =>
+        {
+            (handle, THREE_RCS)
+        }
+        _ => return Err(fail()),
     };
     let child = *of(Field::Called, 0).first().ok_or_else(fail)?;
     let called = fields.iter().filter(|field| field.kind == Field::Called);
@@ -827,8 +941,7 @@ fn scope_layout(ix: &Index<'_>, scope_new: &Func<'_>) -> Found<ScopeLayout> {
     if !joined
         || span != layout::ANY_ELEMENT
         || of(Field::Key, 8) != [key]
-        || second != handle + 8
-        || of(Field::Other, 0).len() != 2
+        || of(Field::Other, 0).len() != words.len()
     {
         return Err(fail());
     }
@@ -836,7 +949,7 @@ fn scope_layout(ix: &Index<'_>, scope_new: &Func<'_>) -> Found<ScopeLayout> {
         size: end,
         child,
         handle,
-        handle_len: two_rcs(),
+        handle_len,
         key,
     })
 }
