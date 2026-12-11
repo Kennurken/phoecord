@@ -19,15 +19,21 @@ const ZSTD_FAILED: &[u8] = b"gateway: zstd-stream failed";
 const BACKGROUND_DROPPED: &[u8] = b"gateway: background request dropped";
 /// The redacted URL the connection's text sender logs; its only caller is `send_text`.
 const TOKEN_REDACTED: &[u8] = b"/d/token<token>";
+/// [`TOKEN_REDACTED`]'s two halves, which the Linux build's linker keeps apart (task 3.4.2).
+const TOKEN_PARTS: [&[u8]; 2] = [b"/d/token", b"<token>"];
 /// The per-frame handler is the wrapper's one large callee (7.5 KB and more on the builds seen).
 const FRAME_HANDLER_MIN: usize = 0x1000;
 
 /// x86-64 registers by `iced_x86` number.
 const RCX: u8 = 1;
-const RDX: u8 = 2;
 const RSI: u8 = 6;
-const R8: u8 = 8;
-const R9: u8 = 9;
+
+/// The register integer argument `index` arrives in on `ix`'s ABI (Win64 or System V).
+fn arg(ix: &Index<'_>, index: usize) -> Found<u8> {
+    ix.isa
+        .arg(index)
+        .ok_or_else(|| format!("{:?} has no argument register {index}", ix.isa))
+}
 
 /// The incoming gateway path: the inflater and the per-frame handler, both called by the wrapper
 /// that logs [`ZSTD_FAILED`].
@@ -49,6 +55,47 @@ fn loader_of<'ix>(ix: &'ix Index<'ix>, needle: &[u8], what: &str) -> Found<Func<
     loaders.sort_unstable();
     loaders.dedup();
     ix.func(one(what, &loaders)?)
+}
+
+/// [`loader_of`] on `whole`, else the one function loading every one of `parts` at its start:
+/// a literal one binary keeps whole, another splits where its linker merged the pieces with
+/// other strings (the Linux build, task 3.4.2).
+fn loader_of_any<'ix>(
+    ix: &'ix Index<'ix>,
+    whole: &[u8],
+    parts: &[&[u8]],
+    what: &str,
+) -> Found<Func<'ix>> {
+    let whole = match loader_of(ix, whole, what) {
+        Ok(func) => return Ok(func),
+        Err(why) => why,
+    };
+    let mut common: Option<Vec<usize>> = None;
+    for part in parts {
+        let mut loaders = ix
+            .text(part)
+            .into_iter()
+            .flat_map(|at| {
+                ix.loaders(at..at + 1)
+                    .iter()
+                    .map(|f| f.start)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        loaders.sort_unstable();
+        loaders.dedup();
+        common = Some(match common {
+            None => loaders,
+            Some(mut kept) => {
+                kept.retain(|start| loaders.binary_search(start).is_ok());
+                kept
+            }
+        });
+    }
+    match one(what, &common.unwrap_or_default()) {
+        Ok(start) => ix.func(start),
+        Err(parts) => Err(format!("{whole}; in parts: {parts}")),
+    }
 }
 
 /// Distinct callees of `func` that are functions, in call order.
@@ -131,7 +178,7 @@ fn writes_op_key(func: &Func<'_>) -> bool {
 /// The connection loop's `send_text`: the only caller of the text sender that logs the redacted
 /// [`TOKEN_REDACTED`] URL.
 pub fn gateway_send_text(ix: &Index<'_>) -> Found<usize> {
-    let sender = loader_of(ix, TOKEN_REDACTED, "redacted token sender")?;
+    let sender = loader_of_any(ix, TOKEN_REDACTED, &TOKEN_PARTS, "redacted token sender")?;
     let callers = sender
         .callers()
         .iter()
@@ -155,12 +202,26 @@ pub struct FrameRequests {
 }
 
 /// The `Window` field `steps` reads through the window argument and then checks for a borrow
-/// (`cmp qword [list + 0x10], 0`): `mov rsi, rcx; …; mov r, [rsi + disp]; cmp [r + 0x10], 0`.
-fn callbacks_read(steps: &[Step]) -> Option<usize> {
-    let window = steps
-        .iter()
-        .any(|step| step.op == Op::Move { dst: RSI, src: RCX });
-    if !window {
+/// (`cmp qword [list + 0x10], 0`): `mov rsi, rcx; …; mov r, [rsi + disp]; cmp [r + 0x10], 0` on
+/// Win64. On System V the window arrives in `rdi` and is read through `rdi` or a copy of it.
+fn callbacks_read(steps: &[Step], win64: bool) -> Option<usize> {
+    const RDI: u8 = 7;
+    let mut window = Vec::new();
+    if win64 {
+        if steps
+            .iter()
+            .any(|step| step.op == Op::Move { dst: RSI, src: RCX })
+        {
+            window.push(RSI);
+        }
+    } else {
+        window.push(RDI);
+        window.extend(steps.iter().filter_map(|step| match step.op {
+            Op::Move { dst, src: RDI } => Some(dst),
+            _ => None,
+        }));
+    }
+    if window.is_empty() {
         return None;
     }
     steps
@@ -169,7 +230,7 @@ fn callbacks_read(steps: &[Step]) -> Option<usize> {
             (
                 Op::Load {
                     reg,
-                    base: RSI,
+                    base: from,
                     offset,
                     size: 8,
                 },
@@ -179,17 +240,22 @@ fn callbacks_read(steps: &[Step]) -> Option<usize> {
                     size: 8,
                     value: 0,
                 },
-            ) if base == reg && offset >= 0x1000 => usize::try_from(offset).ok(),
+            ) if base == reg && window.contains(&from) && offset >= 0x1000 => {
+                usize::try_from(offset).ok()
+            }
             _ => None,
         })
 }
 
 /// `frame_schedule`: of the siblings that read the window's next-frame list, the one that
-/// allocates its closure as `alloc(0x10, 8)` through the host allocator `alloc`. `App::notify` is
+/// allocates its closure as `alloc(0x10, 8)` through the host allocator `alloc` and fills it with
+/// a word and a `u32`. `App::notify` is
 /// then the callee of the closure's `call_once`'s second callee that reshuffles its two `u32`
 /// arguments (`mov r9d, r8d; mov r8d, edx`).
 pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     const HEAD: usize = 40;
+    let (size_reg, align_reg) = (arg(ix, 0)?, arg(ix, 1)?);
+    let win64 = matches!(ix.isa, crate::index::Isa::X86_64 { win64: true });
     let mut found = Vec::new();
     for site in ix.call_sites(alloc) {
         let Some(func) = ix.function(site) else {
@@ -205,21 +271,43 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
         let sized = head[..at].iter().rev().take(3).any(|step| {
             step.op
                 == Op::Imm {
-                    reg: RCX,
+                    reg: size_reg,
                     value: 0x10,
                 }
-        }) && head[..at]
-            .iter()
-            .rev()
-            .take(3)
-            .any(|step| step.op == Op::Imm { reg: RDX, value: 8 });
-        if let (true, Some(callbacks)) = (sized, callbacks_read(&head[..at])) {
+        }) && head[..at].iter().rev().take(3).any(|step| {
+            step.op
+                == Op::Imm {
+                    reg: align_reg,
+                    value: 8,
+                }
+        });
+        // The closure is `(u64, u32)`: its `u32` goes to `[box + 8]` right after the
+        // allocation. A sibling boxing a 16-byte copy (`movups`) is another closure (Linux).
+        let fills_u32 = head[at + 1..].iter().take(6).any(|step| {
+            matches!(
+                step.op,
+                Op::Store {
+                    offset: 8,
+                    size: 4,
+                    ..
+                }
+            )
+        });
+        if let (true, true, Some(callbacks)) =
+            (sized, fills_u32, callbacks_read(&head[..at], win64))
+        {
             found.push((func.start, callbacks));
         }
     }
     found.sort_unstable();
     found.dedup();
-    let (schedule, callbacks) = one("frame_schedule", &found)?;
+    let (schedule, callbacks) = one("frame_schedule", &found).map_err(|why| {
+        let at = found
+            .iter()
+            .map(|(start, callbacks)| format!("{start:#x} (+{callbacks:#x})"))
+            .collect::<Vec<_>>();
+        format!("{why}: {}", at.join(", "))
+    })?;
     let image = ix.image;
     let vtables = ix
         .func(schedule)?
@@ -244,19 +332,37 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
         .get(1)
         .ok_or_else(|| format!("call_once {call_once:?} makes no second call"))?;
     let outer = ix.func(outer)?;
+    // `App::notify(app, index, version)` moves its `u32`s one register on: `mov r9d, r8d;
+    // mov r8d, edx` on Win64, `mov ecx, edx; mov edx, esi` on System V.
+    let (index, version, third) = (arg(ix, 1)?, arg(ix, 2)?, arg(ix, 3)?);
     let notifies = callees(ix, &outer)
         .into_iter()
         .filter(|&callee| {
             ix.func(callee).is_ok_and(|func| {
                 let head = func.head(HEAD_NOTIFY);
                 let reshuffles = head.windows(2).any(|pair| {
-                    pair[0].op == Op::Move { dst: R9, src: R8 }
-                        && pair[1].op == Op::Move { dst: R8, src: RDX }
+                    pair[0].op
+                        == Op::Move {
+                            dst: third,
+                            src: version,
+                        }
+                        && pair[1].op
+                            == Op::Move {
+                                dst: version,
+                                src: index,
+                            }
                 });
-                reshuffles || spills_ids(&head)
+                reshuffles || spills_ids(&head, index)
             })
         })
         .collect::<Vec<_>>();
+    // On System V the shuffle also opens unrelated panic helpers the closure calls, so only the
+    // call fed from the `(index, version)` pairs counts.
+    let notifies = if win64 {
+        notifies
+    } else {
+        sysv_notify(ix, &outer, index, version)
+    };
     let notify = one("App::notify", &notifies)?;
     Ok(FrameRequests {
         schedule,
@@ -266,16 +372,70 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     })
 }
 
+/// `App::notify` as the Linux build calls it: in a loop over `(index, version)` pairs, `mov esi,
+/// [p]; mov edx, [p + 4]` and a call, either direct or through a register the function loaded
+/// from the GOT before the loop (`mov rbp, [rip + slot]; …; call rbp`).
+fn sysv_notify(ix: &Index<'_>, outer: &Func<'_>, index: u8, version: u8) -> Vec<usize> {
+    let steps = outer.steps();
+    let mut found = Vec::new();
+    for (at, pair) in steps.windows(2).enumerate() {
+        let (
+            Op::Load {
+                reg: first,
+                base,
+                offset: 0,
+                size: 4,
+            },
+            Op::Load {
+                reg: second,
+                base: other,
+                offset: 4,
+                size: 4,
+            },
+        ) = (pair[0].op, pair[1].op)
+        else {
+            continue;
+        };
+        if first != index || second != version || base != other {
+            continue;
+        }
+        let Some(call) = steps[at + 2..]
+            .iter()
+            .take(3)
+            .find(|step| matches!(step.op, Op::Call(_) | Op::Other) && ix.image.is_code(step.at))
+        else {
+            continue;
+        };
+        let target = match call.op {
+            Op::Call(target) => Some(target),
+            // The register call reads its target from the last GOT slot the function loaded.
+            _ => steps[..at].iter().rev().find_map(|step| match step.op {
+                Op::Global {
+                    target,
+                    store: false,
+                } => ix.image.read_usize(target),
+                _ => None,
+            }),
+        };
+        if let Some(target) = target.filter(|&target| ix.image.is_function(target)) {
+            found.push(target);
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 /// The steps `App::notify` is told by from its head.
 const HEAD_NOTIFY: usize = 20;
 
-/// Whether `head` stores the `u32` in `edx` and another `u32` right after it in one frame:
-/// `App::notify`'s entity index and version. 2.0.3 no longer reshuffles them into `r8d` and
-/// `r9d` first, but still spills both.
-fn spills_ids(head: &[crate::index::Step]) -> bool {
+/// Whether `head` stores the `u32` in `index` (`edx` on Win64, `esi` on System V) and another
+/// `u32` right after it in one frame: `App::notify`'s entity index and version. 2.0.3 no longer
+/// reshuffles them into `r8d` and `r9d` first, but still spills both.
+fn spills_ids(head: &[crate::index::Step], index: u8) -> bool {
     head.iter().any(|step| {
         let Op::Store {
-            value: crate::index::Value::Reg(RDX),
+            value: crate::index::Value::Reg(reg),
             base,
             offset,
             size: 4,
@@ -283,24 +443,35 @@ fn spills_ids(head: &[crate::index::Step]) -> bool {
         else {
             return false;
         };
+        if reg != index {
+            return false;
+        }
         head.iter().any(|other| {
             matches!(other.op, Op::Store {
                 value: crate::index::Value::Reg(value),
                 base: b,
                 offset: next,
                 size: 4,
-            } if b == base && next == offset + 4 && value != RDX)
+            } if b == base && next == offset + 4 && value != index)
         })
     })
 }
 
 /// The literal `ClientState`'s `Serialize` impl loads: the struct name, then its first field.
 const CLIENT_STATE: &[u8] = b"ClientStateguild_versions";
+/// [`CLIENT_STATE`]'s two halves, apart in the Linux build (task 3.4.2).
+const CLIENT_STATE_PARTS: [&[u8]; 2] = [b"ClientState", b"guild_versions"];
 
 /// The `ClientState` serializer `IDENTIFY`'s builder calls: the only function loading the literal
-/// that starts with the struct's name and its first field.
+/// that starts with the struct's name and its first field, or both halves where they are apart.
 pub fn client_state(ix: &Index<'_>) -> Found<usize> {
-    loader_of(ix, CLIENT_STATE, "ClientState serializer").map(|func| func.start)
+    loader_of_any(
+        ix,
+        CLIENT_STATE,
+        &CLIENT_STATE_PARTS,
+        "ClientState serializer",
+    )
+    .map(|func| func.start)
 }
 
 /// `bytes`'s static `Bytes` vtable, `[clone, to_vec, to_mut, is_unique, drop]`: the one whose
