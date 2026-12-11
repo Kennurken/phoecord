@@ -14,6 +14,7 @@
 //! | NoPendingCount | `hideFriendRequestsCount` | the friend requests count answers 0: the DM list's Friends row and badge, the inbox's Friends tab and the Home button's count and badge |
 //! | NoOnboardingDelay | (enabled) | the onboarding page's two 3-second waits are zero (two patches, written together) |
 //! | DontRoundMyTimestamps | (enabled) | relative timestamps round down: `relativeTime`'s six rounds and the next-change one call `floor`, whose `+ 0.5` becomes `+ 1.0` (eight patches, written together) |
+//! | FakeNitro | `enableStreamQualityBypass` | every gated row of Phoenix's Go Live requirements tables is opened (four bytes per row, the premium tier, Source-only and premium-feature gates cleared), so any account passes the client's own quality check for every resolution and frame rate |
 //! | SendAndForget | (enabled) | after a forward to one channel or DM, the function that opens it returns at once |
 //!
 //! The rule is the AOB table's, "exactly one match or off": a switch whose locator missed is off,
@@ -49,6 +50,8 @@ pub const ANIMATIONS_ID: &str = "no_animations";
 pub const ONBOARDING_ID: &str = "no_onboarding_delay";
 /// DontRoundMyTimestamps' table in `config.toml`.
 pub const ROUND_DOWN_ID: &str = "dont_round_my_timestamps";
+/// FakeNitro's table in `config.toml`.
+pub const FAKE_NITRO_ID: &str = "fake_nitro";
 /// MoreQuickReactions' table in `config.toml`.
 pub const REACTIONS_ID: &str = "more_quick_reactions";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
@@ -83,13 +86,16 @@ pub enum Switch {
     NoOnboardingDelay,
     /// DontRoundMyTimestamps, which has no switch but `enabled`: relative timestamps round down.
     RoundDown,
+    /// FakeNitro `enableStreamQualityBypass`: Go Live at any resolution and frame rate (Vencord's
+    /// default is on).
+    StreamQuality,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 11] = [
+    pub const SWITCHES: [Switch; 12] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
@@ -101,6 +107,7 @@ impl Switch {
         Switch::NoMessageFade,
         Switch::NoOnboardingDelay,
         Switch::RoundDown,
+        Switch::StreamQuality,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -116,6 +123,7 @@ impl Switch {
             Switch::NoMessageFade => ANIMATIONS_ID,
             Switch::NoOnboardingDelay => ONBOARDING_ID,
             Switch::RoundDown => ROUND_DOWN_ID,
+            Switch::StreamQuality => FAKE_NITRO_ID,
         }
     }
 
@@ -134,6 +142,7 @@ impl Switch {
             Switch::CallIdleAfk => "guildAfk",
             Switch::NoFriendCount => "hideFriendRequestsCount",
             Switch::NoMessageFade => "messageFade",
+            Switch::StreamQuality => "enableStreamQualityBypass",
         }
     }
 
@@ -146,6 +155,12 @@ impl Switch {
                 .round_down
                 .as_ref()
                 .map(|all| all.to_vec())
+                .map_err(|e| format!("locator missed: {e}"));
+        }
+        if self == Switch::StreamQuality {
+            return tweaks
+                .stream_gates
+                .clone()
                 .map_err(|e| format!("locator missed: {e}"));
         }
         let pair = match self {
@@ -175,6 +190,9 @@ impl Switch {
             }
             Switch::RoundDown => {
                 return Err("a switch of eight patches".into());
+            }
+            Switch::StreamQuality => {
+                return Err("a switch of many patches".into());
             }
             Switch::CallIdleDm => &tweaks.call_idle_dm,
             Switch::NoFriendCount => &tweaks.no_friend_count,
@@ -392,7 +410,7 @@ mod idle {
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use write::apply;
+pub use write::{apply, verify};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod write {
@@ -402,6 +420,36 @@ mod write {
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    /// Whether every one of `patches` could be written now ([`apply`]'s checks, nothing written):
+    /// a switch of several patches is checked whole first, so a site that no longer holds the
+    /// bytes the locator read leaves all of them alone instead of the first ones written.
+    ///
+    /// # Safety
+    /// As [`apply`].
+    pub unsafe fn verify(
+        image: Range<usize>,
+        base: usize,
+        patches: &[Patch],
+    ) -> Result<(), TweakError> {
+        for patch in patches {
+            let len = patch.len;
+            let at = base
+                .checked_add(patch.site)
+                .filter(|&at| at >= image.start && at.saturating_add(len) <= image.end)
+                .ok_or(TweakError::OutOfImage)?;
+            if !matches!(len, 1 | 2 | 4) {
+                return Err(TweakError::Length(len));
+            }
+            if !super::one_line(at, len) {
+                return Err(TweakError::Unaligned);
+            }
+            // SAFETY: `at..at + len` lies inside the mapped image (checked above).
+            let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
+            check(patch, live)?;
+        }
+        Ok(())
+    }
 
     /// Writes `patch` into the running image at `base + patch.site`, after [`check`]ing the bytes
     /// there. One store of the patch's width, so a thread running the code sees the old or the
@@ -659,6 +707,35 @@ enabled = true
         let zero = patch(&[0x48, 0x89, 0x5c, 0x24], &[0x31, 0xc0, 0xc3, 0x90]);
         t.no_friend_count = Ok(zero);
         assert_eq!(Switch::NoFriendCount.patches(&t), Ok(vec![zero]));
+    }
+
+    #[test]
+    fn the_stream_bypass_is_one_switch_of_many_patches_on_by_default() {
+        let on = |extra: &str| {
+            wanted(&config(&format!(
+                "[plugins.fake_nitro]\nenabled = true\n{extra}"
+            )))
+        };
+        assert_eq!(on(""), vec![Switch::StreamQuality]);
+        assert_eq!(
+            on("emoji_size = 64"),
+            vec![Switch::StreamQuality],
+            "FakeNitro's other settings leave it on"
+        );
+        assert!(on("enableStreamQualityBypass = false").is_empty());
+        assert!(wanted(&config("[plugins.fake_nitro]\nenabled = false")).is_empty());
+        assert_eq!(Switch::StreamQuality.plugin(), "fake_nitro");
+        assert_eq!(Switch::StreamQuality.setting(), "enableStreamQualityBypass");
+        let mut t = Tweaks::missed("not found");
+        let err = Switch::StreamQuality.patches(&t).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        let row = patch(&[1, 2, 0, 1], &[0, 2, 0, 0]);
+        t.stream_gates = Ok(vec![row, row, row]);
+        assert_eq!(Switch::StreamQuality.patches(&t), Ok(vec![row; 3]));
+        // Bytes that are not the shipped ones leave the site alone, the open ones are no write.
+        assert_eq!(check(&row, &[1, 2, 0, 1]), Ok(true));
+        assert_eq!(check(&row, &[0, 2, 0, 0]), Ok(false));
+        assert!(check(&row, &[1, 2, 1, 1]).is_err());
     }
 
     #[test]

@@ -26,6 +26,8 @@ pub const AT_START: &[&str] = &[
     tweaks::ONBOARDING_ID,
     tweaks::ROUND_DOWN_ID,
     tweaks::REACTIONS_ID,
+    // FakeNitro's `enableStreamQualityBypass` patches the client's table at start.
+    tweaks::FAKE_NITRO_ID,
     crate::oneko_window::ID,
     calls::ID,
     collapse_channels::ID,

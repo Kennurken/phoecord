@@ -1499,6 +1499,9 @@ fn install_tweaks(log: &Logger) -> bool {
                 if unsafe { tweaks::trace(s, image.clone(), base, &patches) } {
                     return Ok(patches);
                 }
+                // SAFETY: as below; nothing is written, only read.
+                unsafe { tweaks::verify(image.clone(), base, &patches) }
+                    .map_err(|e| e.to_string())?;
                 for patch in &patches {
                     // SAFETY: `image` is the host exe's mapped range from `base`, and `patch` is
                     // what the structural locators found on this build; `apply` checks the
