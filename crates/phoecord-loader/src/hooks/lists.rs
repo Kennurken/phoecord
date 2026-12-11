@@ -251,6 +251,13 @@ pub fn route_headers(
         };
         pins.click_now(entry, 0, None, Some(channel));
         send(entry, channel);
+        if entry == MENU_EDIT {
+            // The plugin opens its dialog on another thread: watch the next frames for it.
+            let window = crate::hooks::click::last_context().map_or(0, |(w, _)| w);
+            // SAFETY: a click handler runs on the client's UI thread, outside a draw, with the
+            // window the client passed it.
+            unsafe { crate::hooks::modal::watch(window) };
+        }
         let entity = DM_ROW.load(Ordering::Acquire);
         if entity != 0 {
             // SAFETY: a click handler runs on the client's UI thread with its own app, outside a
