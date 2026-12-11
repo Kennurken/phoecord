@@ -904,7 +904,10 @@ mod tests {
                 s.clients
                     .iter()
                     .any(|c| c.client.channel == Channel::Canary && s.is_client_on(c))
-                    || !s.clients.iter().any(|c| c.client.channel == Channel::Canary)
+                    || !s
+                        .clients
+                        .iter()
+                        .any(|c| c.client.channel == Channel::Canary)
             );
         }
         assert!(!s.needs_repair());
