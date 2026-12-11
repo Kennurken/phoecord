@@ -7,6 +7,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Changed
 
 - Discord's early-access Phoenix runs as the native client with PhoeCord: the access-screen bypass is not installed there (Discord already lets the account in), whatever `[phoenix] access_gate` says.
+### Fixed
+
+- Dropdown options in plugin settings (ViewIcons format and size, MessageLinkEmbeds, BetterRoleContext, FixEmbeds mirrors) show readable names in English and Russian instead of raw keys, and the log no longer warns about missing strings; a test now fails if a built-in plugin's option has no string.
 
 ## [0.10.2] - 2026-12-11
 
