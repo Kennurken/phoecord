@@ -103,5 +103,8 @@ pub mod toolbox;
 pub mod transitions;
 #[cfg(feature = "dll")]
 pub mod translation;
+/// PhoeCord's own updates as overlay toasts (2.4.5, 2026-12-11).
+#[cfg(feature = "dll")]
+pub mod update_notice;
 #[cfg(feature = "dll")]
 pub mod voice;
