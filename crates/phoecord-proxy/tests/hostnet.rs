@@ -579,3 +579,67 @@ async fn a_plugin_in_the_chain_can_call_rest_and_fetch() {
     assert!(o[2].as_ref().unwrap_err().contains("fetch"), "{:?}", o[2]);
     assert_eq!(seen.lock().unwrap().len(), 2);
 }
+
+/// A keep-alive HTTP/1.1 server: answers `{}` to every request on a connection until the client
+/// closes it; counts connections.
+fn keep_alive() -> (SocketAddr, Arc<Mutex<usize>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let conns = Arc::new(Mutex::new(0usize));
+    let count = conns.clone();
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut s) = conn else { continue };
+            *count.lock().unwrap() += 1;
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut b = [0u8; 4096];
+                loop {
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match s.read(&mut b) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&b[..n]),
+                        }
+                    }
+                    let end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                    let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse().unwrap());
+                    while buf.len() < end + len {
+                        match s.read(&mut b) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&b[..n]),
+                        }
+                    }
+                    buf.drain(..end + len);
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}",
+                    );
+                }
+            });
+        }
+    });
+    (addr, conns)
+}
+
+#[test]
+fn plugin_calls_reuse_one_kept_alive_connection() {
+    let (addr, conns) = keep_alive();
+    let s = shared(addr);
+    let cfg = Config::default();
+    sign_in(&s, "tok");
+    let mut h = ProxyHost::new(&s, &cfg);
+    h.begin_plugin("a");
+    for _ in 0..3 {
+        assert_eq!(h.rest("GET", "/users/@me", None).unwrap().status, 200);
+    }
+    assert_eq!(
+        h.rest("POST", "/channels/9/messages", Some(&Val::map()))
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(*conns.lock().unwrap(), 1, "every call opened a connection");
+}

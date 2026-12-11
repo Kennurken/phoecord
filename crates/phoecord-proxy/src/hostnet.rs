@@ -8,20 +8,25 @@
 //! * [`Net`] runs one HTTPS request at a time for a plugin. The plugin chain is synchronous, so
 //!   the request runs on a small runtime of its own and the calling thread waits (with
 //!   `block_in_place` when it is a worker of a multi-threaded runtime, so the proxy keeps serving),
-//!   optionally through the configured upstream proxy.
+//!   optionally through the configured upstream proxy. The calling plugin holds up the event it
+//!   handles (on the gateway, every frame after it), so connections to the real hosts are kept
+//!   for [`KEEP_IDLE`] and reused: a lookup then costs one round trip instead of three.
 
 use crate::egress;
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use phoecord_core::{FilePart, HostResponse, Val};
 use phoecord_transport::net_rules::{self, FetchUrl as Url, NetState};
 use rustls::pki_types::ServerName;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub use phoecord_transport::host::GLOBAL_PER_SECOND;
 pub use phoecord_transport::net_rules::{
@@ -49,6 +54,46 @@ pub struct Net {
     tls: Arc<rustls::ClientConfig>,
     target: Mutex<Target>,
     rt: OnceLock<tokio::runtime::Runtime>,
+    kept: Arc<Kept>,
+}
+
+/// A kept connection is reused only if it has been idle less than this (hosts close idle
+/// connections after a while; well before that, so a reuse rarely races a close).
+pub const KEEP_IDLE: Duration = Duration::from_secs(30);
+/// Kept connections per host.
+const KEEP_PER_HOST: usize = 2;
+
+/// Open connections of finished requests, by host, port and upstream route.
+#[derive(Default)]
+struct Kept {
+    idle: Mutex<HashMap<KeptKey, Vec<Idle>>>,
+}
+
+type KeptKey = (String, u16, Option<egress::Upstream>);
+/// A kept connection and since when it is idle.
+type Idle = (SendRequest<ReqBody>, Instant);
+
+impl Kept {
+    fn take(&self, key: &KeptKey) -> Option<SendRequest<ReqBody>> {
+        let mut idle = self.idle.lock().unwrap();
+        let list = idle.get_mut(key)?;
+        while let Some((s, since)) = list.pop() {
+            if !s.is_closed() && s.is_ready() && since.elapsed() < KEEP_IDLE {
+                return Some(s);
+            }
+        }
+        None
+    }
+
+    fn put(&self, key: KeptKey, s: SendRequest<ReqBody>) {
+        let mut idle = self.idle.lock().unwrap();
+        let list = idle.entry(key).or_default();
+        list.retain(|(s, since)| !s.is_closed() && since.elapsed() < KEEP_IDLE);
+        list.push((s, Instant::now()));
+        if list.len() > KEEP_PER_HOST {
+            list.remove(0);
+        }
+    }
 }
 
 impl Net {
@@ -58,6 +103,7 @@ impl Net {
             tls: crate::upstream_tls(None),
             target: Mutex::new(Target::Live),
             rt: OnceLock::new(),
+            kept: Arc::new(Kept::default()),
         }
     }
 
@@ -240,12 +286,13 @@ impl Net {
     ) -> Result<Raw, String> {
         let target = self.target.lock().unwrap().clone();
         let tls = self.tls.clone();
+        let kept = self.kept.clone();
         let rt = self.runtime()?;
         let (tx, rx) = std::sync::mpsc::channel();
         rt.spawn(async move {
             let r = tokio::time::timeout(
                 TIMEOUT,
-                request(target, tls, upstream, method, url, headers, body),
+                request(target, tls, kept, upstream, method, url, headers, body),
             )
             .await
             .map_err(|_| "the request timed out".to_string())
@@ -393,26 +440,17 @@ impl Raw {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn request(
     target: Target,
     tls_live: Arc<rustls::ClientConfig>,
+    kept: Arc<Kept>,
     upstream: Option<egress::Upstream>,
     method: Method,
     url: Url,
     mut headers: HeaderMap,
     body: Option<(Vec<u8>, String)>,
 ) -> Result<Raw> {
-    let (tcp, tls) = match &target {
-        Target::Live => (
-            egress::connect(upstream.as_ref(), &url.host, url.port)
-                .await
-                .with_context(|| format!("connecting to {}", url.host))?,
-            Some(tls_live),
-        ),
-        Target::Test { addr, tls } => (tokio::net::TcpStream::connect(addr).await?, tls.clone()),
-    };
-    tcp.set_nodelay(true).ok();
-    let name = ServerName::try_from(url.host.clone()).map_err(|e| anyhow!("{e}"))?;
     headers.insert(
         header::HOST,
         HeaderValue::from_str(&url.host).map_err(|e| anyhow!("{e}"))?,
@@ -427,42 +465,96 @@ async fn request(
                 header::CONTENT_TYPE,
                 HeaderValue::from_str(&content_type).map_err(|e| anyhow!("{e}"))?,
             );
-            Some(bytes)
+            Some(Bytes::from(bytes))
         }
         None => None,
     };
-    let len = body.as_ref().map_or(0, Vec::len);
-    let mut b = Request::builder().method(method).uri(&url.path);
-    *b.headers_mut().unwrap() = headers;
-    if len > 0 || b.method_ref().is_some_and(|m| *m != Method::GET) {
-        b = b.header(header::CONTENT_LENGTH, len);
-    }
-    let req = match body {
-        Some(v) => b.body(Full::new(Bytes::from(v)).map_err(|e| match e {}).boxed())?,
-        None => b.body(Empty::<Bytes>::new().map_err(|e| match e {}).boxed())?,
+    let len = body.as_ref().map_or(0, Bytes::len);
+    let make = || -> Result<Request<ReqBody>> {
+        let mut b = Request::builder().method(method.clone()).uri(&url.path);
+        *b.headers_mut().unwrap() = headers.clone();
+        if len > 0 || method != Method::GET {
+            b = b.header(header::CONTENT_LENGTH, len);
+        }
+        Ok(match &body {
+            Some(v) => b.body(Full::new(v.clone()).map_err(|e| match e {}).boxed())?,
+            None => b.body(Empty::<Bytes>::new().map_err(|e| match e {}).boxed())?,
+        })
     };
+    // Kept only when the host did not say `Connection: close` (see `read`).
+    let host = match &target {
+        Target::Live => url.host.clone(),
+        Target::Test { addr, .. } => format!("{}@{addr}", url.host),
+    };
+    let key = (host, url.port, upstream.clone());
+    if let Some(mut s) = kept.take(&key) {
+        match s.try_send_request(make()?).await {
+            Ok(resp) => {
+                let (raw, reusable) = read(resp).await?;
+                if reusable {
+                    kept.put(key, s);
+                }
+                return Ok(raw);
+            }
+            // Not sent (the connection had closed), or a GET, which may be sent again: a new
+            // connection. Anything else may have reached the host and is not repeated.
+            Err(e) if e.message().is_some() || method == Method::GET => {}
+            Err(e) => return Err(e.into_error().into()),
+        }
+    }
+    let mut s = open(&target, tls_live, upstream.as_ref(), &url).await?;
+    let resp = s.send_request(make()?).await?;
+    let (raw, reusable) = read(resp).await?;
+    if reusable {
+        kept.put(key, s);
+    }
+    Ok(raw)
+}
+
+type ReqBody = http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>;
+
+/// A new connection to `url`'s host, ready for a request.
+async fn open(
+    target: &Target,
+    tls_live: Arc<rustls::ClientConfig>,
+    upstream: Option<&egress::Upstream>,
+    url: &Url,
+) -> Result<SendRequest<ReqBody>> {
+    let (tcp, tls) = match target {
+        Target::Live => (
+            egress::connect(upstream, &url.host, url.port)
+                .await
+                .with_context(|| format!("connecting to {}", url.host))?,
+            Some(tls_live),
+        ),
+        Target::Test { addr, tls } => (tokio::net::TcpStream::connect(addr).await?, tls.clone()),
+    };
+    tcp.set_nodelay(true).ok();
+    let name = ServerName::try_from(url.host.clone()).map_err(|e| anyhow!("{e}"))?;
     match tls {
         Some(cfg) => {
             let io = tokio_rustls::TlsConnector::from(cfg)
                 .connect(name, tcp)
                 .await?;
-            send(TokioIo::new(io), req).await
+            handshake(TokioIo::new(io)).await
         }
-        None => send(TokioIo::new(tcp), req).await,
+        None => handshake(TokioIo::new(tcp)).await,
     }
 }
 
-type ReqBody = http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>;
-
-async fn send<T>(io: TokioIo<T>, req: Request<ReqBody>) -> Result<Raw>
+async fn handshake<T>(io: TokioIo<T>) -> Result<SendRequest<ReqBody>>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await?;
+    let (sender, conn) = hyper::client::conn::http1::handshake(io).await?;
     tokio::spawn(async move {
         let _ = conn.await;
     });
-    let resp = sender.send_request(req).await?;
+    Ok(sender)
+}
+
+/// The whole answer, and whether its connection may carry another request.
+async fn read(resp: hyper::Response<hyper::body::Incoming>) -> Result<(Raw, bool)> {
     let (parts, mut body) = resp.into_parts();
     let mut raw = Vec::new();
     while let Some(frame) = body.frame().await {
@@ -473,9 +565,16 @@ where
             raw.extend_from_slice(&data);
         }
     }
-    Ok(Raw {
-        status: parts.status.as_u16(),
-        raw_headers: parts.headers,
-        raw_body: Bytes::from(raw),
-    })
+    let close = parts
+        .headers
+        .get(header::CONNECTION)
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"close"));
+    Ok((
+        Raw {
+            status: parts.status.as_u16(),
+            raw_headers: parts.headers,
+            raw_body: Bytes::from(raw),
+        },
+        !close,
+    ))
 }
