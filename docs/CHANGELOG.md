@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- #497: PhoeCord's entries in Phoenix's message, user and channel menus show their own icon (copy, trash, clock, download...) instead of the speaker of "Speak Message"; plugins pick one with `MenuEntry::with_icon` (`icon = "Copy"` in `[[menu]]`, Plugin API v1, additive).
+
 ## [0.10.2] - 2026-12-11
 
 Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Discord's settings through its **Discord Phoenix (PhoeCord)** shortcut; the install card works again and points to early access first; PermissionsViewer and other dispatch plugins work on a proxy start; ImageZoom's lens; fixes for the launch watcher and the Phoenix download lock; macOS releases are Apple Silicon only. Known: Canary 2.0.101368 and newer start gate-only (2.4.32 is under way).
