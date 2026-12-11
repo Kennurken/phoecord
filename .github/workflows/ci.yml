@@ -77,6 +77,9 @@ jobs:
           d=$(mktemp -d)
           mkdir -p "$d/phoenix-2.0.1/bin"
           cp "$(command -v sleep)" "$d/phoenix-2.0.1/bin/discord-phoenix"
+          cp "$(command -v sleep)" "$d/phoenix-2.0.1/bin/discord-desktop-crash-handler"
+          PHOECORD_DATA="$d/helper" LD_PRELOAD="$so" "$d/phoenix-2.0.1/bin/discord-desktop-crash-handler" 1
+          test ! -e "$d/helper/loader.log"
           PHOECORD_DATA="$d/data" PHOECORD_TRANSPORT=proxy LD_PRELOAD="$so" \
             "$d/phoenix-2.0.1/bin/discord-phoenix" 5
           cat "$d/data/loader.log"

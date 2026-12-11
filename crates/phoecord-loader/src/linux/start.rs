@@ -29,12 +29,14 @@ pub enum Start {
     },
 }
 
-/// Whether `file_name`, the executable's (`/proc/self/exe`), is a Discord client's: Phoenix runs as
-/// `discord-phoenix`, the channels' own names start the same way. Case does not matter.
+/// The client's executable on Linux, in every channel: `bin/discord-phoenix`.
+pub const CLIENT_EXE: &str = "discord-phoenix";
+
+/// Whether `file_name`, the executable's (`/proc/self/exe`), is the client's: exactly
+/// [`CLIENT_EXE`]. Phoenix's own helpers (`lib/discord-phoenix/discord-desktop-crash-handler`,
+/// live 2026-12-11) inherit `LD_PRELOAD` too and must stay out.
 pub fn is_client_exe(file_name: &str) -> bool {
-    file_name
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("discord"))
+    file_name == CLIENT_EXE
 }
 
 /// The decision, from the executable's file name, the process's arguments and its environment.
@@ -82,7 +84,8 @@ mod tests {
     #[test]
     fn only_the_client_s_executable_is_worked_in() {
         assert!(is_client_exe("discord-phoenix"));
-        assert!(is_client_exe("DiscordCanary"));
+        assert!(!is_client_exe("discord-desktop-crash-handler"));
+        assert!(!is_client_exe("Discord"));
         assert!(!is_client_exe("sh"));
         assert!(!is_client_exe("firefox"));
         assert!(!is_client_exe("disc"));
