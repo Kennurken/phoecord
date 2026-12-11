@@ -1492,7 +1492,7 @@ fn delete_done(host: &mut dyn Host, job: &mut Job, msg: &Val, outcome: Outcome) 
                 ch.deleted += 1;
             }
             message_log(host, job, None, msg, channel);
-            if job.progress.deleted % TOAST_EVERY == 0 {
+            if job.progress.deleted.is_multiple_of(TOAST_EVERY) {
                 let title = host.t("menu-rmcord-delete", &[]);
                 let body = host.t(
                     "rmcord-progress",
