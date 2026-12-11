@@ -418,6 +418,15 @@ const MISSES: u32 = 5;
 /// instructions of [`Inputs::read`] that pass it).
 const APP_ENTITIES: usize = 0x28;
 
+/// In a `FieldState`: its `Entity<RichTextState>` (the id, then the words every entity of that
+/// type shares), read by the client's `text_get` as `mov eax,[field+0xb0]; mov r8d,[field+0xb4]`
+/// (2.0.101321).
+const FIELD_RICH: usize = 0xb0;
+/// In a `RichTextState`: its text's bytes, a pointer then a length, the two words `text_get`
+/// copies the string from (`mov rbx,[state+0x38]; mov rdi,[state+0x40]`, then a copy of `rdi` bytes).
+const RICH_TEXT: usize = 0x38;
+const RICH_LEN: usize = 0x40;
+
 /// The client's `EntityMap::get(map, id_low, id_high)`: the state behind an entity id, or 0 when
 /// there is none. It does not look at the type, which is why it can walk entities of any type.
 pub type EntityGet = unsafe extern "C-unwind" fn(usize, u32, u32) -> usize;
@@ -466,6 +475,10 @@ pub struct ComposerField {
     reference: Option<Entity>,
     /// The offsets from the view to the entity, once found: one for each state on the way.
     path: Option<Vec<usize>>,
+    /// The path leads to a `RichTextState` entity (read as its text), not a `FieldState`.
+    rich_path: bool,
+    /// An entity of the type a `FieldState` holds its text in, once known.
+    rich: Option<Entity>,
     get: Option<Option<EntityGet>>,
     misses: u32,
 }
@@ -486,12 +499,16 @@ impl ComposerField {
     /// The path found, `+0x18` or `+0x18 -> +0x40`; `None` before it is.
     pub fn describe(&self) -> Option<String> {
         let path = self.path.as_ref()?;
-        Some(
-            path.iter()
-                .map(|at| format!("+{at:#x}"))
-                .collect::<Vec<_>>()
-                .join(" -> "),
-        )
+        let path = path
+            .iter()
+            .map(|at| format!("+{at:#x}"))
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        Some(if self.rich_path {
+            format!("{path}, rich text state")
+        } else {
+            path
+        })
     }
 
     /// The same four words read from `base + at`.
@@ -536,7 +553,8 @@ impl ComposerField {
         view: usize,
         app: usize,
         reference: &Entity,
-    ) -> Result<Vec<usize>, String> {
+        rich: Option<&Entity>,
+    ) -> Result<(Vec<usize>, bool), String> {
         let mut level: Vec<(usize, Vec<usize>)> = vec![(view, Vec::new())];
         let mut ids: Vec<usize> = Vec::new();
         let mut seen: Vec<Seen> = Vec::new();
@@ -547,7 +565,7 @@ impl ComposerField {
             } else {
                 CHILD_SCAN
             };
-            let mut found: Vec<(usize, Vec<usize>)> = Vec::new();
+            let mut found: Vec<(usize, Vec<usize>, bool)> = Vec::new();
             let mut next = Vec::new();
             for (base, path) in &level {
                 looked += 1;
@@ -557,9 +575,10 @@ impl ComposerField {
                     };
                     let mut here = path.clone();
                     here.push(at);
-                    if Self::agrees(&words, reference) {
-                        if !found.iter().any(|(id, _)| *id == words[0]) {
-                            found.push((words[0], here));
+                    let is_rich = rich.is_some_and(|r| Self::agrees(&words, r));
+                    if is_rich || Self::agrees(&words, reference) {
+                        if !found.iter().any(|(id, _, _)| *id == words[0]) {
+                            found.push((words[0], here, is_rich));
                         }
                     } else if let (Some(get), Some(kind)) =
                         (get, Self::other_kind(&words, reference))
@@ -584,11 +603,11 @@ impl ComposerField {
             }
             match &found[..] {
                 [] => {}
-                [(_, path)] => return Ok(path.clone()),
+                [(_, path, is_rich)] => return Ok((path.clone(), *is_rich)),
                 several => {
                     return Err(format!(
                         "several text field entities in the composer view, at {:x?}",
-                        several.iter().map(|(_, p)| p).collect::<Vec<_>>()
+                        several.iter().map(|(_, p, _)| p).collect::<Vec<_>>()
                     ));
                 }
             }
@@ -690,6 +709,53 @@ impl ComposerField {
         Ok(out)
     }
 
+    /// The entity a `FieldState` keeps its text in (a `RichTextState`), as a pattern for
+    /// [`ComposerField::agrees`]: the words at [`FIELD_RICH`] of the state of the reference field,
+    /// when they are an entity of another type in the same app.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]; `reference` was made by the client's constructor.
+    unsafe fn rich_type(
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        reference: &Entity,
+        app: usize,
+    ) -> Option<Entity> {
+        let mut entity = *reference;
+        // SAFETY: the caller's contract.
+        let state = unsafe { (inputs.read)(address(&mut entity), app) };
+        if state == 0 {
+            return None;
+        }
+        let words = Self::quad(mem, state, FIELD_RICH)?;
+        Self::other_kind(&words, reference)?;
+        Some(Entity(words))
+    }
+
+    /// The text of the `RichTextState` entity `id`: `state + RICH_TEXT` points at its bytes, and
+    /// `state + RICH_LEN` is their count, as the client's own `text_get` reads them. `None` when
+    /// the entity is gone or the bytes are not readable text.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]; the entity of `id` is a `RichTextState` (checked by its type
+    /// words by the caller).
+    unsafe fn rich_text(mem: &dyn Memory, get: EntityGet, app: usize, id: usize) -> Option<String> {
+        // SAFETY: the caller's contract.
+        let state = unsafe { get(app + APP_ENTITIES, id as u32, (id >> 32) as u32) };
+        if state == 0 {
+            return None;
+        }
+        let (bytes, len) = (mem.word(state + RICH_TEXT)?, mem.word(state + RICH_LEN)?);
+        if len > TEXT_LIMIT {
+            return None;
+        }
+        let mut text = vec![0; len];
+        if len > 0 && !mem.read(bytes, &mut text) {
+            return None;
+        }
+        String::from_utf8(text).ok()
+    }
+
     /// The draft in the composer whose view is at `view`, during that view's render.
     /// `Ok(None)` when nothing can be read this time (the entity is gone, or not found yet).
     ///
@@ -720,11 +786,16 @@ impl ComposerField {
         let get = *self
             .get
             .get_or_insert_with(|| entity_get_called_by(mem, inputs.read as usize));
+        if self.rich.is_none() && get.is_some() {
+            // SAFETY: the caller's contract; the reference was made by the client's constructor.
+            self.rich = unsafe { Self::rich_type(inputs, mem, &reference, app) };
+        }
         if self.path.is_none() {
             // SAFETY: the caller's contract.
-            match unsafe { Self::search(mem, get, view, app, &reference) } {
-                Ok(path) => {
+            match unsafe { Self::search(mem, get, view, app, &reference, self.rich.as_ref()) } {
+                Ok((path, rich)) => {
                     self.path = Some(path);
+                    self.rich_path = rich;
                     self.misses = 0;
                 }
                 // A composer may be drawn before its field exists: the first renders may find none.
@@ -749,6 +820,17 @@ impl ComposerField {
                 return Ok(None);
             };
             if n + 1 == path.len() {
+                if self.rich_path {
+                    let (Some(rich), Some(get)) = (self.rich.as_ref(), get) else {
+                        return Ok(None);
+                    };
+                    if !Self::agrees(&words, rich) {
+                        return Ok(None);
+                    }
+                    // SAFETY: the caller's contract; the entity agrees with the type a field of
+                    // this client holds its text in.
+                    return Ok(unsafe { Self::rich_text(mem, get, app, words[0]) });
+                }
                 if !Self::agrees(&words, &reference) {
                     return Ok(None);
                 }
@@ -1108,6 +1190,8 @@ mod composer_walk_tests {
 
     thread_local! {
         static CHILD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static RICH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static FIELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// The stand-in entity map: id (low 7, high 5) is the child state; any other id is gone.
@@ -1115,6 +1199,8 @@ mod composer_walk_tests {
         assert_eq!(map, 0xA99 + APP_ENTITIES);
         if (low, high) == (7, 5) {
             CHILD.get()
+        } else if (low, high) == (9, 0) {
+            RICH.get()
         } else {
             0
         }
@@ -1202,6 +1288,53 @@ mod composer_walk_tests {
         assert_eq!(nodes[0].0, "view");
         assert_eq!(nodes[1].0, "view +0x10 => ent aa/bb");
         assert_eq!(nodes[1].1, child.as_ptr() as usize);
+    }
+
+    /// The stand-in `FieldState` read: a state holding its rich text entity at `FIELD_RICH`.
+    unsafe extern "C-unwind" fn field_read(_: usize, _: usize) -> usize {
+        FIELD.get()
+    }
+
+    #[test]
+    fn a_rich_text_state_is_found_by_the_type_a_field_holds_and_read_from_its_bytes() {
+        let (view, mut child, mem) = world();
+        child[4..8].copy_from_slice(&[9, MAP, 0xCC, 0xDD]);
+        // A field's state, whose rich text entity is another type of the same app.
+        let mut field = vec![0usize; 0x200];
+        field[FIELD_RICH / 8..FIELD_RICH / 8 + 4].copy_from_slice(&[4, MAP, 0xCC, 0xDD]);
+        FIELD.set(field.as_ptr() as usize);
+        // The rich text state: its bytes and their count.
+        let text = "draft".to_owned();
+        let mut state = vec![0usize; 0x200];
+        state[RICH_TEXT / 8] = text.as_ptr() as usize;
+        state[RICH_LEN / 8] = text.len();
+        RICH.set(state.as_ptr() as usize);
+        let ranges = {
+            let Ranges(mut r) = mem;
+            let (f, s, t) = (
+                field.as_ptr() as usize,
+                state.as_ptr() as usize,
+                text.as_ptr() as usize,
+            );
+            r.extend([f..f + 0x1000, s..s + 0x1000, t..t + text.len()]);
+            Ranges(r)
+        };
+        let inputs = Inputs {
+            read: field_read,
+            ..INPUTS
+        };
+        let mut found = ComposerField {
+            get: Some(Some(get)),
+            ..ComposerField::default()
+        };
+        let v = view.as_ptr() as usize;
+        // SAFETY: stand-ins.
+        let got = unsafe { found.read(&inputs, &ranges, v, 0xA99, MAP) };
+        assert_eq!(got, Ok(Some("draft".to_owned())));
+        assert_eq!(
+            found.describe().as_deref(),
+            Some("+0x10 -> +0x20, rich text state")
+        );
     }
 
     #[test]
