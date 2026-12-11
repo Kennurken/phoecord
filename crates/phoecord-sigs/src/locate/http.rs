@@ -1080,12 +1080,16 @@ fn counts_down(ix: &Index<'_>, start: usize, end: usize) -> bool {
 /// global allocator static.
 fn x86_allocator(ix: &Index<'_>, send: &Func<'_>, boxer: usize) -> (Option<usize>, Option<usize>) {
     let alloc = x86_alloc(ix, boxer);
-    let dealloc =
-        x86_dealloc(ix, send).or_else(|| alloc.and_then(|alloc| dealloc_sharing(ix, alloc)));
+    let dealloc = x86_dealloc(ix, send)
+        .or_else(|| alloc.and_then(|alloc| dealloc_sharing(ix, alloc)))
+        .or_else(|| alloc.and_then(|alloc| dealloc_after(ix, alloc)));
+    // Both shims hand their implementation the same global allocator static.
+    // Windows Canary 2.0.101441's `alloc` first passes another static to its
+    // set-up check, so `dealloc`'s may be any `alloc` loads.
     match (alloc, dealloc) {
         (Some(alloc), Some(dealloc))
-            if allocator_static(ix, alloc).is_none()
-                || allocator_static(ix, alloc) != allocator_static(ix, dealloc) =>
+            if allocator_static(ix, dealloc)
+                .is_none_or(|shared| !allocator_statics(ix, alloc).contains(&shared)) =>
         {
             (None, None)
         }
@@ -1163,13 +1167,16 @@ fn x86_alloc(ix: &Index<'_>, boxer: usize) -> Option<usize> {
 
 /// Whether the first call in `func` is followed by `test al, al`. Linux
 /// builds since 2026-11-26 put a one-byte `ret` shim right before
-/// `__rust_alloc`, so the read stops at the function's end.
+/// `__rust_alloc`, so the read stops at the function's end. Windows Canary
+/// 2.0.101441 first tests whether the allocator is set at all, so the call
+/// comes 0x22 bytes in.
 fn checks_allocator(ix: &Index<'_>, func: usize) -> bool {
+    const HEAD: usize = 0x40;
     let end = ix
         .image
         .function_bounds(func)
-        .map_or(func + 0x20, |(_, end)| end.min(func + 0x20));
-    let Some(call) = op::decode_head(ix.image, ix.isa, func, end, 12)
+        .map_or(func + HEAD, |(_, end)| end.min(func + HEAD));
+    let Some(call) = op::decode_head(ix.image, ix.isa, func, end, 16)
         .into_iter()
         .find(flow::calls)
     else {
@@ -1255,16 +1262,40 @@ fn dealloc_sharing(ix: &Index<'_>, alloc: usize) -> Option<usize> {
     }
 }
 
+/// `__rust_dealloc` as the function right after `alloc`, past its padding,
+/// as rustc emits the allocator shims: it skips `alloc`'s set-up check and
+/// counts the freed bytes down. Windows Canary 2.0.101441 hands it another
+/// static than the first one `alloc` loads, so [`dealloc_sharing`] misses it.
+fn dealloc_after(ix: &Index<'_>, alloc: usize) -> Option<usize> {
+    const PADDING: usize = 0x40;
+    let (_, end) = ix.image.function_bounds(alloc)?;
+    let next = (end..end + PADDING).find(|&at| {
+        ix.image
+            .function_bounds(at)
+            .is_some_and(|(start, _)| start == at)
+    })?;
+    (!checks_allocator(ix, next) && counts_down(ix, next, next + PADDING)).then_some(next)
+}
+
 /// The global allocator static an allocator shim hands its implementation:
 /// the first address it loads into the first argument register.
 fn allocator_static(ix: &Index<'_>, shim: usize) -> Option<usize> {
-    let arg0 = ix.isa.arg(0)?;
+    allocator_statics(ix, shim).first().copied()
+}
+
+/// Every address an allocator shim loads into the first argument register,
+/// in order.
+fn allocator_statics(ix: &Index<'_>, shim: usize) -> Vec<usize> {
+    let Some(arg0) = ix.isa.arg(0) else {
+        return Vec::new();
+    };
     op::decode(ix.image, ix.isa, shim, shim + 0x40)
         .iter()
-        .find_map(|step| match step.op {
+        .filter_map(|step| match step.op {
             Op::Addr { reg, target } if reg == arg0 => Some(target),
             _ => None,
         })
+        .collect()
 }
 
 /// What plugin requests sent through Discord's transport need beside the transport itself.
