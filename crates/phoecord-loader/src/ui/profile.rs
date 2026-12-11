@@ -37,7 +37,7 @@ use phoecord_plugins::review_db::{Reviews, shared_reviews};
 use phoecord_plugins::show_connections::{
     Model as ConnectionModel, profile_url, service, shared_options,
 };
-use phoecord_plugins::show_hidden_things::{Hidden, MemberFlag, ModView, shared_hidden};
+use phoecord_plugins::show_hidden_things::{Hidden, ModView, shared_hidden};
 use phoecord_plugins::user_voice_show::{Voice as VoiceModel, shared_voice};
 use phoecord_plugins::view_icons::{Icons, shared_icons};
 use std::collections::{HashMap, VecDeque};
@@ -683,6 +683,7 @@ fn activity_rows(activities: &[Activity], ui: Ui<'_>) -> Vec<Row> {
 mod tests {
     use super::*;
     use phoecord_i18n::{Args, Localizer};
+    use phoecord_plugins::show_hidden_things::MemberFlag;
     use std::sync::{Arc, Mutex};
 
     fn val(json: &str) -> Val {
