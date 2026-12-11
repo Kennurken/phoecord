@@ -366,10 +366,41 @@ pub fn element_id(n: usize) -> String {
     format!("{ID_PREFIX}{n}")
 }
 
-/// Whether `id` is the element id of one of PhoeCord's entries ([`element_id`]).
+/// Whether `id` is the element id of one of PhoeCord's entries ([`element_id`]) or of the
+/// server menu's PhoeCord submenu ([`SUBMENU_ID`]).
 pub fn is_phoecord_id(id: &str) -> bool {
-    id.strip_prefix(ID_PREFIX)
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    id == SUBMENU_ID
+        || id
+            .strip_prefix(ID_PREFIX)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The element id of the one record that holds PhoeCord's entries in Discord 2.0.x's server menu
+/// (task 2.4.33): a submenu, like the menu's own "Notification Settings".
+pub const SUBMENU_ID: &str = "phoecord-menu";
+/// Its label (the project's name, the same in every language).
+pub const SUBMENU_LABEL: &str = "PhoeCord";
+/// The byte of a 2.0.x server menu record ([`RecordShape::SERVER_2_0`]) that makes it open a
+/// submenu: the builder sets it to 1 on "Mute Server", "Notification Settings" and "Server
+/// Settings" (2.0.101321), and the submenu's items come from the menu's submenu builder
+/// (`server_menu_submenu`) by the record's element id. `phoecord-sigs` checks it.
+pub const SERVER_SUBMENU_FLAG: usize = 0x47b;
+
+/// Sets whether a 2.0.x server menu `record` opens a submenu ([`SERVER_SUBMENU_FLAG`]). `false`
+/// when the record is too short.
+pub fn set_submenu(record: &mut [u8], opens: bool) -> bool {
+    match record.get_mut(SERVER_SUBMENU_FLAG) {
+        Some(flag) => {
+            *flag = u8::from(opens);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Whether the id a submenu builder was handed (`id_len` bytes) is PhoeCord's submenu.
+pub fn is_submenu_id(id: &[u8]) -> bool {
+    id == SUBMENU_ID.as_bytes()
 }
 
 /// PhoeCord's record: `template` (the native record just appended) with PhoeCord's handler
@@ -520,6 +551,40 @@ mod tests {
             RecordShape::SERVER_2_0
                 .id_of(&r)
                 .is_some_and(is_phoecord_id)
+        );
+    }
+
+    #[test]
+    fn the_submenu_record_is_flagged_and_its_items_are_not() {
+        let shape = RecordShape::SERVER_2_0;
+        let template = vec![0u8; shape.size];
+        let id = inline_id(SUBMENU_ID).unwrap();
+        let mut parent = shape.build(&template, (0, 0), 0x3000, SUBMENU_LABEL.len(), &id);
+        assert!(set_submenu(&mut parent, true));
+        assert_eq!(parent[0x47b], 1);
+        assert_eq!(shape.id_of(&parent), Some(SUBMENU_ID));
+        // Its id counts as PhoeCord's, so a copy pass of the menu does not append it again.
+        assert!(is_phoecord_id(SUBMENU_ID));
+        assert!(is_submenu_id(b"phoecord-menu"));
+        assert!(!is_submenu_id(b"guild-notifications"));
+        assert!(!is_submenu_id(b"phoecord-menu2"));
+        // An item copied from a native record that opens a submenu does not open one.
+        let mut flagged = template.clone();
+        flagged[0x47b] = 1;
+        let mut item = shape.build(
+            &flagged,
+            (0, 0),
+            0x3000,
+            4,
+            &inline_id("phoecord-0").unwrap(),
+        );
+        assert!(set_submenu(&mut item, false));
+        assert_eq!(item[0x47b], 0);
+        assert!(!set_submenu(&mut [0u8; 0x47b], true));
+        // Not a dispatcher entry: a click on the submenu itself sends nothing.
+        assert_eq!(
+            phoecord_entry(SUBMENU_ID.as_bytes(), &[inline_id("phoecord-0").unwrap()]),
+            None
         );
     }
 
