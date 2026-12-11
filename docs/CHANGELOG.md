@@ -10,6 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Changed
 
+- PhoeCord updates land sooner: the "Discord Phoenix (PhoeCord)" shortcut installs a downloaded update before it opens Discord (when no Discord is open), and the background proxy looks again every 6 hours and installs once Discord is closed. Discord shows a toast after an update, with a "What's new" link, and once when the next one is ready. `[update] auto = false` still turns it all off.
 - Phoenix menus show only what fits: "Download voice message" on voice messages, "View Edit History" and "Clear message history" on messages MessageLogger kept something of, "Voice Tools" on voice and stage channels. "Quick Delete", "Silent Delete History", "Show hidden things" and "Turn fake deafen on" are no longer in the menus (fake deafen stays in the chat bar). A member's profile popout no longer has the PhoeCord "Permissions" and "Moderator view" sections.
 
 ### Fixed

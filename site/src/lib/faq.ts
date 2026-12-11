@@ -106,7 +106,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Does it update itself?",
-          a: "Yes. Once a day an installed PhoeCord checks GitHub for a new published release, downloads the installer, checks it against `SHA256SUMS` and the owner's signature, and installs it the next time the PhoeCord window or its background proxy starts. It never updates in the middle of a session. Command-line archives and source builds are never updated automatically.",
+          a: "Yes. Once a day an installed PhoeCord checks GitHub for a new published release, downloads the installer, checks it against `SHA256SUMS` and the owner's signature, and installs it the next time you start Discord through PhoeCord's shortcut while no Discord is open (Discord then opens on the new version), or when the PhoeCord window or its background proxy starts; the background proxy also looks every 6 hours and installs once Discord is closed. It never updates in the middle of a session, and Discord shows a short note after an update with a link to what's new. Command-line archives and source builds are never updated automatically.",
         },
         {
           q: "How do I stop automatic updates?",
@@ -408,7 +408,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Он обновляется сам?",
-          a: "Да. Раз в сутки установленный PhoeCord проверяет на GitHub новый опубликованный релиз, скачивает установщик, сверяет его с `SHA256SUMS` и подписью владельца и ставит при следующем запуске окна PhoeCord или его фонового прокси. В середине сессии он никогда не обновляется. Консольные архивы и сборки из исходников автоматически не обновляются.",
+          a: "Да. Раз в сутки установленный PhoeCord проверяет на GitHub новый опубликованный релиз, скачивает установщик, сверяет его с `SHA256SUMS` и подписью владельца и ставит при следующем запуске Discord через ярлык PhoeCord, если другой Discord не открыт (Discord откроется уже на новой версии), или при запуске окна PhoeCord или его фонового прокси; фоновый прокси ещё и проверяет каждые 6 часов и ставит обновление, когда Discord закрыт. В середине сессии он никогда не обновляется, а после обновления Discord показывает короткое уведомление со ссылкой на список изменений. Консольные архивы и сборки из исходников автоматически не обновляются.",
         },
         {
           q: "Как отключить автообновление?",
