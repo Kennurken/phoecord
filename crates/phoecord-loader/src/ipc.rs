@@ -531,7 +531,9 @@ impl From<WireModal> for Modal {
     }
 }
 
-/// What the user did with a window of a proxy plugin, as a `ui.event`: name `modal_event`.
+/// What the user did with a window of a proxy plugin, or with the Spotify player card's buttons
+/// (`PlayerAction`, #544: on a proxy launch the plugin that calls Spotify runs in the proxy), as a
+/// `ui.event`: name `modal_event`.
 pub fn modal_event(plugin: &str, event: &UiEvent<'_>) -> Option<Msg> {
     let mut p = serde_json::Map::new();
     p.insert("plugin".into(), plugin.into());
@@ -554,6 +556,9 @@ pub fn modal_event(plugin: &str, event: &UiEvent<'_>) -> Option<Msg> {
             p.insert("modal".into(), (*modal).into());
             p.insert("reason".into(), reason.name().into());
         }
+        UiEvent::PlayerAction { action } => {
+            p.insert("action".into(), (*action).into());
+        }
         _ => return None,
     }
     Some(Msg::UiEvent {
@@ -566,6 +571,14 @@ pub fn modal_event(plugin: &str, event: &UiEvent<'_>) -> Option<Msg> {
 pub fn parse_modal_event(payload: &Value) -> Option<(&str, UiEvent<'_>)> {
     let s = |k: &str| payload.get(k)?.as_str();
     let plugin = s("plugin")?;
+    if s("kind") == Some("player_action") {
+        return Some((
+            plugin,
+            UiEvent::PlayerAction {
+                action: s("action")?,
+            },
+        ));
+    }
     let modal = s("modal")?;
     let event = match (s("field"), s("action"), s("reason")) {
         (Some(field), _, _) => UiEvent::ModalField {
@@ -774,6 +787,7 @@ mod tests {
                 modal: "m",
                 reason: CloseReason::Escape,
             },
+            UiEvent::PlayerAction { action: "next" },
         ] {
             let Some(super::Msg::UiEvent { name, payload }) = super::modal_event("p", &event)
             else {

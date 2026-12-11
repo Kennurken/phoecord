@@ -3883,11 +3883,14 @@ fn spotify_player_surface(
                 let Some((action, _, _)) = spotify_player::BUTTONS.get(key) else {
                     return;
                 };
-                // Spotify's API is called from the plugin: never on the UI thread.
+                // Spotify's API is called from the plugin: never on the UI thread. In-process the
+                // plugin runs here; through the proxy (#544) it runs there and is told by pipe.
                 std::thread::spawn(move || {
-                    if let Some(transport) = crate::start::running()
-                        && let Err(e) = transport.player_action(action)
-                    {
+                    let sent = match crate::start::running() {
+                        Some(transport) => transport.player_action(action),
+                        None => player_action_to_proxy(action),
+                    };
+                    if let Err(e) = sent {
                         Logger::from_env().log(&format!("spotify player: {action}: {e}"));
                     }
                 });
@@ -3948,6 +3951,20 @@ fn spotify_player_surface(
         )
     };
     hooks.add(crate::found::View::AccountPanel, hook);
+}
+
+/// A click on the Spotify player card's buttons on a proxy launch: the proxy's SpotifyControls
+/// calls Spotify (#544).
+#[cfg(target_arch = "x86_64")]
+fn player_action_to_proxy(action: &str) -> Result<(), String> {
+    let msg = ipc::modal_event(
+        crate::ui::spotify_player::ID,
+        &phoecord_core::UiEvent::PlayerAction { action },
+    )
+    .ok_or("no message for the click")?;
+    pipe::current_pipe_name()
+        .and_then(|name| pipe::send_all(&name, &[msg]))
+        .map_err(|e| format!("the proxy was not told ({e})"))
 }
 
 /// The toolbox over the title bar (2.3.23): registered only when `[plugins.toolbox]` names a

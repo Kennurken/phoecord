@@ -146,8 +146,8 @@ pub fn set_observer(engine: Arc<Engine>) -> bool {
 }
 
 /// The observer engine of a proxy launch, once its hook is in. Plugin state for the UI only:
-/// clicks, menus, modals and the player go through [`running`], which a proxy launch does not
-/// have.
+/// clicks, menus, modals and the player's buttons go through [`running`], which a proxy launch
+/// does not have (there they go to the proxy by pipe).
 pub fn observer() -> Option<Arc<Engine>> {
     OBSERVER.get().cloned()
 }

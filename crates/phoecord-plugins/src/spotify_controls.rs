@@ -3,8 +3,10 @@
 //!
 //! Vencord draws a player with the cover, the title, the artists, a progress bar and
 //! previous / pause / next buttons. This plugin only knows *what is playing*: it reads your own
-//! Spotify activity from the gateway (`PRESENCE_UPDATE` of your user, and the sessions of
-//! `SESSIONS_REPLACE`) and keeps the track in a note ([`shared_player`]) that a UI hook in the
+//! Spotify activity from the gateway: the presence the client sends (`op 3`, where the client
+//! puts the Spotify activity it builds itself), `PRESENCE_UPDATE` of your user, and the
+//! sessions of `SESSIONS_REPLACE`. The gateway does not echo your own presence back as a
+//! `PRESENCE_UPDATE`, so without `op 3` the card waited for a `SESSIONS_REPLACE` (#544) and keeps the track in a note ([`shared_player`]) that a UI hook in the
 //! same process draws (Phoenix, [`phoecord_loader`'s `hooks::spotify_player`]). The progress is
 //! computed from the activity's timestamps, so nothing is polled.
 //!
@@ -17,7 +19,9 @@
 //! bar is not done.
 //!
 //! Only this client's user counts: an activity in someone else's `PRESENCE_UPDATE` is ignored.
-//! Through the proxy nothing reads the note.
+//! Through the proxy (#544) the loader's observer runs its own copy of this plugin, which keeps
+//! the note from `SESSIONS_REPLACE` (it sees no sent presence), and a button click goes to the
+//! proxy's copy over the loader pipe; that copy calls Spotify.
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, UiEvent, Val, Verdict};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -30,6 +34,8 @@ const GRACE_MS: u64 = 5_000;
 /// How long a Spotify token is kept before Discord is asked for a new one (they last an hour).
 const TOKEN_LIFE: Duration = Duration::from_secs(30 * 60);
 const API: &str = "https://api.spotify.com/v1/me/player";
+/// Gateway opcode of a presence update the client sends.
+const PRESENCE: i64 = 3;
 
 /// What is playing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,7 +265,12 @@ impl SpotifyControls {
                     .and_then(|b| b.at(&["is_playing"]))
                     .and_then(Val::as_bool)
                     == Some(true);
-                self.api(host, "PUT", if playing { "/pause" } else { "/play" })?
+                let command = if playing { "/pause" } else { "/play" };
+                host.log(&format!(
+                    "spotify_controls: toggle: player state {} (playing: {playing}), sending {command}",
+                    state.status
+                ));
+                self.api(host, "PUT", command)?
             }
             other => return Err(format!("unknown player action {other:?}")),
         };
@@ -289,7 +300,7 @@ impl Plugin for SpotifyControls {
                 name: "PRESENCE_UPDATE" | "SESSIONS_REPLACE"
             } | EventKind::Ui {
                 name: "player_action"
-            }
+            } | EventKind::Send { op: PRESENCE }
         )
     }
 
@@ -301,6 +312,17 @@ impl Plugin for SpotifyControls {
         if let Event::Ui(UiEvent::PlayerAction { action }) = event {
             if let Err(why) = self.control(host, action) {
                 host.log(&format!("spotify_controls: {action}: {why}"));
+            }
+            return Verdict::Pass;
+        }
+        // The presence this client sends: an update without `activities` changes nothing.
+        if let Event::Send {
+            op: PRESENCE,
+            payload,
+        } = event
+        {
+            if let Some(activities) = payload.at(&["d", "activities"]) {
+                self.player.set(track_in(Some(activities)));
             }
             return Verdict::Pass;
         }
@@ -374,6 +396,34 @@ mod tests {
         assert_eq!(t.album.as_deref(), Some("Album"));
         assert_eq!(t.cover.as_deref(), Some("https://i.scdn.co/image/ab67616d"));
         assert_eq!((t.length_secs(), t.position_secs(1_050_000)), (200, 50));
+    }
+
+    fn send(p: &SpotifyControls, h: &mut Rec, d: &str) {
+        let mut payload = j(&format!(r#"{{"op":3,"d":{d}}}"#));
+        assert!(p.wants(&EventKind::Send { op: 3 }));
+        p.on_event(
+            h,
+            Event::Send {
+                op: 3,
+                payload: &mut payload,
+            },
+        );
+    }
+
+    #[test]
+    fn the_presence_the_client_sends_sets_and_clears_the_track() {
+        let (p, player, mut h) = plugin();
+        send(
+            &p,
+            &mut h,
+            &format!(r#"{{"status":"online","activities":[{SPOTIFY}]}}"#),
+        );
+        assert_eq!(player.now_playing(1_050_000).unwrap().title, "Song");
+        send(&p, &mut h, r#"{"status":"idle"}"#);
+        assert!(player.now_playing(1_050_000).is_some());
+        send(&p, &mut h, r#"{"status":"online","activities":[]}"#);
+        assert!(player.now_playing(1_050_000).is_none());
+        assert!(!p.wants(&EventKind::Send { op: 4 }));
     }
 
     #[test]

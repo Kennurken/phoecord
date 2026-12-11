@@ -1230,9 +1230,15 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// Left out on purpose:
 /// - `message_logger`: the proxy rewrites `MESSAGE_DELETE` into a marked `MESSAGE_UPDATE`, so a
 ///   second copy in the loader would read that update as an edit and corrupt its history.
-/// - Everything whose loader UI acts through a click (the in-process transport only):
+/// - `spotify_controls`: the player card's track, from your sessions in `SESSIONS_REPLACE` (#544).
+///   Its buttons call Spotify, which the observer cannot: on a proxy launch the loader sends the
+///   click to the proxy's copy of the plugin (`ipc::modal_event`), so the observer's copy never
+///   gets a `player_action` and never reaches the network.
+///
+/// Left out on purpose:
+/// - Everything else whose loader UI acts through a click (the in-process transport only):
 ///   `quick_reply`, `message_click_actions`, `spoiler_mode`, `silent_message_toggle`,
-///   `permissions_viewer`, `view_icons`, `show_connections`, `spotify_controls`.
+///   `permissions_viewer`, `view_icons`, `show_connections`.
 /// - `streamer_mode_on_stream`: it records nothing and acts through `Host::set_streamer_mode`,
 ///   which no host offers yet (P.73); it joins here once the loader's host flips the switch.
 /// - Everything that needs the network (`translate`, `usrbg`, `decor`, ...) and every plugin that
@@ -1256,7 +1262,12 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "show_hidden_things",
     "better_activities",
     "streamer_mode_on_stream",
+    "spotify_controls",
 ];
+
+/// Observer plugins that declare fetch hosts but reach them only on a click, which on a proxy
+/// launch goes to the proxy's copy (and the observer's host has no network at all).
+const OBSERVER_FETCH_ON_CLICK: &[&str] = &["spotify_controls"];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
     build(false)
@@ -1738,7 +1749,10 @@ mod tests {
                 .iter()
                 .find(|p| p.manifest().id == *id)
                 .unwrap_or_else(|| panic!("{id} is not a built-in plugin"));
-            assert!(p.manifest().fetch.is_empty(), "{id} declares fetch hosts");
+            assert!(
+                p.manifest().fetch.is_empty() || super::OBSERVER_FETCH_ON_CLICK.contains(id),
+                "{id} declares fetch hosts"
+            );
         }
         let mut ids = super::OBSERVER_PLUGINS.to_vec();
         ids.sort_unstable();
