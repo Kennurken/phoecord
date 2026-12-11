@@ -65,6 +65,7 @@ Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Disco
 - `phoecord sigs`/`check`'s native modal and `overlay_render` (task 2.4.32) are found again on Canary 2.0.101441, which inlines `Vec::push` into the modal's footer setter and the backdrop's mouse-down listener and moves the listener's wrapper one slot up its vtable.
 - `phoecord sigs`/`check`'s message context menu (task 2.4.32) reads the message on Canary 2.0.101441, where it is passed to its clone as the second argument, and finds `with_icon` there; where the builder inlines `Vec<MenuItem>::push` (that Canary), the miss now says so: the menu hook has no append helper to detour there.
 - `phoecord sigs`/`check`'s http transport (task 2.4.32), and `http_send`, `http_poll`, the request and response layouts behind it, are found again on Canary 2.0.101441, which copies the request's headers with `rep movsq` instead of `rep movsb`.
+- `phoecord sigs`/`check`'s host allocator (task 2.4.32), and `rust_alloc`, `rust_dealloc`, `frame_schedule`, `app_notify` behind it, are found again on Canary 2.0.101441, whose `__rust_alloc` makes its set-up call later and whose `__rust_dealloc` is read as the shim right after it.
 
 ## [0.10.1] - 2026-12-10
 
