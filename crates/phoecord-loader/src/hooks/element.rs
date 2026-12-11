@@ -469,8 +469,8 @@ pub(crate) unsafe fn set_length(style: *mut u8, field: usize, tag: u32, value: f
 }
 
 /// What [`Builders::compose`] makes of a view's element (2.4.9): a root `div` holding the
-/// element (wrapped in a styled `div`, or left out), the children below it, and children pinned
-/// over it.
+/// children above the element, the element (wrapped in a styled `div`, or left out), the
+/// children below it, and children pinned over it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Composed<'a> {
     /// The style of a `div` around the client's element (red text, a wash). `None`: no wrapper.
@@ -480,6 +480,8 @@ pub struct Composed<'a> {
     pub hide: bool,
     /// The root names this hover group, so pinned children can wait on it.
     pub group: Option<&'static str>,
+    /// Above the element, in order (PinDMs' category header over a DM row).
+    pub above: &'a [Child],
     /// Below the element, in order.
     pub below: &'a [Child],
     /// Pinned over the element at this place (a hover button).
@@ -984,7 +986,12 @@ impl Builders {
             .pinned
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
-        if around.is_none() && pinned.is_none() && !hide && composed.below.is_empty() {
+        if around.is_none()
+            && pinned.is_none()
+            && !hide
+            && composed.above.is_empty()
+            && composed.below.is_empty()
+        {
             return Ok(false);
         }
         let mut original = AnySlot([0; 4]);
@@ -996,13 +1003,19 @@ impl Builders {
             return Err(ElementError::NotAnElement);
         }
         let texts = composed
-            .below
+            .above
             .iter()
+            .chain(composed.below)
             .chain(pinned.iter().flat_map(|(c, _)| c.iter()));
         if self.text.is_none() && texts.into_iter().any(|c| matches!(c, Child::Text(_))) {
             return Err(ElementError::NoText);
         }
         let location = (&raw const LOCATION) as usize;
+        let mut made_above = Vec::with_capacity(composed.above.len());
+        for child in composed.above {
+            // SAFETY: forwarded from the caller's contract.
+            made_above.push(unsafe { self.make(*child)? });
+        }
         let mut made = Vec::with_capacity(composed.below.len());
         for child in composed.below {
             // SAFETY: forwarded from the caller's contract.
@@ -1048,6 +1061,9 @@ impl Builders {
                 }
             }
             let list = address(&mut root) + CHILDREN;
+            for element in &mut made_above {
+                (self.push_child)(list, address(element));
+            }
             if !hide {
                 (self.push_child)(list, address(&mut original));
             }
@@ -2067,6 +2083,55 @@ mod tests {
                 .any(|l| l.layout.position == ABSOLUTE && l.layout.right.0 == PIXELS),
             "the button is still pinned from the right edge"
         );
+    }
+
+    /// PinDMs' category header: a child above the row, and a collapsed row left out under it.
+    #[test]
+    fn children_above_go_before_the_element_and_a_hidden_one_leaves_them_alone() {
+        let compose = |hide: bool| {
+            let mut out = ORIGINAL;
+            let at = (&raw mut out) as usize;
+            let mem = Words {
+                at,
+                words: ORIGINAL,
+            };
+            stand_in::take();
+            let above = [Child::EmptyDiv];
+            let composed = Composed {
+                above: &above,
+                hide,
+                ..Composed::default()
+            };
+            // SAFETY: the builders are the stand-ins and `out` is four writable words.
+            let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+            assert_eq!(done, Ok(true));
+            let calls = stand_in::take();
+            // What went into the root, the last `Div` made.
+            let root = calls
+                .iter()
+                .rev()
+                .find_map(|c| match c {
+                    stand_in::Call::Div { out, .. } => Some(*out),
+                    _ => None,
+                })
+                .expect("a root");
+            calls
+                .iter()
+                .filter_map(|c| match c {
+                    stand_in::Call::Push { children, child } if *children == root + CHILDREN => {
+                        Some(*child)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let shown = compose(false);
+        assert_eq!(shown.len(), 2);
+        assert_ne!(shown[0], ORIGINAL, "the header first");
+        assert_eq!(shown[1], ORIGINAL);
+        let hidden = compose(true);
+        assert_eq!(hidden.len(), 1);
+        assert_ne!(hidden[0], ORIGINAL, "only the header");
     }
 
     #[test]

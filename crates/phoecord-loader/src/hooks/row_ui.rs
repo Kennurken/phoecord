@@ -530,6 +530,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             around: plan.around.map(around_style),
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
+            above: &[],
             below: &below,
             pinned: (!pinned.is_empty()).then_some((&pinned[..], BUTTON_AT)),
         };
