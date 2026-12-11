@@ -6,7 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
-- Discord Phoenix early access: PhoeCord loads in the Phoenix you switch to in Discord's settings (**Settings → Phoenix → Switch to Phoenix**). Open Discord as usual, no special shortcut; a Phoenix installed with PhoeCord before shows as "installed somewhere else" and keeps working.
+- Discord Phoenix early access: PhoeCord loads in the Phoenix you switch to in Discord's settings (**Settings → Phoenix → Switch to Phoenix**). Open it with the **Discord Phoenix (PhoeCord)** shortcut (Phoenix loads no `version.dll` placed beside it, so PhoeCord starts it through `phoecord launch`, which always injects the loader); after Discord updates Phoenix the shortcut starts the new one. `phoecord uninstall` also removes a `version.dll` and `phoecord-loader.txt` an earlier 0.10.x build placed beside it. A Phoenix installed with PhoeCord before shows as "installed somewhere else" and keeps working.
 - 2.3.18: ImageZoom's lens. Holding the left button in the client's media viewer shows the picture under the cursor enlarged, as Vencord's lens does (`zoom`, `size`, `square`, `nearestNeighbour`; the wheel sizes it while the button is held). Phoenix's viewer has no element of PhoeCord's own, so the lens is a small click-through window that follows the cursor and shows the screen under it, left out of screen capture (Windows 10 2004 or later; elsewhere no lens). Tested on stand-ins and the Windows type-check; not run on Phoenix (2.5.1).
 ### Changed
 
