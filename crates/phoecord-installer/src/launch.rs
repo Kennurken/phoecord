@@ -110,6 +110,163 @@ pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>)
     choose(clients, want)
 }
 
+/// Why the Phoenix build that `launch --build` or `--client` asked for cannot start. The CLI
+/// shows a localized message: a request for one build never quietly starts another (the
+/// installed Stable).
+#[derive(Debug, PartialEq, Eq)]
+pub enum BuildError {
+    /// `--build VERSION`: no Phoenix here is that build or keeps it beside it. `kept` lists the
+    /// versions that are here.
+    Missing { version: String, kept: Vec<String> },
+    /// `--client DIR`: the folder holds no Discord Phoenix, nor a build kept beside one.
+    NoClient(PathBuf),
+    /// `--client DIR` names a kept build and `--build` another one.
+    Conflict { client: String, build: String },
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BuildError::Missing { version, kept } => write!(
+                f,
+                "Discord Phoenix build {version} is not on this PC (here: {})",
+                kept.join(", ")
+            ),
+            BuildError::NoClient(dir) => write!(f, "no Discord Phoenix in {}", dir.display()),
+            BuildError::Conflict { client, build } => {
+                write!(f, "--client is build {client} but --build asks for {build}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+/// The Phoenix `launch` starts for an explicit `--client` or `--build`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requested {
+    /// The client to start: Discord's early-access Phoenix, or PhoeCord's own install, whose
+    /// executable the launch replaces with the build kept beside it.
+    pub client: Client,
+    /// The build to start (`--build`, or the version of the kept build `--client` points at);
+    /// `None`: what the launch would pick anyway.
+    pub build: Option<String>,
+}
+
+/// The Phoenix to start for `--client DIR` (`dir`) and `--build VERSION` (`build`), or `None`
+/// when neither asks for one (the release is followed as usual). `clients` is what
+/// [`crate::discover::discover_with`] found, early-access Phoenix first.
+///
+/// - `dir` is a Phoenix client's folder (or a folder holding one): that client.
+/// - `dir` is a build kept beside PhoeCord's install (`…\DiscordPhoenix\phoecord-builds\<version>`,
+///   whose executable may be `DiscordCanary.exe`): that install, with that build.
+/// - `build` names a version: the client that is that build, else the install that keeps it.
+///   `latest` and `installed` are not versions: the launch handles them.
+///
+/// # Errors
+/// [`BuildError`] when the folder or build is not here: never another build in its place.
+pub fn phoenix_requested(
+    clients: &[Client],
+    dir: Option<&Path>,
+    build: Option<&str>,
+) -> Result<Option<Requested>, BuildError> {
+    let phoenix = || clients.iter().filter(|c| c.channel == Channel::Phoenix);
+    let version = build.filter(|b| !b.is_empty() && !matches!(*b, "latest" | "installed"));
+    let Some(dir) = dir else {
+        let Some(v) = version else {
+            return Ok(None);
+        };
+        // The client that is the build first (the early-access one comes first), then the
+        // install that keeps it beside it.
+        let found = phoenix()
+            .find(|c| is_build(c, v))
+            .or_else(|| phoenix().find(|c| keeps(c, v)));
+        return match found {
+            Some(c) => Ok(Some(Requested {
+                client: c.clone(),
+                build: Some(v.to_string()),
+            })),
+            None => Err(missing(clients, v)),
+        };
+    };
+    // A build kept beside an install: that install, with that build.
+    for c in phoenix().filter(|c| !crate::discover::is_early_access(c)) {
+        for (kept, exe) in crate::discord_build::beside_builds(&c.root) {
+            if exe.parent().is_some_and(|p| same_dir(p, dir)) {
+                if let Some(v) = version
+                    && !crate::discord_build::same_build(&kept, v)
+                {
+                    return Err(BuildError::Conflict {
+                        client: kept,
+                        build: v.to_string(),
+                    });
+                }
+                return Ok(Some(Requested {
+                    client: c.clone(),
+                    build: Some(kept),
+                }));
+            }
+        }
+    }
+    let at = crate::discover::clients_at(dir);
+    let Some(c) = phoenix().find(|c| same_dir(&c.root, dir) || at.iter().any(|a| a.root == c.root))
+    else {
+        return Err(BuildError::NoClient(dir.to_path_buf()));
+    };
+    if let Some(v) = version
+        && !is_build(c, v)
+        && (crate::discover::is_early_access(c) || !keeps(c, v))
+    {
+        return Err(missing(clients, v));
+    }
+    Ok(Some(Requested {
+        client: c.clone(),
+        build: build.map(str::to_string),
+    }))
+}
+
+/// Whether `client` itself is build `version`.
+fn is_build(client: &Client, version: &str) -> bool {
+    client
+        .version
+        .as_deref()
+        .is_some_and(|i| crate::discord_build::same_build(i, version))
+}
+
+/// Whether `client` (PhoeCord's install; Discord's early-access one keeps nothing) keeps build
+/// `version` beside it.
+fn keeps(client: &Client, version: &str) -> bool {
+    !crate::discover::is_early_access(client)
+        && crate::discord_build::beside_build(&client.root, version).is_some()
+}
+
+fn missing(clients: &[Client], version: &str) -> BuildError {
+    let mut kept: Vec<String> = Vec::new();
+    for c in clients.iter().filter(|c| c.channel == Channel::Phoenix) {
+        let own = c.version.iter().cloned();
+        let beside = (!crate::discover::is_early_access(c))
+            .then(|| crate::discord_build::beside_builds(&c.root))
+            .into_iter()
+            .flatten()
+            .map(|(v, _)| v);
+        for v in own.chain(beside) {
+            if !kept.iter().any(|k| crate::discord_build::same_build(k, &v)) {
+                kept.push(v);
+            }
+        }
+    }
+    BuildError::Missing {
+        version: version.to_string(),
+        kept,
+    }
+}
+
+/// The same folder, after links, junctions, case and separators (a typed `--client` path).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    real(a) == real(b)
+}
+
 /// What answers on the proxy's address.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Occupant {
