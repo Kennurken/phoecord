@@ -82,3 +82,7 @@ rmcord-report = Deleted { $deleted } message(s) ({ $gone } were already gone).
 rmcord-report-all = Nothing of yours was left.
 rmcord-report-kept = Left { $count }: { $reasons }.
 rmcord-report-filtered = { $count } skipped by your filters.
+
+# The title bar's button (#541)
+rmcord-title-button = 🗑 rmcord
+rmcord-title-idle = Open a channel and click this button again to delete your messages there, or right-click a channel: Delete My Messages. `/phoecord rmcord` has the filters and the schedule.

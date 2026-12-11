@@ -16,10 +16,12 @@
 //! between search pages is intentional (the search index needs time to catch up after deletions).
 //!
 //! Switching it on: `[plugins.rmcord] enabled = true` (off by default). The script has no
-//! settings. The script's title bar button is not ported (Phoenix's title bar buttons are not
-//! hooked): the channel menu has "Delete My Messages", which asks before it starts (this channel,
-//! no filters) and shows the run's status with Stop while one runs. The panel's other controls are
-//! the `/phoecord rmcord` command (`action` picks the control):
+//! settings. Its button at the top of the window is a title bar button (`MenuKind::TitleBar`,
+//! [`TITLE_BUTTON`], #541): it shows the run's status with Stop while one runs, else asks before
+//! deleting in the channel shown, else shows the status and how to start. The channel menu has
+//! "Delete My Messages", which asks before it starts (this channel, no filters) and shows the
+//! run's status with Stop while one runs. The panel's other controls are the `/phoecord rmcord`
+//! command (`action` picks the control):
 //! - `start`: delete in `channels` (ids, comma or space separated) with the filters `from` and `to`
 //!   (a date, `YYYY-MM-DDTHH:MM` in your local time or `YYYY-MM-DD`), `types` (a list of text,
 //!   image, video, link, embed, sound, file, sticker; default all), `regex` and `mode` (`include`
@@ -28,17 +30,36 @@
 //! - `cancel` (drop the schedule), `pause`, `resume`, `stop`, `status` (counts, current channel,
 //!   ETA, schedule), `log` (the latest progress lines), `help`.
 //!
-//! The engine is the script's `utils.tsx` 1:1: search through `GET /guilds/{id}/messages/search`
-//! (`GET /channels/{id}/messages/search` in DMs) with `author_id`, `sort_by=timestamp`,
-//! `sort_order=desc`, `offset`, `channel_id` (guilds), `min_id` / `max_id` from the date filters;
-//! only your own hits of type 0 and 6 to 21 are deleted, one by one with `DELETE
-//! /channels/{id}/messages/{id}` (the bulk endpoint is for bots). `SEARCH_DELAY` 10000 ms and
-//! `DELETE_DELAY` 600 ms adapt: a 429 raises the search delay by `retry_after` or the delete delay
-//! to it, then waits `retry_after * 2`; every 5 loops without a throttle both fall back by 30 %
-//! (never below the base). A 400 with code 50083 (archived thread) skips the message; other
-//! delete errors are retried up to 3 times; search answers 202 (not indexed) wait 5 s; an empty
-//! page with results pending waits one search delay; filtered-out hits move the offset on.
-//! Every `sleep` of the script is one timer step (`host.schedule`), nothing blocks.
+//! The engine starts from the script's `utils.tsx`: search through `GET
+//! /guilds/{id}/messages/search` (`GET /channels/{id}/messages/search` in DMs) with `author_id`,
+//! `sort_by=timestamp`, `sort_order=desc`, `offset`, `channel_id` and `include_nsfw=true` (guilds:
+//! without it age-restricted channels are left out), `min_id` / `max_id` from the date filters;
+//! your hits are deleted one by one with `DELETE /channels/{id}/messages/{id}` (the bulk endpoint
+//! is for bots). `SEARCH_DELAY` 10000 ms and `DELETE_DELAY` 600 ms adapt: a 429 raises the search
+//! delay by `retry_after` or the delete delay to it, then waits `retry_after * 2`; every 5 loops
+//! without a throttle both fall back by 30 % (never below the base). Every `sleep` of the script
+//! is one timer step (`host.schedule`), nothing blocks.
+//!
+//! What #541 changed so that a run deletes every message it can ("Delete My Messages" left some):
+//! - A 429 on a delete is no failed attempt (it used to use up the message's three tries, and a
+//!   throttled run gave messages up). Other errors are retried up to 3 times.
+//! - Messages that stay are counted once and the offset moves past them: the client's notices
+//!   (types 1 to 5, and code 50021), a refused delete (403, 50001, 50013, no retries), an archived
+//!   thread that cannot be opened again, an error after its retries; and hits your filters leave
+//!   out. A 404 / 10008 is a message already gone (the index lags), not a failure.
+//! - A page that holds only messages this run deleted, or an empty page while `total_results` is
+//!   above the offset, means the index still lists them: search again after a search delay, at most
+//!   [`MAX_INDEX_WAITS`] times in a row, then give the channel up and report the rest. A channel
+//!   ends when the search lists no more than the messages that stay.
+//! - A group without `hit` marks gives the message you wrote (or its only one); 202 (not
+//!   indexed) waits `retry_after` (5 s without it).
+//! - A 400 / 50083 (archived thread) opens the thread again (`PATCH archived: false`, which needs
+//!   only the right to send unless it is locked) and deletes the message then.
+//! - After a server channel, its threads are searched too: the active ones the client was told
+//!   of (`GUILD_CREATE`, `THREAD_*`) and the archived ones listed with `GET
+//!   /channels/{id}/threads/archived/public` and `/users/@me/threads/archived/private`.
+//! - The run ends with a report (in the log, `log`, and a toast): how many were deleted and how
+//!   many stayed, by why.
 //!
 //! A local refusal of the host's REST limiter ("rate limited: ... retry in X.Xs") is handled as a
 //! Discord 429 with `retry_after = X`, the same way (delays rise, wait `X * 2`).
@@ -48,7 +69,7 @@
 //! subcommand (it sits before the command plugin in the chain), does the work as itself, and the
 //! subcommand only hands back the text.
 //!
-//! Not ported (on-screen, Phase 2): the floating panel, the toolbar button and its progress bar,
+//! Not ported (on-screen, Phase 2): the floating panel, the button's progress bar,
 //! the guild, DM and "import dump" pickers (give channel ids instead; the picker only makes a
 //! selection), streamer mode, the log export, the date and type widgets. Regexes use Rust's
 //! `regex` syntax (no look-around or back-references); one it cannot compile is ignored, as the
@@ -71,6 +92,10 @@ const SCHED: &str = "sched";
 /// The channel menu entry and its windows.
 const MENU_DELETE: &str = "delete_mine";
 const CONFIRM_WINDOW: &str = "confirm";
+/// The title bar's button (#541) and the window it opens when no run is going and no channel is
+/// shown.
+pub const TITLE_BUTTON: &str = "panel";
+const IDLE_WINDOW: &str = "idle";
 const RUN_WINDOW: &str = "run";
 const CONFIRM: &str = "delete";
 const STOP: &str = "stop";
@@ -1504,6 +1529,29 @@ fn menu_clicked(host: &mut dyn Host, st: &mut State, channel: u64) {
     show(host, modal);
 }
 
+/// The title bar's button (#541), where Vencord's rmcord has its own: a run's status with Stop;
+/// else the question before deleting in the channel shown; else (no channel known) the status and
+/// how to start.
+fn title_clicked(host: &mut dyn Host, st: &mut State, channel: Option<u64>) {
+    let running = st.job.as_ref().is_some_and(Job::running);
+    match (running, channel) {
+        (true, _) => menu_clicked(host, st, 0),
+        (false, Some(channel)) => menu_clicked(host, st, channel),
+        (false, None) => {
+            let title = host.t("menu-rmcord-delete", &[]);
+            let text = format!(
+                "{}\n{}",
+                status_reply(&*host, st),
+                host.t("rmcord-title-idle", &[])
+            );
+            let modal = Modal::new(IDLE_WINDOW, title)
+                .text(text)
+                .button(ModalButton::new(CLOSE, host.t("rmcord-window-close", &[])));
+            show(host, modal);
+        }
+    }
+}
+
 fn pressed(host: &mut dyn Host, st: &mut State, modal: &str, action: &str) {
     let title = host.t("menu-rmcord-delete", &[]);
     match (modal, action) {
@@ -1894,6 +1942,7 @@ impl Rmcord {
                     MenuEntry::new(MENU_DELETE, "menu-rmcord-delete")
                         .with_icon("Trash")
                         .in_menu(MenuKind::Channel),
+                    MenuEntry::new(TITLE_BUTTON, "rmcord-title-button").in_menu(MenuKind::TitleBar),
                 ];
                 m
             },
@@ -1975,7 +2024,10 @@ impl Plugin for Rmcord {
         match event {
             EventKind::RestRequest { method, route } => is_interaction(method, route),
             EventKind::Dispatch { name } => *name == TIMER_EVENT || is_one_of(name, EVENTS),
-            EventKind::Ui { name } => matches!(*name, "channel_menu_action" | "modal_action"),
+            EventKind::Ui { name } => matches!(
+                *name,
+                "channel_menu_action" | "title_bar_action" | "modal_action"
+            ),
             _ => false,
         }
     }
@@ -2025,6 +2077,13 @@ impl Plugin for Rmcord {
                 ..
             }) => {
                 menu_clicked(host, &mut self.state.lock(), channel_id);
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::TitleBarAction {
+                entry: TITLE_BUTTON,
+                channel_id,
+            }) => {
+                title_clicked(host, &mut self.state.lock(), channel_id);
                 Verdict::Pass
             }
             Event::Ui(UiEvent::ModalAction { modal, action }) => {
@@ -2878,5 +2937,43 @@ mod tests {
             route: "/users/@me"
         }));
         assert!(p.wants_gateway());
+        assert!(p.wants(&EventKind::Ui {
+            name: "title_bar_action"
+        }));
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "THREAD_CREATE"
+        }));
+    }
+
+    #[test]
+    fn the_title_bar_button_is_declared_and_opens_the_right_window() {
+        let p = plugin();
+        assert!(
+            p.manifest()
+                .menu
+                .iter()
+                .any(|e| e.id == TITLE_BUTTON && e.menu == MenuKind::TitleBar)
+        );
+        let click = |channel_id| UiEvent::TitleBarAction {
+            entry: TITLE_BUTTON,
+            channel_id,
+        };
+        // No channel known and no run: the status and how to start, nothing deleted.
+        let mut h = host();
+        h.draws_modals = true;
+        p.on_event(&mut h, Event::Ui(click(None)));
+        assert_eq!(h.modals.last().map(|m| m.id.as_str()), Some(IDLE_WINDOW));
+        // The channel shown: the same question as the channel menu's.
+        p.on_event(&mut h, Event::Ui(click(Some(9))));
+        assert_eq!(h.modals.last().map(|m| m.id.as_str()), Some(CONFIRM_WINDOW));
+        assert!(h.rest_calls.is_empty(), "nothing before the confirmation");
+        let press = UiEvent::ModalAction {
+            modal: CONFIRM_WINDOW,
+            action: CONFIRM,
+        };
+        p.on_event(&mut h, Event::Ui(press));
+        // While it runs: the status with Stop.
+        p.on_event(&mut h, Event::Ui(click(Some(20))));
+        assert_eq!(h.modals.last().map(|m| m.id.as_str()), Some(RUN_WINDOW));
     }
 }

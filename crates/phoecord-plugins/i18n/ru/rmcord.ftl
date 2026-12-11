@@ -82,3 +82,7 @@ rmcord-report = Удалено сообщений: { $deleted } (уже удал
 rmcord-report-all = Ничего вашего не осталось.
 rmcord-report-kept = Осталось { $count }: { $reasons }.
 rmcord-report-filtered = Пропущено фильтрами: { $count }.
+
+# The title bar's button (#541)
+rmcord-title-button = 🗑 rmcord
+rmcord-title-idle = Откройте канал и нажмите эту кнопку снова, чтобы удалить там свои сообщения, или нажмите правой кнопкой на канал: «Удалить мои сообщения». Фильтры и расписание в `/phoecord rmcord`.
