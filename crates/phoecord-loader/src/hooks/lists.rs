@@ -228,7 +228,7 @@ mod install {
     /// data changes. The worker then confirms each with the hashed build's table ([`enable`]).
     /// Never panics out; what it did is kept for [`early_status`].
     pub fn early_install() {
-        let in_process = crate::choice::Launched::from_env_or_beside()
+        let in_process = crate::choice::Launched::from_env()
             .is_some_and(|l| l.mode == crate::choice::Mode::InProcess);
         if !in_process {
             return;

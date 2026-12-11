@@ -47,9 +47,6 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 // Gate-only (2.4.30): the access gate's hook and nothing else, for a build
                 // PhoeCord was not checked on (`choice::ENV_GATE_ONLY`).
                 let gate_only = crate::choice::gate_only_from_env();
-                // Early access started by Discord's own launcher, proxy transport: the proxy
-                // variables go in before the client reads them (no `phoecord launch` set them).
-                crate::choice::apply_beside_proxy();
                 // `full_ready` (2.2.7): `IDENTIFY` leaves before the worker could hook it, so this
                 // one hook goes in now, before the client's code runs (no logging here).
                 #[cfg(target_arch = "x86_64")]
@@ -277,18 +274,10 @@ fn analyze(log: &Logger) -> Option<Report> {
         env!("CARGO_PKG_VERSION"),
         exe.display()
     ));
-    // Set by `phoecord launch --channel phoenix` (2.2.8), or by the file PhoeCord wrote beside
-    // the loader in an early-access Phoenix that Discord's own launcher started: in `in-process`
-    // the loader starts the transport itself (2.2.7, after the build is known).
-    let launched = crate::choice::Launched::from_env_or_beside();
-    let beside = std::env::var_os(crate::choice::ENV_MODE).is_none()
-        && crate::choice::beside_this_exe().is_some();
+    // Set by `phoecord launch --channel phoenix` (2.2.8): in `in-process` the loader starts the
+    // transport itself (2.2.7, after the build is known).
+    let launched = crate::choice::Launched::from_env();
     match &launched {
-        Some(l) if beside => log.log(&format!(
-            "started by Discord with the loader beside it: transport {} from {}",
-            l.mode.name(),
-            crate::choice::BESIDE_FILE
-        )),
         Some(l) => log.log(&format!("launched with transport {}", l.mode.name())),
         None => log.log("no transport from phoecord launch: proxy-era behaviour"),
     }
