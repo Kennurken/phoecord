@@ -4666,7 +4666,8 @@ fn seed_pins(log: &Logger) {
     }
 }
 
-/// Re-reads PinDMs' categories every second: through the proxy the menu's clicks and the
+/// Re-reads PinDMs' categories every second (every 100 ms for a few seconds after a click on a
+/// dialog or a header, [`crate::hooks::lists::expect_change`]): through the proxy the menu's clicks and the
 /// category dialog are handled in the proxy's process, which writes the store this process's
 /// list hooks read.
 #[cfg(target_arch = "x86_64")]
@@ -4678,7 +4679,7 @@ fn watch_pins() {
         .name("phoecord-pins".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                std::thread::sleep(crate::hooks::lists::read_every());
                 let mut store = phoecord_transport::host::KvStore::new(dir.clone());
                 shared_pins().refresh(
                     store.get(PLUGIN_ID, KV_CATEGORIES),

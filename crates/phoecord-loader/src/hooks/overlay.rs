@@ -137,6 +137,10 @@ fn notify_due(wants: bool, now: u32, last: u32) -> bool {
 /// added from any thread is drawn within a frame or two and leaves on time without input. Never
 /// waits for the overlay's lock.
 pub fn on_frame(app: usize) {
+    // PinDMs' categories, re-read on a thread that cannot draw: the DM rows are marked dirty
+    // here, within a frame of the change, not only in the two seconds after a click.
+    // SAFETY: the frame callback runs on the client's UI thread, outside a draw, with its app.
+    unsafe { crate::hooks::lists::repaint_if_changed(app) };
     let wants = match shared().try_lock() {
         Ok(overlay) => overlay.wants_render(Instant::now()),
         Err(TryLockError::Poisoned(p)) => p.into_inner().wants_render(Instant::now()),

@@ -80,6 +80,37 @@ static DM_ROWS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 static REPAINTED: AtomicU64 = AtomicU64::new(0);
 const MAX_ROWS: usize = 256;
 
+/// How long after a click on a dialog or a header the store is re-read fast ([`FAST_EVERY`]).
+const FAST_FOR: std::time::Duration = std::time::Duration::from_secs(4);
+/// How often the store is re-read while a click's change may be on its way, and otherwise.
+pub const FAST_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+pub const SLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// When the fast re-reads end, in [`std::time::Instant`] terms since [`started`]; 0 for none.
+static FAST_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn started() -> std::time::Instant {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *START.get_or_init(std::time::Instant::now)
+}
+
+/// A click that may change PinDMs' categories on the plugin's side (a dialog's Delete or Save, a
+/// header's ✎): the loader re-reads the plugin's store every 100 ms for a few seconds instead of
+/// every second, so its copy follows at once (a deleted category's DMs came back 5 to 10 s late
+/// in a collapsed list, seen live 2026-12-11).
+pub fn expect_change() {
+    let until = started().elapsed() + FAST_FOR;
+    FAST_UNTIL_MS.fetch_max(until.as_millis() as u64, Ordering::AcqRel);
+}
+
+/// How long the store's reader sleeps before the next read.
+pub fn read_every() -> std::time::Duration {
+    if (started().elapsed().as_millis() as u64) < FAST_UNTIL_MS.load(Ordering::Acquire) {
+        FAST_EVERY
+    } else {
+        SLOW_EVERY
+    }
+}
+
 fn remember_row(entity: u64) {
     let mut rows = DM_ROWS.lock().unwrap_or_else(|e| e.into_inner());
     if !rows.contains(&entity) && rows.len() < MAX_ROWS {
@@ -302,6 +333,7 @@ pub fn route_headers(
             return;
         };
         pins.click_now(entry, 0, None, Some(channel));
+        expect_change();
         send(entry, channel);
         if entry == MENU_EDIT {
             // The plugin opens its dialog on another thread: watch the next frames for it.
@@ -793,6 +825,13 @@ mod tests {
             })
             .collect();
         (out[WORDS..].try_into().unwrap(), glyphs)
+    }
+
+    #[test]
+    fn a_click_speeds_up_the_stores_re_reads_for_a_while() {
+        assert_eq!(read_every(), SLOW_EVERY);
+        expect_change();
+        assert_eq!(read_every(), FAST_EVERY);
     }
 
     #[test]

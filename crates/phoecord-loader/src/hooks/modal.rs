@@ -120,6 +120,8 @@ impl<C: ModalClient> Surface<C> {
             (modals.click(key), modals.take_outgoing())
         };
         if !said.is_empty() {
+            // A button may change PinDMs' categories in the plugin's process (Delete, Save).
+            crate::hooks::lists::expect_change();
             (self.deliver)(said);
         }
         if changed {
