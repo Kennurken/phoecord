@@ -4,9 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
-### Removed
+## [0.10.3] - 2026-12-11
 
-- QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
+Phoenix menus get their own icons and show only the entries that fit; the profile popout loses PhoeCord's moderator and permissions sections; the chat input's plugin buttons sit beside the client's own; the PhoeCord shortcut no longer falls back to the ordinary Discord; updates install from the shortcut and the background proxy, with a toast in Discord; toasts show at all on 2.0.x; QuickDelete is removed.
 
 ### Changed
 
@@ -20,10 +20,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - On Discord 2.0.x the chat input's plugin buttons sit right beside the client's own and follow them: on the first line of wrapped text, below a "Replying to" bar or attachments.
 - The "Discord Phoenix (PhoeCord)" shortcut no longer opens the ordinary Discord stuck on "reconnecting": Phoenix hands a start over to Electron after 5 runs that did not end cleanly (its own `boot-state` guard), so a start through PhoeCord now resets that count first.
 - `member_row`'s id slot is found again on Canary 2.0.101441: the id argument is no longer simply reloaded close to the `member-{}-{}` template at all (a newer `format_args!` codegen builds it through hashing instead), so the row's own head is checked for the argument's home slot too, not only the spot right before the template. `phoecord sigs`/`check`'s `header-app-tag` and `SemanticColors` token lookups also gained `Index::literal_bases`, a general fix for a literal packed right after another one's own start with no direct loader of its own (the same packing `Index::literal` already allowed for, now shared); on this build it moves `header-app-tag` and the colour tokens forward, though neither target is fully found yet.
-
-### Fixed
-
 - #497: PhoeCord's entries in Phoenix's message, user and channel menus show their own icon (copy, trash, clock, download...) instead of the speaker of "Speak Message"; plugins pick one with `MenuEntry::with_icon` (`icon = "Copy"` in `[[menu]]`, Plugin API v1, additive).
+
+### Removed
+
+- QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
 
 ## [0.10.2] - 2026-12-11
 
