@@ -61,7 +61,7 @@ use phoecord_core::{
     TIMER_EVENT, UiEvent, Val, Verdict,
 };
 use regex::Regex;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -81,6 +81,16 @@ const MAX_RETRY: u32 = 3;
 const DISCORD_EPOCH: i128 = 1_420_070_400_000;
 const COOLDOWN_ITERATIONS: u32 = 5;
 const DAY_MS: i64 = 86_400_000;
+/// Searches in a row that find nothing to do while the index still lists more (it lags behind
+/// deletions) before a channel is given up: about five minutes at the base search delay.
+const MAX_INDEX_WAITS: u32 = 30;
+/// Message types that are the client's own notices (recipient added or removed, a call, a name or
+/// icon change): Discord never lets anyone delete them.
+const SYSTEM_TYPES: std::ops::RangeInclusive<i64> = 1..=5;
+/// Thread channel types (announcement, public and private threads).
+const THREAD_TYPES: [i64; 3] = [10, 11, 12];
+/// Threads one archived-threads page asks for.
+const THREAD_PAGE: u32 = 100;
 /// Progress lines kept for `log`.
 const LOG_LINES: usize = 5000;
 /// Lines `log` shows.
@@ -90,7 +100,7 @@ const TYPES: [&str; 8] = [
     "text", "image", "video", "link", "embed", "sound", "file", "sticker",
 ];
 
-/// Dispatches that tell which channels and DMs exist.
+/// Dispatches that tell which channels, threads and DMs exist.
 const EVENTS: &[&str] = &[
     "READY",
     "GUILD_CREATE",
@@ -99,7 +109,40 @@ const EVENTS: &[&str] = &[
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
     "CHANNEL_DELETE",
+    "THREAD_CREATE",
+    "THREAD_UPDATE",
+    "THREAD_DELETE",
+    "THREAD_LIST_SYNC",
 ];
+
+/// Why a message of yours was left in place: the run's report counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Kept {
+    /// A notice of the client's own (types 1 to 5), or Discord answered 50021.
+    System,
+    /// In an archived thread that could not be opened again (locked, or no right to).
+    Archived,
+    /// Discord refused: no access to the channel or no right to delete there (403, 50001, 50013).
+    NoAccess,
+    /// Another error, still there after every retry (the last status, 0 when there was none).
+    Failed(u16),
+    /// The search kept listing messages it never returned.
+    Unreachable,
+}
+
+impl Kept {
+    /// The reason's text key and the status for its `$status`.
+    fn key(self) -> (&'static str, String) {
+        match self {
+            Kept::System => ("rmcord-kept-system", String::new()),
+            Kept::Archived => ("rmcord-kept-archived", String::new()),
+            Kept::NoAccess => ("rmcord-kept-no-access", String::new()),
+            Kept::Failed(0) => ("rmcord-kept-no-answer", String::new()),
+            Kept::Failed(s) => ("rmcord-kept-failed", s.to_string()),
+            Kept::Unreachable => ("rmcord-kept-unreachable", String::new()),
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Filters
@@ -427,6 +470,8 @@ enum Next {
     Search,
     /// The `for` over the page's messages (and what follows it).
     Delete,
+    /// Listing the archived threads of the channel just searched, one page a step.
+    Threads,
 }
 
 struct Delays {
@@ -439,6 +484,12 @@ struct Delays {
 struct Progress {
     deleted: u64,
     failed: u64,
+    /// Messages the search listed that were already gone when deleted (the index lags).
+    gone: u64,
+    /// Messages your filters left out (not a failure).
+    filtered: u64,
+    /// Messages left in place, by why.
+    kept: std::collections::BTreeMap<Kept, u64>,
     total: i64,
     current: Option<String>,
     eta: Option<String>,
@@ -459,6 +510,22 @@ struct ChanRun {
     queue: VecDeque<Val>,
     /// The message being deleted and how many attempts it has had.
     cur: Option<(Val, u32)>,
+    /// Hits that stay in the search (filtered out, or not deletable): they hold the places the
+    /// offset skips, each counted once.
+    kept: HashSet<String>,
+    /// Searches in a row that found nothing to do while the index still listed more.
+    waits: u32,
+}
+
+/// The archived threads of a channel being listed: public ones, then private ones you are in.
+struct ThreadScan {
+    parent: u64,
+    guild: u64,
+    label: String,
+    private: bool,
+    /// The `before` of the next page (the last thread's archive time).
+    before: Option<String>,
+    found: Vec<(u64, String)>,
 }
 
 struct Job {
@@ -473,6 +540,15 @@ struct Job {
     next: Next,
     ch: Option<ChanRun>,
     progress: Progress,
+    /// Ids this run deleted (or found gone): the index may list them a while longer.
+    gone: HashSet<String>,
+    /// Threads found under the channels, with their guild and label.
+    known: HashMap<u64, (u64, String)>,
+    /// Channels whose threads were listed.
+    scanned: HashSet<u64>,
+    /// Archived threads this run asked to open again.
+    unarchived: HashSet<u64>,
+    scan: Option<ThreadScan>,
 }
 
 impl Job {
@@ -493,6 +569,11 @@ impl Job {
             next: Next::Channel,
             ch: None,
             progress: Progress::default(),
+            gone: HashSet::new(),
+            known: HashMap::new(),
+            scanned: HashSet::new(),
+            unarchived: HashSet::new(),
+            scan: None,
         }
     }
 
@@ -533,6 +614,14 @@ impl State {
                 }
             }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.put_dm(d),
+            // Threads are channels of their guild: the thread list below a channel reads them.
+            "THREAD_CREATE" | "THREAD_UPDATE" => self.guilds.observe("CHANNEL_CREATE", d),
+            "THREAD_DELETE" => self.guilds.observe("CHANNEL_DELETE", d),
+            "THREAD_LIST_SYNC" => {
+                for t in d.get("threads").map(Val::as_list).unwrap_or(&[]) {
+                    self.guilds.observe("CHANNEL_CREATE", t);
+                }
+            }
             "CHANNEL_DELETE" => {
                 if let Some(id) = d.id_at(&["id"]) {
                     self.dms.remove(&id);
@@ -602,6 +691,61 @@ fn finish(host: &mut dyn Host, job: &mut Job) {
     job.progress.current = None;
     job.progress.eta = None;
     job.finished = true;
+    let report = report(&*host, &job.progress);
+    note(host, job, report.clone());
+    let title = host.t("menu-rmcord-delete", &[]);
+    host.notify(&title, &report);
+}
+
+/// `count` messages left for `kept`, as one phrase ("3 notices of the client's own").
+fn reason_text(host: &dyn Host, kept: Kept, count: u64) -> String {
+    let (key, status) = kept.key();
+    t(
+        host,
+        key,
+        &[("count", &count.to_string()), ("status", &status)],
+    )
+}
+
+/// The run's last line, also its toast: how many were deleted, and what stayed and why.
+fn report(host: &dyn Host, p: &Progress) -> String {
+    let mut out = t(
+        host,
+        "rmcord-report",
+        &[
+            ("deleted", &p.deleted.to_string()),
+            ("gone", &p.gone.to_string()),
+        ],
+    );
+    let left: u64 = p.kept.values().sum();
+    if left > 0 {
+        let reasons: Vec<String> = p
+            .kept
+            .iter()
+            .map(|(k, n)| reason_text(host, *k, *n))
+            .collect();
+        out.push(' ');
+        out.push_str(&t(
+            host,
+            "rmcord-report-kept",
+            &[
+                ("count", &left.to_string()),
+                ("reasons", &reasons.join(", ")),
+            ],
+        ));
+    } else {
+        out.push(' ');
+        out.push_str(&t(host, "rmcord-report-all", &[]));
+    }
+    if p.filtered > 0 {
+        out.push(' ');
+        out.push_str(&t(
+            host,
+            "rmcord-report-filtered",
+            &[("count", &p.filtered.to_string())],
+        ));
+    }
+    out
 }
 
 fn end_channel(job: &mut Job) {
@@ -659,7 +803,8 @@ fn search_route(ch: &ChanRun, user: &str, f: &Filters) -> String {
         ch.offset
     );
     if ch.guild.is_some() {
-        q.push_str(&format!("&channel_id={}", ch.id));
+        // Without `include_nsfw` a server's search leaves age-restricted channels out.
+        q.push_str(&format!("&channel_id={}&include_nsfw=true", ch.id));
     }
     if let Some(m) = &f.min_id {
         q.push_str(&format!("&min_id={m}"));
@@ -677,7 +822,8 @@ fn is_ok(r: &Resp) -> bool {
     r.status.is_some_and(|s| (200..300).contains(&s))
 }
 
-fn message_log(host: &mut dyn Host, job: &mut Job, ok: bool, msg: &Val, channel: u64) {
+/// A deleted message's line (`kept: None`), or one left in place with why.
+fn message_log(host: &mut dyn Host, job: &mut Job, kept: Option<Kept>, msg: &Val, channel: u64) {
     let content = match msg.str_at(&["content"]).filter(|c| !c.is_empty()) {
         Some(c) => c.to_string(),
         None if !msg
@@ -695,21 +841,30 @@ fn message_log(host: &mut dyn Host, job: &mut Job, ok: bool, msg: &Val, channel:
         .as_ref()
         .map_or_else(|| channel.to_string(), |c| c.label.clone());
     let when = msg.str_at(&["timestamp"]).unwrap_or("");
-    let key = if ok {
-        "rmcord-log-deleted"
-    } else {
-        "rmcord-log-failed"
+    let text = match kept {
+        None => {
+            job.progress.deleted += 1;
+            t(
+                host,
+                "rmcord-log-deleted",
+                &[("channel", &label), ("when", when), ("content", &content)],
+            )
+        }
+        Some(kept) => {
+            job.progress.failed += 1;
+            let reason = reason_text(&*host, kept, 1);
+            t(
+                host,
+                "rmcord-log-failed",
+                &[
+                    ("channel", &label),
+                    ("when", when),
+                    ("content", &content),
+                    ("reason", &reason),
+                ],
+            )
+        }
     };
-    let text = t(
-        host,
-        key,
-        &[("channel", &label), ("when", when), ("content", &content)],
-    );
-    if ok {
-        job.progress.deleted += 1;
-    } else {
-        job.progress.failed += 1;
-    }
     note(host, job, text);
 }
 
@@ -740,7 +895,11 @@ fn step(host: &mut dyn Host, st: &mut State) {
                 }
                 let id = job.channels[job.ci];
                 job.ci += 1;
-                let Some((guild, label)) = lookup(host, (guilds, users, dms), id) else {
+                let found = match job.known.get(&id) {
+                    Some((guild, label)) => Some((Some(*guild), label.clone())),
+                    None => lookup(host, (guilds, users, dms), id),
+                };
+                let Some((guild, label)) = found else {
                     let text = t(host, "rmcord-log-not-found", &[("id", &id.to_string())]);
                     note(host, job, text);
                     continue;
@@ -760,6 +919,8 @@ fn step(host: &mut dyn Host, st: &mut State) {
                     start: Instant::now(),
                     queue: VecDeque::new(),
                     cur: None,
+                    kept: HashSet::new(),
+                    waits: 0,
                 });
                 job.next = Next::Search;
             }
@@ -781,25 +942,15 @@ fn step(host: &mut dyn Host, st: &mut State) {
                 let route = search_route(ch, &job.user, &job.filters);
                 let r = call(host, "GET", &route);
                 if r.status == Some(429) {
-                    let wait = wait_ms(&r);
-                    job.delays.search += wait;
-                    job.delays.since_throttle = 0;
-                    let text = t(
-                        host,
-                        "rmcord-log-search-limited",
-                        &[
-                            ("wait", &format!("{:.1}", wait / 1000.0)),
-                            ("delay", &js_num(job.delays.search)),
-                        ],
-                    );
-                    note(host, job, text);
-                    again(host, job, wait * 2.0);
+                    search_limited(host, job, &r);
                     return;
                 }
                 if r.status == Some(202) {
+                    // Discord says how long indexing takes in `retry_after`; 5 s without it.
                     let text = t(host, "rmcord-log-not-indexed", &[]);
                     note(host, job, text);
-                    again(host, job, 5000.0);
+                    let wait = r.retry_after.filter(|x| *x > 0.0).unwrap_or(5.0) * 1000.0;
+                    again(host, job, wait);
                     return;
                 }
                 if !is_ok(&r) {
@@ -817,76 +968,83 @@ fn step(host: &mut dyn Host, st: &mut State) {
                 let data = r.body.unwrap_or(Val::Null);
                 let total = data.get("total_results").and_then(Val::as_i64).unwrap_or(0);
                 let groups = data.get("messages").map(Val::as_list).unwrap_or(&[]);
-                if groups.is_empty() {
-                    if total > 0 {
-                        let text = t(
-                            host,
-                            "rmcord-log-index-updating",
-                            &[("total", &total.to_string())],
-                        );
-                        note(host, job, text);
-                        let delay = job.delays.search;
-                        again(host, job, delay);
-                        return;
-                    }
-                    let text = t(host, "rmcord-log-no-more", &[("label", &label)]);
-                    note(host, job, text);
-                    end_channel(job);
-                    job.next = Next::Channel;
-                    continue;
-                }
                 if let Some(ch) = job.ch.as_mut()
                     && !ch.total_counted
+                    && !groups.is_empty()
                 {
                     ch.total = total;
                     job.progress.total += total;
                     ch.total_counted = true;
                 }
-                let hits: Vec<&Val> = groups
-                    .iter()
-                    .filter_map(|g| {
-                        g.as_list()
-                            .iter()
-                            .find(|m| m.get("hit").and_then(Val::as_bool) == Some(true))
-                    })
-                    .collect();
-                let filtered: Vec<Val> = hits
-                    .iter()
-                    .filter(|m| {
-                        let ty = m.get("type").and_then(Val::as_i64).unwrap_or(-1);
-                        ty == 0 || (6..=21).contains(&ty)
-                    })
-                    .filter(|m| matches_filters(m, &job.filters))
-                    .map(|m| (*m).clone())
-                    .collect();
-                let skipped = (hits.len() - filtered.len()) as i64;
-                if skipped > 0 {
+                let page = sort_page(job, groups);
+                if page.newly_kept > 0 {
                     if let Some(ch) = job.ch.as_mut() {
-                        ch.offset += skipped;
-                        ch.total -= skipped;
+                        ch.offset += page.newly_kept;
+                        ch.total -= page.newly_kept;
                     }
-                    job.progress.total = (job.progress.total - skipped).max(0);
+                    job.progress.total = (job.progress.total - page.newly_kept).max(0);
                 }
-                if filtered.is_empty() {
-                    if skipped > 0 {
-                        let text = t(
-                            host,
-                            "rmcord-log-skipped",
-                            &[("count", &skipped.to_string())],
-                        );
-                        note(host, job, text);
-                        let delay = job.delays.search;
-                        again(host, job, delay);
-                        return;
+                if !page.queue.is_empty() {
+                    if let Some(ch) = job.ch.as_mut() {
+                        ch.queue = page.queue.into();
+                        ch.waits = 0;
                     }
-                    end_channel(job);
-                    job.next = Next::Channel;
+                    job.next = Next::Delete;
                     continue;
                 }
-                if let Some(ch) = job.ch.as_mut() {
-                    ch.queue = filtered.into();
+                if page.newly_kept > 0 {
+                    // The offset moved past them: the next page has others.
+                    let text = t(
+                        host,
+                        "rmcord-log-skipped",
+                        &[("count", &page.newly_kept.to_string())],
+                    );
+                    note(host, job, text);
+                    if let Some(ch) = job.ch.as_mut() {
+                        ch.waits = 0;
+                    }
+                    let delay = job.delays.search;
+                    again(host, job, delay);
+                    return;
                 }
-                job.next = Next::Delete;
+                let offset = job.ch.as_ref().map_or(0, |c| c.offset);
+                // Nothing to do on this page. Done only when the search lists no more than the
+                // messages that stay; else the index still lists messages already deleted (or
+                // not yet the ones behind them): search again until it catches up.
+                if groups.is_empty() && total <= offset {
+                    let text = t(host, "rmcord-log-no-more", &[("label", &label)]);
+                    note(host, job, text);
+                    channel_done(host, guilds, job);
+                    continue;
+                }
+                let waits = job.ch.as_mut().map_or(0, |c| {
+                    c.waits += 1;
+                    c.waits
+                });
+                if waits > MAX_INDEX_WAITS {
+                    let left = (total - offset).max(0);
+                    let text = t(
+                        host,
+                        "rmcord-log-index-stuck",
+                        &[("total", &left.to_string()), ("label", &label)],
+                    );
+                    note(host, job, text);
+                    if left > 0 {
+                        *job.progress.kept.entry(Kept::Unreachable).or_default() += left as u64;
+                    }
+                    channel_done(host, guilds, job);
+                    continue;
+                }
+                let pending = (total - offset).max(0);
+                let text = t(
+                    host,
+                    "rmcord-log-index-updating",
+                    &[("total", &pending.to_string())],
+                );
+                note(host, job, text);
+                let delay = job.delays.search;
+                again(host, job, delay);
+                return;
             }
             Next::Delete => {
                 let Some(ch) = job.ch.as_mut() else {
@@ -913,20 +1071,16 @@ fn step(host: &mut dyn Host, st: &mut State) {
                 let Some((msg, attempt)) = ch.cur.clone() else {
                     continue;
                 };
-                if attempt >= MAX_RETRY {
-                    delete_done(host, job, &msg, false, false);
-                    return;
-                }
                 let channel = msg.id_at(&["channel_id"]).unwrap_or(ch.id);
-                let Some(mid) = msg.str_at(&["id"]) else {
-                    // A hit without an id cannot be deleted; the script would send "undefined".
-                    delete_done(host, job, &msg, false, false);
+                let Some(mid) = msg.str_at(&["id"]).map(str::to_string) else {
+                    // A hit without an id cannot be deleted.
+                    delete_done(host, job, &msg, Outcome::Kept(Kept::Failed(0)));
                     return;
                 };
                 let route = format!("/channels/{channel}/messages/{mid}");
                 let r = call(host, "DELETE", &route);
                 if is_ok(&r) {
-                    delete_done(host, job, &msg, true, false);
+                    delete_done(host, job, &msg, Outcome::Deleted);
                     return;
                 }
                 let code = r
@@ -934,16 +1088,8 @@ fn step(host: &mut dyn Host, st: &mut State) {
                     .as_ref()
                     .and_then(|b| b.get("code"))
                     .and_then(Val::as_i64);
-                if r.status == Some(400) && code == Some(50083) {
-                    let text = t(host, "rmcord-log-archived", &[]);
-                    note(host, job, text);
-                    delete_done(host, job, &msg, false, true);
-                    return;
-                }
-                if let Some(c) = job.ch.as_mut().and_then(|c| c.cur.as_mut()) {
-                    c.1 += 1;
-                }
                 if r.status == Some(429) {
+                    // A rate limit is no failed attempt: the same message goes again after it.
                     let wait = wait_ms(&r);
                     job.delays.delete = job.delays.delete.max(wait);
                     job.delays.since_throttle = 0;
@@ -959,7 +1105,35 @@ fn step(host: &mut dyn Host, st: &mut State) {
                     again(host, job, wait * 2.0);
                     return;
                 }
-                if attempt < MAX_RETRY - 1 {
+                if r.status == Some(404) || code == Some(10008) {
+                    // Deleted already (here a moment ago, or elsewhere): the index lags.
+                    delete_done(host, job, &msg, Outcome::Gone);
+                    return;
+                }
+                if r.status == Some(400) && code == Some(50083) {
+                    if job.unarchived.insert(channel) && unarchive(host, job, channel) {
+                        // The same message again, now that the thread is open.
+                        let delay = job.delays.delete;
+                        again(host, job, delay);
+                        return;
+                    }
+                    let text = t(host, "rmcord-log-archived", &[]);
+                    note(host, job, text);
+                    delete_done(host, job, &msg, Outcome::Kept(Kept::Archived));
+                    return;
+                }
+                if code == Some(50021) {
+                    delete_done(host, job, &msg, Outcome::Kept(Kept::System));
+                    return;
+                }
+                if r.status == Some(403) || matches!(code, Some(50001 | 50013)) {
+                    delete_done(host, job, &msg, Outcome::Kept(Kept::NoAccess));
+                    return;
+                }
+                if attempt + 1 < MAX_RETRY {
+                    if let Some(c) = job.ch.as_mut().and_then(|c| c.cur.as_mut()) {
+                        c.1 += 1;
+                    }
                     let status = status_text(r.status, host);
                     let text = t(
                         host,
@@ -975,40 +1149,314 @@ fn step(host: &mut dyn Host, st: &mut State) {
                     again(host, job, delay);
                     return;
                 }
-                delete_done(host, job, &msg, false, false);
+                let kept = Kept::Failed(r.status.unwrap_or(0));
+                delete_done(host, job, &msg, Outcome::Kept(kept));
+                return;
+            }
+            Next::Threads => {
+                if job.stopped {
+                    job.scan = None;
+                    job.next = Next::Channel;
+                    continue;
+                }
+                if job.paused {
+                    again(host, job, 500.0);
+                    return;
+                }
+                let Some(scan) = job.scan.as_ref() else {
+                    job.next = Next::Channel;
+                    continue;
+                };
+                let route = threads_route(scan);
+                let r = call(host, "GET", &route);
+                if r.status == Some(429) {
+                    search_limited(host, job, &r);
+                    return;
+                }
+                let Some(scan) = job.scan.as_mut() else {
+                    continue;
+                };
+                if !is_ok(&r) {
+                    // No right to list them (private ones need it): the active ones still count.
+                    let status = status_text(r.status, host);
+                    let text = t(
+                        host,
+                        "rmcord-log-threads-error",
+                        &[("status", &status), ("label", &scan.label)],
+                    );
+                    let next_stage = !scan.private;
+                    scan.private = true;
+                    scan.before = None;
+                    note(host, job, text);
+                    if !next_stage {
+                        threads_listed(host, guilds, job);
+                        continue;
+                    }
+                    let delay = DELETE_DELAY;
+                    again(host, job, delay);
+                    return;
+                }
+                let body = r.body.unwrap_or(Val::Null);
+                let threads = body.get("threads").map(Val::as_list).unwrap_or(&[]);
+                for th in threads {
+                    if let Some(id) = th.id_at(&["id"])
+                        && !scan.found.iter().any(|(f, _)| *f == id)
+                    {
+                        let name = th.str_at(&["name"]).unwrap_or_default().to_string();
+                        scan.found.push((id, name));
+                    }
+                }
+                let more = body.get("has_more").and_then(Val::as_bool) == Some(true);
+                let last = threads
+                    .last()
+                    .and_then(|th| th.str_at(&["thread_metadata", "archive_timestamp"]))
+                    .map(str::to_string);
+                match (more, last) {
+                    (true, Some(before)) => scan.before = Some(before),
+                    _ if !scan.private => {
+                        scan.private = true;
+                        scan.before = None;
+                    }
+                    _ => {
+                        threads_listed(host, guilds, job);
+                        continue;
+                    }
+                }
+                again(host, job, DELETE_DELAY);
                 return;
             }
         }
     }
 }
 
+/// What a search page holds for the run.
+struct Page {
+    /// The hits to delete, in order.
+    queue: Vec<Val>,
+    /// Hits that stay and were not counted before: the offset moves past them.
+    newly_kept: i64,
+}
+
+/// The message of a search result group: the one marked `hit`, else (an answer without the
+/// marks) the one you wrote, else the only one.
+fn hit_of<'a>(group: &'a Val, user: &str) -> Option<&'a Val> {
+    let list = group.as_list();
+    list.iter()
+        .find(|m| m.get("hit").and_then(Val::as_bool) == Some(true))
+        .or_else(|| {
+            list.iter()
+                .find(|m| m.str_at(&["author", "id"]) == Some(user))
+        })
+        .or_else(|| (list.len() == 1).then(|| &list[0]))
+}
+
+/// Sorts a search page: the hits to delete; the ones that stay (your filters, the client's
+/// notices), each counted once; and the ones this run deleted already, which the index still
+/// lists.
+fn sort_page(job: &mut Job, groups: &[Val]) -> Page {
+    let mut page = Page {
+        queue: Vec::new(),
+        newly_kept: 0,
+    };
+    for group in groups {
+        let Some(m) = hit_of(group, &job.user) else {
+            continue;
+        };
+        let id = m.str_at(&["id"]).unwrap_or_default().to_string();
+        if job.gone.contains(&id) {
+            continue;
+        }
+        let Some(ch) = job.ch.as_mut() else { break };
+        if !id.is_empty() && ch.kept.contains(&id) {
+            continue;
+        }
+        let ty = m.get("type").and_then(Val::as_i64).unwrap_or(0);
+        let stays = if SYSTEM_TYPES.contains(&ty) {
+            *job.progress.kept.entry(Kept::System).or_default() += 1;
+            true
+        } else if !matches_filters(m, &job.filters) {
+            job.progress.filtered += 1;
+            true
+        } else {
+            false
+        };
+        if stays {
+            ch.kept.insert(id);
+            page.newly_kept += 1;
+        } else {
+            page.queue.push(m.clone());
+        }
+    }
+    page
+}
+
+/// A search answered 429: the search delay rises by the wait, then waits twice that.
+fn search_limited(host: &mut dyn Host, job: &mut Job, r: &Resp) {
+    let wait = wait_ms(r);
+    job.delays.search += wait;
+    job.delays.since_throttle = 0;
+    let text = t(
+        host,
+        "rmcord-log-search-limited",
+        &[
+            ("wait", &format!("{:.1}", wait / 1000.0)),
+            ("delay", &js_num(job.delays.search)),
+        ],
+    );
+    note(host, job, text);
+    again(host, job, wait * 2.0);
+}
+
+/// Opens an archived thread again (`archived: false` needs only the right to send there, unless
+/// the thread is locked), so its messages can be deleted. Whether it opened.
+fn unarchive(host: &mut dyn Host, job: &mut Job, thread: u64) -> bool {
+    let body = Val::Map(vec![(Val::Str("archived".into()), Val::Bool(false))]);
+    let ok = host
+        .rest("PATCH", &format!("/channels/{thread}"), Some(&body))
+        .is_ok_and(|r| (200..300).contains(&r.status));
+    let key = if ok {
+        "rmcord-log-unarchived"
+    } else {
+        "rmcord-log-unarchive-failed"
+    };
+    let text = t(host, key, &[("id", &thread.to_string())]);
+    note(host, job, text);
+    ok
+}
+
+/// A channel's search is done: in a server, its threads come next (listed once), else the next
+/// channel.
+fn channel_done(host: &mut dyn Host, guilds: &Guilds, job: &mut Job) {
+    let parent = job.ch.as_ref().map(|c| (c.id, c.guild, c.label.clone()));
+    end_channel(job);
+    job.next = Next::Channel;
+    let Some((id, Some(guild), label)) = parent else {
+        return;
+    };
+    let is_thread = job.known.contains_key(&id)
+        || guilds
+            .channel(id)
+            .is_some_and(|c| THREAD_TYPES.contains(&c.kind));
+    if is_thread || !job.scanned.insert(id) {
+        return;
+    }
+    let text = t(host, "rmcord-log-threads", &[("label", &label)]);
+    note(host, job, text);
+    job.scan = Some(ThreadScan {
+        parent: id,
+        guild,
+        label,
+        private: false,
+        before: None,
+        found: Vec::new(),
+    });
+    job.next = Next::Threads;
+}
+
+/// The archived threads page `scan` asks for next.
+fn threads_route(scan: &ThreadScan) -> String {
+    let kind = if scan.private {
+        "users/@me/threads/archived/private"
+    } else {
+        "threads/archived/public"
+    };
+    let mut route = format!("/channels/{}/{kind}?limit={THREAD_PAGE}", scan.parent);
+    if let Some(before) = &scan.before {
+        route.push_str(&format!("&before={before}"));
+    }
+    route
+}
+
+/// The listing is done: the archived threads found and the active ones the client knows go next,
+/// right after the channel, each searched as a channel of its own.
+fn threads_listed(host: &mut dyn Host, guilds: &Guilds, job: &mut Job) {
+    let Some(scan) = job.scan.take() else {
+        job.next = Next::Channel;
+        return;
+    };
+    let mut threads = scan.found;
+    for c in guilds.channels_of(scan.guild) {
+        if c.parent_id == Some(scan.parent)
+            && THREAD_TYPES.contains(&c.kind)
+            && !threads.iter().any(|(id, _)| *id == c.id)
+        {
+            threads.push((c.id, c.name.clone()));
+        }
+    }
+    threads.retain(|(id, _)| !job.channels.contains(id));
+    for (n, (id, name)) in threads.iter().enumerate() {
+        job.channels.insert(job.ci + n, *id);
+        job.known
+            .insert(*id, (scan.guild, format!("{} > {name}", scan.label)));
+    }
+    let text = t(
+        host,
+        "rmcord-log-threads-found",
+        &[
+            ("count", &threads.len().to_string()),
+            ("label", &scan.label),
+        ],
+    );
+    note(host, job, text);
+    job.next = Next::Channel;
+}
+
+/// How a message's delete ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Outcome {
+    Deleted,
+    /// Already gone when deleted.
+    Gone,
+    Kept(Kept),
+}
+
 /// The end of `tryDeleteMessage` and what `deleteChannelMessages` does with its result, then the
 /// `sleep(deleteDelay)`.
-fn delete_done(host: &mut dyn Host, job: &mut Job, msg: &Val, ok: bool, archived: bool) {
+fn delete_done(host: &mut dyn Host, job: &mut Job, msg: &Val, outcome: Outcome) {
     let channel = job.ch.as_ref().map_or(0, |c| c.id);
     let channel = msg.id_at(&["channel_id"]).unwrap_or(channel);
+    let id = msg.str_at(&["id"]).unwrap_or_default().to_string();
     if let Some(ch) = job.ch.as_mut() {
         ch.cur = None;
     }
-    if archived {
-        if let Some(ch) = job.ch.as_mut() {
-            ch.offset += 1;
-            ch.total -= 1;
+    match outcome {
+        Outcome::Deleted => {
+            job.gone.insert(id);
+            if let Some(ch) = job.ch.as_mut() {
+                ch.deleted += 1;
+            }
+            message_log(host, job, None, msg, channel);
         }
-        job.progress.total = (job.progress.total - 1).max(0);
-    } else {
-        if ok && let Some(ch) = job.ch.as_mut() {
-            ch.deleted += 1;
+        Outcome::Gone => {
+            job.gone.insert(id);
+            job.progress.gone += 1;
+            if let Some(ch) = job.ch.as_mut() {
+                ch.total -= 1;
+            }
+            job.progress.total = (job.progress.total - 1).max(0);
+            let text = t(host, "rmcord-log-gone", &[]);
+            note(host, job, text);
         }
-        message_log(host, job, ok, msg, channel);
-        if let Some(ch) = job.ch.as_ref()
-            && ch.deleted > 0
-        {
-            let elapsed = ch.start.elapsed().as_millis() as f64;
-            let remaining = (ch.total - ch.deleted).max(0) as f64;
-            let eta = elapsed / ch.deleted as f64 * remaining;
-            job.progress.eta = Some(format_eta(eta));
+        Outcome::Kept(kept) => {
+            // It stays in the search: the offset moves past it.
+            if let Some(ch) = job.ch.as_mut() {
+                if ch.kept.insert(id) {
+                    ch.offset += 1;
+                }
+                ch.total -= 1;
+            }
+            job.progress.total = (job.progress.total - 1).max(0);
+            *job.progress.kept.entry(kept).or_default() += 1;
+            message_log(host, job, Some(kept), msg, channel);
         }
+    }
+    if let Some(ch) = job.ch.as_ref()
+        && ch.deleted > 0
+    {
+        let elapsed = ch.start.elapsed().as_millis() as f64;
+        let remaining = (ch.total - ch.deleted).max(0) as f64;
+        let eta = elapsed / ch.deleted as f64 * remaining;
+        job.progress.eta = Some(format_eta(eta));
     }
     let delay = job.delays.delete;
     again(host, job, delay);
@@ -1659,7 +2107,7 @@ mod tests {
         );
     }
 
-    const SEARCH: &str = "GET /guilds/7/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=0&channel_id=9";
+    const SEARCH: &str = "GET /guilds/7/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=0&channel_id=9&include_nsfw=true";
 
     fn page(msgs: &str, total: i64) -> String {
         format!(r#"{{"total_results":{total},"messages":[{msgs}]}}"#)
@@ -1725,15 +2173,34 @@ mod tests {
         let calls_before = h.rest_calls.len();
         let h2 = answer(
             std::mem::take(&mut h),
-            "GET /guilds/7/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=0&channel_id=9",
+            "GET /guilds/7/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=0&channel_id=9&include_nsfw=true",
             200,
             r#"{"total_results":0,"messages":[]}"#,
         );
         h = h2;
         h.rest_calls.truncate(calls_before);
+        // In a server the channel's threads come next: the archived ones are listed (none
+        // here: the stand-in answers 404), public then private.
+        tick(&p, &mut h, "step");
+        assert_eq!(
+            h.rest_calls.last().map(|c| c.0.as_str()),
+            Some("GET /channels/9/threads/archived/public?limit=100")
+        );
         let n = h.scheduled.len();
         tick(&p, &mut h, "step");
+        assert_eq!(
+            h.rest_calls.last().map(|c| c.0.as_str()),
+            Some("GET /channels/9/users/@me/threads/archived/private?limit=100")
+        );
         assert_eq!(h.scheduled.len(), n, "nothing more to wait for");
+        assert!(
+            h.notes
+                .iter()
+                .any(|(_, body)| body.contains("Deleted 1 message(s)")
+                    && body.contains("Nothing of yours was left")),
+            "the report is a toast: {:?}",
+            h.notes
+        );
         let st = status(&p, &mut h);
         assert!(
             st.contains("is done") && st.contains("deleted 1 of 1"),
@@ -1910,7 +2377,17 @@ mod tests {
         run(&p, &mut h, &[("action", "start"), ("channels", "9")]);
         tick(&p, &mut h, "step");
         assert_eq!(h.scheduled.last(), Some(&(600, "step".to_string())));
-        assert!(status(&p, &mut h).contains("deleted 0 of 0, failed 0"));
+        // The thread could not be opened again (the stand-in answers the PATCH with 404): the
+        // message stays and the run says why.
+        assert!(h.rest_calls.iter().any(|c| {
+            c.0 == "PATCH /channels/9"
+                && c.1
+                    .as_ref()
+                    .and_then(|b| b.get("archived"))
+                    .and_then(Val::as_bool)
+                    == Some(false)
+        }));
+        assert!(status(&p, &mut h).contains("deleted 0 of 0, failed 1"));
         let p = plugin();
         let mut h = answer(host(), SEARCH, 200, &page(&hit("100", "hi"), 1));
         h = h.answer("DELETE", "/channels/9/messages/100", 500, "null");
@@ -2084,6 +2561,306 @@ mod tests {
         );
         assert_eq!(retry_in("boom"), None);
         assert_eq!(format_eta(61_000.0), "1m 1s");
+    }
+
+    // --- #541: "Delete My Messages" left some of your messages ------------------------------
+
+    const DM_SEARCH: &str =
+        "GET /channels/20/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=";
+
+    fn dm_hit(id: &str, ty: i64) -> String {
+        format!(
+            r#"[{{"id":"{id}","channel_id":"20","type":{ty},"hit":true,"content":"m{id}","attachments":[],"embeds":[]}}]"#
+        )
+    }
+
+    /// Ticks the run's timer until it ends (at most `max` steps); the steps it took.
+    fn drain(p: &Rmcord, h: &mut Rec, max: usize) -> usize {
+        for n in 0..max {
+            if p.state.lock().job.as_ref().is_none_or(|j| j.finished) {
+                return n;
+            }
+            tick(p, h, STEP);
+        }
+        panic!("the run did not end in {max} steps: {:?}", h.rest_calls);
+    }
+
+    fn deletes(h: &Rec) -> Vec<&str> {
+        h.rest_calls
+            .iter()
+            .filter(|c| c.0.starts_with("DELETE"))
+            .map(|c| c.0.as_str())
+            .collect()
+    }
+
+    fn report_of(h: &Rec) -> String {
+        h.notes.last().map(|n| n.1.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_rate_limit_is_no_failed_attempt() {
+        // Four 429s in a row on one message used to use up its three attempts and leave it.
+        let p = plugin();
+        let mut h = host()
+            .answer_once(
+                "GET",
+                &format!("{}0", &DM_SEARCH[4..]),
+                200,
+                &page(&dm_hit("100", 0), 1),
+            )
+            .answer("GET", &format!("{}0", &DM_SEARCH[4..]), 200, &page("", 0));
+        for _ in 0..4 {
+            h = h.answer_once(
+                "DELETE",
+                "/channels/20/messages/100",
+                429,
+                r#"{"retry_after":0.5}"#,
+            );
+        }
+        h = h.answer_once("DELETE", "/channels/20/messages/100", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 50);
+        assert_eq!(deletes(&h).len(), 5);
+        let st = status(&p, &mut h);
+        assert!(st.contains("deleted 1 of 1, failed 0"), "{st}");
+        assert!(
+            report_of(&h).contains("Nothing of yours was left"),
+            "{}",
+            report_of(&h)
+        );
+    }
+
+    #[test]
+    fn messages_that_stay_are_counted_once_and_the_run_ends_with_why() {
+        // A call notice (type 3), a message Discord refuses, one that deletes. The two that stay
+        // keep their places in the search: the offset moves past them and the run ends.
+        let p = plugin();
+        let first = format!(
+            "{},{},{}",
+            dm_hit("100", 3),
+            dm_hit("101", 0),
+            dm_hit("102", 19)
+        );
+        let mut h = host()
+            .answer(
+                "GET",
+                &format!("{}0", &DM_SEARCH[4..]),
+                200,
+                &page(&first, 3),
+            )
+            .answer("GET", &format!("{}2", &DM_SEARCH[4..]), 200, &page("", 2))
+            .answer(
+                "DELETE",
+                "/channels/20/messages/101",
+                403,
+                r#"{"code":50013}"#,
+            )
+            .answer("DELETE", "/channels/20/messages/102", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 20);
+        assert_eq!(
+            deletes(&h),
+            [
+                "DELETE /channels/20/messages/101",
+                "DELETE /channels/20/messages/102"
+            ],
+            "the notice is never sent, the refused one once (no retries)"
+        );
+        assert!(h.rest_calls.iter().any(|c| c.0 == format!("{DM_SEARCH}2")));
+        let report = report_of(&h);
+        assert!(report.contains("Deleted 1 message(s)"), "{report}");
+        assert!(report.contains("Left 2"), "{report}");
+        assert!(
+            report.contains("1 notice(s) of the client's own"),
+            "{report}"
+        );
+        assert!(report.contains("1 where Discord refused"), "{report}");
+        assert!(
+            h.logs
+                .iter()
+                .any(|l| l.contains("Not deleted in") && l.contains("refused"))
+        );
+    }
+
+    #[test]
+    fn the_index_lag_is_waited_out_and_nothing_is_deleted_twice() {
+        let p = plugin();
+        let first = &format!("{}0", &DM_SEARCH[4..]);
+        let mut h = host()
+            .answer_once("GET", first, 200, &page(&dm_hit("100", 0), 1))
+            // The index still lists the deleted message once more.
+            .answer_once("GET", first, 200, &page(&dm_hit("100", 0), 1))
+            .answer("GET", first, 200, &page("", 0))
+            .answer("DELETE", "/channels/20/messages/100", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 20);
+        assert_eq!(deletes(&h).len(), 1);
+        let searches = h
+            .rest_calls
+            .iter()
+            .filter(|c| c.0.starts_with("GET"))
+            .count();
+        assert_eq!(searches, 3, "searched again until the index caught up");
+        assert!(h.logs.iter().any(|l| l.contains("index updating")));
+        assert!(report_of(&h).contains("Nothing of yours was left"));
+    }
+
+    #[test]
+    fn a_message_deleted_elsewhere_is_gone_not_failed() {
+        let p = plugin();
+        let first = &format!("{}0", &DM_SEARCH[4..]);
+        let mut h = host()
+            .answer_once("GET", first, 200, &page(&dm_hit("100", 0), 1))
+            .answer("GET", first, 200, &page("", 0))
+            .answer(
+                "DELETE",
+                "/channels/20/messages/100",
+                404,
+                r#"{"code":10008}"#,
+            );
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 20);
+        assert_eq!(deletes(&h).len(), 1, "no retries");
+        assert!(status(&p, &mut h).contains("failed 0"));
+        assert!(
+            report_of(&h).contains("(1 were already gone)"),
+            "{}",
+            report_of(&h)
+        );
+    }
+
+    #[test]
+    fn a_search_that_never_catches_up_gives_up_and_says_so() {
+        let p = plugin();
+        let mut h = host().answer("GET", &format!("{}0", &DM_SEARCH[4..]), 200, &page("", 5));
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 100);
+        let searches = h.rest_calls.len();
+        assert_eq!(searches, MAX_INDEX_WAITS as usize + 1);
+        let report = report_of(&h);
+        assert!(
+            report.contains("5 the search listed but never returned"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn an_answer_without_hit_marks_still_deletes_your_message() {
+        let p = plugin();
+        let group = r#"[{"id":"100","channel_id":"20","type":0,"author":{"id":"5"},"content":"x","attachments":[],"embeds":[]}]"#;
+        let first = &format!("{}0", &DM_SEARCH[4..]);
+        let mut h = host()
+            .answer_once("GET", first, 200, &page(group, 1))
+            .answer("GET", first, 200, &page("", 0))
+            .answer("DELETE", "/channels/20/messages/100", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "20")]);
+        drain(&p, &mut h, 20);
+        assert_eq!(deletes(&h), ["DELETE /channels/20/messages/100"]);
+    }
+
+    #[test]
+    fn an_archived_thread_is_opened_again_and_its_message_deleted() {
+        let p = plugin();
+        let mut h = host()
+            .answer_once("GET", &SEARCH[4..], 200, &page(&hit("100", "hi"), 1))
+            .answer("GET", &SEARCH[4..], 200, &page("", 0))
+            .answer_once(
+                "DELETE",
+                "/channels/9/messages/100",
+                400,
+                r#"{"code":50083}"#,
+            )
+            .answer("DELETE", "/channels/9/messages/100", 204, "null")
+            .answer("PATCH", "/channels/9", 200, r#"{"id":"9"}"#);
+        run(&p, &mut h, &[("action", "start"), ("channels", "9")]);
+        drain(&p, &mut h, 30);
+        assert_eq!(deletes(&h).len(), 2);
+        assert!(status(&p, &mut h).contains("deleted 1 of 1, failed 0"));
+        assert!(
+            h.logs
+                .iter()
+                .any(|l| l.contains("Opened archived thread 9 again"))
+        );
+    }
+
+    #[test]
+    fn the_channels_threads_are_searched_too() {
+        let p = plugin();
+        // An active thread the client was told of, and an archived one the listing finds.
+        let mut f = j(
+            r#"{"op":0,"t":"THREAD_CREATE","d":{"id":"31","guild_id":"7","parent_id":"9","type":11,"name":"live"}}"#,
+        );
+        p.on_event(
+            &mut Rec::default(),
+            Event::Dispatch {
+                name: "THREAD_CREATE",
+                payload: &mut f,
+                extra: &mut Vec::new(),
+            },
+        );
+        let thread_search = |id: &str| {
+            format!(
+                "/guilds/7/messages/search?author_id=5&sort_by=timestamp&sort_order=desc&offset=0&channel_id={id}&include_nsfw=true"
+            )
+        };
+        let in_thread = r#"[{"id":"300","channel_id":"30","type":0,"hit":true,"content":"t","attachments":[],"embeds":[]}]"#;
+        let mut h = host()
+            .answer("GET", &SEARCH[4..], 200, &page("", 0))
+            .answer(
+                "GET",
+                "/channels/9/threads/archived/public?limit=100",
+                200,
+                r#"{"threads":[{"id":"30","name":"old","thread_metadata":{"archive_timestamp":"2024-01-01T00:00:00+00:00"}}],"has_more":false}"#,
+            )
+            .answer(
+                "GET",
+                "/channels/9/users/@me/threads/archived/private?limit=100",
+                200,
+                r#"{"threads":[],"has_more":false}"#,
+            )
+            .answer_once("GET", &thread_search("30"), 200, &page(in_thread, 1))
+            .answer("GET", &thread_search("30"), 200, &page("", 0))
+            .answer("GET", &thread_search("31"), 200, &page("", 0))
+            .answer("DELETE", "/channels/30/messages/300", 204, "null");
+        run(&p, &mut h, &[("action", "start"), ("channels", "9")]);
+        drain(&p, &mut h, 40);
+        let calls: Vec<&str> = h.rest_calls.iter().map(|c| c.0.as_str()).collect();
+        assert!(
+            calls.contains(&format!("GET {}", thread_search("30")).as_str()),
+            "{calls:?}"
+        );
+        assert!(
+            calls.contains(&format!("GET {}", thread_search("31")).as_str()),
+            "{calls:?}"
+        );
+        assert_eq!(deletes(&h), ["DELETE /channels/30/messages/300"]);
+        assert!(
+            h.logs.iter().any(|l| l.contains("Home > #general > old")),
+            "{:?}",
+            h.logs
+        );
+        // The threads' own threads are not listed again.
+        let listings = calls
+            .iter()
+            .filter(|c| c.contains("/threads/archived/"))
+            .count();
+        assert_eq!(listings, 2);
+    }
+
+    #[test]
+    fn a_page_of_archived_threads_pages_on_with_before() {
+        let scan = ThreadScan {
+            parent: 9,
+            guild: 7,
+            label: "x".into(),
+            private: false,
+            before: Some("2024-01-01T00:00:00+00:00".into()),
+            found: Vec::new(),
+        };
+        assert_eq!(
+            threads_route(&scan),
+            "/channels/9/threads/archived/public?limit=100&before=2024-01-01T00:00:00+00:00"
+        );
     }
 
     #[test]

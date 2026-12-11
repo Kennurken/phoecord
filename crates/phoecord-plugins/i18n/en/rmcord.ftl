@@ -39,7 +39,7 @@ rmcord-status-scheduled = Scheduled for { $when } ({ $count } channel(s)).
 rmcord-log-empty = No progress lines yet.
 rmcord-log-searching = Searching { $label }...
 rmcord-log-not-found = Channel { $id } not found, skipping.
-rmcord-log-archived = Thread is archived, skipping message.
+rmcord-log-archived = Thread is archived and could not be opened again, skipping message.
 rmcord-log-delete-limited = Rate limited, waiting { $wait }s. Delete delay raised to { $delay }ms.
 rmcord-log-delete-retry = Delete failed ({ $status }), retrying... ({ $n }/{ $max })
 rmcord-log-search-limited = Search rate limited, waiting { $wait }s. Search delay raised to { $delay }ms.
@@ -53,7 +53,7 @@ rmcord-log-resumed = Resumed.
 rmcord-log-stopped = Stopped by user.
 rmcord-log-done = All done!
 rmcord-log-deleted = Deleted in { $channel } ({ $when }): { $content }
-rmcord-log-failed = Failed in { $channel } ({ $when }): { $content }
+rmcord-log-failed = Not deleted in { $channel } ({ $when }), { $reason }: { $content }
 
 # The channel menu entry and its windows
 menu-rmcord-delete = Delete My Messages
@@ -63,3 +63,22 @@ rmcord-window-cancel = Cancel
 rmcord-window-stop = Stop
 rmcord-window-close = Close
 rmcord-no-window = The window could not be shown, so nothing was deleted.
+
+# What a run left in place, and why (#541)
+rmcord-log-gone = Already deleted (the search index lags), moving on.
+rmcord-log-index-stuck = The search still lists { $total } message(s) in { $label } but returns none of them: giving up on it.
+rmcord-log-threads = Looking for threads in { $label }...
+rmcord-log-threads-found = { $count } thread(s) of { $label } to search.
+rmcord-log-threads-error = Could not list archived threads of { $label } ({ $status }).
+rmcord-log-unarchived = Opened archived thread { $id } again to delete in it.
+rmcord-log-unarchive-failed = Could not open archived thread { $id } again (locked, or no right to).
+rmcord-kept-system = { $count } notice(s) of the client's own (system messages cannot be deleted)
+rmcord-kept-archived = { $count } in archived threads
+rmcord-kept-no-access = { $count } where Discord refused (no access or no right)
+rmcord-kept-failed = { $count } failed with error { $status }
+rmcord-kept-no-answer = { $count } failed with no answer from Discord
+rmcord-kept-unreachable = { $count } the search listed but never returned
+rmcord-report = Deleted { $deleted } message(s) ({ $gone } were already gone).
+rmcord-report-all = Nothing of yours was left.
+rmcord-report-kept = Left { $count }: { $reasons }.
+rmcord-report-filtered = { $count } skipped by your filters.
