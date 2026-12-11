@@ -34,6 +34,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - MutualGroupDMs: its "N Mutual Groups" section in the profile popout is gone. Phoenix's own full profile already has a "Mutual Groups" tab with the same list.
 - BetterActivities: the "Activities" section in a profile is gone, with its settings `userPopout` and `allActivitiesStyle`. Phoenix's own profile card already shows the activity, so the section only repeated it.
+- PermissionsViewer's windows look like Vencord's: "<name> Permissions" with a ✕, a left pane (a user's roles from the highest then @everyone; a server's roles; a channel's role overwrites, member overwrites, then @everyone; each with a dot of its colour and a role's icon, the picked one highlighted) and a right pane with the picked one's permissions, one line each: a box with ✓ green (allowed), ✕ red (denied) or empty, Discord's name for the permission (in English and Russian) and an ⓘ that shows what the permission is for. A channel overwrite lists only the permissions it sets. Both panes scroll on their own. Modals can have two panes, list lines and a corner ✕ (`ModalItem::Entry`, `ModalItem::Flag`, `Modal::side`, `ButtonTone::Corner`; Plugin API additive). The "Sort" and "Role Details" buttons of the old member window are gone (the roles are in the left pane now).
 
 ## [0.10.3] - 2026-12-11
 

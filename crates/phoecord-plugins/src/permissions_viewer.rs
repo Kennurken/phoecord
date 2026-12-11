@@ -27,42 +27,33 @@
 //! Setting (`[plugins.permissions_viewer]`): `permissionsSortOrder` (`0` the highest role that
 //! gives a permission is named, `1` the lowest), as in Vencord.
 //!
-//! # Windows (task 2.4.10)
+//! # Windows (tasks 2.4.10, 2.4.16, P.1)
 //!
-//! Where the host draws modals, Vencord's menu entries open the views as one: "Permissions" in a
-//! user's menu (the popout: owner, "granted by" and the roles), "Server Permissions" in a server's
-//! (each role and what it allows) and "Channel Permissions" in a channel's (each overwrite, what
-//! it allows and denies). A permission is named from Discord's id (`MANAGE_MESSAGES` is "Manage
-//! Messages"). Elsewhere, or for what is not known yet, a notification says so.
+//! Where the host draws modals, Vencord's menu entries open the views as one window, Vencord's
+//! `RolesAndUsersPermissions` modal: "Permissions" in a user's menu, "Server Permissions" in a
+//! server's, "Channel Permissions" in a channel's. The title is "<name> Permissions" with a ✕ in
+//! the corner. The left pane lists the holders with a dot of their colour (and a role's icon): a
+//! user's roles from the highest then `@everyone`, a server's roles, a channel's role overwrites,
+//! then member overwrites, then `@everyone`. Clicking one picks it ([`holders_window`] is drawn
+//! again with it marked). The right pane has the picked one's permissions, one line each: a box
+//! with ✓ (allowed, green), ✕ (denied, red) or empty (passes through), Discord's name for the
+//! permission ([`permission_label`]) and an ⓘ whose click shows or hides what the permission is
+//! for under its line ([`permission_description`]). A role says allowed or denied about every
+//! permission; a channel overwrite lists only those it sets. The profile's roles button
+//! (2.4.16) runs the user menu entry. Elsewhere, or for what is not known yet, a notification
+//! says so.
 //!
-//! # The roles button and role icons (task 2.4.16)
-//!
-//! Vencord's shield button beside a member's roles opens their popout; here the profile's
-//! PermissionsViewer section has that button (the client's own role list is not reachable), and
-//! it runs the user menu entry, so the user window opens. The user window has Vencord's "Role
-//! Details" ([`ROLE_DETAILS`]): the member's roles, each with every permission it allows, in a
-//! window titled with their name. A role's icon ([`Permissions::role_icon`]) is shown beside its
-//! name in the windows: a Unicode emoji in the text, a custom picture from Discord's CDN above
-//! the role's line while the window has room for it.
-//!
-//! # The sort-order switch (P.1)
-//!
-//! Vencord's popout switches between naming the highest and the lowest role that gives each
-//! permission and saves the choice. The user window has that switch ([`SORT_ORDER`]): it flips
-//! the order, writes `permissionsSortOrder` through [`Host::set_setting`] and draws the window
-//! again. Until the config is applied again (within seconds) the plugin keeps the order it wrote,
-//! so a dispatch in between does not undo it; where the host cannot write it, the order still
-//! changes until the next start.
-//!
-//! Not ported: the role and member context menus inside Vencord's modal, and Vencord's request for the members
-//! named by a channel's overwrites (the plugin sends nothing).
+//! Not in Vencord's modal and not here: the role and member context menus, and Vencord's
+//! request for the members named by a channel's overwrites (the plugin sends nothing). The
+//! "granted by" popout and the sort switch of earlier versions are gone from the window; the
+//! `permissionsSortOrder` setting still decides which role [`UserPermissions::granted`] names.
+//! A permission is not shown with a group heading (General, Text, Voice), they come in bit order.
 
 use crate::state::{Bounded, Members, Users, dispatch_data, is_one_of, patch_text};
-use phoecord_core::modal::{MAX_PARTS, MAX_TEXT};
 use phoecord_core::route::query_pairs;
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, ModalItem, Plugin,
-    UiEvent, Val, Verdict,
+    ButtonTone, Event, EventKind, Host, MAX_ROWS, Manifest, MenuEntry, MenuKind, Modal,
+    ModalButton, ModalItem, Plugin, UiEvent, Val, Verdict,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -688,6 +679,11 @@ impl Permissions {
             .collect()
     }
 
+    /// A channel's name; `None` when it is not known.
+    pub fn channel_name(&self, channel: u64) -> Option<String> {
+        self.lock().channels.get(&channel)?.name.clone()
+    }
+
     /// A channel's overwrites: roles highest first, then members.
     pub fn channel(&self, channel: u64) -> Vec<Holder> {
         let state = self.lock();
@@ -833,10 +829,6 @@ const MENU_SERVER: &str = "server_permissions";
 const MENU_CHANNEL: &str = "channel_permissions";
 /// The windows' modal id: one window at a time, a new one replaces it.
 const WINDOW: &str = "permissions";
-/// The user window's "Role Details" button (Vencord's popout): the member's roles window.
-pub const ROLE_DETAILS: &str = "roles";
-/// The user window's sort-order switch (Vencord's popout header).
-pub const SORT_ORDER: &str = "sort";
 const WINDOW_CLOSE: &str = "close";
 
 /// A permission's readable name: `MANAGE_MESSAGES` is "Manage Messages".
@@ -857,8 +849,33 @@ pub fn permission_name(bit: u8) -> String {
         .join(" ")
 }
 
-fn names(bits: impl Iterator<Item = u8>) -> String {
-    bits.map(permission_name).collect::<Vec<_>>().join(", ")
+/// `text` with the key's translation, or `fallback` where the host has none.
+fn translated(host: &dyn Host, key: &str, fallback: String) -> String {
+    let text = host.t(key, &[]);
+    if text == key { fallback } else { text }
+}
+
+/// The part of a message key a permission is named by: `MANAGE_MESSAGES` is `manage-messages`.
+fn permission_key(bit: u8) -> Option<String> {
+    permission_id(bit).map(|id| id.to_ascii_lowercase().replace('_', "-"))
+}
+
+/// A permission as Discord's own screens name it, in the user's language
+/// (`perm-name-manage-messages`); [`permission_name`] where there is no string.
+pub fn permission_label(host: &dyn Host, bit: u8) -> String {
+    match permission_key(bit) {
+        Some(key) => translated(host, &format!("perm-name-{key}"), permission_name(bit)),
+        None => permission_name(bit),
+    }
+}
+
+/// What a permission lets a member do, as Discord explains it behind its ⓘ; empty when there is
+/// no text for the bit.
+pub fn permission_description(host: &dyn Host, bit: u8) -> String {
+    match permission_key(bit) {
+        Some(key) => translated(host, &format!("perm-desc-{key}"), String::new()),
+        None => String::new(),
+    }
 }
 
 /// A holder's role icon, for the windows that show them.
@@ -885,179 +902,111 @@ fn holder_label(host: &dyn Host, holder: &Holder, icon_of: IconOf<'_>) -> (Strin
     }
 }
 
-/// One line of a window, with the picture shown above it (a role's icon).
-struct Line {
-    text: String,
-    picture: Option<String>,
+/// The dot of a holder without a colour of its own, as the client draws a role without one.
+const NO_COLOR: u32 = 0x99AAB5;
+/// The owner's dot.
+const OWNER_COLOR: u32 = 0xF0B232;
+/// The modal action of a click on the n-th line of the left pane: `pick:N`.
+const PICK: &str = "pick:";
+/// The modal action of a click on a permission's ⓘ: `info:BIT`.
+const INFO: &str = "info:";
+
+/// What a window is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// A member's roles in a server.
+    User { guild: u64, user: u64 },
+    /// A server's roles.
+    Server { guild: u64 },
+    /// A channel's overwrites; `guild` is `None` for a channel that is not in a server.
+    Channel { channel: u64, guild: Option<u64> },
 }
 
-/// Lines as body items, each within [`MAX_TEXT`], at most `room` of them; one more says how many
-/// lines did not fit. A line's picture comes before it while it leaves room for the line.
-fn lines_as_items(host: &dyn Host, lines: &[Line], room: usize) -> Vec<ModalItem> {
-    let mut items: Vec<ModalItem> = Vec::new();
-    let mut chunk = String::new();
-    let mut left = lines.len();
-    for Line { text, picture } in lines {
-        let line: String = text.chars().take(MAX_TEXT).collect();
-        if let Some(url) = picture
-            && items.len() + usize::from(!chunk.is_empty()) + 2 <= room
-        {
-            if !chunk.is_empty() {
-                items.push(ModalItem::Text(std::mem::take(&mut chunk)));
-            }
-            items.push(ModalItem::Image {
-                url: url.clone(),
-                width: ROLE_ICON_SIDE,
-                height: ROLE_ICON_SIDE,
-            });
+impl Target {
+    fn guild(self) -> Option<u64> {
+        match self {
+            Target::User { guild, .. } | Target::Server { guild } => Some(guild),
+            Target::Channel { guild, .. } => guild,
         }
-        if !chunk.is_empty() && chunk.chars().count() + 1 + line.chars().count() > MAX_TEXT {
-            if items.len() + 1 >= room {
-                break;
-            }
-            items.push(ModalItem::Text(std::mem::take(&mut chunk)));
-        }
-        if !chunk.is_empty() {
-            chunk.push('\n');
-        }
-        chunk.push_str(&line);
-        left -= 1;
     }
-    if !chunk.is_empty() {
-        items.push(ModalItem::Text(chunk));
-    }
-    if left > 0 {
-        let more = host.t("window-more", &[("count", &left.to_string())]);
-        items.push(ModalItem::Muted(more));
-    }
-    items
 }
 
-#[cfg(test)]
-fn window(host: &dyn Host, title: &str, head: Vec<ModalItem>, lines: &[String]) -> Modal {
-    let lines: Vec<Line> = lines
-        .iter()
-        .map(|text| Line {
-            text: text.clone(),
-            picture: None,
-        })
-        .collect();
-    window_of(host, title, head, &lines)
+/// The open window: what it is about, which line of the left pane is picked and which ⓘ is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    target: Target,
+    selected: usize,
+    /// The permission whose description is shown under its line.
+    info: Option<u8>,
 }
 
-fn window_of(host: &dyn Host, title: &str, head: Vec<ModalItem>, lines: &[Line]) -> Modal {
-    let room = MAX_PARTS - head.len() - 1;
-    let mut modal = Modal::new(WINDOW, title.to_string());
-    for item in head.into_iter().chain(lines_as_items(host, lines, room)) {
-        modal = modal.with(item);
-    }
-    modal.button(ModalButton::new(WINDOW_CLOSE, host.t("window-close", &[])))
+/// A channel's overwrites in Vencord's order: the roles (highest first), the members, then
+/// `@everyone` (the role with the server's id).
+fn channel_order(holders: Vec<Holder>, guild: Option<u64>) -> Vec<Holder> {
+    let is_everyone = |h: &Holder| h.kind == HolderKind::Role && Some(h.id) == guild;
+    let (everyone, rest): (Vec<Holder>, Vec<Holder>) = holders.into_iter().partition(is_everyone);
+    let (roles, members): (Vec<Holder>, Vec<Holder>) =
+        rest.into_iter().partition(|h| h.kind == HolderKind::Role);
+    roles.into_iter().chain(members).chain(everyone).collect()
 }
 
-/// The user window: Vencord's popout and the roles of its modal, with its "Role Details" button
-/// ([`ROLE_DETAILS`]).
-pub fn user_window(host: &dyn Host, user: &UserPermissions) -> Modal {
-    user_window_with_icons(host, user, &|_| None)
-}
-
-/// [`user_window`], each role named with its emoji.
-pub fn user_window_with_icons(
-    host: &dyn Host,
-    user: &UserPermissions,
-    icon_of: IconOf<'_>,
-) -> Modal {
-    let mut head = Vec::new();
-    if user.owner {
-        head.push(ModalItem::Alert(host.t("window-is-owner", &[])));
-    }
-    let roles: Vec<String> = user
-        .holders
-        .iter()
-        .filter(|h| h.kind == HolderKind::Role)
-        .map(|h| holder_label(host, h, icon_of).0)
-        .collect();
-    head.push(ModalItem::Muted(
-        host.t("window-roles", &[("roles", &roles.join(", "))]),
-    ));
-    let lines: Vec<Line> = user
-        .granted
-        .iter()
-        .map(|g| {
-            let by = user
-                .holders
-                .get(g.by)
-                .map(|h| holder_name(host, h))
-                .unwrap_or_default();
-            Line {
-                text: format!("{} — {by}", permission_name(g.bit)),
-                picture: None,
-            }
-        })
-        .collect();
-    let title = host.t("menu-user-permissions", &[]);
-    let details = ModalButton::new(ROLE_DETAILS, host.t("window-role-details", &[])).keep_open();
-    let sort_label = match user.sort {
-        SortOrder::HighestRole => "window-sort-highest",
-        SortOrder::LowestRole => "window-sort-lowest",
-    };
-    let sort = ModalButton::new(SORT_ORDER, host.t(sort_label, &[])).keep_open();
-    let mut modal = window_of(host, &title, head, &lines);
-    // The switch and "Role Details" before "Close", as Vencord's popout has them in its header.
-    modal.buttons.insert(0, details);
-    modal.buttons.insert(0, sort);
-    modal
-}
-
-/// Each holder with what it allows and, with `denials` (a channel's overwrites), what it denies:
-/// a role denies everything it does not allow, which says nothing.
-pub fn holders_window(host: &dyn Host, title: &str, holders: &[Holder], denials: bool) -> Modal {
-    holders_window_with_icons(host, title, holders, denials, &|_| None)
-}
-
-/// [`holders_window`] with each role's icon beside its name (Vencord's role list).
-pub fn holders_window_with_icons(
+/// The window of `holders`: Vencord's two panes. At the left each holder (a dot of its colour, its
+/// icon, its name), the `selected` one marked; at the right what that one says about each
+/// permission, with an ⓘ that shows what the permission is for (`info`). A ✕ in the corner
+/// closes it.
+pub fn holders_window(
     host: &dyn Host,
     title: &str,
     holders: &[Holder],
-    denials: bool,
+    selected: usize,
+    info: Option<u8>,
     icon_of: IconOf<'_>,
 ) -> Modal {
-    let lines: Vec<Line> = holders
-        .iter()
-        .map(|h| {
-            let with = |access: Access| {
-                names(
-                    h.permissions
-                        .iter()
-                        .filter(|(_, a)| *a == access)
-                        .map(|(bit, _)| *bit),
-                )
-            };
-            let (allowed, denied) = (with(Access::Allowed), with(Access::Denied));
-            let (mut line, picture) = holder_label(host, h, icon_of);
-            line.push_str(": ");
-            line.push_str(&if allowed.is_empty() {
-                "—".to_string()
-            } else {
-                allowed
-            });
-            if denials && !denied.is_empty() {
-                line.push_str(&host.t("window-denies", &[("list", &denied)]));
-            }
-            Line {
-                text: line,
-                picture,
-            }
-        })
-        .collect();
-    window_of(host, title, Vec::new(), &lines)
+    let close =
+        ModalButton::new(WINDOW_CLOSE, host.t("window-close", &[])).tone(ButtonTone::Corner);
+    let mut modal = Modal::new(WINDOW, title.to_string()).button(close);
+    let selected = selected.min(holders.len().saturating_sub(1));
+    for (n, holder) in holders.iter().take(MAX_ROWS).enumerate() {
+        let (label, icon) = holder_label(host, holder, icon_of);
+        let color = match (holder.kind, holder.color) {
+            (HolderKind::Owner, _) => OWNER_COLOR,
+            (_, 0) => NO_COLOR,
+            (_, color) => color,
+        };
+        modal = modal.with_side(ModalItem::Entry {
+            action: format!("{PICK}{n}"),
+            label,
+            color: Some(color),
+            icon,
+            selected: n == selected,
+        });
+    }
+    let Some(holder) = holders.get(selected) else {
+        return modal.with(ModalItem::Muted(host.t("window-no-overwrites", &[])));
+    };
+    if holder.kind == HolderKind::Owner {
+        modal = modal.with(ModalItem::Alert(host.t("window-is-owner", &[])));
+    }
+    for &(bit, access) in holder.permissions.iter().take(MAX_ROWS) {
+        let note = Some(bit)
+            .filter(|bit| info == Some(*bit))
+            .map(|bit| permission_description(host, bit))
+            .filter(|text| !text.is_empty());
+        modal = modal.with(ModalItem::Flag {
+            label: permission_label(host, bit),
+            state: Some(access == Access::Allowed),
+            info: Some(format!("{INFO}{bit}")),
+            note,
+        });
+    }
+    modal
 }
 
 pub struct PermissionsViewer {
     manifest: Manifest,
     model: Arc<Permissions>,
-    /// The server and the member of the open user window, for its "Role Details".
-    window: Mutex<Option<(u64, u64)>>,
+    /// The open window, for what its clicks do.
+    window: Mutex<Option<Window>>,
 }
 
 impl PermissionsViewer {
@@ -1093,81 +1042,90 @@ impl PermissionsViewer {
         }
     }
 
-    fn window_target(&self) -> MutexGuard<'_, Option<(u64, u64)>> {
+    fn window_state(&self) -> MutexGuard<'_, Option<Window>> {
         self.window.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// A role's icon in `guild`, for the windows.
-    fn icon_in(&self, guild: u64) -> impl Fn(&Holder) -> Option<RoleIcon> + '_ {
-        move |holder: &Holder| self.model.role_icon(guild, holder.id)
+    fn icon_in(&self, guild: Option<u64>) -> impl Fn(&Holder) -> Option<RoleIcon> + '_ {
+        move |holder: &Holder| guild.and_then(|g| self.model.role_icon(g, holder.id))
     }
 
-    /// Vencord's sort-order switch: the other order, saved, and the user window drawn in it.
-    fn switch_sort(&self, host: &mut dyn Host) {
-        let sort = {
-            let mut state = self.model.lock();
-            let sort = state.sort.flipped();
-            state.sort = sort;
-            state.written = Some(sort);
-            sort
+    /// The window's title and its left pane's holders, read from the model now; `None` when the
+    /// model does not know the target yet.
+    fn contents(&self, host: &dyn Host, target: Target) -> Option<(String, Vec<Holder>)> {
+        let named = |name: Option<String>| match name {
+            Some(name) => host.t("window-member-roles", &[("name", &name)]),
+            None => String::new(),
         };
-        if let Err(e) = host.set_setting("permissionsSortOrder", Val::Int(sort.value())) {
-            host.log(&format!("permissions_viewer: sort order not saved ({e})"));
-        }
-        let Some((guild, user)) = *self.window_target() else {
-            return;
-        };
-        let Some(found) = self.model.user(guild, user) else {
-            return;
-        };
-        let modal = user_window_with_icons(host, &found, &self.icon_in(guild));
-        if let Err(e) = host.open_modal(modal) {
-            host.log(&format!("permissions_viewer: no window ({e})"));
+        match target {
+            Target::User { guild, user } => {
+                let found = self.model.user(guild, user)?;
+                let name = self
+                    .model
+                    .member_name(guild, user)
+                    .unwrap_or_else(|| host.t("window-unknown", &[("id", &user.to_string())]));
+                Some((named(Some(name)), found.holders))
+            }
+            Target::Server { guild } => Some(self.model.roles(guild))
+                .filter(|roles| !roles.is_empty())
+                .map(|roles| (host.t("menu-server-permissions", &[]), roles)),
+            Target::Channel { channel, guild } => {
+                let title = match self.model.channel_name(channel) {
+                    Some(name) => named(Some(name)),
+                    None => host.t("menu-channel-permissions", &[]),
+                };
+                let holders = channel_order(self.model.channel(channel), guild);
+                Some((title, holders))
+            }
         }
     }
 
-    /// Vencord's "Role Details": the member's roles (the owner first), each with what it allows,
-    /// titled with their name.
-    fn role_details(&self, host: &mut dyn Host) {
-        let Some((guild, user)) = *self.window_target() else {
+    /// Opens (or draws again) the window `window`. `Ok(false)` when the model does not know what
+    /// it is about; `Err` when the host cannot draw it.
+    fn show(&self, host: &mut dyn Host, window: Window) -> Result<bool, String> {
+        let Some((title, holders)) = self.contents(host, window.target) else {
+            return Ok(false);
+        };
+        let icons = self.icon_in(window.target.guild());
+        let modal = holders_window(host, &title, &holders, window.selected, window.info, &icons);
+        host.open_modal(modal)?;
+        Ok(true)
+    }
+
+    /// A click inside the window: a line of the left pane picks it, an ⓘ shows or hides what the
+    /// permission is for.
+    fn window_clicked(&self, host: &mut dyn Host, action: &str) {
+        let Some(mut window) = *self.window_state() else {
             return;
         };
-        let Some(found) = self.model.user(guild, user) else {
-            let body = host.t("perm-not-known", &[]);
-            return host.notify("PermissionsViewer", &body);
-        };
-        let name = self
-            .model
-            .member_name(guild, user)
-            .unwrap_or_else(|| host.t("window-unknown", &[("id", &user.to_string())]));
-        let title = host.t("window-member-roles", &[("name", &name)]);
-        let modal =
-            holders_window_with_icons(host, &title, &found.holders, false, &self.icon_in(guild));
-        if let Err(e) = host.open_modal(modal) {
-            host.log(&format!("permissions_viewer: no window ({e})"));
+        if let Some(n) = action.strip_prefix(PICK).and_then(|n| n.parse().ok()) {
+            window.selected = n;
+            window.info = None;
+        } else if let Some(bit) = action.strip_prefix(INFO).and_then(|b| b.parse::<u8>().ok()) {
+            window.info = (window.info != Some(bit)).then_some(bit);
+        } else {
+            return;
+        }
+        match self.show(host, window) {
+            Ok(true) => *self.window_state() = Some(window),
+            Ok(false) => {}
+            Err(e) => host.log(&format!("permissions_viewer: no window ({e})")),
         }
     }
-}
 
-impl PermissionsViewer {
     /// A menu entry: its window, or a notification of why there is none.
     fn clicked(&self, host: &mut dyn Host, event: &UiEvent<'_>) {
-        let modal = match *event {
+        let target = match *event {
             UiEvent::UserMenuAction {
                 entry: MENU_USER,
                 user_id,
                 guild_id: Some(guild),
                 ..
-            } => {
-                let modal = self
-                    .model
-                    .user(guild, user_id)
-                    .map(|u| user_window_with_icons(host, &u, &self.icon_in(guild)));
-                if modal.is_some() {
-                    *self.window_target() = Some((guild, user_id));
-                }
-                modal
-            }
+            } => Target::User {
+                guild,
+                user: user_id,
+            },
             UiEvent::UserMenuAction {
                 entry: MENU_USER, ..
             } => {
@@ -1177,40 +1135,33 @@ impl PermissionsViewer {
             UiEvent::ServerMenuAction {
                 entry: MENU_SERVER,
                 guild_id,
-            } => Some(self.model.roles(guild_id))
-                .filter(|roles| !roles.is_empty())
-                .map(|roles| {
-                    let title = host.t("menu-server-permissions", &[]);
-                    holders_window_with_icons(host, &title, &roles, false, &self.icon_in(guild_id))
-                }),
+            } => Target::Server { guild: guild_id },
             UiEvent::ChannelMenuAction {
                 entry: MENU_CHANNEL,
                 channel_id,
                 guild_id,
-            } => {
-                let holders = self.model.channel(channel_id);
-                let title = host.t("menu-channel-permissions", &[]);
-                Some(match guild_id {
-                    Some(guild) => holders_window_with_icons(
-                        host,
-                        &title,
-                        &holders,
-                        true,
-                        &self.icon_in(guild),
-                    ),
-                    None => holders_window(host, &title, &holders, true),
-                })
-            }
+            } => Target::Channel {
+                channel: channel_id,
+                guild: guild_id,
+            },
             _ => return,
         };
-        let Some(modal) = modal else {
-            let body = host.t("perm-not-known", &[]);
-            return host.notify("PermissionsViewer", &body);
+        let window = Window {
+            target,
+            selected: 0,
+            info: None,
         };
-        if let Err(e) = host.open_modal(modal) {
-            host.log(&format!("permissions_viewer: no window ({e})"));
-            let body = host.t("perm-no-window", &[]);
-            host.notify("PermissionsViewer", &body);
+        match self.show(host, window) {
+            Ok(true) => *self.window_state() = Some(window),
+            Ok(false) => {
+                let body = host.t("perm-not-known", &[]);
+                host.notify("PermissionsViewer", &body);
+            }
+            Err(e) => {
+                host.log(&format!("permissions_viewer: no window ({e})"));
+                let body = host.t("perm-no-window", &[]);
+                host.notify("PermissionsViewer", &body);
+            }
         }
     }
 }
@@ -1286,19 +1237,15 @@ impl Plugin for PermissionsViewer {
             }
             Event::Ui(UiEvent::ModalAction {
                 modal: WINDOW,
-                action: ROLE_DETAILS,
-            }) => self.role_details(host),
-            Event::Ui(UiEvent::ModalAction {
-                modal: WINDOW,
-                action: SORT_ORDER,
-            }) => self.switch_sort(host),
+                action,
+            }) => self.window_clicked(host, action),
             Event::Ui(UiEvent::ModalClosed {
                 modal: WINDOW,
                 reason,
             }) => {
                 // A window replaced by the next one is not the user closing it.
                 if reason != phoecord_core::CloseReason::Replaced {
-                    *self.window_target() = None;
+                    *self.window_state() = None;
                 }
             }
             Event::Ui(ui) => self.clicked(host, &ui),
@@ -1393,74 +1340,291 @@ mod tests {
         h
     }
 
-    fn texts(modal: &Modal) -> Vec<String> {
-        modal
-            .body
-            .iter()
-            .map(|item| match item {
-                ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => t.clone(),
-                other => format!("{other:?}"),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_menu_entries_open_the_three_windows() {
-        let (model, chain, mut h) = setup();
-        server(&chain, &mut h);
-        let user = |user_id, guild_id| UiEvent::UserMenuAction {
+    fn user(user_id: u64, guild_id: Option<u64>) -> UiEvent<'static> {
+        UiEvent::UserMenuAction {
             entry: MENU_USER,
             user_id,
             guild_id,
             channel_id: None,
+        }
+    }
+
+    fn channel(channel_id: u64) -> UiEvent<'static> {
+        UiEvent::ChannelMenuAction {
+            entry: MENU_CHANNEL,
+            channel_id,
+            guild_id: Some(1),
+        }
+    }
+
+    /// The entries of the left pane: label, colour, whether picked.
+    fn left(modal: &Modal) -> Vec<(String, Option<u32>, bool)> {
+        modal
+            .side
+            .iter()
+            .map(|item| match item {
+                ModalItem::Entry {
+                    label,
+                    color,
+                    selected,
+                    ..
+                } => (label.clone(), *color, *selected),
+                other => panic!("not an entry: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The lines of the right pane: label, state, the description shown.
+    fn right(modal: &Modal) -> Vec<(String, Option<bool>, Option<String>)> {
+        modal
+            .body
+            .iter()
+            .filter_map(|item| match item {
+                ModalItem::Flag {
+                    label, state, note, ..
+                } => Some((label.clone(), *state, note.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Plays the plugin and the user: the window the entry opens, then each click.
+    fn session(open: UiEvent<'_>, clicks: &[&str]) -> Vec<Modal> {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        let plugin = PermissionsViewer::with_model(model);
+        let mut host = crate::testutil::Rec {
+            draws_modals: true,
+            ..Default::default()
         };
-        let ann = click(&model, true, user(5, Some(1)));
+        plugin.on_event(&mut host, Event::Ui(open));
+        for action in clicks {
+            let event = UiEvent::ModalAction {
+                modal: WINDOW,
+                action,
+            };
+            assert!(plugin.wants(&EventKind::Ui { name: event.name() }));
+            plugin.on_event(&mut host, Event::Ui(event));
+        }
+        assert!(host.notes.is_empty(), "{:?}", host.notes);
+        for modal in &host.modals {
+            assert_eq!(modal.check(), Ok(()));
+        }
+        host.modals
+    }
+
+    #[test]
+    fn a_channels_window_lists_roles_then_members_then_everyone_and_what_each_sets() {
+        let modals = session(channel(50), &[]);
+        let window = &modals[0];
+        assert_eq!(window.title, "general Permissions");
+        assert_eq!(window.id, WINDOW);
+        // A corner ✕ and nothing in the foot.
+        assert_eq!(window.buttons.len(), 1);
+        assert_eq!(window.buttons[0].tone, ButtonTone::Corner);
+        assert_eq!(window.buttons[0].id, WINDOW_CLOSE);
         assert_eq!(
-            texts(&ann.modals[0]),
+            left(window),
             [
-                "Roles: Mod, Helper, @everyone",
-                "Kick Members — Mod
-Ban Members — Mod
-View Channel — @everyone
-Send Messages — @everyone",
+                ("Mod".to_string(), Some(0xff0000), true),
+                ("Helper".to_string(), Some(0xff), false),
+                ("Bobby".to_string(), Some(NO_COLOR), false),
+                ("@everyone".to_string(), Some(NO_COLOR), false),
             ]
         );
-        let boss = click(&model, true, user(100, Some(1)));
-        assert!(matches!(boss.modals[0].body[0], ModalItem::Alert(_)));
-        let roles = click(
-            &model,
-            true,
+        // Mod's overwrite sets one permission: it allows Send Messages.
+        assert_eq!(
+            right(window),
+            [("Send messages".to_string(), Some(true), None)]
+        );
+        let actions = window.item_actions();
+        assert_eq!(actions, ["pick:0", "pick:1", "pick:2", "pick:3", "info:11"]);
+    }
+
+    #[test]
+    fn picking_an_entry_shows_what_it_sets_and_the_info_shows_the_description() {
+        let modals = session(channel(50), &["pick:1", "info:2", "pick:3"]);
+        // Helper denies Ban Members; nothing else.
+        assert_eq!(
+            right(&modals[1]),
+            [("Ban members".to_string(), Some(false), None)]
+        );
+        assert!(left(&modals[1])[1].2 && !left(&modals[1])[0].2);
+        // The ⓘ of Ban Members opens its description under the line.
+        let note = right(&modals[2])[0].2.clone().unwrap();
+        assert!(note.contains("ban"), "{note}");
+        // @everyone denies Send Messages; the description closed with the pick.
+        assert_eq!(
+            right(&modals[3]),
+            [("Send messages".to_string(), Some(false), None)]
+        );
+        // A second click on the same ⓘ hides it.
+        let toggled = session(channel(50), &["pick:1", "info:2", "info:2"]);
+        assert!(right(&toggled[3])[0].2.is_none());
+        // A click that means nothing draws nothing.
+        assert_eq!(session(channel(50), &["pick:x", "nonsense"]).len(), 1);
+    }
+
+    #[test]
+    fn a_users_window_lists_their_roles_from_the_highest_then_everyone() {
+        let modals = session(user(5, Some(1)), &[]);
+        let window = &modals[0];
+        assert_eq!(window.title, "ann Permissions");
+        let names: Vec<String> = left(window).into_iter().map(|l| l.0).collect();
+        assert_eq!(names, ["Mod", "Helper", "@everyone"]);
+        // Mod: every named permission, allowed or not, one line each.
+        let lines = right(window);
+        assert_eq!(lines.len(), known_bits().count());
+        let state = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1;
+        assert_eq!(state("Kick members"), Some(true));
+        assert_eq!(state("Send messages"), Some(false));
+        let everyone = session(user(5, Some(1)), &["pick:2"]);
+        let state = |name: &str| {
+            right(&everyone[1])
+                .into_iter()
+                .find(|l| l.0 == name)
+                .unwrap()
+                .1
+        };
+        assert_eq!(state("Send messages"), Some(true));
+        assert_eq!(state("Kick members"), Some(false));
+        // The owner comes first, with everything.
+        let boss = session(user(100, Some(1)), &[]);
+        assert!(matches!(boss[0].body[0], ModalItem::Alert(_)));
+        assert!(right(&boss[0]).iter().all(|l| l.1 == Some(true)));
+        assert_eq!(left(&boss[0])[0].0, "Server owner");
+    }
+
+    #[test]
+    fn a_servers_window_lists_its_roles() {
+        let modals = session(
             UiEvent::ServerMenuAction {
                 entry: MENU_SERVER,
                 guild_id: 1,
             },
+            &[],
         );
-        assert_eq!(
-            texts(&roles.modals[0]),
-            ["Mod: Kick Members, Ban Members
-Helper: Kick Members
-@everyone: View Channel, Send Messages"]
+        assert_eq!(modals[0].title, "Server Permissions");
+        let names: Vec<String> = left(&modals[0]).into_iter().map(|l| l.0).collect();
+        assert_eq!(names, ["Mod", "Helper", "@everyone"]);
+    }
+
+    #[test]
+    fn a_channel_without_overwrites_says_so_and_an_unknown_one_is_titled_by_the_menu() {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        feed(
+            &chain,
+            &mut h,
+            "CHANNEL_CREATE",
+            r#"{"id":"51","guild_id":"1","type":0,"name":"plain","permission_overwrites":[]}"#,
         );
-        let channel = click(
-            &model,
-            true,
-            UiEvent::ChannelMenuAction {
-                entry: MENU_CHANNEL,
-                channel_id: 50,
-                guild_id: Some(1),
-            },
-        );
-        assert_eq!(
-            texts(&channel.modals[0]),
-            ["Mod: Send Messages
-Helper: —; denies Ban Members
-@everyone: —; denies Send Messages
-Bobby: Send Messages"]
-        );
-        for h in [&ann, &boss, &roles, &channel] {
-            assert!(h.notes.is_empty());
-            assert_eq!(h.modals[0].check(), Ok(()));
+        let opened = click(&model, true, channel(51));
+        assert_eq!(opened.modals[0].title, "plain Permissions");
+        assert!(opened.modals[0].side.is_empty());
+        assert!(matches!(opened.modals[0].body[0], ModalItem::Muted(_)));
+        let unknown = click(&model, true, channel(99));
+        assert_eq!(unknown.modals[0].title, "Channel Permissions");
+    }
+
+    #[test]
+    fn the_windows_are_in_the_users_language_with_descriptions() {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        let plugin = PermissionsViewer::with_model(model);
+        let mut host = crate::testutil::Rec {
+            draws_modals: true,
+            lang: "ru",
+            ..Default::default()
+        };
+        plugin.on_event(&mut host, Event::Ui(channel(50)));
+        let info = UiEvent::ModalAction {
+            modal: WINDOW,
+            action: "info:11",
+        };
+        plugin.on_event(&mut host, Event::Ui(info));
+        let shown = right(&host.modals[1]);
+        assert_eq!(shown[0].0, "Отправлять сообщения");
+        assert!(shown[0].2.as_deref().unwrap().contains("сообщения"));
+    }
+
+    #[test]
+    fn every_permission_has_a_name_and_a_description_in_both_languages() {
+        for lang in ["", "ru"] {
+            let host = crate::testutil::Rec {
+                lang: if lang.is_empty() { "" } else { "ru" },
+                ..Default::default()
+            };
+            for bit in known_bits() {
+                let name = permission_label(&host, bit);
+                assert!(!name.starts_with("perm-"), "{lang} {bit}: {name}");
+                assert!(
+                    !permission_description(&host, bit).is_empty(),
+                    "{lang} {bit}"
+                );
+            }
         }
+        let host = Cfg::default();
+        assert_eq!(permission_label(&host, 10), "View channel");
+        assert_eq!(permission_label(&host, 63), "#63");
+        assert_eq!(permission_description(&host, 63), "");
+        assert_eq!(permission_name(3), "Administrator");
+        assert_eq!(permission_name(63), "#63");
+    }
+
+    #[test]
+    fn a_roles_icon_shows_as_the_entrys_picture_or_its_emoji() {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        icons(&chain, &mut h);
+        let plugin = PermissionsViewer::with_model(model);
+        let mut host = crate::testutil::Rec {
+            draws_modals: true,
+            ..Default::default()
+        };
+        plugin.on_event(&mut host, Event::Ui(user(5, Some(1))));
+        let side = &host.modals[0].side;
+        assert!(matches!(
+            &side[0],
+            ModalItem::Entry { label, icon: Some(url), .. }
+                if label == "Mod" && url.starts_with("https://cdn.discordapp.com/role-icons/20/")
+        ));
+        assert!(matches!(
+            &side[1],
+            ModalItem::Entry { label, icon: None, .. } if label == "🛡 Helper"
+        ));
+        assert_eq!(host.modals[0].check(), Ok(()));
+    }
+
+    #[test]
+    fn closing_the_window_forgets_it_and_a_late_click_does_nothing() {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        let plugin = PermissionsViewer::with_model(model);
+        let mut host = crate::testutil::Rec {
+            draws_modals: true,
+            ..Default::default()
+        };
+        plugin.on_event(&mut host, Event::Ui(channel(50)));
+        let pick = UiEvent::ModalAction {
+            modal: WINDOW,
+            action: "pick:1",
+        };
+        // The window replacing itself on a pick is not the user closing it.
+        let replaced = UiEvent::ModalClosed {
+            modal: WINDOW,
+            reason: phoecord_core::CloseReason::Replaced,
+        };
+        plugin.on_event(&mut host, Event::Ui(replaced));
+        plugin.on_event(&mut host, Event::Ui(pick));
+        assert_eq!(host.modals.len(), 2);
+        let closed = UiEvent::ModalClosed {
+            modal: WINDOW,
+            reason: phoecord_core::CloseReason::Button,
+        };
+        plugin.on_event(&mut host, Event::Ui(closed));
+        plugin.on_event(&mut host, Event::Ui(pick));
+        assert_eq!(host.modals.len(), 2);
     }
 
     /// Mod gets a picture and Helper an emoji.
@@ -1507,187 +1671,6 @@ Bobby: Send Messages"]
     }
 
     #[test]
-    fn the_sort_switch_saves_the_other_order_and_draws_the_window_in_it() {
-        let (model, chain, mut h) = setup();
-        server(&chain, &mut h);
-        let plugin = PermissionsViewer::with_model(model.clone());
-        let mut host = crate::testutil::Rec {
-            draws_modals: true,
-            ..Default::default()
-        };
-        let open = UiEvent::UserMenuAction {
-            entry: MENU_USER,
-            user_id: 5,
-            guild_id: Some(1),
-            channel_id: None,
-        };
-        plugin.on_event(&mut host, Event::Ui(open));
-        let kick = |modal: &Modal| {
-            texts(modal)
-                .join("\n")
-                .lines()
-                .find(|l| l.starts_with("Kick Members — "))
-                .map(str::to_string)
-        };
-        let highest = kick(&host.modals[0]).unwrap();
-        assert_eq!(host.modals[0].buttons[0].label, "Sort: Highest Role");
-        let switch = UiEvent::ModalAction {
-            modal: WINDOW,
-            action: SORT_ORDER,
-        };
-        plugin.on_event(&mut host, Event::Ui(switch));
-        assert_eq!(
-            host.written,
-            [("permissionsSortOrder".to_string(), Val::Int(1))]
-        );
-        let lowest = &host.modals[1];
-        assert_eq!(lowest.buttons[0].label, "Sort: Lowest Role");
-        assert_ne!(
-            kick(lowest).unwrap(),
-            highest,
-            "the lowest role is named now"
-        );
-
-        // The config not applied yet: a dispatch reading the old value keeps what was written.
-        let mut old = crate::testutil::Rec::default();
-        let mut payload = j(r#"{"d":{"guild_id":"1","roles":[]}}"#);
-        plugin.on_event(
-            &mut old,
-            Event::Dispatch {
-                name: "GUILD_ROLE_UPDATE",
-                payload: &mut payload,
-                extra: &mut Vec::new(),
-            },
-        );
-        assert_eq!(model.lock().sort, SortOrder::LowestRole);
-        // Once the setting says it too, the setting rules again.
-        let mut applied = crate::testutil::Rec::default();
-        applied
-            .settings
-            .insert("permissionsSortOrder".into(), Val::Int(1));
-        let mut payload = j(r#"{"d":{"guild_id":"1","roles":[]}}"#);
-        plugin.on_event(
-            &mut applied,
-            Event::Dispatch {
-                name: "GUILD_ROLE_UPDATE",
-                payload: &mut payload,
-                extra: &mut Vec::new(),
-            },
-        );
-        assert_eq!(model.lock().written, None);
-        let mut payload = j(r#"{"d":{"guild_id":"1","roles":[]}}"#);
-        plugin.on_event(
-            &mut old,
-            Event::Dispatch {
-                name: "GUILD_ROLE_UPDATE",
-                payload: &mut payload,
-                extra: &mut Vec::new(),
-            },
-        );
-        assert_eq!(
-            model.lock().sort,
-            SortOrder::HighestRole,
-            "changed elsewhere"
-        );
-
-        // Switching twice comes back.
-        plugin.on_event(&mut host, Event::Ui(switch));
-        assert_eq!(host.written.last().unwrap().1, Val::Int(1));
-    }
-
-    #[test]
-    fn role_details_opens_the_members_roles_with_their_icons() {
-        let (model, chain, mut h) = setup();
-        server(&chain, &mut h);
-        icons(&chain, &mut h);
-        let plugin = PermissionsViewer::with_model(model.clone());
-        let mut host = crate::testutil::Rec {
-            draws_modals: true,
-            ..Default::default()
-        };
-        // The profile's roles button runs the user menu entry.
-        let open = UiEvent::UserMenuAction {
-            entry: MENU_USER,
-            user_id: 5,
-            guild_id: Some(1),
-            channel_id: None,
-        };
-        plugin.on_event(&mut host, Event::Ui(open));
-        let popout = &host.modals[0];
-        assert_eq!(texts(popout)[0], "Roles: Mod, 🛡 Helper, @everyone");
-        let ids: Vec<&str> = popout.buttons.iter().map(|b| b.id.as_str()).collect();
-        assert_eq!(ids, [SORT_ORDER, ROLE_DETAILS, "close"]);
-        assert!(popout.buttons[0].keep_open && popout.buttons[1].keep_open);
-        for name in ["modal_action", "modal_closed"] {
-            assert!(plugin.wants(&EventKind::Ui { name }));
-        }
-        let details = UiEvent::ModalAction {
-            modal: WINDOW,
-            action: ROLE_DETAILS,
-        };
-        plugin.on_event(&mut host, Event::Ui(details));
-        let roles = &host.modals[1];
-        assert_eq!(roles.title, "ann Permissions");
-        assert_eq!(roles.check(), Ok(()));
-        assert_eq!(
-            roles.body,
-            [
-                ModalItem::Image {
-                    url: "https://cdn.discordapp.com/role-icons/20/a_0f9e.webp?size=40&quality=lossless"
-                        .into(),
-                    width: ROLE_ICON_SIDE,
-                    height: ROLE_ICON_SIDE,
-                },
-                ModalItem::Text(
-                    "Mod: Kick Members, Ban Members\n🛡 Helper: Kick Members\n@everyone: View Channel, Send Messages"
-                        .into()
-                ),
-            ]
-        );
-        // The new window replacing the popout does not forget whose it was; the user closing it
-        // does.
-        let replaced = UiEvent::ModalClosed {
-            modal: WINDOW,
-            reason: phoecord_core::CloseReason::Replaced,
-        };
-        plugin.on_event(&mut host, Event::Ui(replaced));
-        plugin.on_event(&mut host, Event::Ui(details));
-        assert_eq!(host.modals.len(), 3);
-        let closed = UiEvent::ModalClosed {
-            modal: WINDOW,
-            reason: phoecord_core::CloseReason::Escape,
-        };
-        plugin.on_event(&mut host, Event::Ui(closed));
-        plugin.on_event(&mut host, Event::Ui(details));
-        assert_eq!(host.modals.len(), 3);
-        assert!(host.notes.is_empty());
-    }
-
-    #[test]
-    fn a_roles_picture_is_left_out_where_the_window_has_no_room_for_it() {
-        let lines: Vec<Line> = (0..40)
-            .map(|n| Line {
-                text: format!("role {n}"),
-                picture: Some(format!("https://cdn.discordapp.com/role-icons/{n}/ab.webp")),
-            })
-            .collect();
-        let modal = window_of(&Cfg::default(), "t", Vec::new(), &lines);
-        assert_eq!(modal.check(), Ok(()));
-        assert!(modal.body.len() <= MAX_PARTS);
-        // Every line is there: those past the room are text alone.
-        let text: String = texts(&modal)
-            .into_iter()
-            .filter(|t| !t.starts_with("Image"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            text.contains("role 0") && text.contains("role 39"),
-            "{text}"
-        );
-        assert!(!text.contains("more"));
-    }
-
-    #[test]
     fn what_is_not_known_or_not_drawable_is_told_in_a_notification() {
         let (model, chain, mut h) = setup();
         server(&chain, &mut h);
@@ -1708,24 +1691,6 @@ Bobby: Send Messages"]
             assert!(h.modals.is_empty());
             assert_eq!(h.notes[0].1, crate::testutil::tr("", key, &[]), "{key}");
         }
-    }
-
-    #[test]
-    fn a_long_list_is_cut_to_what_a_modal_holds() {
-        let lines: Vec<String> = (0..3000)
-            .map(|n| format!("line {n} {}", "x".repeat(40)))
-            .collect();
-        let modal = window(
-            &Cfg::default(),
-            "t",
-            vec![ModalItem::Muted("head".into())],
-            &lines,
-        );
-        assert_eq!(modal.check(), Ok(()));
-        assert_eq!(modal.body.len(), MAX_PARTS);
-        assert!(matches!(modal.body.last(), Some(ModalItem::Muted(more)) if more.contains("more")));
-        assert_eq!(permission_name(3), "Administrator");
-        assert_eq!(permission_name(63), "#63");
     }
 
     #[test]
