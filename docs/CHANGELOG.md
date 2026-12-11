@@ -6,9 +6,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- Discord Phoenix early access: PhoeCord loads in the Phoenix you switch to in Discord's settings (**Settings → Phoenix → Switch to Phoenix**). Open Discord as usual, no special shortcut; a Phoenix installed with PhoeCord before shows as "installed somewhere else" and keeps working.
 - 2.3.18: ImageZoom's lens. Holding the left button in the client's media viewer shows the picture under the cursor enlarged, as Vencord's lens does (`zoom`, `size`, `square`, `nearestNeighbour`; the wheel sizes it while the button is held). Phoenix's viewer has no element of PhoeCord's own, so the lens is a small click-through window that follows the cursor and shows the screen under it, left out of screen capture (Windows 10 2004 or later; elsewhere no lens). Tested on stand-ins and the Windows type-check; not run on Phoenix (2.5.1).
 ### Changed
 
+- The **Install Discord Phoenix** card, shown only when no Phoenix is found, points to Discord's early access first (steps and **Check again**); PhoeCord's own install is the second choice.
 - macOS releases are Apple Silicon only since 0.10.1: no `_x64.dmg` and no `macos-x86_64` CLI archive any more (the Intel runner hung the 0.10.1 release); Intel Macs build from source (the `x86_64-apple-darwin` target still compiles). An installed copy on an Intel Mac now says so when an update finds no Intel file, instead of "the release has no ...". The site's download page, FAQ and wiki say the same.
 
 ### Fixed
