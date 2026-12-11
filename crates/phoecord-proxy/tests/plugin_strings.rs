@@ -68,3 +68,39 @@ fn english_is_the_default_and_the_flag_beats_the_config() {
     assert_eq!(notifications(Some("ru"), Some("en")), english);
     assert_eq!(notifications(Some("xx"), None), english);
 }
+
+/// Every option of every built-in choice setting has a string in English and in Russian, named
+/// `<setting label>-option-<value>`; without one the dropdown shows the raw value and the log
+/// warns "missing plugin translation key".
+#[test]
+fn every_builtin_setting_option_has_en_and_ru_strings() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phoecord-plugins/i18n");
+    let mut missing = Vec::new();
+    for m in Chain::new(phoecord_plugins::builtin()).manifests() {
+        for lang in ["en", "ru"] {
+            let text = std::fs::read_to_string(dir.join(lang).join(format!("{}.ftl", m.id)))
+                .unwrap_or_default();
+            let ids: std::collections::HashSet<&str> = text
+                .lines()
+                .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim()))
+                .collect();
+            for s in &m.settings {
+                for o in &s.options {
+                    let value = match o {
+                        Val::Str(v) => v.clone(),
+                        other => other.to_json().to_string(),
+                    };
+                    let key = phoecord_loader::ipc::option_key(&s.label, &value);
+                    if !ids.contains(key.as_str()) {
+                        missing.push(format!("{lang}/{}.ftl: {key}", m.id));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "options without a string:\n{}",
+        missing.join("\n")
+    );
+}
