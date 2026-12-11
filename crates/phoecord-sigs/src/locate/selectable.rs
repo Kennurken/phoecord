@@ -293,6 +293,17 @@ fn text_layout(ix: &Index<'_>, into_any: &Func<'_>) -> Found<TextLayout> {
         .filter_map(|start| ix.func(start).ok())
         .filter(|func| func.size() <= SHORT)
         .filter_map(|func| new_layout(ix, &func))
+        .collect::<Vec<_>>();
+    // Canary 2.0.101441 inlines every `SelectableText::new` into the callers of
+    // `into_any_element`: the same stores land in the frame slot handed to it instead.
+    if layouts.is_empty() {
+        layouts = parents
+            .iter()
+            .flat_map(|parent| inlined_layouts(ix, parent, into_any.start))
+            .collect();
+    }
+    let mut layouts = layouts
+        .into_iter()
         .map(|layout| {
             (
                 layout.size,
@@ -379,6 +390,127 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
         key: field(key)?,
         highlights: field(highlights)?,
         text: field(text?)?,
+        caller: field(caller)?,
+    })
+}
+
+/// [`new_layout`] for a `SelectableText::new` inlined into `parent`: what the stores since the
+/// previous call put into the frame slot `parent` then hands `into_any` as the text. The key and
+/// the caller are both the one `&'static Location` stored there, the highlights an empty `Vec`
+/// with the dangling pointer 8, and the text the first field written past them.
+fn inlined_layouts(ix: &Index<'_>, parent: &Func<'_>, into_any: usize) -> Vec<TextLayout> {
+    let Some(text_arg) = ix.isa.arg(1) else {
+        return Vec::new();
+    };
+    let steps = parent.steps();
+    // `(slot, bytes, what was stored)` since the last call.
+    let mut writes = Vec::<(isize, usize, Option<Val>)>::new();
+    let mut found = Vec::new();
+    flow::walk(ix.isa, &steps, |_, step, regs| {
+        if let Op::Call(target) = step.op {
+            if target == into_any
+                && let Val::Stack(slot) = regs[usize::from(text_arg)]
+            {
+                found.extend(frame_layout(ix, &writes, slot));
+            }
+            writes.clear();
+            return;
+        }
+        if flow::calls(step) {
+            writes.clear();
+            return;
+        }
+        let at = |base: Reg, offset: isize| match regs[usize::from(base)] {
+            Val::Stack(at) => Some(at + offset),
+            _ => None,
+        };
+        match step.op {
+            Op::Store {
+                value,
+                base,
+                offset,
+                size,
+            } => {
+                let stored = match value {
+                    Value::Reg(reg) => regs[usize::from(reg)],
+                    Value::Imm(imm) => Val::Imm(imm),
+                };
+                writes.extend(at(base, offset).map(|slot| (slot, usize::from(size), Some(stored))));
+            }
+            Op::Other => {
+                for access in accesses(ix, step).into_iter().filter(|access| access.write) {
+                    let zero = zeroes(ix, step).next().is_some();
+                    writes.extend(
+                        at(access.base, access.offset)
+                            .map(|slot| (slot, access.size, zero.then_some(Val::Imm(0)))),
+                    );
+                }
+            }
+            _ => {}
+        }
+    });
+    found
+}
+
+/// The layout `writes` leave in the struct at `slot`, the last write to each field counting.
+fn frame_layout(
+    ix: &Index<'_>,
+    writes: &[(isize, usize, Option<Val>)],
+    slot: isize,
+) -> Option<TextLayout> {
+    const MOST: isize = 0x100;
+    let fields = writes
+        .iter()
+        .filter(|&&(at, ..)| (slot..slot + MOST).contains(&at))
+        .map(|&(at, size, val)| (at - slot, size, val))
+        .collect::<Vec<_>>();
+    let last = |offset: isize| {
+        fields
+            .iter()
+            .rev()
+            .find(|&&(at, size, _)| at == offset && size == 8)
+            .and_then(|&(.., val)| val)
+    };
+    let mut located = fields
+        .iter()
+        .filter(|&&(at, size, _)| size == 8 && last(at).is_some())
+        .filter_map(|&(at, ..)| match last(at)? {
+            Val::Addr(addr) if ix.location_at(addr).is_some() => Some((at, addr)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    located.sort_unstable();
+    located.dedup();
+    let [(key, location), (caller, other)] = located[..] else {
+        return None;
+    };
+    let mut dangling = fields
+        .iter()
+        .filter(|&&(at, size, _)| size == 8 && last(at) == Some(Val::Imm(8)))
+        .map(|&(at, ..)| at)
+        .collect::<Vec<_>>();
+    dangling.sort_unstable();
+    dangling.dedup();
+    let [pointer] = dangling[..] else {
+        return None;
+    };
+    let (highlights, key_tag) = (pointer - 8, key - 8);
+    let zero = |at: isize| last(at) == Some(Val::Imm(0));
+    if location != other || !(zero(key_tag) && zero(highlights) && zero(highlights + 16)) {
+        return None;
+    }
+    let text = fields
+        .iter()
+        .map(|&(at, ..)| at)
+        .filter(|&at| at >= highlights + 24 && at < caller)
+        .min()?;
+    let field = |at: isize| usize::try_from(at).ok();
+    Some(TextLayout {
+        size: field(caller + 8)?,
+        key_tag: field(key_tag)?,
+        key: field(key)?,
+        highlights: field(highlights)?,
+        text: field(text)?,
         caller: field(caller)?,
     })
 }
@@ -775,7 +907,9 @@ fn scope_layout(ix: &Index<'_>, scope_new: &Func<'_>) -> Found<ScopeLayout> {
     let [key] = of(Field::Key, 0)[..] else {
         return Err(fail());
     };
-    if let Some((from, handle_len)) = out_clone(ix, scope_new) {
+    if let Some((from, handle_len)) =
+        out_clone(ix, scope_new).or_else(|| inline_clone(ix, scope_new))
+    {
         // 2.0.101321 clones the handle through an out pointer into the frame,
         // so its words are no stores of the constructor's own.
         let handle = stores
@@ -883,6 +1017,63 @@ fn out_clone(ix: &Index<'_>, scope_new: &Func<'_>) -> Option<(isize, usize)> {
         found = len.map(|len| (at, len));
     });
     found
+}
+
+/// [`out_clone`] where the scope constructor clones the handle itself (Canary 2.0.101441): it
+/// loads each word of the handle its second argument points at, bumps the count behind it, and
+/// stores it into one run of frame slots, the first of which and the run's length this returns.
+fn inline_clone(ix: &Index<'_>, scope_new: &Func<'_>) -> Option<(isize, usize)> {
+    const REACH: usize = 4;
+    let pair = ix.isa.arg(1)?;
+    let steps = scope_new.steps();
+    let pairs = holders(ix.isa, &steps, pair);
+    // The handle word each register holds, once its count is bumped.
+    let mut words = [None::<isize>; 32];
+    let mut stored = Vec::<(isize, isize)>::new();
+    flow::walk(ix.isa, &steps, |index, step, regs| {
+        match step.op {
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 8,
+            } => {
+                if let (Some(word), Val::Stack(at)) =
+                    (words[usize::from(value)], regs[usize::from(base)])
+                {
+                    stored.push((at + offset - word, word));
+                }
+            }
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size: 8,
+            } if pairs[index] & 1 << base != 0
+                && steps[index + 1..steps.len().min(index + 1 + REACH)]
+                    .iter()
+                    .take_while(|next| next.writes & 1 << reg == 0)
+                    .any(|next| bumps(ix, next, reg)) =>
+            {
+                words[usize::from(reg)] = Some(offset);
+                return;
+            }
+            _ => {}
+        }
+        for (reg, word) in words.iter_mut().enumerate() {
+            if step.writes & 1 << reg != 0 || flow::calls(step) {
+                *word = None;
+            }
+        }
+    });
+    stored.sort_unstable();
+    stored.dedup();
+    let &(start, _) = stored.first()?;
+    let contiguous = stored
+        .iter()
+        .enumerate()
+        .all(|(n, &(base, word))| base == start && word == 8 * n.cast_signed());
+    (contiguous && stored.len() >= 2).then_some((start, 8 * stored.len()))
 }
 
 /// The call each caller of the scope constructor makes next with the scope
