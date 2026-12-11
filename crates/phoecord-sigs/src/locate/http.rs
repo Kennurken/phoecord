@@ -627,6 +627,26 @@ fn x86_insn(image: &Image<'_>, step: &Step) -> Option<iced_x86::Instruction> {
     (!insn.is_invalid()).then_some(insn)
 }
 
+/// The element size of an x86 `rep movs{b,w,d,q}` in `step`, which copies
+/// `rcx` of them.
+fn rep_movs_unit(image: &Image<'_>, step: &Step) -> Option<u64> {
+    let unit = match step.native {
+        Native::X86(iced_x86::Mnemonic::Movsb) => 1,
+        Native::X86(iced_x86::Mnemonic::Movsw) => 2,
+        Native::X86(iced_x86::Mnemonic::Movsd) => 4,
+        Native::X86(iced_x86::Mnemonic::Movsq) => 8,
+        _ => return None,
+    };
+    // `movsd` is also SSE's scalar double move, which takes no `rep`.
+    x86_insn(image, step)
+        .is_some_and(|insn| {
+            insn.has_rep_prefix()
+                && insn.op_count() == 2
+                && insn.op0_kind() == iced_x86::OpKind::MemoryESRDI
+        })
+        .then_some(unit)
+}
+
 /// Whether `next` is Win64's `sub rsp, rax` after a `__chkstk` call, which
 /// keeps every register: 2.0.100825's `send` probes its frame and spills the
 /// request after.
@@ -687,14 +707,14 @@ fn request_layout(ix: &Index<'_>, steps: &[Step]) -> Found<RequestLayout> {
     let mut method_url = None;
     let mut dispatches = Vec::new();
     for (at, step) in steps.iter().enumerate() {
-        let copies_headers = |from: Reg, bytes: Reg| {
+        let copies_headers = |from: Reg, count: Reg, unit: u64| {
             walk.reg(from) == Some(Held::Field(0))
-                && walk.reg(bytes) == Some(Held::Imm(HEADER_MAP_SIZE as u64))
+                && walk.reg(count) == Some(Held::Imm(HEADER_MAP_SIZE as u64 / unit))
         };
-        let rep_movsb = matches!(step.native, Native::X86(iced_x86::Mnemonic::Movsb))
-            && x86_insn(ix.image, step).is_some_and(|insn| insn.has_rep_prefix());
-        let headers = (rep_movsb && copies_headers(RSI, RCX))
-            || (flow::calls(step) && copies_headers(req, len));
+        // Canary 2.0.101441 copies the headers twelve qwords at a time.
+        let rep_movs = rep_movs_unit(ix.image, step);
+        let headers = rep_movs.is_some_and(|unit| copies_headers(RSI, RCX, unit))
+            || (flow::calls(step) && copies_headers(req, len, 1));
         if headers && method_url.is_none() {
             method_url = Some(last_call);
         }
