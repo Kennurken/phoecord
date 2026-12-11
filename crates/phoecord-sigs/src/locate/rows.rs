@@ -20,6 +20,9 @@ const DM_NAME_BOX: &[u8] = b"dm-name-bounds";
 const DM_STATUS: &[u8] = b"dm-status";
 /// How many steps before a call its arguments are set.
 const NEAR: usize = 12;
+/// How many steps before the `member-{}-{}` template [`name_builder`]'s fallback looks for the
+/// id's load, where the row hashes the id into an `ElementId` first (Canary 2.0.101441).
+const ID_REACH: usize = 0x80;
 /// How far into the row's own start its id argument's home slot can be, when it is never simply
 /// reloaded close to the template at all (`member_row_in`'s fallback).
 const HEAD: usize = 32;
@@ -164,29 +167,45 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
         .collect::<Vec<_>>();
     rows.sort_unstable_by_key(|func| func.start);
     rows.dedup_by_key(|func| func.start);
-    let mut builders = rows
-        .iter()
-        .flat_map(|row| handed_id(ix, row, anchors, &starts, first))
-        .collect::<Vec<_>>();
-    builders.sort_unstable();
-    let mut counts = builders
-        .chunk_by(|a, b| a == b)
-        .map(|run| (run.len(), run[0]))
-        .collect::<Vec<_>>();
-    counts.sort_unstable_by(|a, b| b.cmp(a));
-    let builder = match counts[..] {
-        [(rows, builder), ..]
-            if rows >= 2 && counts.get(1).is_none_or(|&(next, _)| next < rows) =>
-        {
-            builder
-        }
-        _ => {
-            return Err(format!(
+    // `only_rows`: keep only a builder nothing but the rows handing it the id calls.
+    let most_handed = |reach: usize, only_rows: bool| {
+        let mut builders = rows
+            .iter()
+            .flat_map(|row| handed_id(ix, row, anchors, &starts, first, reach))
+            .collect::<Vec<_>>();
+        builders.sort_unstable();
+        let mut counts = builders
+            .chunk_by(|a, b| a == b)
+            .map(|run| (run.len(), run[0]))
+            .filter(|&(rows, builder)| {
+                !only_rows
+                    || ix
+                        .func(builder)
+                        .is_ok_and(|f| f.flat_call_sites().len() == rows)
+            })
+            .collect::<Vec<_>>();
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        match counts[..] {
+            [(rows, builder), ..]
+                if rows >= 2 && counts.get(1).is_none_or(|&(next, _)| next < rows) =>
+            {
+                Ok(builder)
+            }
+            _ => Err(format!(
                 "member name builder matched {} times",
                 counts.len()
-            ));
+            )),
         }
     };
+    // Canary 2.0.101441 no longer formats `member-{}-{}` with the id: it names an `ElementId`
+    // with it and hashes the id in first, loading the id's slot some 60 steps before the
+    // template instead of right next to it. Only when the close look finds no builder does the
+    // wider one run, so a build the close look already settles keeps its answer. The wider
+    // window also sees the slots of the row's other parts, whose shared helpers every row calls
+    // too (an element's `child`, a string's clone), so there the builder must also be called by
+    // nothing but those rows, one call each, as the name builder is on every build read so far.
+    let builder =
+        most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err))?;
     let func = ix.func(builder)?;
     let sites = func.flat_call_sites();
     let mut adds = Vec::new();
@@ -238,6 +257,7 @@ fn handed_id(
     anchors: &[usize],
     formatters: &[usize],
     first: Reg,
+    reach: usize,
 ) -> Vec<usize> {
     let code = Code::new(ix, row.flat_steps());
     let uses = code
@@ -252,7 +272,7 @@ fn handed_id(
         .collect::<Vec<_>>();
     let formats = |at: usize| {
         uses.iter()
-            .any(|&used| at + NEAR >= used && at <= used + NEAR)
+            .any(|&used| at + reach >= used && at <= used + NEAR)
     };
     let ids = (0..code.steps.len())
         .filter(|&at| formats(at))
