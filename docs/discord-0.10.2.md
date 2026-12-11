@@ -35,7 +35,8 @@ Something off? Tell us in <#1575717648891781302>.
 - **Fixed:**
   - "Discord did not start" no longer pops up when Discord did start;
   - PermissionsViewer, ViewIcons, MemberCount, ShowConnections and a few more work again on a normal Phoenix start;
-  - a cancelled Phoenix download no longer blocks the next one.
+  - a cancelled Phoenix download no longer blocks the next one;
+  - dropdowns in plugin settings show readable names.
 - **New:** ImageZoom's lens: hold the left button on a picture to magnify it.
 - Intel Macs: build from source.
 **Download:** https://phoecord.dev/download · https://github.com/Nanda070/phoecord/releases/tag/v0.10.2

@@ -4,13 +4,6 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
-### Changed
-
-- Discord's early-access Phoenix runs as the native client with PhoeCord: the access-screen bypass is not installed there (Discord already lets the account in), whatever `[phoenix] access_gate` says.
-### Fixed
-
-- Dropdown options in plugin settings (ViewIcons format and size, MessageLinkEmbeds, BetterRoleContext, FixEmbeds mirrors) show readable names in English and Russian instead of raw keys, and the log no longer warns about missing strings; a test now fails if a built-in plugin's option has no string.
-
 ## [0.10.2] - 2026-12-11
 
 Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Discord's settings through its **Discord Phoenix (PhoeCord)** shortcut; the install card works again and points to early access first; PermissionsViewer and other dispatch plugins work on a proxy start; ImageZoom's lens; fixes for the launch watcher and the Phoenix download lock; macOS releases are Apple Silicon only. Known: Canary 2.0.101368 and newer start gate-only (2.4.32 is under way).
@@ -21,11 +14,13 @@ Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Disco
 - 2.3.18: ImageZoom's lens. Holding the left button in the client's media viewer shows the picture under the cursor enlarged, as Vencord's lens does (`zoom`, `size`, `square`, `nearestNeighbour`; the wheel sizes it while the button is held). Phoenix's viewer has no element of PhoeCord's own, so the lens is a small click-through window that follows the cursor and shows the screen under it, left out of screen capture (Windows 10 2004 or later; elsewhere no lens). Tested on stand-ins and the Windows type-check; not run on Phoenix (2.5.1).
 ### Changed
 
+- Discord's early-access Phoenix runs as the native client with PhoeCord: the access-screen bypass is not installed there (Discord already lets the account in), whatever `[phoenix] access_gate` says.
 - The **Install Discord Phoenix** card, shown only when no Phoenix is found, points to Discord's early access first (steps and **Check again**); PhoeCord's own install is the second choice.
 - macOS releases are Apple Silicon only since 0.10.1: no `_x64.dmg` and no `macos-x86_64` CLI archive any more (the Intel runner hung the 0.10.1 release); Intel Macs build from source (the `x86_64-apple-darwin` target still compiles). An installed copy on an Intel Mac now says so when an update finds no Intel file, instead of "the release has no ...". The site's download page, FAQ and wiki say the same.
 
 ### Fixed
 
+- Dropdown options in plugin settings (ViewIcons format and size, MessageLinkEmbeds, BetterRoleContext, FixEmbeds mirrors) show readable names in English and Russian instead of raw keys, and the log no longer warns about missing strings; a test now fails if a built-in plugin's option has no string.
 - The **Install Discord Phoenix** card showed an endless progress bar and never its install button on a PC without Phoenix (0.10.0 and 0.10.1): with no Phoenix nothing ever runs the build check, and the card drew its bar for the "not checked yet" state. The button shows again; `phoecord phoenix install` was not affected.
 - PermissionsViewer, ViewIcons, BetterRoleContext, VcNarrator, MemberCount, VolumeBooster and ShowConnections see the gateway through the proxy again when no other gateway plugin is on. They read dispatches without asking the proxy to decode the gateway, so it passed the gateway through untouched: PermissionsViewer answered "not known yet" for every member (seen on Phoenix Stable 2.0.101321). A test now holds every built-in plugin that wants a dispatch to want the gateway too.
 - A Phoenix download or install that was killed or crashed no longer blocks the next one with "another Phoenix download is running" for an hour: on Windows the download lock is now the open file itself, which the system releases when the process ends.
