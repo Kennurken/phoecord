@@ -1409,3 +1409,15 @@ gui-theme-electron-only-scrollbar = Стиль полосы прокрутки
 gui-theme-electron-only-animation = Анимации при наведении и свечение акцента
 gui-theme-electron-only-custom-css = Свой CSS
 gui-theme-electron-only-background = Фон (выбери «Картинка», чтобы перенести его)
+
+# early-access Phoenix notifications
+cli-phoenix-install-early-access = В вашем Discord уже есть Phoenix (ранний доступ, { $path }): просто открывайте Discord как обычно, PhoeCord загрузится в него
+cli-phoenix-update-early-access = Discord Phoenix: PhoeCord обновляет только свою установку; Phoenix из раннего доступа Discord обновляет сам
+cli-phoenix-install-adopted = Discord Phoenix, установленный PhoeCord ({ $path }), теперь в списке «установлен в другом месте»: работает как раньше
+cli-phoenix-early-placed = Discord Phoenix { $version } (ранний доступ): загрузчик PhoeCord лежит в { $path } ({ $mode })
+cli-phoenix-early-failed = Discord Phoenix (ранний доступ): не удалось подключить PhoeCord: { $why }
+cli-phoenix-updated-title = PhoeCord
+cli-phoenix-updated-ready = Discord обновил Phoenix до { $version }. PhoeCord уже готов к нему: если Discord открыт, перезапустите его, чтобы PhoeCord снова заработал.
+cli-phoenix-updated-unsupported = Discord обновил Phoenix до { $version }, а PhoeCord его пока не поддерживает: Discord работает без плагинов до обновления PhoeCord.
+cli-stable-is-phoenix = Discord в { $path } переключён на Phoenix в своих настройках: запускается Discord Phoenix { $version }, а не старый Discord
+cli-early-access-setup = Discord Phoenix (ранний доступ) подключён: открывайте Discord как обычно, PhoeCord загрузится в него

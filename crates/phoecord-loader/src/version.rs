@@ -159,9 +159,9 @@ impl ClientKind {
     /// later rule can use it without changing callers.
     pub fn of(exe_path: &str, file_version: Option<&str>) -> ClientKind {
         let _ = file_version;
-        let phoenix = exe_path.split(['\\', '/']).any(|part| {
-            part.eq_ignore_ascii_case("DiscordPhoenix") || is_early_access_dir(part)
-        });
+        let phoenix = exe_path
+            .split(['\\', '/'])
+            .any(|part| part.eq_ignore_ascii_case("DiscordPhoenix") || is_early_access_dir(part));
         if phoenix {
             ClientKind::Phoenix
         } else {

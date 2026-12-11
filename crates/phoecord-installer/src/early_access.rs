@@ -73,6 +73,52 @@ pub fn decide(gate_only: GateOnly, passed: bool, chosen: Option<BesideMode>) -> 
     }
 }
 
+/// What the loader beside `client` does, for real: `phoecord check` of the build (cached in
+/// `data_dir` like a launch's), then the transport `phoenix::choose` gives a full start (its
+/// cache in `data_dir` too), then [`decide`]. `loader` is the DLL that goes there.
+#[must_use]
+pub fn beside_for(
+    client: &Client,
+    cfg: &phoecord_proxy::config::Config,
+    data_dir: &Path,
+    loader: &Path,
+    signatures: Option<&Path>,
+) -> Beside {
+    use crate::phoenix::{self, CACHE_FILE, DiskProbe, Inputs};
+    use crate::phoenix_release::{Build, cached_check, passes_check};
+    let sigs = signatures.map(Path::to_path_buf).unwrap_or_default();
+    let build = Build {
+        version: client.version.clone().unwrap_or_default(),
+        exe: client.exe.clone(),
+        installed: true,
+    };
+    let passed = cached_check(data_dir, &sigs, &build, |exe| passes_check(exe, &sigs));
+    let cache = data_dir.join(CACHE_FILE);
+    let choice = phoenix::choose(
+        &Inputs {
+            os: Os::current(),
+            requested: cfg.phoenix.transport,
+            exe: &client.exe,
+            loader,
+            signatures,
+            cache: &cache,
+        },
+        &mut DiskProbe::default(),
+    )
+    .ok();
+    let chosen = choice.as_ref().map(|c| match c.mode {
+        phoecord_loader::choice::Mode::InProcess => BesideMode::InProcess,
+        phoecord_loader::choice::Mode::Proxy => BesideMode::Proxy,
+    });
+    let mode = decide(cfg.phoenix.gate_only, passed, chosen);
+    Beside {
+        mode,
+        cache: (mode == BesideMode::InProcess).then_some(cache),
+        signatures_hash: choice.and_then(|c| c.signatures_hash),
+        proxy: (mode == BesideMode::Proxy).then(|| cfg.listen.clone()),
+    }
+}
+
 /// What [`ensure`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placed {
@@ -163,7 +209,11 @@ pub fn remove_all(discord_dir: &Path, entries: &[Entry]) -> Vec<PathBuf> {
         })
         .collect();
     let mut removed = Vec::new();
-    for dir in std::fs::read_dir(discord_dir).into_iter().flatten().flatten() {
+    for dir in std::fs::read_dir(discord_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let name = dir.file_name().to_string_lossy().into_owned();
         if !phoecord_loader::version::is_early_access_dir(&name) {
             continue;

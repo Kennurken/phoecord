@@ -6,6 +6,7 @@ mod catalog;
 mod check;
 mod detach;
 mod dev;
+mod early_access;
 mod help;
 mod log;
 mod phoenix_release;
@@ -125,7 +126,15 @@ struct Launch {
     build: Option<String>,
     /// `--release`; `None`: `[phoenix] release`.
     release: Option<PhoenixRelease>,
+    /// `--client`: the client in this folder (PhoeCord's own Phoenix install next to the
+    /// early-access one); `None`: the first of the channel. A restart of a client started this
+    /// way gets it back from [`ENV_CLIENT`].
+    client: Option<std::path::PathBuf>,
 }
+
+/// The folder a launch's client was picked by (`--client`), passed to the client so Phoenix's own
+/// restart (`phoecord launch --channel phoenix --after-exit`) picks the same one again.
+const ENV_CLIENT: &str = "PHOECORD_CLIENT";
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -169,6 +178,10 @@ enum Cmd {
         /// First wait for this process to end: how the loader restarts the client it is in.
         #[arg(long, value_name = "PID", hide = true)]
         after_exit: Option<u32>,
+        /// The client in this folder, when a channel has several (PhoeCord's own Phoenix
+        /// install next to the one ordinary Discord installs).
+        #[arg(long, value_name = "DIR", hide = true, conflicts_with = "command")]
+        client: Option<std::path::PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
@@ -368,6 +381,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             build,
             release,
             after_exit,
+            client,
         } => {
             if let Some(pid) = after_exit {
                 wait_for_old_client(pid);
@@ -384,6 +398,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
                 },
                 build,
                 release: release.map(Into::into),
+                // A restart of a client picked by its folder comes back to that folder.
+                client: client.or_else(|| std::env::var_os(ENV_CLIENT).map(Into::into)),
             };
             runtime()?.block_on(run(paths, Some(launch), l10n, lang_flag(resolved)))
         }
@@ -605,6 +621,19 @@ async fn run(
     // before Discord can load the DLL.
     reconcile_loader(l10n);
     let cfg = Config::load_or_init(&paths.config)?;
+    // Early-access Phoenix (ordinary Discord's own): PhoeCord's loader into its newest build,
+    // PhoeCord's own Phoenix install into `clients` once.
+    let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
+    if launch.is_none() {
+        // Discord updates Phoenix into a new folder while it runs: follow it from here.
+        early_access::watch(
+            Paths {
+                config: paths.config.clone(),
+                data: paths.data.clone(),
+            },
+            l10n.language().to_string(),
+        );
+    }
     let listen = cfg.listen.clone();
     // Pick the client (and for Phoenix its transport) before anything starts: a wrong or missing
     // choice must change nothing.
@@ -818,9 +847,17 @@ fn client_start(
     l10n: &Localizer,
 ) -> Result<ClientStart> {
     use phoecord_installer::Channel;
+    use phoecord_installer::discover::is_early_access;
+    use phoecord_installer::launch::choose_in;
     let clients = phoecord_installer::discover::discover_with(&cfg.clients);
     let is_phoenix = l.command.is_empty() && l.channel == Some(Channel::Phoenix);
-    if !is_phoenix {
+    // Ordinary Discord switched to Phoenix in its settings: its own shortcut starts Phoenix, and
+    // so does PhoeCord, never Electron behind the user's back.
+    let switched = (!is_phoenix && l.command.is_empty())
+        .then(|| phoecord_installer::launch::choose(&clients, l.channel).ok())
+        .flatten()
+        .and_then(|c| early_access::stable_runs_phoenix(&c, l10n));
+    if !is_phoenix && switched.is_none() {
         // Only Phoenix has another transport; `auto` and `proxy` are what every other client gets.
         if l.transport == Some(PhoenixTransport::InProcess) {
             anyhow::bail!(l10n.t("cli-err-transport-phoenix-only"));
@@ -829,12 +866,20 @@ fn client_start(
             &l.command, l.channel, &clients, listen,
         )?));
     }
-    let mut client = phoecord_installer::launch::choose(&clients, l.channel)?;
+    let want = Some(Channel::Phoenix);
+    let mut client = match switched {
+        Some(c) => c,
+        None => choose_in(&clients, want, l.client.as_deref())?,
+    };
+    if is_early_access(&client) {
+        return early_access_start(l, cfg, &client, listen, paths, l10n);
+    }
     if apply_staged_build(&paths.data, &client.root, l10n) {
         // The executable may have a new name or version: find it again.
         let clients = phoecord_installer::discover::discover_with(&cfg.clients);
-        client = phoecord_installer::launch::choose(&clients, l.channel)?;
+        client = choose_in(&clients, want, Some(&client.root))?;
     }
+    let picked_root = l.client.as_ref().map(|_| client.root.clone());
     let migrated = phoenix_release::migrate(cfg, &client, paths, l10n);
     let cfg = migrated.as_ref().unwrap_or(cfg);
     let installed = client.clone();
@@ -842,13 +887,50 @@ fn client_start(
     restore_moved_data(&client, l10n);
     let asked = l.gate_only.or(picked.gate_only.then_some(true));
     let start = phoenix_start(l, asked, cfg, &client, listen, paths, l10n)?;
-    Ok(with_build_env(
-        start,
-        &picked.build,
-        cfg,
-        &installed,
-        &client,
-    ))
+    let mut start = with_build_env(start, &picked.build, cfg, &installed, &client);
+    if let Some(root) = picked_root {
+        let var = (ENV_CLIENT.to_string(), root.display().to_string());
+        match &mut start {
+            ClientStart::Injected(s) | ClientStart::InProcess(s) => s.env.push(var),
+            ClientStart::Command(cmd) => {
+                cmd.env(var.0, var.1);
+            }
+        }
+    }
+    Ok(start)
+}
+
+/// The early-access Phoenix that ordinary Discord installs (`Discord\phoenix-x.y.z`), started in
+/// place: Discord, not PhoeCord, decides which build is there, so nothing is applied, downloaded
+/// or kept beside it, and its data stays Discord's own (`Discord\phoenix`). The loader
+/// `early_access::startup` placed beside the exe loads at start (nothing is injected twice);
+/// the build gets the access gate only when it does not pass `phoecord check`, as the file
+/// beside the loader says.
+fn early_access_start(
+    l: &Launch,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+    listen: &str,
+    paths: &Paths,
+    l10n: &Localizer,
+) -> Result<ClientStart> {
+    use phoecord_loader::choice::{Beside, BesideMode};
+    let beside = Beside::read(&client.root);
+    let gate_only = phoecord_installer::phoenix::sideloaded(&client.exe)
+        && beside.mode == BesideMode::GateOnly
+        && cfg.phoenix.gate_only != phoecord_proxy::config::GateOnly::Off;
+    if gate_only && l.gate_only.is_none() {
+        println!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-newest-gate-only",
+                &[("version", client.version.as_deref().unwrap_or("?"))]
+            )
+        );
+    }
+    let asked = l.gate_only.or(gate_only.then_some(true));
+    phoenix_start(l, asked, cfg, client, listen, paths, l10n)
 }
 
 /// Tells the started client which build it is, so Phoenix's restart starts it again, and gives a
@@ -1220,9 +1302,14 @@ fn setup(
             None
         }
     };
-    let channel = chosen.as_ref().map(|c| c.channel);
+    // The early-access Phoenix (ordinary Discord's own) gets no shortcut: ordinary Discord starts
+    // it, with PhoeCord's loader beside it (`early_access::startup` below).
+    let early = chosen
+        .as_ref()
+        .is_some_and(phoecord_installer::discover::is_early_access);
+    let channel = chosen.as_ref().map(|c| c.channel).filter(|_| !early);
     ask_terms(l10n, lang, accept_terms)?;
-    Config::load_or_init(&paths.config)?;
+    let cfg = Config::load_or_init(&paths.config)?;
     println!("{}", config_line(l10n, paths));
     // CA, trust and autostart, each step recorded in `install.log` so `uninstall` can undo it.
     let env = phoecord_installer::system::Env::system()?;
@@ -1261,8 +1348,16 @@ fn setup(
         ),
         Outcome::NotRequested => {}
     }
+    // Early-access Phoenix: the loader goes beside it now, and `run` keeps it there.
+    early_access::startup(paths, &cfg, l10n);
+    if clients
+        .iter()
+        .any(phoecord_installer::discover::is_early_access)
+    {
+        println!("{}", l10n.t("cli-early-access-setup"));
+    }
     // The loader DLL (opt-in): recorded in install.log, so every later start keeps it in place.
-    if loader && let Some(client) = &chosen {
+    if loader && let Some(client) = chosen.as_ref().filter(|_| !early) {
         use phoecord_installer::loader;
         let o = loader::install_loader(
             &env,
@@ -1520,6 +1615,7 @@ mod tests {
             include_str!("check.rs"),
             include_str!("signatures.rs"),
             include_str!("phoenix_release.rs"),
+            include_str!("early_access.rs"),
         ] {
             for part in src.split('"').skip(1).step_by(2) {
                 let ok = part.starts_with("cli-")
@@ -1637,16 +1733,17 @@ mod tests {
         let l10n = Localizer::new("en");
         let launch = Launch {
             command: Vec::new(),
-            channel: Some(phoecord_installer::Channel::Stable),
+            channel: Some(phoecord_installer::Channel::Canary),
             transport: Some(PhoenixTransport::InProcess),
             also_inject: Vec::new(),
             gate_only: None,
             build: None,
             release: None,
+            client: None,
         };
         let e = match client_start(&launch, &Config::default(), &paths, "127.0.0.1:1", &l10n) {
             Err(e) => e,
-            Ok(_) => panic!("in-process accepted for Stable"),
+            Ok(_) => panic!("in-process accepted for Canary"),
         };
         assert_eq!(e.to_string(), l10n.t("cli-err-transport-phoenix-only"));
     }

@@ -433,12 +433,26 @@ pub fn spawn(start: &Injected) -> Result<u32> {
     let p = inject::spawn_suspended_with_env(&start.exe, &args, &env)
         .with_context(|| format!("starting {}", start.exe.display()))?;
     // Queued APCs run in order on the main thread before any of Phoenix's code: PhoeCord's
-    // loader first, then the user's other DLLs.
-    for dll in std::iter::once(&start.dll).chain(&start.also) {
+    // loader first, then the user's other DLLs. An early-access Phoenix that holds PhoeCord's
+    // loader already loads it itself (`crate::early_access`): a second copy is never injected.
+    let own = (!sideloaded(&start.exe)).then_some(&start.dll);
+    for dll in own.into_iter().chain(&start.also) {
         inject::queue_load_library(&p, dll)
             .with_context(|| format!("injecting {}", dll.display()))?;
     }
     Ok(inject::resume(p)?)
+}
+
+/// Whether `exe`'s folder holds the loader PhoeCord placed there for Discord's own launcher
+/// (`version.dll` with `phoecord-loader.txt` beside it, `crate::early_access`): the client loads
+/// it at start, so [`spawn`] injects nothing of PhoeCord's own. The environment it passes still
+/// wins over the file (`phoecord_loader::choice::Launched::from_env_or_beside`).
+#[must_use]
+pub fn sideloaded(exe: &Path) -> bool {
+    exe.parent().is_some_and(|d| {
+        d.join(crate::loader::DLL_NAME).is_file()
+            && d.join(phoecord_loader::choice::BESIDE_FILE).is_file()
+    })
 }
 
 /// Blocks until the Phoenix started by [`spawn`] as `pid` exits, however it ends (closed, crashed,

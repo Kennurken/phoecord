@@ -123,9 +123,10 @@ fn order(c: &Client) -> (&'static str, u8, bool, PathBuf) {
 #[must_use]
 pub fn is_early_access(client: &Client) -> bool {
     client.channel == Channel::Phoenix
-        && client.root.file_name().is_some_and(|n| {
-            phoecord_loader::version::is_early_access_dir(&n.to_string_lossy())
-        })
+        && client
+            .root
+            .file_name()
+            .is_some_and(|n| phoecord_loader::version::is_early_access_dir(&n.to_string_lossy()))
 }
 
 /// Every installed client: the default folders plus `extra`, folders the user picked for a client
@@ -360,7 +361,13 @@ pub fn early_access_data(discord_dir: &Path) -> PathBuf {
 pub fn distribution(discord_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(discord_dir.join(LAUNCHER_SETTINGS)).ok()?;
     let table: toml::Table = text.parse().ok()?;
-    Some(table.get("distribution")?.as_str()?.trim().to_ascii_lowercase())
+    Some(
+        table
+            .get("distribution")?
+            .as_str()?
+            .trim()
+            .to_ascii_lowercase(),
+    )
 }
 
 /// The early-access Phoenix that stands in for `client` (an Electron Stable install in
@@ -765,7 +772,11 @@ mod tests {
         let one = clients_at(&t.path().join("Discord/phoenix-2.0.101321"));
         assert_eq!(one.len(), 1);
         assert!(is_early_access(&one[0]));
-        assert!(clients_at(&t.path().join("Discord")).iter().any(is_early_access));
+        assert!(
+            clients_at(&t.path().join("Discord"))
+                .iter()
+                .any(is_early_access)
+        );
     }
 
     #[test]

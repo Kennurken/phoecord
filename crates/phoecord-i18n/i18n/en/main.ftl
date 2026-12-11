@@ -1413,3 +1413,15 @@ gui-theme-electron-only-scrollbar = Scrollbar style
 gui-theme-electron-only-animation = Hover animations and accent glow
 gui-theme-electron-only-custom-css = Your custom CSS
 gui-theme-electron-only-background = The background (pick “Image” to carry it over)
+
+# early-access Phoenix notifications
+cli-phoenix-install-early-access = Your Discord already has Phoenix (early access, { $path }): just open Discord as usual, PhoeCord loads into it
+cli-phoenix-update-early-access = Discord Phoenix: only PhoeCord's own install is updated by PhoeCord; Discord updates its early-access Phoenix itself
+cli-phoenix-install-adopted = Discord Phoenix installed by PhoeCord ({ $path }) is now listed as installed somewhere else: it keeps working as before
+cli-phoenix-early-placed = Discord Phoenix { $version } (early access): PhoeCord's loader is in { $path } ({ $mode })
+cli-phoenix-early-failed = Discord Phoenix (early access): could not set PhoeCord up in it: { $why }
+cli-phoenix-updated-title = PhoeCord
+cli-phoenix-updated-ready = Discord updated Phoenix to { $version }. PhoeCord is set up for it: if Discord is open, restart it to turn PhoeCord back on.
+cli-phoenix-updated-unsupported = Discord updated Phoenix to { $version }, which PhoeCord doesn't support yet: Discord runs without plugins until a PhoeCord update.
+cli-stable-is-phoenix = Discord in { $path } is switched to Phoenix in its settings: starting Discord Phoenix { $version } instead of the old Discord
+cli-early-access-setup = Discord Phoenix (early access) is set up: open Discord as usual, PhoeCord loads into it

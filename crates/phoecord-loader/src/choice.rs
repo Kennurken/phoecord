@@ -141,7 +141,10 @@ impl Beside {
             self.mode.name()
         );
         for (k, v) in [
-            ("cache", self.cache.as_ref().map(|p| p.display().to_string())),
+            (
+                "cache",
+                self.cache.as_ref().map(|p| p.display().to_string()),
+            ),
             ("signatures_hash", self.signatures_hash.clone()),
             ("proxy", self.proxy.clone()),
         ] {
@@ -388,7 +391,9 @@ mod tests {
     fn the_file_beside_the_loader_round_trips_and_defaults_to_gate_only() {
         let b = Beside {
             mode: BesideMode::InProcess,
-            cache: Some(PathBuf::from(r"C:\Users\a\AppData\Roaming\phoecord\phoenix-check.json")),
+            cache: Some(PathBuf::from(
+                r"C:\Users\a\AppData\Roaming\phoecord\phoenix-check.json",
+            )),
             signatures_hash: Some("abc123".into()),
             proxy: None,
         };

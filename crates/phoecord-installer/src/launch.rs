@@ -10,7 +10,7 @@
 use crate::Channel;
 use crate::discover::{Client, Source};
 use anyhow::Result;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// No Discord client was found; the CLI shows a localized message for this error.
@@ -90,6 +90,24 @@ pub fn choose(clients: &[Client], want: Option<Channel>) -> Result<Client> {
             }
         }
     }
+}
+
+/// [`choose`], or with `root` the client of `want` in that folder (`phoecord launch --client`:
+/// PhoeCord's own Phoenix install next to the early-access one). A folder that holds no such
+/// client any more (Discord replaced an early-access build) falls back to [`choose`].
+pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>) -> Result<Client> {
+    if let Some(root) = root
+        && let Some(c) = clients.iter().find(|c| {
+            want.is_none_or(|w| c.channel == w)
+                && (c.root == root
+                    || crate::discover::clients_at(root)
+                        .iter()
+                        .any(|r| r.root == c.root))
+        })
+    {
+        return Ok(c.clone());
+    }
+    choose(clients, want)
 }
 
 /// What answers on the proxy's address.
@@ -409,6 +427,36 @@ mod tests {
         assert_eq!(
             choose(&all, Some(Channel::Canary)).unwrap().channel,
             Channel::Canary
+        );
+    }
+
+    #[test]
+    fn phoenix_is_the_early_access_one_unless_a_folder_is_named() {
+        let early = client(
+            Channel::Phoenix,
+            Source::Native,
+            r"C:\L\Discord\phoenix-2.0.101321",
+            r"C:\L\Discord\phoenix-2.0.101321\Discord.exe",
+        );
+        let own = client(
+            Channel::Phoenix,
+            Source::Native,
+            r"C:\L\DiscordPhoenix\app",
+            r"C:\L\DiscordPhoenix\app\Discord.exe",
+        );
+        // Discovery lists the early-access one first (`discover::order`).
+        let all = [native(Channel::Stable), early.clone(), own.clone()];
+        let want = Some(Channel::Phoenix);
+        assert_eq!(choose(&all, want).unwrap(), early);
+        assert_eq!(choose_in(&all, want, None).unwrap(), early);
+        assert_eq!(
+            choose_in(&all, want, Some(Path::new(r"C:\L\DiscordPhoenix\app"))).unwrap(),
+            own
+        );
+        // A folder that holds no client any more (an early-access build Discord replaced).
+        assert_eq!(
+            choose_in(&all, want, Some(Path::new(r"C:\L\Discord\phoenix-2.0.1"))).unwrap(),
+            early
         );
     }
 

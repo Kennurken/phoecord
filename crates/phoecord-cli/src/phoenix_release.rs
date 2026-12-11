@@ -298,6 +298,19 @@ pub(crate) fn install_command(
     let cfg = Config::load_or_init(&paths.config)?;
     let release = release.unwrap_or(cfg.phoenix.release);
     let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
+    let discord = phoecord_installer::discover::early_access_dir(Path::new(&local));
+    if let Some(early) = phoecord_installer::discover::early_access_in(&discord) {
+        // Ordinary Discord already has Phoenix (early access): nothing to install.
+        println!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-install-early-access",
+                &[("path", &early.root.display().to_string())]
+            )
+        );
+        return Ok(());
+    }
     let app = phoecord_installer::discover::phoenix_app_dir(Path::new(&local));
     if discord_build::client(&app).is_some() {
         println!(
@@ -320,9 +333,11 @@ pub(crate) fn install_command(
         RETRY_WAIT,
         &mut |p| say_progress(l10n, release, p, &mut said),
     )?;
-    if release != cfg.phoenix.release {
-        let mut chosen = cfg.clone();
-        chosen.phoenix.release = release;
+    // PhoeCord's install is "installed somewhere else" for discovery: listed in `clients`.
+    let mut chosen = cfg.clone();
+    chosen.phoenix.release = release;
+    let listed = phoecord_installer::early_access::list_phoecord_install(&app, &mut chosen.clients);
+    if listed || release != cfg.phoenix.release {
         chosen.save(&paths.config)?;
     }
     let env = phoecord_installer::system::Env::system()?;
@@ -376,9 +391,16 @@ pub(crate) fn update_command(
 ) -> Result<()> {
     let cfg = Config::load_or_init(&paths.config)?;
     let release = release.unwrap_or(cfg.phoenix.release);
+    // Builds are downloaded for PhoeCord's own Phoenix installs only: Discord updates the
+    // early-access one in its own folder, and nothing of PhoeCord's goes in there.
     let clients = phoecord_installer::discover::discover_with(&cfg.clients);
-    let client =
-        phoecord_installer::launch::choose(&clients, Some(phoecord_installer::Channel::Phoenix))?;
+    let Some(client) = clients.into_iter().find(|c| {
+        c.channel == phoecord_installer::Channel::Phoenix
+            && !phoecord_installer::discover::is_early_access(c)
+    }) else {
+        println!("{}", l10n.t("cli-phoenix-update-early-access"));
+        return Ok(());
+    };
     let result = download(release, &client, paths, l10n);
     report(l10n, release, &result);
     let signatures = signatures();
