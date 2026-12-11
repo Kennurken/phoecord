@@ -1675,6 +1675,67 @@ impl Plugin for WithSettings {
 
 #[cfg(test)]
 mod tests {
+    /// Every built-in entry of a context menu names one of the client's icons (issue #497), so
+    /// none shows the icon of the native entry its record is copied from. The names are icons of
+    /// Phoenix 2.0.101321 (`icons/<Name>.svg`); the loader shows none for a name a build lacks.
+    #[test]
+    fn every_context_menu_entry_has_a_client_icon() {
+        use phoecord_core::MenuKind;
+        const CLIENT_ICONS: &[&str] = &[
+            "AngleBrackets",
+            "ArrowLargeUp",
+            "CircleInformation",
+            "Clock",
+            "Copy",
+            "Download",
+            "Embed",
+            "Eye",
+            "EyeSlash",
+            "HeadphonesSlash",
+            "Image",
+            "ImageSparkle",
+            "ImageText",
+            "Language",
+            "Link",
+            "MagnifyingGlass",
+            "MagnifyingGlassPlus",
+            "Pause",
+            "Pin",
+            "PinUprightSlash",
+            "Reaction",
+            "ScreenStream",
+            "Shield",
+            "ShieldLock",
+            "Star",
+            "Tag",
+            "Trash",
+            "UserArrowDiagonalBottomRight",
+            "UserCircle",
+            "UserSquare",
+            "WindowLaunch",
+            "WindowTop",
+            "Wrench",
+        ];
+        let menus = [
+            MenuKind::Message,
+            MenuKind::User,
+            MenuKind::Channel,
+            MenuKind::Server,
+        ];
+        for p in super::builtin() {
+            let m = p.manifest();
+            for e in m.menu.iter().filter(|e| menus.contains(&e.menu)) {
+                let icon = e.icon.as_deref();
+                assert!(
+                    icon.is_some_and(|i| CLIENT_ICONS.contains(&i)),
+                    "{}/{}: icon {icon:?}",
+                    m.id,
+                    e.id
+                );
+            }
+        }
+    }
+
     /// The observer's allowlist names real built-in plugins, leaves MessageLogger out (the proxy
     /// rewrites its delete), and holds nothing that reaches the network.
     #[test]

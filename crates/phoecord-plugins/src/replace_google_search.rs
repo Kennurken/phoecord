@@ -146,7 +146,7 @@ impl ReplaceGoogleSearch {
         );
         m.authors = vec!["Moxxie".into(), "Ethan".into()];
         m.vencord = Some("ReplaceGoogleSearch".into());
-        m.menu = vec![MenuEntry::new(MENU_SEARCH, "menu-search-text")];
+        m.menu = vec![MenuEntry::new(MENU_SEARCH, "menu-search-text").with_icon("MagnifyingGlass")];
         ReplaceGoogleSearch {
             manifest: m,
             window: Mutex::new(None),

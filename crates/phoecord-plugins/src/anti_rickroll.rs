@@ -1094,7 +1094,8 @@ impl AntiRickroll {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("AntiRickroll".into());
-                m.menu = vec![MenuEntry::new(MENU_CHECK, "menu-rickroll-check")];
+                m.menu =
+                    vec![MenuEntry::new(MENU_CHECK, "menu-rickroll-check").with_icon("Shield")];
                 m
             },
             state,

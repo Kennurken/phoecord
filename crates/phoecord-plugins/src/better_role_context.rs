@@ -326,7 +326,11 @@ impl BetterRoleContext {
         );
         m.authors = vec!["Ven".into(), "goodbee".into(), "nightmaresan".into()];
         m.vencord = Some("BetterRoleContext".into());
-        m.menu = vec![MenuEntry::new(MENU_ROLES, "menu-member-roles").in_menu(MenuKind::User)];
+        m.menu = vec![
+            MenuEntry::new(MENU_ROLES, "menu-member-roles")
+                .with_icon("Tag")
+                .in_menu(MenuKind::User),
+        ];
         BetterRoleContext {
             manifest: m,
             state: Mutex::new(State::default()),

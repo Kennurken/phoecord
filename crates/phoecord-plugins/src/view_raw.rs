@@ -65,9 +65,13 @@ impl ViewRaw {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ViewRaw".into());
                 m.menu = vec![
-                    MenuEntry::new(MENU_VIEW, "menu-view-raw"),
-                    MenuEntry::new(MENU_VIEW_USER, "menu-view-raw").in_menu(MenuKind::User),
-                    MenuEntry::new(MENU_VIEW_CHANNEL, "menu-view-raw").in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_VIEW, "menu-view-raw").with_icon("AngleBrackets"),
+                    MenuEntry::new(MENU_VIEW_USER, "menu-view-raw")
+                        .with_icon("AngleBrackets")
+                        .in_menu(MenuKind::User),
+                    MenuEntry::new(MENU_VIEW_CHANNEL, "menu-view-raw")
+                        .with_icon("AngleBrackets")
+                        .in_menu(MenuKind::Channel),
                 ];
                 m
             },

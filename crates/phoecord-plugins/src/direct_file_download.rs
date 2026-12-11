@@ -92,7 +92,8 @@ impl DirectFileDownload {
         );
         m.authors = vec!["imnotplayinginreallife".into()];
         m.vencord = Some("DirectFileDownload".into());
-        m.menu = vec![MenuEntry::new(MENU_DOWNLOAD, "menu-download-attachments")];
+        m.menu =
+            vec![MenuEntry::new(MENU_DOWNLOAD, "menu-download-attachments").with_icon("Download")];
         DirectFileDownload { manifest: m }
     }
 

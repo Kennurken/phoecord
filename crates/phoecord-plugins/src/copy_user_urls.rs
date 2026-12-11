@@ -37,7 +37,11 @@ impl CopyUserUrls {
         );
         m.authors = vec!["castdrian".into()];
         m.vencord = Some("CopyUserURLs".into());
-        m.menu = vec![MenuEntry::new(MENU_COPY, "menu-copy-user-url").in_menu(MenuKind::User)];
+        m.menu = vec![
+            MenuEntry::new(MENU_COPY, "menu-copy-user-url")
+                .with_icon("Link")
+                .in_menu(MenuKind::User),
+        ];
         CopyUserUrls { manifest: m }
     }
 }

@@ -652,8 +652,8 @@ impl SilentDelete {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("SilentDelete".into());
                 m.menu = vec![
-                    MenuEntry::new(MENU_DELETE, "menu-silent-delete"),
-                    MenuEntry::new(MENU_HISTORY, "menu-silent-delete-history"),
+                    MenuEntry::new(MENU_DELETE, "menu-silent-delete").with_icon("Trash"),
+                    MenuEntry::new(MENU_HISTORY, "menu-silent-delete-history").with_icon("Clock"),
                 ];
                 m
             },

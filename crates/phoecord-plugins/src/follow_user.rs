@@ -269,8 +269,11 @@ impl FollowUser {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("FollowUser".into());
-                m.menu =
-                    vec![MenuEntry::new(MENU_FOLLOW, "menu-follow-user").in_menu(MenuKind::User)];
+                m.menu = vec![
+                    MenuEntry::new(MENU_FOLLOW, "menu-follow-user")
+                        .with_icon("UserArrowDiagonalBottomRight")
+                        .in_menu(MenuKind::User),
+                ];
                 m
             },
             state: Shared::default(),

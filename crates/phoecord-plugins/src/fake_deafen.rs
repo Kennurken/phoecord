@@ -85,7 +85,9 @@ impl FakeDeafen {
                 m.vencord = Some("FakeDeafen".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar),
-                    MenuEntry::new(MENU, "menu-on").in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU, "menu-on")
+                        .with_icon("HeadphonesSlash")
+                        .in_menu(MenuKind::Channel),
                 ];
                 m
             },

@@ -205,7 +205,7 @@ impl OpenInApp {
         );
         m.authors = vec!["Ven".into(), "surgedevs".into()];
         m.vencord = Some("OpenInApp".into());
-        m.menu = vec![MenuEntry::new(MENU_OPEN, "menu-open-in-app")];
+        m.menu = vec![MenuEntry::new(MENU_OPEN, "menu-open-in-app").with_icon("WindowLaunch")];
         m.fetch = vec!["spotify.link".into(), "s.team".into()];
         OpenInApp { manifest: m }
     }

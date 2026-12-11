@@ -513,8 +513,11 @@ impl VoiceChatUtilities {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("VoiceChatUtilities".into());
-                m.menu =
-                    vec![MenuEntry::new(MENU_TOOLS, "menu-voice-tools").in_menu(MenuKind::Channel)];
+                m.menu = vec![
+                    MenuEntry::new(MENU_TOOLS, "menu-voice-tools")
+                        .with_icon("Wrench")
+                        .in_menu(MenuKind::Channel),
+                ];
                 m
             },
             state: Shared::default(),

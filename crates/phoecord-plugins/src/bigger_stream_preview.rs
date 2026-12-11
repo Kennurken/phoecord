@@ -153,7 +153,11 @@ impl BiggerStreamPreview {
         );
         m.authors = vec!["phil".into()];
         m.vencord = Some("BiggerStreamPreview".into());
-        m.menu = vec![MenuEntry::new(MENU_PREVIEW, "menu-stream-preview").in_menu(MenuKind::User)];
+        m.menu = vec![
+            MenuEntry::new(MENU_PREVIEW, "menu-stream-preview")
+                .with_icon("ScreenStream")
+                .in_menu(MenuKind::User),
+        ];
         BiggerStreamPreview {
             manifest: m,
             streams: Mutex::default(),

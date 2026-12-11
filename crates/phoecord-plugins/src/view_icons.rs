@@ -638,11 +638,21 @@ impl ViewIcons {
         m.authors = vec!["Cheterin Group".into()];
         m.vencord = Some("ViewIcons".into());
         m.menu = vec![
-            MenuEntry::new(MENU_AVATAR, "menu-view-avatar").in_menu(MenuKind::User),
-            MenuEntry::new(MENU_SERVER_AVATAR, "menu-view-server-avatar").in_menu(MenuKind::User),
-            MenuEntry::new(MENU_BANNER, "menu-view-banner").in_menu(MenuKind::User),
-            MenuEntry::new(MENU_ICON, "menu-view-icon").in_menu(MenuKind::Server),
-            MenuEntry::new(MENU_SERVER_BANNER, "menu-view-banner").in_menu(MenuKind::Server),
+            MenuEntry::new(MENU_AVATAR, "menu-view-avatar")
+                .with_icon("UserCircle")
+                .in_menu(MenuKind::User),
+            MenuEntry::new(MENU_SERVER_AVATAR, "menu-view-server-avatar")
+                .with_icon("UserSquare")
+                .in_menu(MenuKind::User),
+            MenuEntry::new(MENU_BANNER, "menu-view-banner")
+                .with_icon("Image")
+                .in_menu(MenuKind::User),
+            MenuEntry::new(MENU_ICON, "menu-view-icon")
+                .with_icon("Image")
+                .in_menu(MenuKind::Server),
+            MenuEntry::new(MENU_SERVER_BANNER, "menu-view-banner")
+                .with_icon("Image")
+                .in_menu(MenuKind::Server),
         ];
         ViewIcons {
             manifest: m,

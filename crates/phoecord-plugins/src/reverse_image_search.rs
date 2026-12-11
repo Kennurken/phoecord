@@ -198,7 +198,7 @@ impl ReverseImageSearch {
         );
         m.authors = vec!["Ven".into(), "Nuckyz".into()];
         m.vencord = Some("ReverseImageSearch".into());
-        m.menu = vec![MenuEntry::new(MENU_SEARCH, "menu-search-image")];
+        m.menu = vec![MenuEntry::new(MENU_SEARCH, "menu-search-image").with_icon("ImageSparkle")];
         ReverseImageSearch {
             manifest: m,
             window: Mutex::new(None),

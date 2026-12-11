@@ -110,7 +110,7 @@ impl ImageFilename {
         );
         m.authors = vec!["Ven".into()];
         m.vencord = Some("ImageFilename".into());
-        m.menu = vec![MenuEntry::new(MENU_NAMES, "menu-image-filenames")];
+        m.menu = vec![MenuEntry::new(MENU_NAMES, "menu-image-filenames").with_icon("ImageText")];
         ImageFilename { manifest: m }
     }
 

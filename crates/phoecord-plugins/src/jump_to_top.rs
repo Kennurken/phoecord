@@ -61,7 +61,9 @@ impl JumpToTop {
         m.vencord = Some("JumpToTop".into());
         m.menu = vec![
             MenuEntry::new(BUTTON, "jump-to-top").in_menu(MenuKind::ChatBar),
-            MenuEntry::new(MENU, "jump-to-top").in_menu(MenuKind::Channel),
+            MenuEntry::new(MENU, "jump-to-top")
+                .with_icon("ArrowLargeUp")
+                .in_menu(MenuKind::Channel),
         ];
         JumpToTop {
             manifest: m,

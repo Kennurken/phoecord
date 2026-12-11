@@ -300,7 +300,11 @@ impl ServerInfo {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ServerInfo".into());
-                m.menu = vec![MenuEntry::new(MENU, "menu-server-info").in_menu(MenuKind::Server)];
+                m.menu = vec![
+                    MenuEntry::new(MENU, "menu-server-info")
+                        .with_icon("CircleInformation")
+                        .in_menu(MenuKind::Server),
+                ];
                 m
             },
             kept: Kept::default(),

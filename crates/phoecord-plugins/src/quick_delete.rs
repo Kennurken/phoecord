@@ -48,7 +48,7 @@ impl QuickDelete {
                     "Delete your own message from its menu without confirming",
                 );
                 m.authors = vec!["Cheterin Group".into()];
-                m.menu = vec![MenuEntry::new(MENU, "menu-quick-delete")];
+                m.menu = vec![MenuEntry::new(MENU, "menu-quick-delete").with_icon("Trash")];
                 m
             },
             state: Mutex::new(State {

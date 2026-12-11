@@ -125,7 +125,8 @@ impl ImageZoom {
         );
         m.authors = vec!["Aria".into()];
         m.vencord = Some("ImageZoom".into());
-        m.menu = vec![MenuEntry::new(MENU_ZOOM, "menu-zoom-image")];
+        m.menu =
+            vec![MenuEntry::new(MENU_ZOOM, "menu-zoom-image").with_icon("MagnifyingGlassPlus")];
         ImageZoom {
             manifest: m,
             open: Mutex::new(None),

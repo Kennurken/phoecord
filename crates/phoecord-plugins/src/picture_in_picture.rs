@@ -106,7 +106,7 @@ impl PictureInPicture {
         );
         m.authors = vec!["Lumap".into()];
         m.vencord = Some("PictureInPicture".into());
-        m.menu = vec![MenuEntry::new(MENU_PIP, "menu-picture-in-picture")];
+        m.menu = vec![MenuEntry::new(MENU_PIP, "menu-picture-in-picture").with_icon("WindowTop")];
         PictureInPicture { manifest: m }
     }
 

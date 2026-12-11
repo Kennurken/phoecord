@@ -160,7 +160,7 @@ impl HideMedia {
         );
         m.authors = vec!["Ven".into(), "c0nnorgg".into()];
         m.vencord = Some("HideMedia".into());
-        m.menu = vec![MenuEntry::new(MENU_TOGGLE, "menu-hide-media")];
+        m.menu = vec![MenuEntry::new(MENU_TOGGLE, "menu-hide-media").with_icon("EyeSlash")];
         HideMedia {
             manifest: m,
             hidden: Mutex::new(None),

@@ -63,7 +63,11 @@ impl PauseInvitesForever {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("PauseInvitesForever".into());
-                m.menu = vec![MenuEntry::new(MENU, "menu-pause-invites").in_menu(MenuKind::Server)];
+                m.menu = vec![
+                    MenuEntry::new(MENU, "menu-pause-invites")
+                        .with_icon("Pause")
+                        .in_menu(MenuKind::Server),
+                ];
                 m
             },
             guilds: Shared::default(),

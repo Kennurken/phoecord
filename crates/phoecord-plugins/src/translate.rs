@@ -291,10 +291,13 @@ impl Translate {
                 m.vencord = Some("Translate".into());
                 m.fetch = vec![HOST.into()];
                 m.menu = vec![
-                    MenuEntry::new(MENU_TRANSLATE, "menu-translate"),
+                    MenuEntry::new(MENU_TRANSLATE, "menu-translate").with_icon("Language"),
                     MenuEntry::new(MENU_AUTO_TRANSLATE, "menu-auto-translate")
+                        .with_icon("Language")
                         .in_menu(MenuKind::Channel),
-                    MenuEntry::new(MENU_WINDOW, "menu-translate-window").in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_WINDOW, "menu-translate-window")
+                        .with_icon("Language")
+                        .in_menu(MenuKind::Channel),
                 ];
                 m
             },

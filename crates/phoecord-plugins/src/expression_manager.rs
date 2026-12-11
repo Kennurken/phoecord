@@ -93,7 +93,7 @@ impl ExpressionManager {
         m.authors = vec!["Cheterin Group".into()];
         m.vencord = Some("ExpressionManager".into());
         m.fetch = vec![CDN.into()];
-        m.menu = vec![MenuEntry::new(MENU, "em-menu")];
+        m.menu = vec![MenuEntry::new(MENU, "em-menu").with_icon("Reaction")];
         ExpressionManager {
             manifest: m,
             open: Mutex::new(None),

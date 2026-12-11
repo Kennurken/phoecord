@@ -44,9 +44,15 @@ impl FavoriteAnything {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.menu = vec![
-                    MenuEntry::new(MENU, "menu-toggle-favorite").in_menu(MenuKind::Channel),
-                    MenuEntry::new(MENU, "menu-toggle-favorite").in_menu(MenuKind::Server),
-                    MenuEntry::new(MENU, "menu-toggle-favorite").in_menu(MenuKind::User),
+                    MenuEntry::new(MENU, "menu-toggle-favorite")
+                        .with_icon("Star")
+                        .in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU, "menu-toggle-favorite")
+                        .with_icon("Star")
+                        .in_menu(MenuKind::Server),
+                    MenuEntry::new(MENU, "menu-toggle-favorite")
+                        .with_icon("Star")
+                        .in_menu(MenuKind::User),
                 ];
                 m
             },

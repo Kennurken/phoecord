@@ -1443,7 +1443,9 @@ impl Rmcord {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("rmcord".into());
                 m.menu = vec![
-                    MenuEntry::new(MENU_DELETE, "menu-rmcord-delete").in_menu(MenuKind::Channel),
+                    MenuEntry::new(MENU_DELETE, "menu-rmcord-delete")
+                        .with_icon("Trash")
+                        .in_menu(MenuKind::Channel),
                 ];
                 m
             },

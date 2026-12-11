@@ -332,8 +332,12 @@ impl PinDms {
         m.authors = vec!["Ven".into(), "Aria".into()];
         m.vencord = Some("PinDMs".into());
         m.menu = vec![
-            MenuEntry::new(MENU_PIN, "menu-pin-dm").in_menu(MenuKind::User),
-            MenuEntry::new(MENU_UNPIN, "menu-unpin-dm").in_menu(MenuKind::User),
+            MenuEntry::new(MENU_PIN, "menu-pin-dm")
+                .with_icon("Pin")
+                .in_menu(MenuKind::User),
+            MenuEntry::new(MENU_UNPIN, "menu-unpin-dm")
+                .with_icon("PinUprightSlash")
+                .in_menu(MenuKind::User),
         ];
         PinDms {
             manifest: m,

@@ -143,7 +143,7 @@ impl CopyFileContents {
         m.authors = vec!["Obsidian".into(), "Nuckyz".into()];
         m.vencord = Some("CopyFileContents".into());
         m.fetch = CDN_HOSTS.iter().map(|h| h.to_string()).collect();
-        m.menu = vec![MenuEntry::new(MENU_COPY, "menu-copy-file-contents")];
+        m.menu = vec![MenuEntry::new(MENU_COPY, "menu-copy-file-contents").with_icon("Copy")];
         CopyFileContents {
             manifest: m,
             shown: Mutex::new(Vec::new()),

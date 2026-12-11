@@ -154,7 +154,7 @@ impl CopyEmojiMarkdown {
         );
         m.authors = vec!["HappyEnderman".into(), "Vishnya".into()];
         m.vencord = Some("CopyEmojiMarkdown".into());
-        m.menu = vec![MenuEntry::new(MENU_COPY, "menu-copy-emoji-markdown")];
+        m.menu = vec![MenuEntry::new(MENU_COPY, "menu-copy-emoji-markdown").with_icon("Copy")];
         CopyEmojiMarkdown { manifest: m }
     }
 

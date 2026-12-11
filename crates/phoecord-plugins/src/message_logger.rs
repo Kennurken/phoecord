@@ -416,9 +416,11 @@ impl MessageLogger {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
-                    MenuEntry::new(MENU_HISTORY, "menu-view-edit-history"),
-                    MenuEntry::new(MENU_CLEAR_MESSAGE, "menu-clear-message-history"),
+                    MenuEntry::new(MENU_HISTORY, "menu-view-edit-history").with_icon("Clock"),
+                    MenuEntry::new(MENU_CLEAR_MESSAGE, "menu-clear-message-history")
+                        .with_icon("Trash"),
                     MenuEntry::new(MENU_CLEAR_CHANNEL, "menu-clear-channel-log")
+                        .with_icon("Trash")
                         .in_menu(MenuKind::Channel),
                 ];
                 m

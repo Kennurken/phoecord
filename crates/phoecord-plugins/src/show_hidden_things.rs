@@ -494,7 +494,11 @@ impl ShowHiddenThings {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ShowHiddenThings".into());
-                m.menu = vec![MenuEntry::new(MENU_SHOW, "menu-show").in_menu(MenuKind::Channel)];
+                m.menu = vec![
+                    MenuEntry::new(MENU_SHOW, "menu-show")
+                        .with_icon("Eye")
+                        .in_menu(MenuKind::Channel),
+                ];
                 m
             },
             state: model,

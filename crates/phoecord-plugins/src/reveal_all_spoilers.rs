@@ -179,8 +179,10 @@ impl RevealAllSpoilers {
         m.authors = vec!["whqwert".into()];
         m.vencord = Some("RevealAllSpoilers".into());
         m.menu = vec![
-            MenuEntry::new(MENU_MESSAGE, "menu-reveal-spoilers"),
-            MenuEntry::new(MENU_CHANNEL, "menu-reveal-spoilers").in_menu(MenuKind::Channel),
+            MenuEntry::new(MENU_MESSAGE, "menu-reveal-spoilers").with_icon("Eye"),
+            MenuEntry::new(MENU_CHANNEL, "menu-reveal-spoilers")
+                .with_icon("Eye")
+                .in_menu(MenuKind::Channel),
         ];
         RevealAllSpoilers { manifest: m }
     }

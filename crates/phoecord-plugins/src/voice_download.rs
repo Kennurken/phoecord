@@ -40,7 +40,8 @@ impl VoiceDownload {
         );
         manifest.authors = vec!["puv".into()];
         manifest.vencord = Some("VoiceDownload".into());
-        manifest.menu = vec![MenuEntry::new(MENU_DOWNLOAD, "menu-voice-download")];
+        manifest.menu =
+            vec![MenuEntry::new(MENU_DOWNLOAD, "menu-voice-download").with_icon("Download")];
         VoiceDownload { manifest }
     }
 }

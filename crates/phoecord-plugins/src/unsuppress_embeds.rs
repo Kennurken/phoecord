@@ -41,7 +41,7 @@ impl UnsuppressEmbeds {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("UnsuppressEmbeds".into());
-                m.menu = vec![MenuEntry::new(MENU_TOGGLE, "menu-toggle-embeds")];
+                m.menu = vec![MenuEntry::new(MENU_TOGGLE, "menu-toggle-embeds").with_icon("Embed")];
                 m
             },
             kept: Kept::default(),
