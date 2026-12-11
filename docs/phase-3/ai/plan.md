@@ -179,3 +179,28 @@ New task (ruling, 2026-12-06), after v1.0. The whole site (`site/`, Astro + Type
 **Credits:** in the same PR, after his first commit, ctyzc adds himself to the site's credits team (`site/src/lib/credits.ts`, `TEAM`: name, role and area in English and Russian, his GitHub link), as the other members are listed.
 
 **Done when:** ken approved the references, then the spec, palette, fonts and samples in the PR; every page has the new design on desktop and mobile in both languages; motion respects reduced motion; `npm test` and `npm run build` pass in `site/`; the 3.3.2 row and `docs/CHANGELOG.md` ("Unreleased") are updated; ctyzc is in the site's credits.
+
+## Stage 3.4. Discord Phoenix on Linux
+
+New stage (ruling, 2026-12-11), after v1.0. What is known is in the README's stage text (a community tester's Arch install of Stable 2.0.101321). Order: 3.4.1 and 3.4.2 first (no code on screen until `phoecord sigs` finds the core targets in the ELF), then 3.4.3, 3.4.4, 3.4.5.
+
+### 3.4.1. Recon (owner: not assigned)
+
+**Done when:** `docs/research/phoenix-linux.md` says where each channel installs, how Discord's launcher starts it, how to download a build from Discord's manifest for Linux, whether the client takes `HTTPS_PROXY` and the system CA store (so the proxy works), and X11/Wayland behaviour; a build is downloadable by `phoecord phoenix install` on Linux.
+
+### 3.4.2. ELF in `phoecord-sigs` (owner: not assigned)
+
+**Done when:** `phoecord sigs` on `bin/discord-phoenix` of Stable 2.0.101321 reports the same core targets it finds on Windows (http transport, gateway, settings layouts, builders), with tests on stand-ins; the Windows results unchanged.
+
+### 3.4.3. The Linux loader (owner: not assigned)
+
+**Done when:** `phoecord launch --channel phoenix` on Linux starts the client with the loader preloaded, `loader.log` shows it started and found its targets, the proxy sees the gateway; no crash on a build it cannot hook (it stays out).
+
+### 3.4.4. Core hooks and plugins on Linux (owner: not assigned)
+
+**Done when:** PhoeCord's settings section, menus and the plugins that work on Windows Phoenix work on Linux Phoenix, checked live by a Linux tester.
+
+### 3.4.5. Installer and app on Linux (owner: not assigned)
+
+**Done when:** the packages ship the loader, the app shows the Linux Phoenix and starts it, a `.desktop` entry "Discord Phoenix (PhoeCord)" exists, uninstall removes it.
+

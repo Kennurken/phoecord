@@ -232,7 +232,7 @@ Source: `docs/phase-2-plugins/ai/ledger.md`, decisions: 12.
 
 ## Phase 3. After v1.0
 
-Source: `docs/phase-3/ai/ledger.md`, decisions: 15.
+Source: `docs/phase-3/ai/ledger.md`, decisions: 16.
 
 - Ruling: PDSTheme in the setup moves to Phase 3 (after v1.0) as task 3.1, owned by ken for the UI and the RE and by Nanda for everything else (owner Nanda, 2026-12-04, "перенеси в этап 3 и назначь на Ken и Nanda. Ken - UI, RE. Nanda - Все иное" (translated: "move it to phase 3 and assign it to Ken and Nanda. Ken: UI, RE. Nanda: everything else")) — why: the owner's call; the task had no owner — risk: none
 - Ruling: Phase 3 gets its own plan folder, docs/phase-3/, shaped like Phase 2's, committed straight to main (owner Nanda, 2026-12-04, "сразу в main создай этап 3 и папку по аналогии с этапом 2" (translated: "create phase 3 and its folder straight in main, like phase 2")) — why: the owner's call — risk: none
@@ -249,3 +249,4 @@ Source: `docs/phase-3/ai/ledger.md`, decisions: 15.
 - Ruling: in 3.3.2 ken, not the owner, approves each step (the references, then the samples) before the next one; this changes the approver of the earlier 2026-12-07 ruling (owner Nanda, 2026-12-07, "Одобрять шаги будет кен а не я" (translated: "ken will approve the steps, not me")) — why: ken has the design experience — risk: none
 - Ruling: 3.3.2's step 3 (the site's redesign in code, #402) is approved by the owner and by ken, and merged; 3.3.2 is closed (owner Nanda, 2026-12-09, "PR от ctyzc -- сайт, одобрение от мена и кена есть" (translated: "the PR from ctyzc, the site: the owner's and ken's approval are there")) — why: the three steps the ruling of 2026-12-07 asked for are done, each approved — risk: the site's look changes for every visitor at once; the Website workflow deploys it from main
 - Ruling: the Phase 3 stage of non-breaking audit fixes added 2026-12-07 (five unassigned tasks) is deleted with every mention of it in the docs, together with its two rulings of 2026-12-07 (owner Nanda, 2026-12-10, "delete them completely") — why: the owner does not keep that stage in the plan — risk: the 2026-12-07 audit findings are no longer tracked in any plan
+- Ruling: a new Phase 3 stage 3.4, Discord Phoenix on Linux (3.4.1 recon, 3.4.2 ELF in phoecord-sigs, 3.4.3 the Linux loader by LD_PRELOAD, 3.4.4 core hooks and plugins, 3.4.5 installer and app), after v1.0, owners not assigned (owner Nanda, 2026-12-11, "Добавь в какую-то из фаз поддержку на линуксе" (translated: "Add Linux support to one of the phases")) — why: a community tester runs Phoenix Stable 2.0.101321 on Linux (Arch) and offered help; the network layer works there, nothing on screen does — risk: a second loader and ELF locators to keep in step with Windows

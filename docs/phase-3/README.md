@@ -6,7 +6,7 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 ## Status
 
-10.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 ship with v1.0 (ruling, 2026-12-04); "After v1.0" is not a ban: a developer who wants to may do an after-v1.0 task (3.1.4, stage 3.2) before the release, v1.0 just does not wait on it (ruling 2026-12-05); 3.1.4 is done already. **Done:** 3.1.1 (#282), 3.1.2 (#283, 05.12), 3.1.4 (#287, 05.12, before v1.0, which "after v1.0" allows: colours outside the palette and the background picture run live on 0.1.0.2208, blur cannot), 3.1.3 (#315, 06.12, for v1.0; the live run is 2.5.1), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT and play in the themes tab), 3.3.1 (#320, 06.12). **Done since:** 3.2.7 (ctyzc, #323, 07.12). **Done since:** 3.3.2 (ctyzc, the site's redesign: step 2 #398, step 3 #402, approved by the owner and ken, 2026-12-09). **Moved:** 3.2.1–3.2.6 (the `1.x` plugins) to `docs/phase-2-plugins/` (P.26–P.79) and Phase 2's 2.4.27 (ruling 2026-12-07). **Open:** none (the audit-fix stage was deleted, ruling 2026-12-10).
+10.12.2026. Phase 3 started before the v1.0 release: 3.1.2 and 3.1.3 ship with v1.0 (ruling, 2026-12-04); "After v1.0" is not a ban: a developer who wants to may do an after-v1.0 task (3.1.4, stage 3.2) before the release, v1.0 just does not wait on it (ruling 2026-12-05); 3.1.4 is done already. **Done:** 3.1.1 (#282), 3.1.2 (#283, 05.12), 3.1.4 (#287, 05.12, before v1.0, which "after v1.0" allows: colours outside the palette and the background picture run live on 0.1.0.2208, blur cannot), 3.1.3 (#315, 06.12, for v1.0; the live run is 2.5.1), 3.1.5 (notice and credits in 0.9.0; the UI sounds are MIT and play in the themes tab), 3.3.1 (#320, 06.12). **Done since:** 3.2.7 (ctyzc, #323, 07.12). **Done since:** 3.3.2 (ctyzc, the site's redesign: step 2 #398, step 3 #402, approved by the owner and ken, 2026-12-09). **New:** stage 3.4, Discord Phoenix on Linux (3.4.1–3.4.5, ruling 2026-12-11). **Moved:** 3.2.1–3.2.6 (the `1.x` plugins) to `docs/phase-2-plugins/` (P.26–P.79) and Phase 2's 2.4.27 (ruling 2026-12-07). **Open:** none (the audit-fix stage was deleted, ruling 2026-12-10).
 
 ## What we get
 
@@ -74,6 +74,18 @@ The 59 plugins marked `1.x` in [`docs/PLUGINS.md`](../PLUGINS.md), until Vencord
 |:--|:--|:--|:--|
 | **3.3.1** | The site's plugin catalogue: a page per plugin and filters by release and type (ruling 2026-12-06) | ctyzc | ✅ **merged (2026-12-06, #320)**: `/plugins/<name>` and `/ru/plugins/<name>` for each of the 198 rows of `docs/PLUGINS.md` (`getStaticPaths`): name, description, type, release, status and the "Where" note, and the settings table where `crates/phoecord-plugins/src/settings.rs` lists the plugin (labels from its `.ftl`, en and ru); the catalogue filters by status, release and type together with the search, kept in the URL query; the "Other desktop plugins" section and ✅ rows are now read too; `npm test` and `npm run build` pass |
 | **3.3.2** | The site's full redesign: a new look, colour palette and fonts, motion, a proper mobile version; three steps, each approved by ken: references (5–10 very beautiful, easy-to-use sites), then samples (spec, palette, fonts, mock-ups, motion), then code (rulings 2026-12-06, 2026-12-07); ken advises and approves | ctyzc | ✅ **closed (2026-12-09)**: step 1 approved by ken (2026-12-07, direction A: dark, technical, a live proxy diagram); step 2 (spec, palette, fonts, mock-ups, motion) merged (#398, after ken's review); step 3, the site in code, approved by the owner and ken and merged (#402, 2026-12-09) |
+
+### Stage 3.4. Discord Phoenix on Linux
+
+PhoeCord's on-screen layer on Linux (owner's ruling, 2026-12-11). Phoenix exists on Linux: a community tester (tymon3310, Arch, the official `discord` package) runs **Stable 2.0.101321**, the same build as on Windows: `~/.config/discord/phoenix-2.0.101321/` (also `discordptb`, `discordcanary`, `discorddevelopment`), a 58-byte `Discord` shell script running `bin/discord-phoenix` (ELF x86-64 PIE, dynamically linked, stripped, 397 MB; glibc, libstdc++, X11/xcb and xkbcommon, no OpenSSL), `discord-packaging.json` with `"platform": "linux"`. The network layer already works there; nothing on screen does.
+
+| Task | What | Who | Status |
+|:--|:--|:--|:--|
+| **3.4.1** | Recon: the Linux Phoenix's manifest and download (`discord_build` for `platform = linux`), install paths and channels, the launcher script and `.desktop` file, early access on Linux, whether it honours `HTTPS_PROXY` and which CA store it trusts (rustls: native certs or bundled roots), X11 vs Wayland | not assigned (tymon3310 tests) | ⏳ |
+| **3.4.2** | `phoecord-sigs` reads ELF: sections, `.text`, `.rodata`, relocations; the structural locators run on the Linux binary (`phoecord sigs <ELF>`), the SysV x86-64 calling convention where a locator reads argument registers | not assigned | ⏳ |
+| **3.4.3** | The loader as a shared object started with `LD_PRELOAD` by `phoecord launch`: its constructor, the hook engine on Linux (inline hooks with `mprotect`), the log, the IPC with the proxy, the in-process or proxy transport | not assigned | ⏳ |
+| **3.4.4** | The core hooks on Linux: gateway, settings section and pages, menus, profiles, theme; then the on-screen plugins, as on Windows | not assigned | ⏳ |
+| **3.4.5** | Installer and app: discover the Linux Phoenix, a "Discord Phoenix (PhoeCord)" `.desktop` entry, the app's tile, the `.deb`/`.rpm`/tarball ship the loader | not assigned | ⏳ |
 
 ## Risks
 

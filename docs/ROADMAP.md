@@ -186,6 +186,6 @@ Owners (owner's ruling, 2026-12-04): **ken**, the UI and the RE (the egui editor
 
 - A third-party plugin catalogue with rights and signature checks.
 - UI plugins through WASM: declarative elements the loader turns into GPUI.
-- The UI layer on macOS and Linux.
+- The UI layer on Linux (Phase 3, stage 3.4, ruling 2026-12-11) and macOS.
 - More languages after English and Russian.
 - The remaining 🎨 plugins of `docs/PLUGINS.md` until full Vencord parity: the 59 `1.x` plugins were Phase 3, stage 3.2 (tasks 3.2.1–3.2.6, added 2026-12-04), and are now P.26–P.79 of [`docs/phase-2-plugins/`](phase-2-plugins/README.md) or Phase 2's 2.4.27 (ruling 2026-12-07).
