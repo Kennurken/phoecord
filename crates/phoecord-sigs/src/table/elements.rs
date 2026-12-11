@@ -698,10 +698,23 @@ fn field_reads<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Vec<Func<'ix>> 
 /// `FieldState::value` (`element_input_value`), the callee most often called right after a
 /// `FieldState` read, which copies the `SharedString` it last committed: its opening compares
 /// that string's tag, through its second argument, with [`ARC_STRING`]. With the read copies.
+///
+/// Canary 2.0.101441 inlines most reads into the caller, which then calls `value` itself after
+/// `EntityMap::get` and the type id check: that call counts too, when the panic still follows
+/// it. Only callees whose opening reads a `SharedString` rank, so a reader of the
+/// `RichTextState` called as often does not tie with `value`.
 fn input_value<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Found<(usize, Vec<Func<'ix>>)> {
     let reads = field_reads(ix, fields);
     let mut next = HashMap::<usize, usize>::new();
     for read in &reads {
+        let calls = read.calls();
+        if let Some(at) = calls
+            .iter()
+            .position(|&callee| callee == fields.entity_map_get)
+            && let [_, _, inlined, _, ..] = calls[at..]
+        {
+            *next.entry(inlined).or_default() += 1;
+        }
         for site in ix.call_sites(read.start) {
             let Some(caller) = ix.function(site) else {
                 continue;
@@ -711,32 +724,35 @@ fn input_value<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Found<(usize, V
             }
         }
     }
-    let mut ranked = next.into_iter().map(|(f, n)| (n, f)).collect::<Vec<_>>();
-    ranked.sort_unstable_by(|a, b| b.cmp(a));
-    let value = match ranked[..] {
-        [(top, value), (second, _), ..] if top > 2 * second => value,
-        [(_, value)] => value,
-        _ => {
-            return Err(format!(
-                "FieldState::value has no clear winner: {ranked:x?}"
-            ));
-        }
-    };
     let state = ix.isa.arg(1).ok_or("no second argument register")?;
-    let tests_tag = ix.func(value)?.steps().iter().take(8).any(|step| {
-        matches!(
-            step.op,
-            Op::CmpMem {
-                size: 1,
-                value: ARC_STRING,
-                ..
-            }
-        ) || matches!(step.op, Op::Offset { base, .. } if base == state)
-    });
-    if !tests_tag {
-        return Err(format!("{value:#x} does not read a SharedString"));
+    let tests_tag = |value: usize| {
+        ix.func(value).is_ok_and(|func| {
+            func.steps().iter().take(8).any(|step| {
+                matches!(
+                    step.op,
+                    Op::CmpMem {
+                        size: 1,
+                        value: ARC_STRING,
+                        ..
+                    }
+                ) || matches!(step.op, Op::Offset { base, .. } if base == state)
+            })
+        })
+    };
+    let mut ranked = next
+        .into_iter()
+        .filter(|&(f, _)| tests_tag(f))
+        .map(|(f, n)| (n, f))
+        .collect::<Vec<_>>();
+    ranked.sort_unstable_by(|a, b| b.cmp(a));
+    match ranked[..] {
+        [(top, value), (second, _), ..] if top > 2 * second => Ok((value, reads)),
+        [(_, value)] => Ok((value, reads)),
+        [] => Err("no callee after a FieldState read reads a SharedString".to_owned()),
+        _ => Err(format!(
+            "FieldState::value has no clear winner: {ranked:x?}"
+        )),
     }
-    Ok((value, reads))
 }
 
 /// The first `FieldState` read copy (`element_input_read`) that a small reader calls first, with
@@ -793,12 +809,57 @@ fn input_read(ix: &Index<'_>, value: usize, reads: &[Func<'_>]) -> Found<usize> 
             }
         }
     }
+    if found.is_empty() {
+        found = handed_reads(ix, value, &starts, ret, second);
+    }
     // The copies are one function compiled many times; any behaves the same. The first in the
     // image is taken, which on 2498 is the AOB table's.
     found
         .into_iter()
         .min()
         .ok_or_else(|| "Entity<FieldState>::read matched 0 times".to_owned())
+}
+
+/// The read copies whose result a caller of any size hands straight to `value` as its second
+/// argument: Canary 2.0.101441 inlines the small readers, and its two read copies left are
+/// called from inside large views.
+fn handed_reads(
+    ix: &Index<'_>,
+    value: usize,
+    reads: &[usize],
+    ret: Reg,
+    second: Reg,
+) -> Vec<usize> {
+    let mut found = Vec::new();
+    for &read in reads {
+        for site in ix.call_sites(read) {
+            let Some(caller) = ix.function(site) else {
+                continue;
+            };
+            let steps = caller.steps();
+            let Some(at_read) = steps.iter().position(|step| step.at == site) else {
+                continue;
+            };
+            let Some(next) = steps[at_read + 1..]
+                .iter()
+                .position(|step| matches!(step.op, Op::Call(_)))
+            else {
+                continue;
+            };
+            let at_value = at_read + 1 + next;
+            let handed = steps[at_read + 1..at_value].iter().any(|step| {
+                step.op
+                    == Op::Move {
+                        dst: second,
+                        src: ret,
+                    }
+            });
+            if steps[at_value].op == Op::Call(value) && handed {
+                found.push(read);
+            }
+        }
+    }
+    found
 }
 
 /// The copy of `cx.new(FieldState::new)` (`element_input_new`) a small page helper calls first,
