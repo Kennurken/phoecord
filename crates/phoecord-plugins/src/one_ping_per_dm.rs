@@ -12,8 +12,12 @@
 //! `MESSAGE_CREATE` from someone else, until the client acks the channel, a `MESSAGE_ACK` comes,
 //! or you write in it), and
 //! gives each further message of such a DM Discord's `SUPPRESS_NOTIFICATIONS` flag (`@silent`),
-//! so the client neither plays the sound nor shows the notification for it. Only the client's
-//! copy changes; nothing is sent to Discord. Unlike Vencord, the mobile push of a quiet message
+//! so the client neither plays the sound nor shows the notification for it. Phoenix draws a bell
+//! for that flag, though, and the message was not sent `@silent`; so right after the quiet
+//! `MESSAGE_CREATE` the plugin gives the client a `MESSAGE_UPDATE` of the same message with its
+//! original flags (the notification was decided on the create; an update never notifies), and
+//! the bell goes. Only the client's copy changes; nothing is sent to Discord, and the real
+//! `MESSAGE_UPDATE`s and REST history are Discord's own, without the forced flag. Unlike Vencord, the mobile push of a quiet message
 //! is Discord's, not the client's, so it is not affected.
 
 use crate::state::{dispatch_data, dispatch_data_mut, is_one_of};
@@ -88,6 +92,16 @@ fn read_states(ready: &Val) -> &[Val] {
     }
 }
 
+/// The client-only `MESSAGE_UPDATE` that puts the message back as Discord sent it.
+fn restore_flags(frame: &Val, original: Val) -> Val {
+    let mut p = Val::map();
+    p.set("op", Val::Int(0));
+    p.set("s", frame.get("s").cloned().unwrap_or(Val::Null));
+    p.set("t", Val::Str("MESSAGE_UPDATE".into()));
+    p.set("d", original);
+    p
+}
+
 pub struct OnePingPerDm {
     manifest: Manifest,
     track: Mutex<Track>,
@@ -137,32 +151,28 @@ impl OnePingPerDm {
         }
     }
 
-    /// A new message: whether it is made quiet.
-    fn message(&self, host: &dyn Host, message: &mut Val) -> bool {
-        let Some(channel) = message.id_at(&["channel_id"]) else {
-            return false;
-        };
+    /// A new message: when it is made quiet, the message as it was before (original flags).
+    fn message(&self, host: &dyn Host, message: &mut Val) -> Option<Val> {
+        let channel = message.id_at(&["channel_id"])?;
         if message.get("guild_id").is_some() {
-            return false;
+            return None;
         }
         let me = host.self_id();
         let mut t = self.track();
-        let Some(kind) = channel_type(message, &t.types, channel) else {
-            return false;
-        };
+        let kind = channel_type(message, &t.types, channel)?;
         if kind != DM && kind != GROUP_DM {
-            return false;
+            return None;
         }
         t.types.insert(channel, kind);
         if me.is_some() && message.id_at(&["author", "id"]) == me {
             // Sending a message reads the channel.
             t.unread.remove(&channel);
-            return false;
+            return None;
         }
         let first = t.unread.insert(channel);
         drop(t);
         if first {
-            return false;
+            return None;
         }
         let setting = host
             .setting("channelToAffect")
@@ -174,14 +184,15 @@ impl OnePingPerDm {
             || (on("allowEveryone")
                 && message.get("mention_everyone").and_then(Val::as_bool) == Some(true))
         {
-            return false;
+            return None;
         }
         let flags = message.get("flags").and_then(Val::as_i64).unwrap_or(0);
         if flags & SUPPRESS_NOTIFICATIONS != 0 {
-            return false;
+            return None;
         }
+        let original = message.clone();
         message.set("flags", Val::Int(flags | SUPPRESS_NOTIFICATIONS));
-        true
+        Some(original)
     }
 }
 
@@ -218,8 +229,12 @@ impl Plugin for OnePingPerDm {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        let (name, payload) = match event {
-            Event::Dispatch { name, payload, .. } => (name, payload),
+        let (name, payload, extra) = match event {
+            Event::Dispatch {
+                name,
+                payload,
+                extra,
+            } => (name, payload, extra),
             Event::RestRequest { method, route, .. } => {
                 if let Some(c) = acked_channel(method, route) {
                     self.track().unread.remove(&c);
@@ -231,7 +246,8 @@ impl Plugin for OnePingPerDm {
         match name {
             "READY" => self.ready(dispatch_data(payload)),
             "MESSAGE_CREATE" => {
-                if self.message(host, dispatch_data_mut(payload)) {
+                if let Some(original) = self.message(host, dispatch_data_mut(payload)) {
+                    extra.push(restore_flags(payload, original));
                     return Verdict::Changed;
                 }
             }
@@ -278,6 +294,16 @@ mod tests {
     }
 
     fn dispatch(p: &OnePingPerDm, host: &mut Rec, name: &str, d: &str) -> (Verdict, Val) {
+        let (v, payload, _) = dispatch_x(p, host, name, d);
+        (v, payload)
+    }
+
+    fn dispatch_x(
+        p: &OnePingPerDm,
+        host: &mut Rec,
+        name: &str,
+        d: &str,
+    ) -> (Verdict, Val, Vec<Val>) {
         let mut payload = j(&format!(r#"{{"op":0,"t":"{name}","d":{d}}}"#));
         let mut extra = Vec::new();
         let v = p.on_event(
@@ -288,7 +314,7 @@ mod tests {
                 extra: &mut extra,
             },
         );
-        (v, payload)
+        (v, payload, extra)
     }
 
     fn message(id: u64, channel: u64, kind: i64, author: u64) -> String {
@@ -346,6 +372,44 @@ mod tests {
         dispatch(&p, &mut h, "MESSAGE_CREATE", &message(15, 5, DM, ME));
         let (_, after_mine) = dispatch(&p, &mut h, "MESSAGE_CREATE", &message(16, 5, DM, FRIEND));
         assert!(!quiet(&after_mine));
+    }
+
+    #[test]
+    fn a_quiet_message_is_followed_by_an_update_with_its_original_flags() {
+        let p = OnePingPerDm::new();
+        let mut h = host();
+        let (_, _, extra) = dispatch_x(&p, &mut h, "MESSAGE_CREATE", &message(10, 5, DM, FRIEND));
+        assert!(extra.is_empty());
+        let (v, second, extra) =
+            dispatch_x(&p, &mut h, "MESSAGE_CREATE", &message(11, 5, DM, FRIEND));
+        assert_eq!(v, Verdict::Changed);
+        assert!(quiet(&second));
+        assert_eq!(extra.len(), 1);
+        let up = &extra[0];
+        assert_eq!(up.at(&["t"]).and_then(Val::as_str), Some("MESSAGE_UPDATE"));
+        assert_eq!(up.id_at(&["d", "id"]), Some(11));
+        assert_eq!(up.at(&["d", "flags"]).and_then(Val::as_i64), Some(0));
+        // A message the sender sent @silent keeps its flag and gets no update.
+        let silent =
+            r#"{"id":"12","channel_id":"5","channel_type":1,"author":{"id":"2"},"flags":4096}"#;
+        let (v, _, extra) = dispatch_x(&p, &mut h, "MESSAGE_CREATE", silent);
+        assert_eq!(v, Verdict::Pass);
+        assert!(extra.is_empty());
+    }
+
+    #[test]
+    fn real_updates_and_history_are_left_alone() {
+        let p = OnePingPerDm::new();
+        let mut h = host();
+        dispatch(&p, &mut h, "MESSAGE_CREATE", &message(10, 5, DM, FRIEND));
+        let (v, upd, extra) = dispatch_x(&p, &mut h, "MESSAGE_UPDATE", &message(10, 5, DM, FRIEND));
+        assert_eq!(v, Verdict::Pass);
+        assert!(!quiet(&upd));
+        assert!(extra.is_empty());
+        assert!(!p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/5/messages"
+        }));
     }
 
     #[test]
