@@ -2826,11 +2826,10 @@ fn profile_kit(
         log.log("profile surface: clicks not routed");
     }
     // 2.4.16: the roles button and the picture buttons run PermissionsViewer's and ViewIcons'
-    // user menu entries, whose windows only an in-process launch draws.
-    if builders.clicks.is_some()
-        && let Some(menu) = plugin_menu()
-    {
-        shared.set_menu(menu);
+    // user menu entries: in process when this launch runs the plugins, else through the proxy,
+    // whose windows come back through the modal relay (#508 on Stable 2.0.101321).
+    if builders.clicks.is_some() {
+        shared.set_menu(lazy_plugin_menu());
         log.log("profile surface: buttons run the plugins' menu entries");
     }
     Some(crate::hooks::profile::Kit {
@@ -2840,32 +2839,10 @@ fn profile_kit(
     })
 }
 
-/// What runs a plugin's menu entry for a click on PhoeCord's profile buttons and the avatars
-/// (2.4.16): in an in-process launch only, where the plugins' windows are drawn; `None` otherwise.
-#[cfg(target_arch = "x86_64")]
-fn plugin_menu() -> Option<crate::hooks::profile::ProfileMenu> {
-    crate::start::running()?;
-    Some(Box::new(|plugin, entry, click| {
-        // The plugin may take its time (and opens a modal): never on the UI thread.
-        let spawned = std::thread::Builder::new()
-            .name("phoecord-profile-menu".into())
-            .spawn(move || {
-                let Some(transport) = crate::start::running() else {
-                    return;
-                };
-                if let Err(e) = transport.menu_action(plugin, entry, click) {
-                    Logger::from_env().log(&format!("profile surface: {plugin} {entry}: {e}"));
-                }
-            });
-        if let Err(e) = spawned {
-            Logger::from_env().log(&format!("profile surface: no menu thread ({e})"));
-        }
-    }))
-}
-
-/// What runs a plugin's menu entry for a click on the role pills button: picked on each click,
-/// in process when this launch runs the plugins, else through the proxy's loader IPC, whose
-/// windows come back through [`relay_windows`].
+/// What runs a plugin's menu entry for a click on PhoeCord's profile buttons, the avatars
+/// (2.4.16) and the role pills button (P.1): picked on each click, in process when this launch
+/// runs the plugins, else through the proxy's loader IPC, whose windows come back through
+/// [`relay_windows`].
 #[cfg(target_arch = "x86_64")]
 fn lazy_plugin_menu() -> crate::hooks::profile::ProfileMenu {
     Box::new(|plugin, entry, click| {
@@ -2933,9 +2910,7 @@ fn avatar_surface(
         ))
     };
     let shared = avatar::AvatarClicks::new();
-    if let Some(menu) = plugin_menu() {
-        shared.set_menu(menu);
-    }
+    shared.set_menu(lazy_plugin_menu());
     if !shared.route() {
         return log.log("avatar clicks: off, clicks not routed");
     }
