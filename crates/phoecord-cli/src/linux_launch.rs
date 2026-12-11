@@ -5,8 +5,8 @@
 //! The client itself (`Client { exe, root }`) is what discovery found (task 3.4.5); this module only
 //! starts it. The pieces are plain functions, tested on every OS; `main.rs` calls them on Linux.
 //!
-//! - **Loader.** `libphoecord_loader.so` beside the `phoecord` binary, in its `loader` folder (the
-//!   release archive), or in `../lib/phoecord` (the `.deb` / `.rpm`): [`loader_path`].
+//! - **Loader.** `libphoecord_loader.so` where `phoecord_installer::loader::default_source` finds
+//!   it (beside the `phoecord` binary, in its `loader` folder, or where the `.deb` / `.rpm` put it).
 //! - **Transport.** `auto` and `proxy` are the proxy (`--proxy-server`, `HTTPS_PROXY` and
 //!   `ALL_PROXY`); the loader's in-process transport needs the network detours' System V entries
 //!   (3.4.4), so `auto` does not pick it yet. `in-process`, asked for explicitly, is passed on as
@@ -25,32 +25,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-
-/// The loader's file name on Linux.
-pub const LOADER_FILE: &str = "libphoecord_loader.so";
-
-/// Where the loader may be for a `phoecord` binary at `proxy_exe`, in order.
-pub fn loader_candidates(proxy_exe: &Path) -> Vec<PathBuf> {
-    let Some(dir) = proxy_exe.parent() else {
-        return vec![PathBuf::from(LOADER_FILE)];
-    };
-    let mut out = vec![dir.join(LOADER_FILE), dir.join("loader").join(LOADER_FILE)];
-    if let Some(prefix) = dir.parent() {
-        out.push(prefix.join("lib").join("phoecord").join(LOADER_FILE));
-    }
-    out
-}
-
-/// The first candidate that exists, else the `loader` folder's (the place the error names).
-pub fn loader_path(proxy_exe: &Path) -> PathBuf {
-    let all = loader_candidates(proxy_exe);
-    all.iter()
-        .find(|p| p.is_file())
-        .or_else(|| all.get(1))
-        .or_else(|| all.first())
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from(LOADER_FILE))
-}
 
 /// The transport of a full Linux start: `None` when in-process was asked for and there is no
 /// loader to run it.
@@ -222,29 +196,6 @@ mod tests {
             exe: PathBuf::from("/home/u/.config/discord/phoenix-2.0.101321/Discord"),
             version: Some("2.0.101321".into()),
         }
-    }
-
-    #[test]
-    fn the_loader_is_looked_for_beside_the_binary_then_in_its_folders() {
-        let c = loader_candidates(Path::new("/opt/phoecord/phoecord"));
-        assert_eq!(
-            c,
-            vec![
-                PathBuf::from("/opt/phoecord/libphoecord_loader.so"),
-                PathBuf::from("/opt/phoecord/loader/libphoecord_loader.so"),
-                PathBuf::from("/opt/lib/phoecord/libphoecord_loader.so"),
-            ]
-        );
-        let pkg = loader_candidates(Path::new("/usr/bin/phoecord"));
-        assert_eq!(
-            pkg[2],
-            PathBuf::from("/usr/lib/phoecord/libphoecord_loader.so")
-        );
-        assert_eq!(
-            loader_path(Path::new("/nowhere/bin/phoecord")),
-            PathBuf::from("/nowhere/bin/loader/libphoecord_loader.so"),
-            "none there: the release archive's place"
-        );
     }
 
     #[test]

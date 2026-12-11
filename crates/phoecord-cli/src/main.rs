@@ -1085,7 +1085,7 @@ fn phoenix_start(
 ) -> Result<ClientStart> {
     use phoecord_proxy::config::GateOnly;
     let env = phoecord_installer::system::Env::system()?;
-    let loader = linux_launch::loader_path(&env.proxy_exe);
+    let loader = phoecord_installer::loader::default_source(&env);
     let has_loader = loader.is_file();
     let also = if l.also_inject.is_empty() {
         &cfg.phoenix.also_inject
