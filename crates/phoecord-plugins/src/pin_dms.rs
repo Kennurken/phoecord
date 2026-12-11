@@ -22,6 +22,8 @@
 //! last message is not known, so it sorts as an old DM until one comes; the loader still puts it
 //! with the pinned ones. Through the proxy's gateway path; not run on Phoenix (2.5.1).
 
+pub mod categories;
+
 use crate::state::dispatch_data;
 use phoecord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
