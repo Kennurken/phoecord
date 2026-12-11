@@ -141,13 +141,8 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
         },
         Surface::TypingLine => Style {
             align: Some(Align::Center),
-            min_height: Some(Length::Px(TYPING_LINE)),
-            padding: Some(Edges {
-                top: 4.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-            }),
+            height: Some(Length::Px(TYPING_LINE)),
+            max_height: Some(Length::Px(TYPING_LINE)),
             ..base
         },
         Surface::Dot { tone, size } => Style {

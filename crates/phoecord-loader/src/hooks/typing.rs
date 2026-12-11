@@ -50,7 +50,7 @@ const MOST: usize = 64;
 /// or a few words in, as the member row.
 const ELEMENT_AT: [usize; 2] = [0, 0x40];
 /// The avatars' side, in px.
-const AVATAR: f32 = 16.0;
+const AVATAR: f32 = 14.0;
 
 /// Who types, read from the view at `view`: the server (`None` in a DM) and the typers' ids.
 /// `None` when the words there are not that layout.
@@ -534,14 +534,18 @@ mod tests {
         let b = line.boxed().unwrap();
         assert_eq!(b.surface, Surface::TypingLine);
         assert_eq!(b.axis, crate::ui::kit::Axis::Row);
-        // The surface centres across the row and keeps a 24 px line with room above.
+        // The surface centres across the row and keeps one fixed line no taller than the client's own.
         let style = crate::hooks::kit_draw::boxed_style(b);
         assert_eq!(style.align, Some(crate::hooks::style::Align::Center));
         assert_eq!(
-            style.min_height,
+            style.height,
             Some(crate::hooks::style::Length::Px(crate::ui::kit::TYPING_LINE))
         );
-        assert!(style.padding.unwrap().top > 0.0);
+        assert_eq!(
+            style.padding, None,
+            "no room above: the client's slot is all there is"
+        );
+        assert_eq!(style.max_height, style.height);
         // The avatar and its name are one centred row; every word is the client's 14 px.
         let person = b.children[1].boxed().unwrap();
         assert_eq!(

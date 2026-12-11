@@ -91,8 +91,8 @@ pub enum Surface {
     RailIcon,
     /// Layout: the children centred across a column.
     Centered,
-    /// The chat's typing line: one row, its children centred across it, at least [`TYPING_LINE`]
-    /// px tall, with a little room above so it does not press against the message over it.
+    /// The chat's typing line: one row, its children centred across it,
+    /// exactly [`TYPING_LINE`] px tall, no padding: it must fit the client's own slot.
     TypingLine,
     /// A round dot, `size` px across.
     Dot { tone: Tone, size: f32 },
@@ -132,8 +132,9 @@ pub enum Hover {
 
 /// The width of a [`Surface::Chip`]: what fits the server list.
 pub const CHIP_WIDTH: f32 = 56.0;
-/// The least height of a [`Surface::TypingLine`], as Discord's own typing line.
-pub const TYPING_LINE: f32 = 24.0;
+/// The height of a [`Surface::TypingLine`]: no more than the slot the client gives its own line
+/// (a taller one spilled over the composer in a DM).
+pub const TYPING_LINE: f32 = 18.0;
 /// The side of a [`Surface::IconButton`].
 pub const ICON_BUTTON: f32 = 32.0;
 
