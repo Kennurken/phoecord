@@ -58,6 +58,10 @@ pub enum MenuClick {
     ServerList,
     /// A plugin's page opened in the settings sidebar.
     SettingsPage,
+    /// A button in the title bar (#541), with the channel shown when known.
+    TitleBar {
+        channel_id: Option<u64>,
+    },
 }
 
 impl MenuClick {
@@ -71,6 +75,7 @@ impl MenuClick {
             MenuClick::Shortcut { .. } => MenuKind::Shortcut,
             MenuClick::ServerList => MenuKind::ServerList,
             MenuClick::SettingsPage => MenuKind::SettingsPage,
+            MenuClick::TitleBar { .. } => MenuKind::TitleBar,
         }
     }
 
@@ -108,6 +113,7 @@ impl MenuClick {
             MenuClick::Shortcut { channel_id } => UiEvent::ShortcutAction { entry, channel_id },
             MenuClick::ServerList => UiEvent::ServerListAction { entry },
             MenuClick::SettingsPage => UiEvent::SettingsPageAction { entry },
+            MenuClick::TitleBar { channel_id } => UiEvent::TitleBarAction { entry, channel_id },
         }
     }
 }

@@ -296,10 +296,13 @@ pub enum MenuKind {
     /// while the plugin is on. Opening the page sends [`UiEvent::SettingsPageAction`]; what the
     /// plugin then gives [`crate::Host::open_modal`] is the page's content.
     SettingsPage,
+    /// Not a menu: a button in the window's title bar (#541), as Vencord's rmcord puts its own
+    /// at the top: [`UiEvent::TitleBarAction`]. The label is the button's text.
+    TitleBar,
 }
 
 impl MenuKind {
-    pub const ALL: [MenuKind; 8] = [
+    pub const ALL: [MenuKind; 9] = [
         MenuKind::Message,
         MenuKind::User,
         MenuKind::Channel,
@@ -308,10 +311,11 @@ impl MenuKind {
         MenuKind::Shortcut,
         MenuKind::ServerList,
         MenuKind::SettingsPage,
+        MenuKind::TitleBar,
     ];
 
     /// The stable name: `message`, `user`, `channel`, `server`, `chat_bar`, `shortcut`, `server_list`,
-    /// `settings_page` (`kind`
+    /// `settings_page`, `title_bar` (`kind`
     /// in `plugin.toml`).
     pub fn name(self) -> &'static str {
         match self {
@@ -323,6 +327,7 @@ impl MenuKind {
             MenuKind::Shortcut => "shortcut",
             MenuKind::ServerList => "server_list",
             MenuKind::SettingsPage => "settings_page",
+            MenuKind::TitleBar => "title_bar",
         }
     }
 
@@ -569,6 +574,13 @@ pub enum UiEvent<'a> {
     /// The user opened this plugin's page in the settings sidebar ([`MenuKind::SettingsPage`]).
     /// Delivered to the declaring plugin only. Val form: `{"entry"}`.
     SettingsPageAction { entry: &'a str },
+    /// A click on one of this plugin's [`MenuKind::TitleBar`] buttons (#541), in the window's
+    /// title bar: `channel_id` is the channel shown when the loader knows it. Delivered to the
+    /// declaring plugin only. Val form: `{"entry", "channel_id"?}`.
+    TitleBarAction {
+        entry: &'a str,
+        channel_id: Option<u64>,
+    },
     /// What the user typed in a field of one of this plugin's modals (task 2.3.12): sent for each
     /// non-empty field just before the [`UiEvent::ModalAction`] or [`UiEvent::ModalClosed`] it
     /// belongs to. Val form: `{"modal", "field", "value"}`.
@@ -618,6 +630,7 @@ impl<'a> UiEvent<'a> {
             UiEvent::ShortcutAction { .. } => "shortcut_action",
             UiEvent::ServerListAction { .. } => "server_list_action",
             UiEvent::SettingsPageAction { .. } => "settings_page_action",
+            UiEvent::TitleBarAction { .. } => "title_bar_action",
             UiEvent::ModalField { .. } => "modal_field",
             UiEvent::ModalAction { .. } => "modal_action",
             UiEvent::ModalClosed { .. } => "modal_closed",
@@ -638,6 +651,7 @@ impl<'a> UiEvent<'a> {
             UiEvent::ShortcutAction { entry, .. } => Some((entry, MenuKind::Shortcut)),
             UiEvent::ServerListAction { entry } => Some((entry, MenuKind::ServerList)),
             UiEvent::SettingsPageAction { entry } => Some((entry, MenuKind::SettingsPage)),
+            UiEvent::TitleBarAction { entry, .. } => Some((entry, MenuKind::TitleBar)),
             UiEvent::ModalField { .. }
             | UiEvent::ModalAction { .. }
             | UiEvent::ModalClosed { .. }
@@ -694,7 +708,8 @@ impl<'a> UiEvent<'a> {
             UiEvent::ChatBarAction { entry }
             | UiEvent::ServerListAction { entry }
             | UiEvent::SettingsPageAction { entry } => put("entry", Val::Str(entry.into())),
-            UiEvent::ShortcutAction { entry, channel_id } => {
+            UiEvent::ShortcutAction { entry, channel_id }
+            | UiEvent::TitleBarAction { entry, channel_id } => {
                 put("entry", Val::Str(entry.into()));
                 if let Some(c) = channel_id {
                     put("channel_id", id(c));
@@ -766,6 +781,10 @@ impl<'a> UiEvent<'a> {
             "server_list_action" => Some(UiEvent::ServerListAction { entry: entry()? }),
             "settings_page_action" => Some(UiEvent::SettingsPageAction { entry: entry()? }),
             "shortcut_action" => Some(UiEvent::ShortcutAction {
+                entry: entry()?,
+                channel_id: id("channel_id"),
+            }),
+            "title_bar_action" => Some(UiEvent::TitleBarAction {
                 entry: entry()?,
                 channel_id: id("channel_id"),
             }),
@@ -1294,6 +1313,14 @@ mod tests {
                 channel_id: None,
             },
             UiEvent::ServerListAction { entry: "rail" },
+            UiEvent::TitleBarAction {
+                entry: "panel",
+                channel_id: Some(9),
+            },
+            UiEvent::TitleBarAction {
+                entry: "panel",
+                channel_id: None,
+            },
         ];
         for ev in events {
             let val = ev.to_val();
@@ -1321,6 +1348,9 @@ mod tests {
             MenuKind::from_name("server_list"),
             Some(MenuKind::ServerList)
         );
+        assert_eq!(events[10].menu_entry(), Some(("panel", MenuKind::TitleBar)));
+        assert_eq!(events[11].to_val().get("channel_id"), None);
+        assert_eq!(MenuKind::from_name("title_bar"), Some(MenuKind::TitleBar));
         assert_eq!(
             MenuEntry::new("a", "b").in_menu(MenuKind::User).menu,
             MenuKind::User

@@ -510,6 +510,9 @@ pub fn menu_click(
         "chat_bar" => MenuClick::ChatBar,
         "server_list" => MenuClick::ServerList,
         "settings_page" => MenuClick::SettingsPage,
+        "title_bar" => MenuClick::TitleBar {
+            channel_id: c.channel_id,
+        },
         "shortcut" => MenuClick::Shortcut {
             channel_id: c.channel_id,
         },
