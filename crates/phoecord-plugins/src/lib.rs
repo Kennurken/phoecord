@@ -1267,6 +1267,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
 
 /// Observer plugins that declare fetch hosts but reach them only on a click, which on a proxy
 /// launch goes to the proxy's copy (and the observer's host has no network at all).
+#[cfg(test)]
 const OBSERVER_FETCH_ON_CLICK: &[&str] = &["spotify_controls"];
 
 pub fn builtin() -> Vec<Box<dyn Plugin>> {
