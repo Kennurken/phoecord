@@ -4071,6 +4071,111 @@ fn toolbox_surface(
     hooks.add(crate::found::View::WindowChrome, surface);
 }
 
+/// The built-in plugins that put a button in the title bar (`MenuKind::TitleBar`, #541): the
+/// surface is registered only while one is on at start.
+#[cfg(target_arch = "x86_64")]
+const TITLE_BAR_PLUGINS: &[&str] = &["rmcord"];
+
+/// Plugin buttons in the title bar (#541), on `ChromeView`'s render beside the toolbox:
+/// registered when a plugin of [`TITLE_BAR_PLUGINS`] is on at start and the element, text, style
+/// (with its layout) and click functions are found. Says in the log why it stays off.
+#[cfg(target_arch = "x86_64")]
+fn title_bar_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::title_bar;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let wanted: Vec<&str> = TITLE_BAR_PLUGINS
+        .iter()
+        .copied()
+        .filter(|id| config.is_enabled(id))
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let found = scan
+        .element_builders()
+        .and_then(|b| Ok((b, scan.element_text()?)))
+        .and_then(|(b, t)| Ok((b, t, scan.element_styling()?)))
+        .and_then(|(b, t, s)| {
+            scan.element_layout()?;
+            Ok((b, t, s, scan.element_clicks()?))
+        });
+    let (found, text, styling, clicks) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("title bar buttons: off ({e})")),
+    };
+    let abs = |rva: u32| base + rva as usize;
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            abs(found.rva),
+            abs(found.target.push_child_rva),
+            abs(found.target.into_any_rva),
+        )
+        .with_text(abs(text.rva))
+        .with_styling(crate::hooks::element::Styling::at(
+            abs(styling.rva),
+            abs(styling.target.interactivity_rva),
+            abs(styling.target.default_style_rva),
+            abs(styling.target.alloc_rva),
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            abs(clicks.target.interactivity_rva),
+            abs(clicks.target.alloc_rva),
+        ))
+    };
+    // Without them the title bar shows the buttons only when the client draws it again by itself.
+    let frames = match scan.frame_requests() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        Ok(found) => Some(unsafe {
+            crate::hooks::frames::Frames::at(
+                abs(found.rva),
+                abs(found.target.notify_rva),
+                found.target.callbacks,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("title bar buttons: no redraw ({e})"));
+            None
+        }
+    };
+    let buttons = title_bar::TitleButtons::new(
+        Some(std::sync::Arc::new(LazyMenu)),
+        crate::hooks::typing::shown_channel,
+    );
+    if !buttons.route() {
+        return log.log("title bar buttons: off, clicks not routed");
+    }
+    if !buttons.start() {
+        return log.log("title bar buttons: off, no thread for the buttons");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: the functions are the client's own, and the surface goes on `ChromeView`'s render
+    // only.
+    let surface = unsafe {
+        title_bar::TitleBarHook::new(
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            buttons,
+            frames,
+            out,
+        )
+    };
+    hooks.add(crate::found::View::WindowChrome, surface);
+    log.log(&format!(
+        "title bar buttons: on the title bar ({})",
+        wanted.join(", ")
+    ));
+}
+
 /// MessageLogger's message rows (2.3.4) and Translate's accessory under them (2.4.9):
 /// registered only when one of the two plugins is on at start and the functions they build with
 /// are found.
@@ -6181,6 +6286,7 @@ fn install_view_wraps(
             avatar_surface(&mut hooks, &scan, base, log);
         }
         role_button_surface(&mut hooks, &scan, base, log);
+        title_bar_surface(&mut hooks, &scan, base, log);
         if settings.is_ok() {
             account_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
             toolbox_surface(&mut hooks, &scan, find_settings_page(text, v), base, log);
@@ -6427,7 +6533,7 @@ fn ipc_click(click: phoecord_transport::menu::MenuClick) -> ipc::Click {
             menu,
             ..ipc::Click::default()
         },
-        C::Shortcut { channel_id } => ipc::Click {
+        C::Shortcut { channel_id } | C::TitleBar { channel_id } => ipc::Click {
             menu,
             channel_id,
             ..ipc::Click::default()

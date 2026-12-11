@@ -168,6 +168,9 @@ pub mod style;
 pub mod switch;
 /// The live theme palette (task 2.3.1): [`theme::write_theme`] writes a loaded theme into it.
 pub mod theme;
+/// Plugin buttons in the title bar, rmcord's first (#541).
+#[cfg(feature = "dll")]
+pub mod title_bar;
 pub mod toolbox;
 /// The 2.4.23 plugins' one-instruction client patches, found structurally (SpotifyTweaks, ...).
 pub mod tweaks;
