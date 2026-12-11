@@ -202,10 +202,10 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         match drawn {
             Ok(true) => {
                 if !self.drawn.swap(true, Ordering::AcqRel) {
-                    let at = self.field.lock().map(|f| f.offset()).ok().flatten();
+                    let at = self.field.lock().ok().and_then(|f| f.describe());
                     (self.log)(&format!(
-                        "character counter: drawn (composer text field at +{:#x})",
-                        at.unwrap_or(0)
+                        "character counter: drawn (composer text field at {})",
+                        at.unwrap_or_default()
                     ));
                 }
             }
@@ -338,8 +338,9 @@ mod tests {
         let (hook, lines) = hook(stand_in::BUILDERS, None, &view);
         let c = call(view.as_ptr() as usize, app.as_ptr() as usize, at);
         stand_in::take();
-        hook.after(&c);
-        hook.after(&c);
+        for _ in 0..5 {
+            hook.after(&c);
+        }
         assert!(stand_in::take().is_empty());
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);

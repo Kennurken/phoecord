@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- CharacterCounter (P.29) on Stable 2.0.101321: the composer view does not hold its text field itself (loader.log said `off (no text field entity in the first 0x1000 bytes ...)`), so the search now also follows the entities the view holds (up to 3 deep) to a text field, keeps the path, and when none is found says which entity types it reached in loader.log.
 - CharacterCounter (P.29, Phoenix, off by default): a small "152/2000" at the chat input's bottom right, counted in UTF-16 units like Vencord (4000 with your real Nitro, else 2000; yellow, orange and red from 50, 75 and 90 percent, `colorEffects`). It finds the composer's text field by itself and says in `loader.log` why when it cannot. Not run on Phoenix yet.
 
 ### Fixed

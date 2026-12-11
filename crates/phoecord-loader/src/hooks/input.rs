@@ -406,31 +406,225 @@ impl Inputs {
 
 /// How far into `ComposerView` the composer's text field is looked for.
 const COMPOSER_SCAN: usize = 0x1000;
+/// How far into each entity reached from the view a text field is looked for.
+const CHILD_SCAN: usize = 0x800;
+/// How many entities deep from the view the search goes.
+const DEPTH: usize = 3;
+/// The most entities one search looks into.
+const NODES: usize = 48;
+/// How many renders in a row may find no text field before the reader gives up.
+const MISSES: u32 = 5;
+/// `App`'s entity map, the first argument of the client's `EntityMap::get` (read from the same
+/// instructions of [`Inputs::read`] that pass it).
+const APP_ENTITIES: usize = 0x28;
 
-/// The composer's own text field (P.29, CharacterCounter): its entity found inside `ComposerView`
+/// The client's `EntityMap::get(map, id_low, id_high)`: the state behind an entity id, or 0 when
+/// there is none. It does not look at the type, which is why it can walk entities of any type.
+pub type EntityGet = unsafe extern "C-unwind" fn(usize, u32, u32) -> usize;
+
+/// The instructions at the top of [`Inputs::read`] (2.0.101321) that call the entity map's `get`:
+/// `lea rax,[rdx+0x28]; mov edx,[rcx]; mov r8d,[rcx+4]; mov rcx,rax; call rel32`.
+const GET_CALL: [u8; 14] = [
+    0x48, 0x8D, 0x42, 0x28, 0x8B, 0x11, 0x44, 0x8B, 0x41, 0x04, 0x48, 0x89, 0xC1, 0xE8,
+];
+
+/// The entity map's `get`, called by the first instructions of the client's `Entity::read` for a
+/// text field (`read`): found by those instructions, `None` on a build where they differ.
+pub fn entity_get_called_by(mem: &dyn Memory, read: usize) -> Option<EntityGet> {
+    let mut code = [0u8; 0x30];
+    if !mem.read(read, &mut code) {
+        return None;
+    }
+    let at = code.windows(GET_CALL.len()).position(|w| w == GET_CALL)? + GET_CALL.len();
+    let rel = i32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?);
+    let target = (read + at + 4).checked_add_signed(rel as isize)?;
+    mem.word(target)?;
+    // SAFETY: the target of the call that passes `App`'s entity map and an entity id, in the
+    // client's own `Entity::read`: the function `EntityGet` describes.
+    Some(unsafe { std::mem::transmute::<usize, EntityGet>(target) })
+}
+
+/// The composer's own text field (P.29, CharacterCounter): its entity found from `ComposerView`
 /// by what every `FieldState` entity shares, and its text read as [`Inputs::draw`] reads its own.
 ///
 /// An `Entity` is four words: an id, and what all entities of one type in one app share (the
 /// entity map and the type id). The first read makes one reference field with the client's own
-/// constructor, and the view's first [`COMPOSER_SCAN`] bytes are searched for four words that
-/// agree with it in three and differ in one (the id). A match is a `FieldState` entity of the
-/// same app, whatever else is stored there. Exactly one must be found; none or several turn the
-/// reader off with a reason, since reading an entity of another type would abort the client.
+/// constructor. A word group that agrees with it in three (the map and the type) and differs in
+/// the id is a `FieldState` entity of the same app, whatever else is stored there.
+///
+/// The composer view's first [`COMPOSER_SCAN`] bytes are searched first. On 2.0.101321 the view
+/// does not hold the field itself (live, 2026-12-11), so where the entity map's `get` is known
+/// ([`entity_get_called_by`]) the search goes on through the entities the view holds: a group
+/// that shares only the reference's map word and whose id is live in the map is an entity of
+/// another type, and its state is searched the same way ([`CHILD_SCAN`] bytes, [`DEPTH`] deep,
+/// [`NODES`] entities at most). The shallowest match is used; it must be one entity. The path
+/// (the offset in each state) is kept and followed on every later read. Reading an entity of
+/// another type would abort the client, so only a group that agrees with the reference is ever
+/// read as a field; none or several turn the reader off with a reason.
 #[derive(Default)]
 pub struct ComposerField {
     reference: Option<Entity>,
-    /// The offset of the entity in the view, once found.
-    at: Option<usize>,
+    /// The offsets from the view to the entity, once found: one for each state on the way.
+    path: Option<Vec<usize>>,
+    get: Option<Option<EntityGet>>,
+    misses: u32,
+}
+
+/// One entity group seen on the way: where, and what it is.
+struct Seen {
+    path: Vec<usize>,
+    /// The two words that are neither the id nor the shared map word: the type.
+    kind: [usize; 2],
 }
 
 impl ComposerField {
-    /// The offset found; `None` before it is.
+    /// The first offset of the path found, in the view; `None` before it is.
     pub fn offset(&self) -> Option<usize> {
-        self.at
+        self.path.as_ref().and_then(|p| p.first().copied())
+    }
+
+    /// The path found, `+0x18` or `+0x18 -> +0x40`; `None` before it is.
+    pub fn describe(&self) -> Option<String> {
+        let path = self.path.as_ref()?;
+        Some(
+            path.iter()
+                .map(|at| format!("+{at:#x}"))
+                .collect::<Vec<_>>()
+                .join(" -> "),
+        )
+    }
+
+    /// The same four words read from `base + at`.
+    fn quad(mem: &dyn Memory, base: usize, at: usize) -> Option<[usize; 4]> {
+        Some([
+            mem.word(base + at)?,
+            mem.word(base + at + 8)?,
+            mem.word(base + at + 16)?,
+            mem.word(base + at + 24)?,
+        ])
+    }
+
+    /// Whether `words` is a `FieldState` entity like `with`: three words equal, one id differing.
+    fn agrees(words: &[usize; 4], with: &Entity) -> bool {
+        let same = words.iter().zip(with.0).filter(|(a, b)| **a == *b).count();
+        same == 3 && words.iter().zip(with.0).any(|(a, b)| *a != b && *a != 0)
+    }
+
+    /// The type of an entity of another type in the same app: it shares one nonzero word
+    /// (the entity map) with `with`, has an id, and differs in the rest.
+    fn other_kind(words: &[usize; 4], with: &Entity) -> Option<[usize; 2]> {
+        let shared: Vec<usize> = (1..4)
+            .filter(|&i| words[i] == with.0[i] && words[i] > 0xffff)
+            .collect();
+        let [map] = shared[..] else {
+            return None;
+        };
+        (words[0] != 0 && words[0] != with.0[0]).then(|| {
+            let mut rest = (1..4).filter(|&i| i != map).map(|i| words[i]);
+            [rest.next().unwrap_or(0), rest.next().unwrap_or(0)]
+        })
+    }
+
+    /// Looks for the field in the state `view`: the shallowest entity that agrees with
+    /// `reference`, or why none was found.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]; `get` is the client's `EntityMap::get`.
+    unsafe fn search(
+        mem: &dyn Memory,
+        get: Option<EntityGet>,
+        view: usize,
+        app: usize,
+        reference: &Entity,
+    ) -> Result<Vec<usize>, String> {
+        let mut level: Vec<(usize, Vec<usize>)> = vec![(view, Vec::new())];
+        let mut ids: Vec<usize> = Vec::new();
+        let mut seen: Vec<Seen> = Vec::new();
+        let mut looked = 0usize;
+        for depth in 0..=DEPTH {
+            let scan = if depth == 0 {
+                COMPOSER_SCAN
+            } else {
+                CHILD_SCAN
+            };
+            let mut found: Vec<(usize, Vec<usize>)> = Vec::new();
+            let mut next = Vec::new();
+            for (base, path) in &level {
+                looked += 1;
+                for at in (0..scan).step_by(8) {
+                    let Some(words) = Self::quad(mem, *base, at) else {
+                        continue;
+                    };
+                    let mut here = path.clone();
+                    here.push(at);
+                    if Self::agrees(&words, reference) {
+                        if !found.iter().any(|(id, _)| *id == words[0]) {
+                            found.push((words[0], here));
+                        }
+                    } else if let (Some(get), Some(kind)) =
+                        (get, Self::other_kind(&words, reference))
+                        && depth < DEPTH
+                        && !ids.contains(&words[0])
+                        && looked + next.len() < NODES
+                    {
+                        // SAFETY: the caller's contract; `app` is the render's own.
+                        let state = unsafe {
+                            get(app + APP_ENTITIES, words[0] as u32, (words[0] >> 32) as u32)
+                        };
+                        if state != 0 {
+                            ids.push(words[0]);
+                            seen.push(Seen {
+                                path: here.clone(),
+                                kind,
+                            });
+                            next.push((state, here));
+                        }
+                    }
+                }
+            }
+            match &found[..] {
+                [] => {}
+                [(_, path)] => return Ok(path.clone()),
+                several => {
+                    return Err(format!(
+                        "several text field entities in the composer view, at {:x?}",
+                        several.iter().map(|(_, p)| p).collect::<Vec<_>>()
+                    ));
+                }
+            }
+            level = next;
+        }
+        let mut kinds: Vec<([usize; 2], usize, &Vec<usize>)> = Vec::new();
+        for s in &seen {
+            match kinds.iter_mut().find(|k| k.0 == s.kind) {
+                Some(k) => k.1 += 1,
+                None => kinds.push((s.kind, 1, &s.path)),
+            }
+        }
+        let mut why = if get.is_some() {
+            format!(
+                "no text field entity in the composer view or the {} entities it reaches",
+                seen.len()
+            )
+        } else {
+            format!(
+                "no text field entity in the first {COMPOSER_SCAN:#x} bytes of the composer view"
+            )
+        };
+        if !kinds.is_empty() {
+            why += "; reached types (a, b, count, first path): ";
+            let list: Vec<String> = kinds
+                .iter()
+                .take(12)
+                .map(|(k, n, p)| format!("{:x}/{:x} x{n} {p:x?}", k[0], k[1]))
+                .collect();
+            why += &list.join(", ");
+        }
+        Err(why)
     }
 
     /// The draft in the composer whose view is at `view`, during that view's render.
-    /// `Ok(None)` when nothing can be read this time (the entity is gone).
+    /// `Ok(None)` when nothing can be read this time (the entity is gone, or not found yet).
     ///
     /// # Safety
     /// As [`Inputs::draw`]; `view` is the render's `&mut self`, and `app` and `window` are the
@@ -446,10 +640,6 @@ impl ComposerField {
         if app == 0 || window == 0 {
             return Err("no app or window in the render".to_owned());
         }
-        let agrees = |words: &[usize; 4], with: &Entity| {
-            let same = words.iter().zip(with.0).filter(|(a, b)| **a == *b).count();
-            same == 3 && words.iter().zip(with.0).any(|(a, b)| *a != b && *a != 0)
-        };
         let reference = match self.reference {
             Some(r) => r,
             None => {
@@ -460,44 +650,56 @@ impl ComposerField {
                 entity
             }
         };
-        let read_at = |at: usize| -> Option<[usize; 4]> {
-            Some([
-                mem.word(view + at)?,
-                mem.word(view + at + 8)?,
-                mem.word(view + at + 16)?,
-                mem.word(view + at + 24)?,
-            ])
-        };
-        let at = match self.at {
-            Some(at) => at,
-            None => {
-                let found: Vec<usize> = (0..COMPOSER_SCAN)
-                    .step_by(8)
-                    .filter(|at| read_at(*at).is_some_and(|w| agrees(&w, &reference)))
-                    .collect();
-                match found[..] {
-                    [at] => {
-                        self.at = Some(at);
-                        at
-                    }
-                    [] => {
-                        return Err(format!(
-                            "no text field entity in the first {COMPOSER_SCAN:#x} bytes of the composer view"
-                        ));
-                    }
-                    _ => {
-                        return Err(format!(
-                            "several text field entities in the composer view, at {found:x?}"
-                        ));
-                    }
+        let get = *self
+            .get
+            .get_or_insert_with(|| entity_get_called_by(mem, inputs.read as usize));
+        if self.path.is_none() {
+            // SAFETY: the caller's contract.
+            match unsafe { Self::search(mem, get, view, app, &reference) } {
+                Ok(path) => {
+                    self.path = Some(path);
+                    self.misses = 0;
                 }
+                // A composer may be drawn before its field exists: the first renders may find none.
+                Err(why) if why.starts_with("no text field") => {
+                    self.misses += 1;
+                    return if self.misses >= MISSES {
+                        Err(why)
+                    } else {
+                        Ok(None)
+                    };
+                }
+                Err(why) => return Err(why),
             }
-        };
-        let Some(words) = read_at(at).filter(|w| agrees(w, &reference)) else {
+        }
+        // Follows the path found; a break in it (the entity is gone) is nothing to read now.
+        let Some(path) = self.path.clone() else {
             return Ok(None);
         };
-        // SAFETY: the caller's contract; the entity agrees with a field this client made.
-        Ok(unsafe { inputs.text(mem, &Entity(words), app) })
+        let mut base = view;
+        for (n, at) in path.iter().enumerate() {
+            let Some(words) = Self::quad(mem, base, *at) else {
+                return Ok(None);
+            };
+            if n + 1 == path.len() {
+                if !Self::agrees(&words, &reference) {
+                    return Ok(None);
+                }
+                // SAFETY: the caller's contract; the entity agrees with a field this client made.
+                return Ok(unsafe { inputs.text(mem, &Entity(words), app) });
+            }
+            let Some(get) = get else {
+                return Ok(None);
+            };
+            // SAFETY: the caller's contract.
+            let state =
+                unsafe { get(app + APP_ENTITIES, words[0] as u32, (words[0] >> 32) as u32) };
+            if state == 0 {
+                return Ok(None);
+            }
+            base = state;
+        }
+        Ok(None)
     }
 }
 
@@ -809,5 +1011,120 @@ mod tests {
             COMMITTED.with(|c| c.borrow_mut().clear());
             assert_eq!(draw("abc", ""), Some(String::new()), "the user cleared it");
         }
+    }
+}
+
+#[cfg(test)]
+mod composer_walk_tests {
+    //! `ComposerField` reaching a text field through another entity.
+
+    use super::stand_in::{INPUTS, type_into};
+    use super::*;
+
+    /// Reads only the ranges it is given, as unmapped pages would refuse the rest.
+    struct Ranges(Vec<std::ops::Range<usize>>);
+
+    impl Ranges {
+        fn one(range: std::ops::Range<usize>) -> Self {
+            Ranges(std::iter::once(range).collect())
+        }
+    }
+
+    impl Memory for Ranges {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            self.0
+                .iter()
+                .any(|r| addr >= r.start && addr + buf.len() <= r.end)
+                && super::stand_in::All.read(addr, buf)
+        }
+    }
+
+    thread_local! {
+        static CHILD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The stand-in entity map: id (low 7, high 5) is the child state; any other id is gone.
+    unsafe extern "C-unwind" fn get(map: usize, low: u32, high: u32) -> usize {
+        assert_eq!(map, 0xA99 + APP_ENTITIES);
+        if (low, high) == (7, 5) {
+            CHILD.get()
+        } else {
+            0
+        }
+    }
+
+    const MAP: usize = 0x11_0000;
+
+    /// A view holding an entity of another type at 0x10, whose state holds the field at 0x20;
+    /// both are as large as the search reads, so neither is read into the other.
+    fn world() -> (Vec<usize>, Vec<usize>, Ranges) {
+        let mut first = [0usize; 4];
+        // SAFETY: the stand-in constructor writes four words.
+        unsafe { (INPUTS.new)((&raw mut first) as usize, 0xA99, MAP) };
+        let mut child = vec![0usize; 0x200];
+        child[4..8].copy_from_slice(&first);
+        CHILD.set(child.as_ptr() as usize);
+        let mut view = vec![0usize; 0x200];
+        view[..8].copy_from_slice(&[1, 2, 0x5_0000_0007, MAP, 0xAA, 0xBB, 0, 0]);
+        let (v, c) = (view.as_ptr() as usize, child.as_ptr() as usize);
+        (view, child, Ranges(vec![v..v + 0x1000, c..c + 0x1000]))
+    }
+
+    #[test]
+    fn a_field_inside_another_entity_is_found_by_its_path_and_read() {
+        let (view, _child, mem) = world();
+        type_into(0, "deep");
+        let mut field = ComposerField {
+            get: Some(Some(get)),
+            ..ComposerField::default()
+        };
+        let v = view.as_ptr() as usize;
+        // SAFETY: stand-ins.
+        let text = unsafe { field.read(&INPUTS, &mem, v, 0xA99, MAP) };
+        assert_eq!(text, Ok(Some("deep".to_owned())));
+        assert_eq!(field.describe().as_deref(), Some("+0x10 -> +0x20"));
+        type_into(0, "deeper");
+        // SAFETY: stand-ins.
+        let text = unsafe { field.read(&INPUTS, &mem, v, 0xA99, MAP) };
+        assert_eq!(text, Ok(Some("deeper".to_owned())));
+    }
+
+    #[test]
+    fn no_field_anywhere_gives_up_after_a_few_renders_naming_what_it_reached() {
+        let (view, mut child, mem) = world();
+        child[4] = 0;
+        let mut field = ComposerField {
+            get: Some(Some(get)),
+            ..ComposerField::default()
+        };
+        let v = view.as_ptr() as usize;
+        for _ in 1..MISSES {
+            // SAFETY: stand-ins.
+            let text = unsafe { field.read(&INPUTS, &mem, v, 0xA99, MAP) };
+            assert_eq!(text, Ok(None));
+        }
+        // SAFETY: stand-ins.
+        let why = unsafe { field.read(&INPUTS, &mem, v, 0xA99, MAP) }.unwrap_err();
+        assert!(
+            why.starts_with("no text field entity in the composer view or the 1 entities"),
+            "{why}"
+        );
+        assert!(why.contains("aa/bb x1 [10]"), "{why}");
+    }
+
+    #[test]
+    fn the_entity_maps_get_is_read_from_the_calls_of_the_clients_read() {
+        // `lea rax,[rdx+0x28]; mov edx,[rcx]; mov r8d,[rcx+4]; mov rcx,rax; call +0x20` at 4.
+        let mut code = vec![0x56, 0x57, 0x48, 0x83];
+        code.extend(GET_CALL);
+        code.extend(0x20i32.to_le_bytes());
+        code.resize(0x100, 0);
+        let at = code.as_ptr() as usize;
+        let mem = Ranges::one(at..at + 0x100);
+        let got = entity_get_called_by(&mem, at).map(|f| f as usize);
+        assert_eq!(got, Some(at + 4 + GET_CALL.len() + 4 + 0x20));
+        code[6] = 0;
+        let mem = Ranges::one(at..at + 0x100);
+        assert!(entity_get_called_by(&mem, at).is_none());
     }
 }
