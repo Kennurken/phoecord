@@ -19,6 +19,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - The plugin buttons in the chat input (SilentTyping, SilentMessageToggle and others) no longer sit on the "Replying to" bar: they are placed from the input's bottom edge, level with the client's own buttons.
 - On Discord 2.0.x the chat input's plugin buttons sit right beside the client's own and follow them: on the first line of wrapped text, below a "Replying to" bar or attachments.
 - The "Discord Phoenix (PhoeCord)" shortcut no longer opens the ordinary Discord stuck on "reconnecting": Phoenix hands a start over to Electron after 5 runs that did not end cleanly (its own `boot-state` guard), so a start through PhoeCord now resets that count first.
+- `member_row`'s id slot is found again on Canary 2.0.101441: the id argument is no longer simply reloaded close to the `member-{}-{}` template at all (a newer `format_args!` codegen builds it through hashing instead), so the row's own head is checked for the argument's home slot too, not only the spot right before the template. `phoecord sigs`/`check`'s `header-app-tag` and `SemanticColors` token lookups also gained `Index::literal_bases`, a general fix for a literal packed right after another one's own start with no direct loader of its own (the same packing `Index::literal` already allowed for, now shared); on this build it moves `header-app-tag` and the colour tokens forward, though neither target is fully found yet.
 
 ### Fixed
 
