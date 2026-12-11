@@ -253,7 +253,10 @@ pub struct MessageMenu {
     pub message_id_offset: usize,
     pub channel_id_offset: usize,
     /// `Message::channel_id`, which the builder's permission check reads.
-    pub message_channel_offset: usize,
+    /// `None` on Canary 2.0.101441, which builds the clone on the stack,
+    /// copies it into an allocation and reads the id by value; nothing reads
+    /// this field past the locator.
+    pub message_channel_offset: Option<usize>,
     /// `props_new(out, &SharedString, ..)`.
     pub props_new: usize,
     /// `with_id(out, item, ptr, len)`.
@@ -523,6 +526,7 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
     const DEPTH: usize = 3;
     let input = ix.isa.slot_arg(0).ok_or("ISA has no input register")?;
     let first = ix.isa.arg(0).ok_or("ISA has no argument registers")?;
+    let second = ix.isa.arg(1).ok_or("ISA has no second argument register")?;
     let (Some(value), Some(len)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(2)) else {
         return Err("ISA has no setter argument registers".to_owned());
     };
@@ -540,6 +544,29 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         match step.op {
             Op::Offset { reg, base, offset }
                 if reg == first && holds(base) && fields.contains(&offset) && message.is_none() =>
+            {
+                cloned = head[at + 1..]
+                    .iter()
+                    .take(3)
+                    .position(flow::calls)
+                    .map(|call| at + 1 + call);
+                message = cloned.map(|_| offset);
+            }
+            // Canary 2.0.101441 loads `input.message` and passes it to the
+            // clone as the second argument, the first being its output.
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size: 8,
+            } if reg == second
+                && holds(base)
+                && fields.contains(&offset)
+                && message.is_none()
+                && head[at + 1..]
+                    .iter()
+                    .take(3)
+                    .any(|step| matches!(step.op, Op::Offset { reg, .. } if reg == first)) =>
             {
                 cloned = head[at + 1..]
                     .iter()
@@ -575,8 +602,7 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         .ok_or("MessageContextMenu id loads not found")?;
 
     let cloned = cloned.ok_or("MessageContextMenu message clone not found")?;
-    let message_channel_offset = message_channel_offset(ix, &steps[cloned + 1..])
-        .ok_or("MessageContextMenu channel_id offset not found")?;
+    let message_channel_offset = message_channel_offset(ix, &steps[cloned + 1..]);
 
     let regs = regs_of(ix, &steps);
     let calls = call_steps(&steps);
@@ -586,10 +612,11 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         named.then_some(callee)
     });
     let with_id = most_common(id_calls, 3).ok_or("MenuItem::with_id not found")?;
-    // `with_icon` keeps the icon as a `u16` first thing.
+    // `with_icon` keeps the icon as a `u16` first thing; Canary 2.0.101441
+    // picks the slot by the item's tag first, 12 steps in.
     let stores_icon = |callee: usize| {
         ix.func(callee).is_ok_and(|func| {
-            func.flat_steps().iter().take(8).any(|step| {
+            func.flat_steps().iter().take(16).any(|step| {
                 matches!(step.op, Op::Store {
                value: Value::Reg(stored),
                size: 2,
@@ -608,6 +635,12 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         .windows(2)
         .filter_map(|pair| (pair[0].1 == with_icon).then_some(pair[1].1));
     let vec_push = most_common(after_icon, 3).ok_or("Vec<MenuItem>::push not found")?;
+    if let Some(size) = inlined_push(ix, &steps, vec_push) {
+        return Err(format!(
+            "Vec<MenuItem>::push is inlined into the builder ({vec_push:#x} only grows the \
+             Vec, then the builder copies {size:#x} bytes): no append helper for the menu hook"
+        ));
+    }
     let push = ix.func(vec_push)?;
     let push_steps = push.flat_steps();
     let size = copies(ix, &push_steps, &regs_of(ix, &push_steps))
@@ -686,8 +719,8 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         message: usize::try_from(message).map_err(|err| err.to_string())?,
         message_id_offset: usize::try_from(channel_id_offset + 8).map_err(|err| err.to_string())?,
         channel_id_offset: usize::try_from(channel_id_offset).map_err(|err| err.to_string())?,
-        message_channel_offset: usize::try_from(message_channel_offset)
-            .map_err(|err| err.to_string())?,
+        message_channel_offset: message_channel_offset
+            .and_then(|offset| usize::try_from(offset).ok()),
         props_new,
         with_id,
         with_icon,
@@ -696,6 +729,36 @@ fn menu_from(ix: &Index<'_>, build: Func<'_>) -> Found<MessageMenu> {
         separator_tag: separator_tag(ix, &push, &layout),
         layout,
     })
+}
+
+/// The item size the builder copies right after calling `grow`, where it
+/// inlines `Vec<MenuItem>::push` (Canary 2.0.101441): the call after
+/// `with_icon` is then the `RawVec::grow_one` it makes when the `Vec` is
+/// full, and there is no append helper for the menu hook to detour.
+#[cfg(desktop_locators)]
+fn inlined_push(ix: &Index<'_>, steps: &[Step], grow: usize) -> Option<u64> {
+    const REACH: usize = 8;
+    const ITEM: std::ops::Range<u64> = 0x40..0x1000;
+    let len = ix.isa.arg(2)?;
+    let sizes = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.op == Op::Call(grow))
+        .filter_map(|(at, _)| {
+            let after = &steps[at + 1..];
+            let copy = after
+                .iter()
+                .take(REACH)
+                .position(|next| matches!(next.op, Op::Call(callee) if ix.is_block_copy(callee)))?;
+            after[..copy].iter().rev().find_map(|next| match next.op {
+                Op::Imm { reg, value } if reg == len && ITEM.contains(&value) => Some(value),
+                _ => None,
+            })
+        })
+        .collect::<Vec<_>>();
+    // Every push site must agree, and there must be a few.
+    let (&first, rest) = sizes.split_first()?;
+    (sizes.len() >= 3 && rest.iter().all(|&size| size == first)).then_some(first)
 }
 
 /// `MenuItem::with_color`, the small setter called with 2 (danger) within

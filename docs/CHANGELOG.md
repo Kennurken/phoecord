@@ -61,6 +61,7 @@ Discord Phoenix early access: PhoeCord starts the Phoenix you switch to in Disco
 - `phoecord sigs`/`check`'s GPUI builders (task 2.4.32), and the layouts, switch row and element table names read from them, are found again on Canary 2.0.101441: its Developer page no longer builds the Developer Mode row in place, so the builders are read off another switch row that still is (Start Discord minimized); the MSVC `memcpy` between the setters, an inlined `alloc_or_oom` and a description setter that drops the old value through a helper are all recognized.
 - `phoecord sigs`/`check`'s img builders (task 2.4.32) are found again on Canary 2.0.101441: the `Img` style box is voted for once per caller, so one caller writing several times through another boxed field no longer outvotes it.
 - `phoecord sigs`/`check`'s native modal and `overlay_render` (task 2.4.32) are found again on Canary 2.0.101441, which inlines `Vec::push` into the modal's footer setter and the backdrop's mouse-down listener and moves the listener's wrapper one slot up its vtable.
+- `phoecord sigs`/`check`'s message context menu (task 2.4.32) reads the message on Canary 2.0.101441, where it is passed to its clone as the second argument, and finds `with_icon` there; where the builder inlines `Vec<MenuItem>::push` (that Canary), the miss now says so: the menu hook has no append helper to detour there.
 
 ## [0.10.1] - 2026-12-10
 
