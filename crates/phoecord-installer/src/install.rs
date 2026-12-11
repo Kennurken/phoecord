@@ -8,7 +8,7 @@ use crate::Channel;
 use crate::autostart::install_autostart;
 use crate::ca::ensure_ca;
 use crate::log::{Entry, InstallLog};
-use crate::shortcut::{Outcome, install_shortcut};
+use crate::shortcut::{Outcome, Target, install_target_shortcut};
 use crate::system::{Env, System};
 use anyhow::Result;
 use std::path::PathBuf;
@@ -72,6 +72,21 @@ pub fn install_with_progress(
     channel: Option<Channel>,
     on: &mut dyn FnMut(Phase, PhaseState),
 ) -> Result<InstallReport> {
+    let target = channel.map(|channel| Target {
+        channel,
+        root: None,
+    });
+    install_target_with_progress(env, sys, target.as_ref(), on)
+}
+
+/// [`install_with_progress`] for one exact install: a [`Target`] with a folder gets the shortcut
+/// that starts that folder, not the one of the channel's first install.
+pub fn install_target_with_progress(
+    env: &Env,
+    sys: &dyn System,
+    target: Option<&Target>,
+    on: &mut dyn FnMut(Phase, PhaseState),
+) -> Result<InstallReport> {
     fn step<T>(
         on: &mut dyn FnMut(Phase, PhaseState),
         phase: Phase,
@@ -93,9 +108,11 @@ pub fn install_with_progress(
     let before = log.read()?.len();
     let ca_pem = step(on, Phase::Certificate, || ensure_ca(env, sys, &log))?;
     step(on, Phase::Autostart, || install_autostart(env, sys, &log))?;
-    let shortcut = match channel {
-        Some(c) => {
-            let o = step(on, Phase::Shortcut, || install_shortcut(env, sys, &log, c))?;
+    let shortcut = match target {
+        Some(t) => {
+            let o = step(on, Phase::Shortcut, || {
+                install_target_shortcut(env, sys, &log, t)
+            })?;
             if matches!(o, Outcome::Unsupported(_)) {
                 on(Phase::Shortcut, PhaseState::Skipped);
             }
