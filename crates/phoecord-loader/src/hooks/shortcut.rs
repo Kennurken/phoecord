@@ -235,7 +235,7 @@ mod win {
                     // The restart ends the process: never on the UI thread's hook.
                     let _ = std::thread::Builder::new()
                         .name("phoecord-restart-key".into())
-                        .spawn(move || restart());
+                        .spawn(restart);
                 }
             } else if msg.message == WM_KEYDOWN {
                 let arrow = match msg.wParam as u16 {
