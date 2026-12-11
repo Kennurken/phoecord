@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn the_group_model_fills_the_mutual_groups_under_a_counted_heading() {
+    fn the_group_model_fills_the_mutual_groups_but_draws_no_section() {
         use phoecord_plugin_runtime::Chain;
         use phoecord_plugins::mutual_group_dms::MutualGroupDms;
         let models = Models::default();
@@ -938,12 +938,10 @@ mod tests {
                 },
             ]
         );
-        let out = sections(&facts, &keys, &|_| true);
-        assert_eq!(out[0].title, "phoenix-profile-groups count=2");
-        assert_eq!(out[0].rows.len(), 2);
-        models.fill(&mut facts, 9);
-        assert!(facts.mutual_groups.is_empty(), "nothing shared: no section");
+        // The popout draws no section for them: Phoenix's own profile has a Mutual Groups tab.
         assert!(sections(&facts, &keys, &|_| true).is_empty());
+        models.fill(&mut facts, 9);
+        assert!(facts.mutual_groups.is_empty(), "nothing shared");
     }
 
     #[test]
@@ -1038,11 +1036,6 @@ mod tests {
                     "phoenix-profile-platform-mobile",
                     Some("phoenix-profile-status-dnd"),
                     None
-                )],
-                vec![row(
-                    "Raid night",
-                    Some("phoenix-profile-group-members count=3"),
-                    Some(Action::OpenChannel(9))
                 )],
                 vec![row("nice", Some("ann"), None)],
                 vec![row(
