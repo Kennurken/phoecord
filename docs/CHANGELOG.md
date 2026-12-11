@@ -25,6 +25,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - OnePingPerDM: the second and later messages of an unread DM no longer show Discord's "silent message" bell. The quiet flag is still set for the notification, then the client gets a `MESSAGE_UPDATE` of that message with the flags Discord sent.
 - Right-clicking a message no longer shows PhoeCord's entries for a moment and then takes some away: "Download voice message", MessageLogger's history entries and "Voice Tools" are decided on the first frame. The proxy now pushes the data (which messages are voice, which MessageLogger kept, which channels are text) to the loader ahead of time, and an entry it cannot decide yet is left out instead of drawn and removed. Tested on stand-ins; the live check is in the PR.
 
+### Fixed
+
+- A sent message stayed grey longer than in plain Phoenix: the proxy now keeps one warm connection to Discord shared by every client connection (a new client connection no longer pays a TCP and TLS handshake on its first send), a plugin's REST and fetch calls reuse kept connections, and `phoecord.log` gets a timing line per REST call and per gateway dispatch (`debug`; `info` when PhoeCord's own share is 50 ms or more), plus a line for any plugin holding the chain 5 ms or more.
+
 ### Removed
 
 - MutualGroupDMs: its "N Mutual Groups" section in the profile popout is gone. Phoenix's own full profile already has a "Mutual Groups" tab with the same list.
