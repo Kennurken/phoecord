@@ -959,12 +959,18 @@ pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "bann
 /// are its small callers: each takes the banner out of its cell, calls the render and turns the
 /// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
 /// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner.
+///
+/// The render used to be each closure's first call; on Canary 2.0.101405 a cache-slot helper
+/// (`RefCell`'s take, or GPUI's own cached-element check) is called first instead, pushing the
+/// render to second place. `ix.call_sites` already restricts the closures to functions that call
+/// the render at all, so past the size filter nothing else needs picking the render's call out by
+/// its position.
 pub fn banner_renders(ix: &Index<'_>) -> Found<Vec<usize>> {
     let render = ix.source(BANNER_SOURCE).one("profile banner render")?;
     let mut closures: Vec<usize> = ix
         .funcs(ix.call_sites(render.start))
         .iter()
-        .filter(|func| func.size() < SMALL && func.calls().first() == Some(&render.start))
+        .filter(|func| func.size() < SMALL)
         .map(|func| func.start)
         .collect();
     closures.sort_unstable();
