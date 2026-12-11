@@ -112,10 +112,7 @@ pub fn text_fields(ix: &Index<'_>) -> Found<TextFields> {
         .collect::<Vec<Func<'_>>>();
     rich.sort_unstable_by_key(|func| func.start);
     rich.dedup_by_key(|func| func.start);
-    let text_get = pick_text_get(ix, &rich)?;
-    let (app_entities, entity_map_get) =
-        entity_map_call(ix, text_get).ok_or("App entity map offset not found in text_get")?;
-    let set_value = pick_set_value(ix, &rich, text_get, entity_map_get)?;
+    let (text_get, app_entities, entity_map_get, set_value) = pick_text_get(ix, &rich)?;
     let set_value_arg = value_arg(ix, &ix.func(set_value.func)?).ok_or_else(|| {
         format!(
             "FieldState::set_value {:#x} takes neither (field, &String, window, cx) nor (field, \
@@ -505,8 +502,21 @@ fn weak_offset(ix: &Index<'_>, entity_downgrade: usize) -> Option<usize> {
 }
 
 /// The member of `rich` that at least three, and twice as many as the
-/// runner-up, other members call, among those opening like `text_get`.
-fn pick_text_get(ix: &Index<'_>, rich: &[Func<'_>]) -> Found<usize> {
+/// runner-up, other members call, among those opening like `text_get`, with
+/// its `(entities, EntityMap::get)` and the `set_value` calling it.
+///
+/// Canary 2.0.101441 inlines `text_get` into copies that read a `FieldState`
+/// held inside another view (its id at `+0x308`, not `+0xb0`), and other
+/// members call those too, so no member is called twice as often as the next.
+/// Then the one candidate `set_value` calls right after `SharedString::from`
+/// wins.
+fn pick_text_get(ix: &Index<'_>, rich: &[Func<'_>]) -> Found<(usize, usize, usize, SetValue)> {
+    let complete = |text_get: usize| -> Found<(usize, usize, usize, SetValue)> {
+        let (app_entities, entity_map_get) =
+            entity_map_call(ix, text_get).ok_or("App entity map offset not found in text_get")?;
+        let set_value = pick_set_value(ix, rich, text_get, entity_map_get)?;
+        Ok((text_get, app_entities, entity_map_get, set_value))
+    };
     let members = rich
         .iter()
         .map(|func| func.start)
@@ -527,8 +537,24 @@ fn pick_text_get(ix: &Index<'_>, rich: &[Func<'_>]) -> Found<usize> {
     let ranked = caller_counts
         .into_iter()
         .filter(|&(_, count)| count >= 3)
-        .map(|(func, count)| (count, func));
-    clear_winner("FieldState text_get", ranked, 2)
+        .map(|(func, count)| (count, func))
+        .collect::<Vec<_>>();
+    match clear_winner("FieldState text_get", ranked.iter().copied(), 2) {
+        Ok(text_get) => complete(text_get),
+        Err(ambiguous) => {
+            let called = ranked
+                .iter()
+                .filter_map(|&(_, func)| complete(func).ok())
+                .collect::<Vec<_>>();
+            match called[..] {
+                [found] => Ok(found),
+                _ => Err(format!(
+                    "{ambiguous}, and set_value calls {} of them",
+                    called.len()
+                )),
+            }
+        }
+    }
 }
 
 /// `(entities, EntityMap::get)` when `func` opens like `text_get(out, field,
