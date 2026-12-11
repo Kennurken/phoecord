@@ -16,6 +16,11 @@ pub struct Account {
     pub group_names: HashMap<u64, String>,
     pub user_names: HashMap<u64, String>,
     self_actions: HashMap<String, Instant>,
+    /// The servers the client's last `IDENTIFY` held in its cache (before `full_ready` emptied
+    /// them): the ones `READY` is expected to carry.
+    pub cached_guilds: Vec<u64>,
+    /// The servers a `READY` or a `GUILD_CREATE` carried this session.
+    pub seen_guilds: HashSet<u64>,
 }
 
 fn display_name(u: &Val) -> Option<String> {
@@ -44,6 +49,7 @@ impl Account {
 
     fn guild(&mut self, g: &Val) {
         let Some(id) = g.id_at(&["id"]) else { return };
+        self.seen_guilds.insert(id);
         if let Some(name) = g
             .str_at(&["name"])
             .or_else(|| g.str_at(&["properties", "name"]))
@@ -102,6 +108,7 @@ impl Account {
     pub fn track(&mut self, t: &str, d: &Val) {
         match t {
             "READY" => {
+                self.seen_guilds.clear();
                 if let Some(u) = d.get("user") {
                     self.user_id = u.id_at(&["id"]);
                     self.premium_type = u.at(&["premium_type"]).and_then(Val::as_i64).unwrap_or(0);

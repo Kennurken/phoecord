@@ -359,6 +359,7 @@ impl Engine {
                 } else {
                     tracing::debug!("READY: {total} guilds, all full");
                 }
+                self.log_ready_servers(d);
             }
         }
         let mut host = ProxyHost::new(&self.shared, &cfg);
@@ -380,6 +381,51 @@ impl Engine {
         }
     }
 
+    /// Says in the log which servers the client's cache held and which `READY` carried, so a
+    /// server the gateway left out shows by id (the plugins' models never see it).
+    fn log_ready_servers(&self, d: &Val) {
+        let (ready, unavailable) = full_ready::ready_guilds(d);
+        let missing = self.missing_guilds();
+        let ids = |v: &[u64]| {
+            v.iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let cached = self.shared.account.lock().unwrap().cached_guilds.len();
+        tracing::info!(
+            "READY: {} server(s) [{}], {} unavailable [{}]; the client's IDENTIFY held {cached}; \
+             held but not in READY: [{}]",
+            ready.len(),
+            ids(&ready),
+            unavailable.len(),
+            ids(&unavailable),
+            ids(&missing)
+        );
+    }
+
+    /// The servers the client's cache held that neither `READY` nor a `GUILD_CREATE` carried (yet).
+    pub fn missing_guilds(&self) -> Vec<u64> {
+        let account = self.shared.account.lock().unwrap();
+        account
+            .cached_guilds
+            .iter()
+            .copied()
+            .filter(|g| !account.seen_guilds.contains(g))
+            .collect()
+    }
+
+    /// Lets the plugins learn from a server payload that did not come over the gateway (a server
+    /// fetched over REST): it runs through the chain like a dispatch from Discord, and whatever
+    /// the chain answers is dropped, since the client already has the server (or never will).
+    pub fn learn(&self, name: &str, d: Val) {
+        let mut payload = Val::map();
+        payload.set("op", Val::Int(0));
+        payload.set("t", Val::Str(name.to_string()));
+        payload.set("d", d);
+        let _ = self.on_dispatch(payload);
+    }
+
     /// A client → server payload.
     pub fn on_send(&self, payload: &mut Val) -> SendResult {
         let cfg = self.cfg();
@@ -397,6 +443,12 @@ impl Engine {
                 op,
                 payload: payload.clone(),
             });
+        // The servers the client holds in its cache, before `full_ready` empties them: `READY` is
+        // expected to carry each of them.
+        let cached = full_ready::cached_guilds(payload);
+        if !cached.is_empty() {
+            self.shared.account.lock().unwrap().cached_guilds = cached;
+        }
         // Before the plugins, so they see the IDENTIFY that is actually sent.
         let full = cfg.phoenix.full_ready && {
             let dropped = full_ready::ask_full_ready(payload);
