@@ -1,16 +1,33 @@
-//! PinDMs: pinned DMs at the top of the DM list (Vencord: PinDMs).
+//! PinDMs: pinned DMs at the top of the DM list, in categories (Vencord: PinDMs).
 //!
-//! Adapted from Vencord `src/plugins/pinDms/index.tsx` (GPL-3.0-or-later, Copyright (c) 2022
-//! Vendicated and contributors; authors Ven, Aria). Vencord keeps a list of pinned DM channels,
-//! adds "Pin DM" / "Unpin DM" to a DM's context menu and draws the pinned ones in their own
-//! section above the other DMs.
+//! Adapted from Vencord `src/plugins/pinDms/index.tsx`, `data.ts`, `contextMenus.tsx` and
+//! `components/CreateCategoryModal.tsx` (GPL-3.0-or-later, Copyright (c) 2022-2024 Vendicated
+//! and contributors; authors Ven, Aria). Vencord groups pinned DM channels into categories the
+//! user makes (name, colour, collapsed or not; [`categories`]), offers "Pin DMs" in a DM's
+//! context menu ("Add Category", one line per category, or "Unpin DM") and draws each category as
+//! a section above the other DMs, its header collapsing it on a click and its menu editing,
+//! moving and deleting it.
 //!
-//! Here the plugin keeps the pinned channels in [`shared_pins`] (and in its key/value store, so
-//! they survive a restart; Vencord's older `pinnedDMs` setting, a list of ids, seeds it when the
-//! store has none). Its "Pin DM" and "Unpin DM" entries are in Phoenix's user menu and act on the
-//! DM the menu was opened in (a menu opened on a server does nothing). The loader (task 2.3.19)
-//! moves the pinned DMs to the top of the list in pin order ([`order`]) and puts a pin after
-//! their name. Not ported: Vencord's own section header, categories and collapsing.
+//! Here the plugin keeps the categories in [`shared_pins`] (and in its key/value store under
+//! [`KV_CATEGORIES`], so they survive a restart). The flat list of before ([`KV_PINNED`], and
+//! Vencord's older `pinnedDMs` setting) becomes one category "Pinned" the first time
+//! ([`categories::migrate`]); the flat list is still written beside the categories, so an older
+//! PhoeCord keeps the pins.
+//!
+//! **The menu.** Phoenix's context menu has no submenu PhoeCord can build yet (Phase 2's 2.4.33),
+//! so Vencord's "Pin DMs" submenu is flat in the DM's user menu ([`menu_lines`], the one place
+//! that decides it): "Pin DMs › New category", then "Pin DMs › <name>" for the first
+//! [`MENU_CATEGORIES`] categories; on a pinned DM "Pin DMs › Unpin DM" and "Pin DMs › Edit
+//! category". A menu opened on a server shows none. "New category" pins the DM into a new
+//! category "Pin Category N" at once and opens Vencord's dialog as a modal (name, colour; Save,
+//! Move up, Move down, Delete); where the host has no modals the category keeps its default name.
+//!
+//! **The list.** The loader (task 2.3.19) moves the pinned DMs to the top of the DM list, category
+//! by category ([`order`]), and draws each category's header above its first listed DM (the
+//! name in its colour, an edit mark and a chevron; a click on the header collapses or opens it,
+//! one on the mark opens the dialog) and leaves the DMs of a collapsed category out
+//! ([`Pins::row`]). Those clicks come back as the menu entries [`MENU_COLLAPSE`],
+//! [`MENU_EXPAND`] and the edit entry, which the menu never shows.
 //!
 //! **A pinned DM the client does not list (P.5).** A DM that was closed is not in `READY`, and
 //! an id the list hook adds for it draws an empty row, since the client holds no such channel
@@ -25,16 +42,31 @@
 pub mod categories;
 
 use crate::state::dispatch_data;
+use categories::Category;
 use phoecord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
+    ButtonTone, CloseReason, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal,
+    ModalButton, ModalItem, Plugin, UiEvent, Val, Verdict,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 pub const PLUGIN_ID: &str = "pin_dms";
-const MENU_PIN: &str = "pin_dm";
+/// "Pin DMs › New category".
+const MENU_NEW: &str = "pin_dm_new";
+/// "Pin DMs › <name>": this prefix and the category's index.
+const MENU_TO: &str = "pin_dm_to_";
 const MENU_UNPIN: &str = "unpin_dm";
-/// The key/value store's key of the pinned channels, a list of ids as strings.
+const MENU_EDIT: &str = "edit_category";
+/// A click on a category's header in the DM list: collapse it. Never shown in a menu.
+pub const MENU_COLLAPSE: &str = "collapse_category";
+/// A click on a collapsed category's header: open it. Never shown in a menu.
+pub const MENU_EXPAND: &str = "expand_category";
+/// How many categories the DM menu offers a line of ("Pin DMs › <name>").
+pub const MENU_CATEGORIES: usize = 5;
+/// The key/value store's key of the categories ([`categories::categories_value`]).
+pub const KV_CATEGORIES: &str = "categories";
+/// The store's key of the pinned channels as one list of ids (strings): before the categories,
+/// and still written beside them.
 pub const KV_PINNED: &str = "pinned";
 /// The store's key of each user's one-to-one DM, a list of `"user:channel"`: the loader's menu
 /// reads it to tell "Pin DM" from "Unpin DM".
@@ -55,19 +87,110 @@ const USER_FIELDS: &[&str] = &[
 ];
 /// Vencord's older setting: the pinned channel ids, comma separated.
 pub const SETTING_PINNED: &str = "pinnedDMs";
+/// Whether the loader draws the categories' headers and collapses them (read at start).
+pub const SETTING_HEADERS: &str = "categoryHeaders";
 /// The most channels pinned.
-const MAX_PINNED: usize = 100;
+const MAX_PINNED: usize = categories::MAX_PINNED;
 /// The most one-to-one DMs remembered.
 const MAX_DMS: usize = 5000;
+/// The category dialog.
+const DIALOG: &str = "category";
+const FIELD_NAME: &str = "name";
+const FIELD_COLOR: &str = "color";
+const SAVE: &str = "save";
+const UP: &str = "up";
+const DOWN: &str = "down";
+const DELETE: &str = "delete";
+const CANCEL: &str = "cancel";
+
+/// One line PinDMs adds to a DM's menu, or a click on a header that comes back as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// "Pin DMs › New category" (Vencord's "Add Category").
+    New,
+    /// "Pin DMs › <name>": into the category at this index.
+    To(usize),
+    /// "Pin DMs › Unpin DM".
+    Unpin,
+    /// "Pin DMs › Edit category": the dialog of the DM's category (Vencord's header menu).
+    Edit,
+    /// A header click: collapse the category of the channel.
+    Collapse,
+    /// A header click: open it again.
+    Expand,
+}
+
+impl Line {
+    /// The menu entry's id.
+    pub fn entry(self) -> String {
+        match self {
+            Line::New => MENU_NEW.into(),
+            Line::To(i) => format!("{MENU_TO}{i}"),
+            Line::Unpin => MENU_UNPIN.into(),
+            Line::Edit => MENU_EDIT.into(),
+            Line::Collapse => MENU_COLLAPSE.into(),
+            Line::Expand => MENU_EXPAND.into(),
+        }
+    }
+
+    /// The line of a menu entry's id.
+    pub fn of(entry: &str) -> Option<Line> {
+        Some(match entry {
+            MENU_NEW => Line::New,
+            MENU_UNPIN => Line::Unpin,
+            MENU_EDIT => Line::Edit,
+            MENU_COLLAPSE => Line::Collapse,
+            MENU_EXPAND => Line::Expand,
+            _ => {
+                let i: usize = entry.strip_prefix(MENU_TO)?.parse().ok()?;
+                (i < MENU_CATEGORIES).then_some(Line::To(i))?
+            }
+        })
+    }
+}
+
+/// The lines of a DM's menu, in order: Vencord's "Pin DMs" submenu, flat. On a DM not pinned
+/// (or not known: the click looks it up), "New category" and one line per category, the first
+/// [`MENU_CATEGORIES`] (the rest are reached by moving them up in the dialog); on a pinned one
+/// "Unpin DM" and "Edit category". When Phoenix's menu gets submenus (2.4.33), these become the
+/// submenu's items.
+pub fn menu_lines(cats: &[Category], channel: Option<u64>) -> Vec<Line> {
+    if channel.is_some_and(|c| categories::is_pinned(cats, c)) {
+        return vec![Line::Unpin, Line::Edit];
+    }
+    let mut lines = vec![Line::New];
+    lines.extend((0..cats.len().min(MENU_CATEGORIES)).map(Line::To));
+    lines
+}
+
+/// How a DM's row is drawn ([`Pins::row`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Its category's index.
+    pub index: usize,
+    /// The category's header goes above this row: the first of its listed DMs.
+    pub header: Option<Header>,
+    /// The category is collapsed: the row is left out (its header still shows).
+    pub hidden: bool,
+}
+
+/// A category's header in the DM list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub name: String,
+    /// `0xRRGGBB`.
+    pub color: u32,
+    pub collapsed: bool,
+}
 
 #[derive(Default)]
 struct State {
     loaded: bool,
-    ids: Vec<u64>,
+    cats: Vec<Category>,
     version: u64,
 }
 
-/// The pinned DM channels, in pin order.
+/// The pinned DM channels, in their categories.
 #[derive(Default)]
 pub struct Pins {
     state: Mutex<State>,
@@ -75,6 +198,9 @@ pub struct Pins {
     /// user menu gives the user but no channel. In the loader the read-only engine fills it, so
     /// the menu hook can tell which entry to show.
     dms: Mutex<HashMap<u64, u64>>,
+    /// The pinned channels the DM list holds, as the list hook last saw it (`None`: not seen,
+    /// every pin counts as listed).
+    listed: Mutex<Option<HashSet<u64>>>,
 }
 
 impl Pins {
@@ -82,9 +208,14 @@ impl Pins {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The pinned channels, first pinned first.
+    /// The pinned channels, category by category, each in pin order.
     pub fn pinned(&self) -> Vec<u64> {
-        self.lock().ids.clone()
+        categories::flatten(&self.lock().cats)
+    }
+
+    /// The categories, in order.
+    pub fn categories(&self) -> Vec<Category> {
+        self.lock().cats.clone()
     }
 
     fn dms(&self) -> MutexGuard<'_, HashMap<u64, u64>> {
@@ -118,19 +249,34 @@ impl Pins {
         )
     }
 
-    /// The pins after a click of `entry` on `channel`.
-    fn after_click(&self, entry: &str, channel: u64) -> Vec<u64> {
-        let mut ids = self.pinned();
-        if entry != MENU_PIN {
-            ids.retain(|&id| id != channel);
-        } else if !ids.contains(&channel) && ids.len() < MAX_PINNED {
-            ids.push(channel);
+    /// Changes the categories with `change`, which says whether it changed them. Whether it did.
+    pub fn update(&self, change: impl FnOnce(&mut Vec<Category>) -> bool) -> bool {
+        let mut state = self.lock();
+        state.loaded = true;
+        let changed = change(&mut state.cats);
+        if changed {
+            state.version += 1;
         }
-        ids
+        changed
     }
 
-    /// A click in the user menu, applied in the loader at once so the list can be drawn again
-    /// before the plugin (in the proxy) has written the store. Whether the pins changed.
+    /// Applies `line` to `channel` where that needs nothing but the categories: pin into a
+    /// category, unpin, collapse, open. "New category" and "Edit category" are the plugin's
+    /// ([`PinDms`]): the one names the category in the user's language, the other opens a dialog.
+    fn apply(&self, line: Line, channel: u64) -> bool {
+        self.update(|cats| match line {
+            Line::To(i) => categories::pin_to(cats, i, channel),
+            Line::Unpin => categories::unpin(cats, channel),
+            Line::Collapse => categories::set_collapsed(cats, channel, true),
+            Line::Expand => categories::set_collapsed(cats, channel, false),
+            Line::New | Line::Edit => false,
+        })
+    }
+
+    /// A click in the user menu or on a header, applied in the loader at once so the list can be
+    /// drawn again before the plugin (in the proxy) has written the store. Every change here is
+    /// idempotent: in an in-process launch the plugin shares this model and applies the same
+    /// click again. Whether the pins changed.
     pub fn click_now(
         &self,
         entry: &str,
@@ -138,16 +284,13 @@ impl Pins {
         guild: Option<u64>,
         channel: Option<u64>,
     ) -> bool {
+        let Some(line) = Line::of(entry) else {
+            return false;
+        };
         let Some(channel) = channel.or_else(|| self.dm_of(user)) else {
             return false;
         };
-        if guild.is_some() || (entry != MENU_PIN && entry != MENU_UNPIN) {
-            return false;
-        }
-        let before = self.version();
-        let ids = self.after_click(entry, channel);
-        self.set(ids);
-        self.version() != before
+        guild.is_none() && self.apply(line, channel)
     }
 
     /// The one-to-one DM with `user`, if one was seen.
@@ -161,24 +304,40 @@ impl Pins {
         (channel, channel.is_some_and(|c| self.is_pinned(c)))
     }
 
-    /// Whether the user menu shows `entry` of this plugin: only outside a server, and "Pin DM"
-    /// or "Unpin DM" by whether the DM is pinned. A DM not known yet reads as not pinned; the
-    /// click then looks it up.
+    /// Whether the user menu shows `entry` of this plugin: only outside a server, and the lines
+    /// [`menu_lines`] gives for the DM. A DM not known yet reads as not pinned; the click then
+    /// looks it up.
     pub fn shows(&self, entry: &str, user: u64, guild: Option<u64>, channel: Option<u64>) -> bool {
-        guild.is_none() && (entry == MENU_UNPIN) == self.menu_state(user, channel).1
+        let Some(line) = Line::of(entry) else {
+            return false;
+        };
+        let channel = channel.or_else(|| self.dm_of(user));
+        guild.is_none() && menu_lines(&self.lock().cats, channel).contains(&line)
     }
 
-    /// Takes the store's pins again: the loader's list hooks run in the client's process and the
-    /// menu click in the proxy's, so the loader re-reads the store the click wrote. A store that
-    /// has no pins (or did not parse while it was written) changes nothing.
-    pub fn refresh(&self, kv: Option<Val>) {
-        if let Some(kv) = kv {
-            self.set(ids_of(&kv));
+    /// The label entry `entry` shows, made from its translated label `base`: "Pin DMs ›" and
+    /// the category's name for a category's line; `None` for the others, which show `base`.
+    pub fn menu_label(&self, entry: &str, base: &str) -> Option<String> {
+        let Some(Line::To(i)) = Line::of(entry) else {
+            return None;
+        };
+        let state = self.lock();
+        let name = &state.cats.get(i)?.name;
+        Some(format!("{} {name}", base.trim_end()))
+    }
+
+    /// Takes the store's categories again ([`KV_CATEGORIES`], else the flat [`KV_PINNED`] as one
+    /// category): the loader's list hooks run in the client's process and the menu click in the
+    /// proxy's, so the loader re-reads the store the click wrote. A store with neither (or that
+    /// did not parse while it was written) changes nothing.
+    pub fn refresh(&self, categories: Option<Val>, pinned: Option<Val>) {
+        if let Some(cats) = saved_categories(categories, pinned, None) {
+            self.set(cats);
         }
     }
 
     pub fn is_pinned(&self, channel: u64) -> bool {
-        self.lock().ids.contains(&channel)
+        categories::is_pinned(&self.lock().cats, channel)
     }
 
     /// Changes each time the pins do: a reader keeps what it built for one version.
@@ -186,27 +345,93 @@ impl Pins {
         self.lock().version
     }
 
-    /// Takes the saved pins, the store's `pinned` (else Vencord's `pinnedDMs` setting), unless
-    /// they were read already. The plugin reads them on its first event; the loader (2.3.19)
-    /// also does when it puts its list hook in, since in an in-process launch `READY` goes past
-    /// before the plugin sees any event. Returns whether it took them.
-    pub fn load_saved(&self, kv: Option<Val>, setting: Option<Val>) -> bool {
+    /// Takes the saved categories (the store's [`KV_CATEGORIES`], else its flat `pinned`, else
+    /// Vencord's `pinnedDMs` setting, the flat ones as one category), unless they were read
+    /// already. The plugin reads them on its first event; the loader (2.3.19) also does when it
+    /// puts its list hook in, since in an in-process launch `READY` goes past before the plugin
+    /// sees any event. Returns whether it took them.
+    pub fn load_saved(
+        &self,
+        categories: Option<Val>,
+        pinned: Option<Val>,
+        setting: Option<Val>,
+    ) -> bool {
         if self.lock().loaded {
             return false;
         }
-        let ids = kv.or(setting).map(|v| ids_of(&v)).unwrap_or_default();
-        self.set(ids);
+        self.set(saved_categories(categories, pinned, setting).unwrap_or_default());
         true
     }
 
-    fn set(&self, ids: Vec<u64>) {
+    fn set(&self, cats: Vec<Category>) {
         let mut state = self.lock();
         state.loaded = true;
-        if state.ids != ids {
-            state.ids = ids;
+        if state.cats != cats {
+            state.cats = cats;
             state.version += 1;
         }
     }
+
+    /// The DM list's ids as the list hook was given them: which pinned DMs it holds, so a
+    /// category's header goes above the first of them.
+    pub fn note_listed(&self, ids: &[u64]) {
+        let pinned: HashSet<u64> = self.pinned().into_iter().collect();
+        let listed = ids
+            .iter()
+            .copied()
+            .filter(|id| pinned.contains(id))
+            .collect();
+        *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = Some(listed);
+    }
+
+    /// How the DM row of `channel` is drawn: `None` when it is not pinned. The header goes above
+    /// the first DM of the category the list holds; a collapsed category's DMs are hidden.
+    pub fn row(&self, channel: u64) -> Option<Row> {
+        let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.lock();
+        let index = categories::category_of(&state.cats, channel)?;
+        let cat = &state.cats[index];
+        let first = cat
+            .channels
+            .iter()
+            .find(|c| listed.as_ref().is_none_or(|l| l.contains(c)));
+        let header = (first == Some(&channel)).then(|| Header {
+            name: cat.name.clone(),
+            color: cat.color,
+            collapsed: cat.collapsed,
+        });
+        Some(Row {
+            index,
+            header,
+            hidden: cat.collapsed,
+        })
+    }
+
+    /// The first listed DM of the category at `index`: what a click on its header names, since
+    /// the click goes as a user-menu click of a channel.
+    pub fn header_channel(&self, index: usize) -> Option<u64> {
+        let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.lock();
+        let cat = state.cats.get(index)?;
+        cat.channels
+            .iter()
+            .copied()
+            .find(|c| listed.as_ref().is_none_or(|l| l.contains(c)))
+    }
+}
+
+/// The categories the store and the setting hold: [`KV_CATEGORIES`] when it is a list, else the
+/// flat pins (the store's, else the setting's) as one category; `None` when there is neither.
+fn saved_categories(
+    categories: Option<Val>,
+    pinned: Option<Val>,
+    setting: Option<Val>,
+) -> Option<Vec<Category>> {
+    if let Some(cats) = categories.as_ref().and_then(categories::categories_of) {
+        return Some(cats);
+    }
+    let flat = pinned.or(setting)?;
+    Some(categories::migrate(ids_of(&flat)))
 }
 
 /// The pins of the built-in plugin, which the loader's list hook reads.
@@ -309,6 +534,16 @@ fn saved_of(v: &Val) -> HashMap<u64, Val> {
     }
 }
 
+/// The category dialog being shown: which category, and what was typed into it.
+#[derive(Clone, Debug, Default)]
+struct Dialog {
+    id: String,
+    /// Opened by "New category" (titled so; the category exists already).
+    new: bool,
+    name: Option<String>,
+    color: Option<String>,
+}
+
 pub struct PinDms {
     manifest: Manifest,
     pins: Arc<Pins>,
@@ -316,6 +551,11 @@ pub struct PinDms {
     recipients: Mutex<HashMap<u64, Val>>,
     /// The pinned DMs' recipients, as the store keeps them; `None` until read.
     saved: Mutex<Option<HashMap<u64, Val>>>,
+    /// The category dialog that is open.
+    dialog: Mutex<Option<Dialog>>,
+    /// Whether the store was checked for categories (and the flat pins of before written as
+    /// one, when it had none).
+    migrated: Mutex<bool>,
 }
 
 impl PinDms {
@@ -329,23 +569,29 @@ impl PinDms {
             PLUGIN_ID,
             "PinDMs",
             env!("CARGO_PKG_VERSION"),
-            "Pin DMs to the top of the DM list",
+            "Pin DMs to the top of the DM list, in categories",
         );
         m.authors = vec!["Ven".into(), "Aria".into()];
         m.vencord = Some("PinDMs".into());
-        m.menu = vec![
-            MenuEntry::new(MENU_PIN, "menu-pin-dm")
-                .with_icon("Pin")
-                .in_menu(MenuKind::User),
-            MenuEntry::new(MENU_UNPIN, "menu-unpin-dm")
-                .with_icon("PinUprightSlash")
-                .in_menu(MenuKind::User),
-        ];
+        let user =
+            |line: Line, label: &str| MenuEntry::new(line.entry(), label).in_menu(MenuKind::User);
+        m.menu = vec![user(Line::New, "menu-pin-dm-new").with_icon("Pin")];
+        m.menu.extend(
+            (0..MENU_CATEGORIES).map(|i| user(Line::To(i), "menu-pin-dm-to").with_icon("Pin")),
+        );
+        m.menu.extend([
+            user(Line::Unpin, "menu-unpin-dm").with_icon("PinUprightSlash"),
+            user(Line::Edit, "menu-edit-category").with_icon("Wrench"),
+            user(Line::Collapse, "menu-collapse-category").with_icon("EyeSlash"),
+            user(Line::Expand, "menu-expand-category").with_icon("Eye"),
+        ]);
         PinDms {
             manifest: m,
             pins,
             recipients: Mutex::new(HashMap::new()),
             saved: Mutex::new(None),
+            dialog: Mutex::new(None),
+            migrated: Mutex::new(false),
         }
     }
 
@@ -436,19 +682,223 @@ impl PinDms {
         found
     }
 
-    /// Reads the pins from the store (or Vencord's setting) once.
-    fn load(&self, host: &dyn Host) {
-        if self.pins.lock().loaded {
-            return;
+    /// Reads the categories from the store (or the flat pins of before) once, and writes the
+    /// flat pins as a category when the store had none.
+    fn load(&self, host: &mut dyn Host) {
+        let stored = host.kv_get(KV_CATEGORIES);
+        if !self.pins.lock().loaded {
+            self.pins.load_saved(
+                stored.clone(),
+                host.kv_get(KV_PINNED),
+                host.setting(SETTING_PINNED),
+            );
         }
-        self.pins
-            .load_saved(host.kv_get(KV_PINNED), host.setting(SETTING_PINNED));
+        let mut migrated = self.migrated.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*migrated {
+            *migrated = true;
+            let cats = self.pins.categories();
+            if stored.is_none() && !cats.is_empty() {
+                host.log(&format!(
+                    "pin_dms: {} pin(s) of before moved into the category {:?}",
+                    categories::flatten(&cats).len(),
+                    categories::MIGRATED_NAME
+                ));
+                drop(migrated);
+                self.save(host);
+            }
+        }
     }
 
-    fn save(&self, host: &mut dyn Host, ids: Vec<u64>) {
-        let list = ids.iter().map(|id| Val::Str(id.to_string())).collect();
-        host.kv_set(KV_PINNED, Val::List(list));
-        self.pins.set(ids);
+    /// Writes the categories, and the flat list beside them for an older PhoeCord.
+    fn save(&self, host: &mut dyn Host) {
+        let cats = self.pins.categories();
+        host.kv_set(KV_CATEGORIES, categories::categories_value(&cats));
+        let flat = categories::flatten(&cats)
+            .iter()
+            .map(|id| Val::Str(id.to_string()))
+            .collect();
+        host.kv_set(KV_PINNED, Val::List(flat));
+        self.keep_saved(host);
+    }
+
+    fn dialog(&self) -> MutexGuard<'_, Option<Dialog>> {
+        self.dialog.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens (or draws again) the dialog of the category `id`, Vencord's category modal: its
+    /// name and colour, the two fields, Save, Move up and down where it can move, Delete.
+    fn open_dialog(&self, host: &mut dyn Host, dialog: Dialog) {
+        let cats = self.pins.categories();
+        let Some(index) = cats.iter().position(|c| c.id == dialog.id) else {
+            *self.dialog() = None;
+            return;
+        };
+        let cat = &cats[index];
+        let title = if dialog.new {
+            "pin-dms-new-category"
+        } else {
+            "pin-dms-edit-category"
+        };
+        let color = categories::color_text(cat.color);
+        let swatches = categories::SWATCHES[..10]
+            .iter()
+            .map(|&c| categories::color_text(c))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut modal = Modal::new(DIALOG, host.t(title, &[]))
+            .text(host.t(
+                "pin-dms-dialog-now",
+                &[("name", &cat.name), ("color", &color)],
+            ))
+            .field(FIELD_NAME, host.t("pin-dms-field-name", &[]))
+            .field(FIELD_COLOR, host.t("pin-dms-field-color", &[]))
+            .with(ModalItem::Muted(
+                host.t("pin-dms-swatches", &[("colors", &swatches)]),
+            ))
+            .button(ModalButton::new(SAVE, host.t("pin-dms-save", &[])).tone(ButtonTone::Primary));
+        if categories::can_move(&cats, index, -1) {
+            modal = modal.button(ModalButton::new(UP, host.t("pin-dms-move-up", &[])).keep_open());
+        }
+        if categories::can_move(&cats, index, 1) {
+            modal =
+                modal.button(ModalButton::new(DOWN, host.t("pin-dms-move-down", &[])).keep_open());
+        }
+        modal = modal
+            .button(
+                ModalButton::new(DELETE, host.t("pin-dms-delete-category", &[]))
+                    .tone(ButtonTone::Danger),
+            )
+            .button(ModalButton::new(CANCEL, host.t("pin-dms-cancel", &[])));
+        match host.open_modal(modal) {
+            Ok(()) => *self.dialog() = Some(dialog),
+            Err(e) => {
+                *self.dialog() = None;
+                host.log(&format!("pin_dms: no category dialog on this host ({e})"));
+            }
+        }
+    }
+
+    /// A button of the dialog.
+    fn press(&self, host: &mut dyn Host, action: &str) {
+        let Some(dialog) = self.dialog().clone() else {
+            return;
+        };
+        let index = self
+            .pins
+            .categories()
+            .iter()
+            .position(|c| c.id == dialog.id);
+        let Some(index) = index else {
+            *self.dialog() = None;
+            return;
+        };
+        match action {
+            SAVE => {
+                *self.dialog() = None;
+                let name = dialog.name.as_deref().and_then(categories::clean_name);
+                let color = match dialog.color.as_deref() {
+                    Some(text) => match categories::parse_color(text) {
+                        Some(c) => Some(c),
+                        None => {
+                            let (title, body) = (
+                                host.t("pin-dms-edit-category", &[]),
+                                host.t("pin-dms-bad-color", &[("color", text)]),
+                            );
+                            host.notify(&title, &body);
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                self.pins.update(|cats| {
+                    let cat = &mut cats[index];
+                    let before = (cat.name.clone(), cat.color);
+                    if let Some(name) = name {
+                        cat.name = name;
+                    }
+                    if let Some(color) = color {
+                        cat.color = color;
+                    }
+                    before != (cat.name.clone(), cat.color)
+                });
+            }
+            UP | DOWN => {
+                let step = if action == UP { -1 } else { 1 };
+                self.pins
+                    .update(|cats| categories::move_by(cats, index, step).is_some());
+                self.save(host);
+                self.open_dialog(host, dialog);
+                return;
+            }
+            DELETE => {
+                *self.dialog() = None;
+                self.pins.update(|cats| categories::remove(cats, index));
+            }
+            _ => {
+                *self.dialog() = None;
+                return;
+            }
+        }
+        self.save(host);
+    }
+
+    /// A click of one of the plugin's user-menu entries (or a header's).
+    fn menu_click(
+        &self,
+        host: &mut dyn Host,
+        line: Line,
+        user: u64,
+        guild: Option<u64>,
+        channel: Option<u64>,
+    ) {
+        // A DM's menu: no server, and the channel it was opened in, else the user's DM.
+        let channel = match (guild, channel) {
+            (None, None) => self.find_dm(host, user),
+            _ => channel,
+        };
+        let (None, Some(channel)) = (guild, channel) else {
+            let body = if line == Line::Unpin {
+                "pin-dms-not-a-dm-unpin"
+            } else {
+                "pin-dms-not-a-dm"
+            };
+            let (title, body) = (host.t("menu-pin-dms", &[]), host.t(body, &[]));
+            host.notify(&title, &body);
+            return;
+        };
+        host.kv_set(KV_DMS, self.pins.dms_value());
+        host.log(&format!("pin_dms: {} {channel}", line.entry()));
+        match line {
+            Line::New => {
+                let n = categories::next_number(&self.pins.categories()).to_string();
+                let name = host.t("pin-dms-category-name", &[("n", &n)]);
+                self.pins
+                    .update(|cats| categories::new_category(cats, channel, &name).is_some());
+                self.save(host);
+                self.edit(host, channel, true);
+            }
+            Line::Edit => self.edit(host, channel, false),
+            // Applied by the loader already where it shares this model: whatever it returns,
+            // the store is written.
+            _ => {
+                self.pins.apply(line, channel);
+                self.save(host);
+            }
+        }
+    }
+
+    /// Opens the dialog of the category `channel` is in.
+    fn edit(&self, host: &mut dyn Host, channel: u64, new: bool) {
+        let cats = self.pins.categories();
+        let Some(index) = categories::category_of(&cats, channel) else {
+            return;
+        };
+        let dialog = Dialog {
+            id: cats[index].id.clone(),
+            new,
+            ..Dialog::default()
+        };
+        self.open_dialog(host, dialog);
     }
 }
 
@@ -467,7 +917,10 @@ impl Plugin for PinDms {
         match event {
             // The first event of a session: the pins are read then.
             EventKind::Dispatch { name } => matches!(*name, "READY" | "CHANNEL_CREATE"),
-            EventKind::Ui { name } => *name == "user_menu_action",
+            EventKind::Ui { name } => matches!(
+                *name,
+                "user_menu_action" | "modal_field" | "modal_action" | "modal_closed"
+            ),
             _ => false,
         }
     }
@@ -514,8 +967,9 @@ impl Plugin for PinDms {
                 }
                 // Counts only: how a live run tells whether the DMs arrived.
                 let known = self.pins.dms().len();
+                let cats = self.pins.categories().len();
                 host.log(&format!(
-                    "pin_dms: {known} one-to-one DM(s) known after READY, {back} pinned one(s) brought back"
+                    "pin_dms: {known} one-to-one DM(s) known after READY, {back} pinned one(s) brought back, {cats} categor(y/ies)"
                 ));
                 host.kv_set(KV_DMS, self.pins.dms_value());
                 self.keep_saved(host);
@@ -531,39 +985,45 @@ impl Plugin for PinDms {
             }
             return Verdict::Pass;
         }
-        let Event::Ui(UiEvent::UserMenuAction {
-            entry,
-            user_id,
-            guild_id,
-            channel_id,
-        }) = event
-        else {
+        let Event::Ui(ui) = event else {
             return Verdict::Pass;
         };
-        if entry != MENU_PIN && entry != MENU_UNPIN {
-            return Verdict::Pass;
+        match ui {
+            UiEvent::UserMenuAction {
+                entry,
+                user_id,
+                guild_id,
+                channel_id,
+            } => {
+                if let Some(line) = Line::of(entry) {
+                    self.menu_click(host, line, user_id, guild_id, channel_id);
+                }
+            }
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field,
+                value,
+            } => {
+                if let Some(d) = self.dialog().as_mut() {
+                    let v = value.trim();
+                    let v = (!v.is_empty()).then(|| v.to_string());
+                    match field {
+                        FIELD_NAME => d.name = v,
+                        FIELD_COLOR => d.color = v,
+                        _ => {}
+                    }
+                }
+            }
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action,
+            } => self.press(host, action),
+            UiEvent::ModalClosed {
+                modal: DIALOG,
+                reason,
+            } if reason != CloseReason::Replaced => *self.dialog() = None,
+            _ => {}
         }
-        // A DM's menu: no server, and the channel it was opened in, else the user's DM.
-        let channel = match (guild_id, channel_id) {
-            (None, None) => self.find_dm(host, user_id),
-            _ => channel_id,
-        };
-        let (None, Some(channel)) = (guild_id, channel) else {
-            let (title, body) = if entry == MENU_PIN {
-                ("menu-pin-dm", "pin-dms-not-a-dm")
-            } else {
-                ("menu-unpin-dm", "pin-dms-not-a-dm-unpin")
-            };
-            let (title, body) = (host.t(title, &[]), host.t(body, &[]));
-            host.notify(&title, &body);
-            return Verdict::Pass;
-        };
-        host.kv_set(KV_DMS, self.pins.dms_value());
-        let verb = if entry == MENU_PIN { "pin" } else { "unpin" };
-        host.log(&format!("pin_dms: {verb} {channel}"));
-        let ids = self.pins.after_click(entry, channel);
-        self.save(host, ids);
-        self.keep_saved(host);
         Verdict::Pass
     }
 }
@@ -572,6 +1032,10 @@ impl Plugin for PinDms {
 mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
+
+    const NEW: &str = MENU_NEW;
+    const TO0: &str = "pin_dm_to_0";
+    const TO1: &str = "pin_dm_to_1";
 
     /// A `READY` with the one-to-one DMs `open` (channel, user), their users listed apart as
     /// Phoenix's `READY` has them.
@@ -602,6 +1066,33 @@ mod tests {
             },
         );
         extra
+    }
+
+    fn click(p: &PinDms, h: &mut Rec, entry: &str, guild: Option<u64>, channel: Option<u64>) {
+        p.on_event(
+            h,
+            Event::Ui(UiEvent::UserMenuAction {
+                entry,
+                user_id: 7,
+                guild_id: guild,
+                channel_id: channel,
+            }),
+        );
+    }
+
+    fn ui(p: &PinDms, h: &mut Rec, event: UiEvent<'_>) {
+        assert_eq!(p.on_event(h, Event::Ui(event)), Verdict::Pass);
+    }
+
+    fn stored(h: &Rec) -> Vec<Category> {
+        categories::categories_of(&h.kv_get(KV_CATEGORIES).expect("categories written")).unwrap()
+    }
+
+    fn modal_host() -> Rec {
+        Rec {
+            draws_modals: true,
+            ..Rec::default()
+        }
     }
 
     #[test]
@@ -678,40 +1169,258 @@ mod tests {
         assert_eq!(order(&[], &[1]), None);
     }
 
-    fn click(p: &PinDms, h: &mut Rec, entry: &str, guild: Option<u64>, channel: Option<u64>) {
-        p.on_event(
-            h,
-            Event::Ui(UiEvent::UserMenuAction {
-                entry,
-                user_id: 7,
-                guild_id: guild,
-                channel_id: channel,
-            }),
+    #[test]
+    fn the_menu_is_vencords_submenu_made_flat() {
+        let mut cats = vec![Category::new("1", "Test"), Category::new("2", "Two")];
+        cats[0].channels.push(10);
+        assert_eq!(
+            menu_lines(&cats, Some(30)),
+            [Line::New, Line::To(0), Line::To(1)]
         );
+        assert_eq!(
+            menu_lines(&cats, None),
+            [Line::New, Line::To(0), Line::To(1)],
+            "a DM not known reads as not pinned"
+        );
+        assert_eq!(menu_lines(&cats, Some(10)), [Line::Unpin, Line::Edit]);
+        assert_eq!(menu_lines(&[], Some(30)), [Line::New]);
+        let many: Vec<Category> = (0..9).map(|i| Category::new(i.to_string(), "c")).collect();
+        assert_eq!(menu_lines(&many, Some(30)).len(), 1 + MENU_CATEGORIES);
+        // Every line's entry is declared, and reads back as the same line.
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        for line in [
+            Line::New,
+            Line::To(4),
+            Line::Unpin,
+            Line::Edit,
+            Line::Collapse,
+            Line::Expand,
+        ] {
+            assert_eq!(Line::of(&line.entry()), Some(line));
+            assert!(
+                p.manifest()
+                    .menu
+                    .iter()
+                    .any(|e| e.id == line.entry() && e.menu == MenuKind::User)
+            );
+        }
+        assert_eq!(Line::of("pin_dm_to_5"), None, "past the menu's lines");
+        assert_eq!(Line::of("pin_dm"), None);
     }
 
     #[test]
-    fn the_menu_pins_and_unpins_the_dm_it_was_opened_in() {
+    fn a_category_line_is_labelled_with_its_name() {
+        let pins = Pins::default();
+        pins.update(|c| categories::new_category(c, 10, "Test").is_some());
+        assert_eq!(
+            pins.menu_label(TO0, "Pin DMs ›"),
+            Some("Pin DMs › Test".into())
+        );
+        assert_eq!(pins.menu_label(TO1, "Pin DMs ›"), None, "no such category");
+        assert_eq!(pins.menu_label(NEW, "x"), None);
+    }
+
+    #[test]
+    fn new_category_pins_the_dm_and_opens_vencords_dialog() {
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = modal_host();
+        click(&p, &mut h, NEW, None, Some(30));
+        let cats = stored(&h);
+        assert_eq!(cats.len(), 1);
+        assert_eq!(cats[0].name, "Pin Category 1");
+        assert_eq!(cats[0].channels, [30]);
+        assert_eq!(
+            h.kv_get(KV_PINNED),
+            Some(j(r#"["30"]"#)),
+            "the flat list too"
+        );
+        let dialog = h.modals.last().expect("the dialog");
+        assert_eq!(dialog.id, DIALOG);
+        assert_eq!(dialog.title, "New Category");
+        // Typed name and colour, then Save.
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field: FIELD_NAME,
+                value: " Work ",
+            },
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field: FIELD_COLOR,
+                value: "#5865F2",
+            },
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: SAVE,
+            },
+        );
+        let cats = stored(&h);
+        assert_eq!((cats[0].name.as_str(), cats[0].color), ("Work", 0x5865F2));
+        // A second new category takes the next number; a menu applied twice adds none.
+        click(&p, &mut h, NEW, None, Some(40));
+        click(&p, &mut h, NEW, None, Some(40));
+        assert_eq!(pins.categories().len(), 2);
+        assert_eq!(pins.categories()[1].name, "Pin Category 2");
+    }
+
+    #[test]
+    fn without_modals_a_new_category_keeps_its_default_name() {
         let pins = Arc::new(Pins::default());
         let p = PinDms::with_model(pins.clone());
         let mut h = Rec::default();
-        assert!(p.wants(&EventKind::Ui {
-            name: "user_menu_action"
-        }));
-        let v0 = pins.version();
-        click(&p, &mut h, MENU_PIN, None, Some(30));
-        click(&p, &mut h, MENU_PIN, None, Some(10));
-        click(&p, &mut h, MENU_PIN, None, Some(30));
-        assert_eq!(pins.pinned(), [30, 10]);
-        assert!(pins.version() > v0);
-        assert_eq!(
-            h.kv_get(KV_PINNED),
-            Some(j(r#"["30","10"]"#)),
-            "kept for the next start"
+        click(&p, &mut h, NEW, None, Some(30));
+        assert_eq!(stored(&h)[0].name, "Pin Category 1");
+        assert!(h.logs.iter().any(|l| l.contains("no category dialog")));
+        // A late button press of no dialog does nothing.
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: DELETE,
+            },
         );
-        click(&p, &mut h, MENU_UNPIN, None, Some(30));
+        assert_eq!(pins.categories().len(), 1);
+    }
+
+    #[test]
+    fn the_dialog_moves_deletes_and_keeps_a_bad_colour_out() {
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = modal_host();
+        click(&p, &mut h, NEW, None, Some(10));
+        click(&p, &mut h, NEW, None, Some(20));
+        // The second one's dialog: up, then a bad colour.
+        let buttons: Vec<&str> = h
+            .modals
+            .last()
+            .unwrap()
+            .buttons
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect();
+        assert_eq!(
+            buttons,
+            [SAVE, UP, DELETE, CANCEL],
+            "the last one cannot move down"
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: UP,
+            },
+        );
+        assert_eq!(pins.pinned(), [20, 10]);
+        assert_eq!(stored(&h)[0].channels, [20], "written at once");
+        let buttons: Vec<&str> = h
+            .modals
+            .last()
+            .unwrap()
+            .buttons
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect();
+        assert_eq!(
+            buttons,
+            [SAVE, DOWN, DELETE, CANCEL],
+            "drawn again in its new place"
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field: FIELD_COLOR,
+                value: "blue",
+            },
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: SAVE,
+            },
+        );
+        assert_eq!(pins.categories()[0].color, categories::DEFAULT_COLOR);
+        assert_eq!(h.notes.len(), 1, "told the colour was kept");
+        // "Edit category" on a pinned DM, then Delete: its pins go with it.
+        assert!(pins.shows(MENU_EDIT, 7, None, Some(20)));
+        click(&p, &mut h, MENU_EDIT, None, Some(20));
+        assert_eq!(h.modals.last().unwrap().title, "Edit Category");
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: DELETE,
+            },
+        );
         assert_eq!(pins.pinned(), [10]);
-        assert!(pins.is_pinned(10) && !pins.is_pinned(30));
+        assert_eq!(stored(&h).len(), 1);
+        // Closed by the user: a late field goes nowhere.
+        click(&p, &mut h, MENU_EDIT, None, Some(10));
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalClosed {
+                modal: DIALOG,
+                reason: CloseReason::Escape,
+            },
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field: FIELD_NAME,
+                value: "x",
+            },
+        );
+        ui(
+            &p,
+            &mut h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action: SAVE,
+            },
+        );
+        assert_ne!(pins.categories()[0].name, "x");
+    }
+
+    #[test]
+    fn the_menu_pins_into_a_category_and_unpins() {
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = Rec::default();
+        click(&p, &mut h, NEW, None, Some(30));
+        click(&p, &mut h, NEW, None, Some(31));
+        let v0 = pins.version();
+        click(&p, &mut h, TO0, None, Some(10));
+        click(&p, &mut h, TO1, None, Some(11));
+        assert_eq!(pins.pinned(), [30, 10, 31, 11]);
+        assert!(pins.version() > v0);
+        assert_eq!(stored(&h)[1].channels, [31, 11], "kept for the next start");
+        click(&p, &mut h, MENU_UNPIN, None, Some(30));
+        assert_eq!(pins.pinned(), [10, 31, 11]);
+        assert_eq!(
+            pins.categories().len(),
+            2,
+            "the category stays, as Vencord's"
+        );
     }
 
     #[test]
@@ -719,16 +1428,12 @@ mod tests {
         let pins = Arc::new(Pins::default());
         let p = PinDms::with_model(pins.clone());
         let mut h = Rec::default();
-        click(&p, &mut h, MENU_PIN, Some(5), Some(30));
-        click(&p, &mut h, MENU_PIN, None, None);
+        click(&p, &mut h, NEW, Some(5), Some(30));
+        click(&p, &mut h, NEW, None, None);
         assert!(pins.pinned().is_empty());
         assert_eq!(h.notes.len(), 2, "told why");
         click(&p, &mut h, MENU_UNPIN, Some(5), Some(30));
-        assert_eq!(
-            h.notes[2].0,
-            h.t("menu-unpin-dm", &[]),
-            "titled by the entry clicked"
-        );
+        assert_eq!(h.notes[2].1, h.t("pin-dms-not-a-dm-unpin", &[]));
         h.notes.truncate(2);
         click(&p, &mut h, "copy_user_url", None, Some(30));
         assert!(pins.pinned().is_empty());
@@ -751,13 +1456,14 @@ mod tests {
                 extra: &mut Vec::new(),
             },
         );
-        assert!(pins.shows(MENU_PIN, 7, None, None));
+        assert!(pins.shows(NEW, 7, None, None));
         assert!(!pins.shows(MENU_UNPIN, 7, None, None));
-        click(&p, &mut h, MENU_PIN, None, None);
+        click(&p, &mut h, NEW, None, None);
         assert_eq!(pins.pinned(), [30], "user 7's DM");
-        assert!(!pins.shows(MENU_PIN, 7, None, None));
+        assert!(!pins.shows(NEW, 7, None, None));
         assert!(pins.shows(MENU_UNPIN, 7, None, None));
-        assert!(!pins.shows(MENU_PIN, 8, Some(5), None), "not on a server");
+        assert!(!pins.shows(NEW, 8, Some(5), None), "not on a server");
+        assert!(!pins.shows(MENU_COLLAPSE, 7, None, None), "never in a menu");
         // A user with no one-to-one DM seen: told why.
         let mut created = j(r#"{"d":{"id":"40","type":1,"recipients":[{"id":"9"}]}}"#);
         p.on_event(
@@ -777,60 +1483,78 @@ mod tests {
         let proxy = Arc::new(Pins::default());
         proxy.see_dm(7, 30);
         let loader = Pins::default();
-        assert!(!loader.click_now(MENU_PIN, 7, None, None), "DM unknown");
+        loader.update(|c| {
+            c.push(Category::new("1", "A"));
+            true
+        });
+        assert!(!loader.click_now(TO0, 7, None, None), "DM unknown");
         loader.refresh_dms(Some(proxy.dms_value()));
         assert_eq!(loader.dm_of(7), Some(30));
-        assert!(!loader.click_now(MENU_PIN, 7, Some(5), None), "on a server");
-        assert!(loader.click_now(MENU_PIN, 7, None, None));
+        assert!(!loader.click_now(TO0, 7, Some(5), None), "on a server");
+        assert!(loader.click_now(TO0, 7, None, None));
         assert!(loader.shows(MENU_UNPIN, 7, None, None));
-        assert!(!loader.click_now(MENU_PIN, 7, None, None), "already");
+        assert!(!loader.click_now(TO0, 7, None, None), "already");
+        assert!(
+            !loader.click_now(NEW, 7, None, None),
+            "the plugin's to make"
+        );
+        assert!(loader.click_now(MENU_COLLAPSE, 7, None, None));
+        assert!(
+            !loader.click_now(MENU_COLLAPSE, 7, None, None),
+            "idempotent"
+        );
+        assert!(loader.click_now(MENU_EXPAND, 7, None, None));
         assert!(loader.click_now(MENU_UNPIN, 7, None, None));
         assert!(loader.pinned().is_empty());
+        assert!(!loader.click_now(MENU_UNPIN, 7, None, None), "twice");
     }
 
     #[test]
-    fn unpinning_the_only_pinned_dm_leaves_none() {
-        let pins = Pins::default();
-        pins.see_dm(7, 30);
-        assert!(pins.click_now(MENU_PIN, 7, None, None));
-        let v = pins.version();
-        assert!(pins.click_now(MENU_UNPIN, 7, None, None));
-        assert!(pins.pinned().is_empty());
-        assert!(pins.version() > v);
-        assert_eq!(order(&[10, 30], &pins.pinned()), None);
-        assert!(!pins.click_now(MENU_UNPIN, 7, None, None), "twice");
+    fn a_click_the_loader_applied_first_is_still_written_by_the_plugin() {
+        // In an in-process launch both share one model.
+        let pins = Arc::new(Pins::default());
+        let p = PinDms::with_model(pins.clone());
+        let mut h = Rec::default();
+        click(&p, &mut h, NEW, None, Some(30));
+        assert!(pins.click_now(MENU_COLLAPSE, 0, None, Some(30)));
+        click(&p, &mut h, MENU_COLLAPSE, None, Some(30));
+        assert!(stored(&h)[0].collapsed);
     }
 
     #[test]
-    fn a_refresh_takes_the_stores_pins_and_ignores_none() {
+    fn a_refresh_takes_the_stores_categories_else_its_flat_pins() {
         let pins = Pins::default();
-        pins.refresh(Some(j(r#"["5"]"#)));
+        pins.refresh(None, Some(j(r#"["5"]"#)));
         assert_eq!(pins.pinned(), [5]);
+        assert_eq!(pins.categories()[0].name, categories::MIGRATED_NAME);
         let v = pins.version();
-        pins.refresh(None);
+        pins.refresh(None, None);
         assert_eq!((pins.pinned(), pins.version()), (vec![5], v));
-        pins.refresh(Some(j("[]")));
+        let mut cat = Category::new("3", "B");
+        cat.channels = vec![8, 9];
+        pins.refresh(
+            Some(categories::categories_value(&[cat])),
+            Some(j(r#"["5"]"#)),
+        );
+        assert_eq!(pins.pinned(), [8, 9], "the categories win");
+        pins.refresh(Some(j("[]")), None);
         assert!(pins.pinned().is_empty());
     }
 
     #[test]
-    fn the_pins_are_read_from_the_store_else_from_vencords_setting() {
+    fn the_flat_pins_of_before_become_the_category_pinned_and_are_written() {
         let ready = |p: &PinDms, h: &mut Rec| {
             let mut payload = j(r#"{"op":0,"t":"READY","d":{}}"#);
-            p.on_event(
-                h,
-                Event::Dispatch {
-                    name: "READY",
-                    payload: &mut payload,
-                    extra: &mut Vec::new(),
-                },
-            );
+            feed_ready(p, h, &mut payload);
         };
         let pins = Arc::new(Pins::default());
         let p = PinDms::with_model(pins.clone());
         let mut h = Rec::default().with(SETTING_PINNED, Val::Str("12, 34,12".into()));
         ready(&p, &mut h);
         assert_eq!(pins.pinned(), [12, 34]);
+        let cats = stored(&h);
+        assert_eq!(cats[0].name, categories::MIGRATED_NAME);
+        assert_eq!(cats[0].channels, [12, 34]);
 
         let pins = Arc::new(Pins::default());
         let p = PinDms::with_model(pins.clone());
@@ -838,24 +1562,70 @@ mod tests {
         h.kv_set(KV_PINNED, j(r#"["56"]"#));
         ready(&p, &mut h);
         assert_eq!(pins.pinned(), [56], "the store wins");
+
+        // Nothing pinned: nothing written.
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        let mut h = Rec::default();
+        ready(&p, &mut h);
+        assert_eq!(h.kv_get(KV_CATEGORIES), None);
     }
 
     #[test]
     fn saved_pins_are_taken_once_before_any_event() {
         let pins = Pins::default();
-        assert!(pins.load_saved(Some(j(r#"["56","78"]"#)), Some(Val::Str("12".into()))));
+        assert!(pins.load_saved(None, Some(j(r#"["56","78"]"#)), Some(Val::Str("12".into()))));
         assert_eq!(pins.pinned(), [56, 78], "the store wins");
         let version = pins.version();
-        assert!(!pins.load_saved(Some(j(r#"["90"]"#)), None), "read once");
+        assert!(
+            !pins.load_saved(None, Some(j(r#"["90"]"#)), None),
+            "read once"
+        );
         assert_eq!(pins.version(), version);
 
         let pins = Arc::new(Pins::default());
-        assert!(pins.load_saved(None, Some(Val::Str("12".into()))));
+        assert!(pins.load_saved(None, None, Some(Val::Str("12".into()))));
         // The plugin's own first read then keeps them, whatever its host says.
         let p = PinDms::with_model(pins.clone());
         let mut h = Rec::default();
         h.kv_set(KV_PINNED, j(r#"["34"]"#));
         click(&p, &mut h, "copy_user_url", None, Some(30));
         assert_eq!(pins.pinned(), [12]);
+    }
+
+    #[test]
+    fn a_header_goes_above_each_categorys_first_listed_dm() {
+        let pins = Pins::default();
+        pins.update(|c| {
+            let mut a = Category::new("1", "A");
+            a.channels = vec![10, 11];
+            let mut b = Category::new("2", "B");
+            b.channels = vec![20, 21];
+            b.collapsed = true;
+            b.color = 0x123456;
+            c.extend([a, b]);
+            true
+        });
+        let header = |ch| pins.row(ch).and_then(|r| r.header);
+        assert_eq!(header(10).unwrap().name, "A");
+        assert_eq!(header(11), None);
+        let b = pins.row(20).unwrap();
+        assert_eq!((b.index, b.hidden), (1, true));
+        assert_eq!(
+            b.header,
+            Some(Header {
+                name: "B".into(),
+                color: 0x123456,
+                collapsed: true
+            })
+        );
+        assert!(pins.row(21).unwrap().hidden);
+        assert_eq!(pins.row(99), None, "not pinned");
+        // DM 10 is not in the list: the header moves to 11.
+        pins.note_listed(&[11, 20, 21, 5]);
+        assert_eq!(header(10), None);
+        assert_eq!(header(11).unwrap().name, "A");
+        assert_eq!(pins.header_channel(0), Some(11));
+        assert_eq!(pins.header_channel(1), Some(20));
+        assert_eq!(pins.header_channel(2), None);
     }
 }

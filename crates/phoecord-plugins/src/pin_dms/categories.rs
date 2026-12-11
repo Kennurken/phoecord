@@ -199,7 +199,7 @@ pub fn parse_color(text: &str) -> Option<u32> {
         3 if is_hex => {
             let v = u32::from_str_radix(hex, 16).ok()?;
             let (r, g, b) = ((v >> 8) & 0xF, (v >> 4) & 0xF, v & 0xF);
-            Some((r * 0x11) << 16 | (g * 0x11) << 8 | b * 0x11)
+            Some(((r * 0x11) << 16) | ((g * 0x11) << 8) | (b * 0x11))
         }
         _ if !t.starts_with('#') && t.chars().all(|c| c.is_ascii_digit()) => {
             t.parse::<u32>().ok().filter(|&v| v <= 0xFF_FFFF)
