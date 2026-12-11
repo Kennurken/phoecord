@@ -443,7 +443,7 @@ mod tests {
     fn flag(n: usize) -> ModalItem {
         ModalItem::Flag {
             label: format!("perm {n}"),
-            state: Some(n % 2 == 0),
+            state: Some(n.is_multiple_of(2)),
             info: Some(format!("info:{n}")),
             note: None,
         }
