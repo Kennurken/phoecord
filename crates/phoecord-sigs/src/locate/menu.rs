@@ -1147,3 +1147,210 @@ pub fn icon_names(image: &Image<'_>) -> Found<Vec<String>> {
     }
     Ok(names)
 }
+
+/// Where a `MenuItem::Action` record keeps its icon, and the icon names its
+/// ids index ([`icon_names`]): what the loader writes into its menu entries so
+/// each shows its own icon instead of the one of the native entry it copies.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MenuIcon {
+    /// The icon's `u16` in a record ([`MenuLayout::props`] plus its offset in
+    /// the props).
+    pub field: usize,
+    /// What `props_new` puts there: no icon.
+    pub none: u16,
+    /// Mana's icon names in id order ([`icon_names`]).
+    pub names: Vec<String>,
+}
+
+impl MenuIcon {
+    /// The id of the icon `name` (`Copy` for `icons/Copy.svg`), `None` for a name the client has
+    /// no icon of.
+    #[must_use]
+    pub fn id(&self, name: &str) -> Option<u16> {
+        let at = self
+            .names
+            .binary_search_by(|probe| probe.as_str().cmp(name))
+            .ok()?;
+        u16::try_from(at).ok().filter(|&id| id != self.none)
+    }
+}
+
+/// Message menu entries (by element id) and their icons on 2.0.101321, which
+/// tell whether the ids are the sorted names.
+#[cfg(desktop_locators)]
+const KNOWN_ICONS: &[(&str, &str)] = &[
+    ("copy", "Copy"),
+    ("copy-native-link", "Link"),
+    ("search-google", "MagnifyingGlass"),
+    ("save-voice-message-audio", "Download"),
+    ("message-details", "CircleInformation"),
+];
+
+/// [`MenuIcon`] from the message menu's `with_icon` (x86-64):
+///
+/// - `with_icon(out, item, icon)` keeps the icon in a stack slot and hands
+///   its address to a core that takes the item's props (null for another
+///   variant) and stores the `u16` into them:
+///   `movzx ecx, word ptr [rdi]; mov word ptr [rax + field], cx`. Exactly one
+///   such store into a field of the props, in `with_icon` or a function it
+///   calls (2.0.101321: `+0x1c8` of the props, `+0x1e8` of the record);
+/// - `props_new` fills that field with ones (`or word ptr [rax + field], -1`):
+///   the no-icon value;
+/// - the ids are the sorted names of the icon table ([`check_icon_ids`]).
+#[cfg(desktop_locators)]
+pub fn menu_icon(ix: &Index<'_>, menu: &MessageMenu) -> Found<MenuIcon> {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return Err("menu icons are x86-64 only".to_owned());
+    }
+    let decode = |start: usize| -> Found<Vec<iced_x86::Instruction>> {
+        let func = ix.func(start)?;
+        let code = ix
+            .image
+            .read(func.start, func.size())
+            .ok_or_else(|| format!("{start:#x} is not readable"))?;
+        let mut decoder = Decoder::with_ip(64, code, func.start as u64, DecoderOptions::NONE);
+        let mut out = Vec::new();
+        while decoder.can_decode() {
+            out.push(decoder.decode());
+        }
+        Ok(out)
+    };
+    let props_size = menu.layout.props_size as u64;
+    let in_props = |insn: &iced_x86::Instruction| {
+        insn.op0_kind() == OpKind::Memory
+            && insn.memory_size().size() == 2
+            && insn.memory_index() == Register::None
+            && !matches!(insn.memory_base(), Register::RSP | Register::RBP)
+            && (8..props_size).contains(&insn.memory_displacement64())
+    };
+    let mut candidates = vec![menu.with_icon];
+    candidates.extend(ix.func(menu.with_icon)?.calls());
+    let mut fields = Vec::new();
+    for start in candidates {
+        for insn in decode(start)? {
+            if insn.mnemonic() == Mnemonic::Mov
+                && in_props(&insn)
+                && insn.op1_kind() == OpKind::Register
+            {
+                fields.push(insn.memory_displacement64());
+            }
+        }
+    }
+    fields.sort_unstable();
+    fields.dedup();
+    let [offset] = fields[..] else {
+        return Err(format!(
+            "MenuItem::with_icon stores {fields:x?} into the props"
+        ));
+    };
+    let fills = decode(menu.props_new)?.into_iter().any(|insn| {
+        in_props(&insn)
+            && insn.memory_displacement64() == offset
+            && insn.op1_kind() != OpKind::Register
+            && matches!(insn.mnemonic(), Mnemonic::Or | Mnemonic::Mov)
+            && insn.immediate(1) as u16 == u16::MAX
+    });
+    if !fills {
+        return Err(format!(
+            "MenuItemProps::new does not fill the icon at {offset:#x} with ones"
+        ));
+    }
+    let icon = MenuIcon {
+        field: menu.layout.props + usize::try_from(offset).map_err(|err| err.to_string())?,
+        none: u16::MAX,
+        names: icon_names(ix.image)?,
+    };
+    if icon.field + 2 > menu.layout.size {
+        return Err(format!("the icon at {:#x} is past the record", icon.field));
+    }
+    check_icon_ids(ix, menu, &icon)?;
+    Ok(icon)
+}
+
+/// Every constant the message menu's builder hands `with_icon` names an icon,
+/// and its entries of [`KNOWN_ICONS`] (by element id) get theirs: at least
+/// one of them is there, and none has another icon.
+#[cfg(desktop_locators)]
+fn check_icon_ids(ix: &Index<'_>, menu: &MessageMenu, icon: &MenuIcon) -> Found<()> {
+    let (Some(value), Some(len)) = (ix.isa.slot_arg(1), ix.isa.slot_arg(2)) else {
+        return Err("ISA has no setter argument registers".to_owned());
+    };
+    let steps = ix.func(menu.build_fn)?.flat_steps();
+    let regs = regs_of(ix, &steps);
+    let calls = call_steps(&steps);
+    let constant = |at: usize| match regs[at][usize::from(value)] {
+        Val::Imm(id) => usize::try_from(id).ok(),
+        _ => None,
+    };
+    let ids = calls
+        .iter()
+        .filter(|&&(_, callee)| callee == menu.with_icon)
+        .filter_map(|&(at, _)| constant(at))
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Err("the message menu's builder hands with_icon no constant".to_owned());
+    }
+    if let Some(bad) = ids.iter().find(|&&id| id >= icon.names.len()) {
+        return Err(format!(
+            "with_icon is handed {bad:#x}, past the {} icon names",
+            icon.names.len()
+        ));
+    }
+    let mut agreed = 0;
+    for (index, &(at, callee)) in calls.iter().enumerate() {
+        let (Val::Addr(text), Val::Imm(length)) =
+            (regs[at][usize::from(value)], regs[at][usize::from(len)])
+        else {
+            continue;
+        };
+        let Some(&(_, expected)) = (callee == menu.with_id)
+            .then(|| usize::try_from(length).ok())
+            .flatten()
+            .and_then(|length| ix.image.read(text, length))
+            .and_then(|id| KNOWN_ICONS.iter().find(|(known, _)| known.as_bytes() == id))
+        else {
+            continue;
+        };
+        let Some(id) = calls[index + 1..]
+            .iter()
+            .take(2)
+            .find(|&&(_, next)| next == menu.with_icon)
+            .and_then(|&(at, _)| constant(at))
+        else {
+            continue;
+        };
+        let name = icon.names.get(id).map(String::as_str);
+        if name != Some(expected) {
+            return Err(format!(
+                "the message menu's icon {id:#x} is {name:?}, not {expected}"
+            ));
+        }
+        agreed += 1;
+    }
+    if agreed == 0 {
+        return Err("no message menu entry with a known icon to check the ids by".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::MenuIcon;
+
+    #[test]
+    fn an_icon_id_is_its_names_index_and_unknown_names_have_none() {
+        let icon = MenuIcon {
+            field: 0x1e8,
+            none: u16::MAX,
+            names: ["Copy", "Download", "Link", "Trash"]
+                .map(str::to_owned)
+                .to_vec(),
+        };
+        assert_eq!(icon.id("Copy"), Some(0));
+        assert_eq!(icon.id("Trash"), Some(3));
+        assert_eq!(icon.id("trash"), None, "names are matched as they are");
+        assert_eq!(icon.id("Speaker"), None);
+        assert_eq!(icon.id(""), None);
+    }
+}

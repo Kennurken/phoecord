@@ -235,6 +235,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "settings page byte",
     "text input size",
     "menu item size",
+    "menu icon",
     "sidebar captures",
     "sidebar list call",
     "view layout",
@@ -258,6 +259,10 @@ pub struct Layouts {
     /// One message menu entry record's size.
     #[serde(default = "not_decoded")]
     pub menu_item_size: Found<usize>,
+    /// Where a menu entry record keeps its icon, and the client's icon names by id
+    /// (`hooks::context_menu`, issue #497).
+    #[serde(default = "not_decoded")]
+    pub menu_icon: Found<locate::menu::MenuIcon>,
     /// A settings sidebar row's click closure (`hooks::settings_sidebar::CaptureLayout`).
     #[serde(default = "not_decoded")]
     pub sidebar_captures: Found<settings::Captures>,
@@ -304,6 +309,7 @@ impl Layouts {
             settings_page_byte: Err(why.to_owned()),
             text_input_len: Err(why.to_owned()),
             menu_item_size: Err(why.to_owned()),
+            menu_icon: Err(why.to_owned()),
             sidebar_captures: Err(why.to_owned()),
             sidebar_list_call: Err(why.to_owned()),
             view_layout: Err(why.to_owned()),
@@ -318,11 +324,13 @@ impl Layouts {
 
     /// Decodes every layout on `ix`; `rva` turns an address into an RVA.
     pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Layouts {
+        let menu = locate::menu::message_context_menu(ix);
         Layouts {
             switch_row: switch_row(ix),
             settings_page_byte: locate::settings::settings_section(ix).map(|s| s.page_offset),
             text_input_len: locate::fields::text_fields(ix).map(|f| f.layout.text_input_size),
-            menu_item_size: locate::menu::message_context_menu(ix).map(|m| m.layout.size),
+            menu_item_size: menu.as_ref().map(|m| m.layout.size).map_err(Clone::clone),
+            menu_icon: menu.and_then(|m| locate::menu::menu_icon(ix, &m)),
             sidebar_captures: settings::captures(ix),
             sidebar_list_call: settings::list_call(ix).map(rva),
             view_layout: views::view_layout(ix),
@@ -350,6 +358,20 @@ impl Layouts {
             ("settings page byte", hex(&self.settings_page_byte)),
             ("text input size", hex(&self.text_input_len)),
             ("menu item size", hex(&self.menu_item_size)),
+            (
+                "menu icon",
+                self.menu_icon
+                    .as_ref()
+                    .map(|i| {
+                        format!(
+                            "field {:#x}, none {:#x}, {} names",
+                            i.field,
+                            i.none,
+                            i.names.len()
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
             (
                 "sidebar captures",
                 self.sidebar_captures
