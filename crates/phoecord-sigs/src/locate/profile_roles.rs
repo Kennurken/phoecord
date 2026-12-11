@@ -21,7 +21,7 @@ use crate::{
 /// ([`expand_roles`]) has no such single builder and misses.
 pub fn roles_section(ix: &Index<'_>) -> Found<usize> {
     let func = ix.literal(b"Collapse Roles").one("profile roles")?;
-    if ix.isa == (Isa::X86_64 { win64: true }) && func.size() < SPLIT_TOGGLE {
+    if matches!(ix.isa, Isa::X86_64 { .. }) && func.size() < SPLIT_TOGGLE {
         return Err("the roles section's toggle is split off its builder".to_owned());
     }
     Ok(func.start)
@@ -40,7 +40,7 @@ const NEAR: usize = 6;
 /// patch always takes.
 pub fn expand_roles(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
     let func = ix.literal(b"Collapse Roles").one("profile roles")?;
-    if ix.isa == (Isa::X86_64 { win64: true }) && func.size() < SPLIT_TOGGLE {
+    if matches!(ix.isa, Isa::X86_64 { .. }) && func.size() < SPLIT_TOGGLE {
         return split_roles(ix, &func);
     }
     // macOS 2.0.100825 saves registers and probes the stack through outlined
@@ -68,11 +68,11 @@ pub fn expand_roles(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
     })
 }
 
-/// Windows 2.0.x builds the "View All Roles"/"Collapse Roles" toggle in a small function of its
-/// own, which 2498 inlined into the roles builder.
+/// Windows and Linux 2.0.x build the "View All Roles"/"Collapse Roles" toggle in a small function
+/// of its own, which 2498 inlined into the roles builder.
 const SPLIT_TOGGLE: usize = 0x800;
 
-/// [`expand_roles`] on Windows 2.0.x. The toggle builder is called by the roles section, which
+/// [`expand_roles`] on Windows and Linux 2.0.x. The toggle builder is called by the roles section, which
 /// one body builder calls, which the popout calls. The popout reads its expanded byte twice: the
 /// first read goes into the layout that picks the roles shown, the second into a `cmov` that
 /// picks the toggle's state, 2 (no toggle) when no role is hidden. The first patch turns the
@@ -81,6 +81,7 @@ const SPLIT_TOGGLE: usize = 0x800;
 fn split_roles(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<[CodePatch; 2]> {
     let section = toggle.callers().one("profile roles section")?;
     let body = section.callers().one("profile roles body")?;
+    let win64 = ix.isa == (Isa::X86_64 { win64: true });
     let mut candidates = Vec::new();
     for popout in body.callers().iter() {
         let steps = popout.flat_steps();
@@ -94,8 +95,11 @@ fn split_roles(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<[CodePa
             } = step.op
                 && offset >= 0x100
                 && base != ix.isa.sp()
-                && base != 5
+                // `rbp` is Windows' frame pointer; Linux keeps no frame and uses it freely.
+                && (base != 5 || ix.isa != (Isa::X86_64 { win64: true }))
             {
+                // Linux reloads the popout's pointer into another register for the second read.
+                let base = if win64 { base } else { 0 };
                 reads.entry((base, offset)).or_default().push(at);
             }
         }
@@ -136,9 +140,19 @@ fn reads_into_cmov(ix: &Index<'_>, read: &Step, step: &Step) -> bool {
 }
 
 /// `mov r8, 1; jmp` past the rest of the byte load at `read`, four bytes for a load into `al`,
-/// `cl`, `dl` or `bl` of 4 to 131 bytes.
+/// `cl`, `dl` or `bl` of 4 to 131 bytes. Linux zero-extends the byte into a 32-bit register
+/// (`movzx r8d, byte [rcx + disp]`), which no 4-byte [`CodePatch`] can set to 1 and skip.
 fn expanded_on(ix: &Index<'_>, read: &Step) -> Found<CodePatch> {
     let load = decoded(ix, read).ok_or_else(|| format!("{:#x} is unmapped", read.at))?;
+    if load.mnemonic() == Mnemonic::Movzx {
+        return Err(format!(
+            "the expanded read at {:#x} is a {}-byte movzx into {:?}, which a 4-byte patch \
+             cannot replace",
+            read.at,
+            read.len,
+            load.op0_register()
+        ));
+    }
     let reg = match load.op0_register() {
         iced_x86::Register::AL => 0,
         iced_x86::Register::CL => 1,

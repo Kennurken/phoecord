@@ -566,10 +566,28 @@ fn accessory_selector(ix: &Index<'_>, abi: Abi) -> Found<Selector> {
     if slots.is_empty() {
         return Err("GIF accessory selectors matched 0 times, no vtable calls".to_owned());
     }
-    // The selector compares its format byte, a stack argument, with an immediate early on.
+    // The selector compares its format byte, a stack argument (Win64) or `r8b` (System V, its
+    // fifth integer argument), with an immediate early on.
+    let format_reg = abi.reg(4);
+    let sysv = ix.isa == (Isa::X86_64 { win64: false });
     let candidates = ix.heads(12, |head| {
-        head.iter()
-            .any(|step| matches!(step.op, Op::CmpMem { base, size: 1, .. } if base == ix.isa.sp()))
+        head.iter().any(|step| {
+            if sysv {
+                return matches!(step.native, Native::X86(Mnemonic::Cmp))
+                    && ix
+                        .image
+                        .read(step.at, usize::from(step.len))
+                        .is_some_and(|code| {
+                            let insn =
+                                iced_x86::Decoder::with_ip(64, code, step.at as u64, 0).decode();
+                            insn.op0_kind() == OpKind::Register
+                                && insn.op0_register().size() == 1
+                                && insn.op0_register().full_register() == format_reg
+                                && insn.op1_kind() == OpKind::Immediate8
+                        });
+            }
+            matches!(step.op, Op::CmpMem { base, size: 1, .. } if base == ix.isa.sp())
+        })
     });
     let found = candidates
         .iter()
@@ -641,7 +659,26 @@ fn dyn_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<(usize, i64)> {
     let mut loaded = std::collections::HashMap::<Register, i64>::new();
     let mut found = Vec::new();
     let mut info = iced_x86::InstructionInfoFactory::new();
+    // System V calls a method straight through its slot: `call [rax + slot]`.
+    let sysv = ix.isa == (Isa::X86_64 { win64: false });
     for insn in &code {
+        if sysv
+            && insn.flow_control() == iced_x86::FlowControl::IndirectCall
+            && insn.op0_kind() == OpKind::Memory
+            && !insn.is_ip_rel_memory_operand()
+            && insn.memory_index() == Register::None
+            && !matches!(
+                insn.memory_base(),
+                Register::RSP | Register::RBP | Register::None
+            )
+        {
+            found.push((
+                insn.ip() as usize,
+                insn.memory_displacement64().cast_signed(),
+            ));
+            loaded.clear();
+            continue;
+        }
         if dispatches(insn) {
             if let Some(&slot) = loaded.get(&Register::RAX) {
                 found.push((insn.ip() as usize, slot));
