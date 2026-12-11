@@ -549,10 +549,15 @@ pub enum View {
     ProfileRoles,
     /// `chat::typing::TypingIndicator`, the "… is typing" line under the chat input (2.3.15).
     Typing,
+    /// The chat input's button row (gift, GIF, stickers, emoji, apps): no view, the one function
+    /// loading `gift-button.wrap`, `(out, pane, _, _, window, cx)`, which writes the row's
+    /// element to `out` (`phoecord_sigs::locate::composer::composer_buttons`). Found
+    /// structurally only: no build's table has a pattern for it.
+    ComposerButtons,
 }
 
 impl View {
-    pub const ALL: [View; 25] = [
+    pub const ALL: [View; 26] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -578,6 +583,7 @@ impl View {
         View::Banner3,
         View::ProfileRoles,
         View::Typing,
+        View::ComposerButtons,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -608,6 +614,7 @@ impl View {
             View::Banner3 => "banner_render_3",
             View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
+            View::ComposerButtons => "composer_buttons_render",
         }
     }
 }
@@ -2359,7 +2366,12 @@ mod view_tests {
             text_len: 0,
         };
         let (_, sigs) = set.select(&version).unwrap();
-        for view in View::ALL {
+        // The chat input's button row is found structurally only (2.0.x); on 0.1.0.x the chat
+        // bar keeps its place over the whole composer.
+        for view in View::ALL
+            .into_iter()
+            .filter(|v| *v != View::ComposerButtons)
+        {
             assert!(
                 sigs.iter().any(|s| s.name == view.signature()),
                 "{}",

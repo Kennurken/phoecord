@@ -120,13 +120,15 @@ mod install {
     use std::sync::{Arc, OnceLock};
 
     /// Windows x64: a view's `render(out, self, window, cx)`, which returns what the client's
-    /// function leaves in `rax` (its `out`), and a fifth argument on the stack for a hooked
-    /// function that takes one (the roles section's builder, P.1).
+    /// function leaves in `rax` (its `out`), and a fifth and sixth argument on the stack for a
+    /// hooked function that takes them (the roles section's builder, P.1; the chat input's
+    /// button row, whose window and context are its fifth and sixth).
     ///
-    /// Every detour takes and passes on the fifth: under the Windows x64 convention it is the
-    /// caller's stack word past the four home slots, which is there whether or not the caller
-    /// meant one, and a render of four arguments never reads it.
-    pub type Render = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize) -> usize;
+    /// Every detour takes and passes on both: under the Windows x64 convention they are the
+    /// caller's stack words past the four home slots, which are there whether or not the caller
+    /// meant them, and a render of four arguments never reads them.
+    pub type Render =
+        unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize) -> usize;
 
     struct Wrap {
         view: View,
@@ -188,6 +190,7 @@ mod install {
         window: usize,
         cx: usize,
         fifth: usize,
+        sixth: usize,
     ) -> usize {
         let slot = &SLOTS[SLOT];
         // SAFETY: `prepare` stored the trampoline of this slot's target before the detour could
@@ -206,7 +209,7 @@ mod install {
             wrap.run(call, |hook, call| hook.before(call));
         }
         // SAFETY: the client's own call, with the arguments it made it with.
-        let ret = unsafe { original(out, state, window, cx, fifth) };
+        let ret = unsafe { original(out, state, window, cx, fifth, sixth) };
         if let (Some(wrap), Some(call)) = (wrap, &call) {
             wrap.run(call, |hook, call| hook.after(call));
         }
