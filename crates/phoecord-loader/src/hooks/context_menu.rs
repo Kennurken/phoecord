@@ -637,6 +637,36 @@ extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
     if hidden {
         return;
     }
+    // THROWAWAY PROBE (2.4.33, read-only): every native push through any menu's helper, the
+    // raw bytes of what just landed so a submenu record ("Create Reminder", "Apps") can be told
+    // from a plain one and `menu::submenu`'s SubmenuLayout checked against it before anything
+    // writes by it. Capped globally so it stops once enough menus were opened; never merged,
+    // revert before a PR.
+    static PROBE_LEFT: AtomicUsize = AtomicUsize::new(200);
+    if PROBE_LEFT.load(Ordering::Relaxed) > 0
+        && let Some(m) = state.menus.iter().find(|m| m.helper == helper as usize)
+    {
+        let mem = ProcessMemory;
+        let at = (mem.word(vec + 8))
+            .zip(mem.word(vec + 0x10))
+            .filter(|&(_, len)| len > 0)
+            .map(|(ptr, len)| ptr + (len - 1) * m.shape.size);
+        if let Some(at) = at
+            && PROBE_LEFT.fetch_sub(1, Ordering::Relaxed) > 0
+        {
+            let mut head = [0u8; 64];
+            let label = record_label(&m.shape, at).unwrap_or_else(|| "-".into());
+            let hex = if mem.read(at, &mut head) {
+                head.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            } else {
+                "<unreadable>".into()
+            };
+            (state.log)(&format!(
+                "context menu PROBE: {} push \"{label}\" first64={hex}",
+                m.kind.name()
+            ));
+        }
+    }
     // Diagnostics, once: what the first push of the message menu's helper looked like (the
     // anchor is matched by this return address or by the record's id).
     if let Some(message) = state
