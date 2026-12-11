@@ -326,6 +326,10 @@ pub struct State {
     /// Why the last check or install failed, for the window and `phoecord upgrade`.
     #[serde(default)]
     pub error: Option<String>,
+    /// The pending version Discord's "ready, installs at the next start" toast was shown for
+    /// (the loader writes it, once per version).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_toast: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +359,10 @@ pub struct Applied {
     pub page: String,
     #[serde(default)]
     pub shown: bool,
+    /// Discord's "PhoeCord updated" toast was shown (the loader writes it); apart from `shown`,
+    /// which is the window's.
+    #[serde(default)]
+    pub toast_shown: bool,
 }
 
 /// The result of [`Updater::check`].
@@ -657,6 +665,7 @@ impl<'a> Updater<'a> {
                 to: p.version.clone(),
                 page: p.page,
                 shown: false,
+                toast_shown: false,
             });
             self.save(&s)?;
         }
@@ -695,11 +704,15 @@ impl<'a> Updater<'a> {
     }
 }
 
-/// Who applies the update: the installer window or `phoecord run` (autostart).
+/// Who applies the update: the installer window, `phoecord run` (autostart), or `phoecord launch`
+/// (the "Discord Phoenix (PhoeCord)" shortcut) before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Window,
     Proxy,
+    /// Like `Proxy`, and the new build then starts the client the click asked for
+    /// ([`NSIS_RUN_CLIENT`], [`save_relaunch`]).
+    Launch,
 }
 
 /// One step of applying an update.
@@ -723,6 +736,9 @@ pub enum Action {
 pub const NSIS_SILENT: &str = "/S";
 pub const NSIS_RELAUNCH: &str = "/R";
 pub const NSIS_RUN_PROXY: &str = "/LAUNCHPROXY";
+/// Start `phoecord resume-launch` afterwards (and after a failed install too): the launch that
+/// handed over to the setup, with the arguments [`save_relaunch`] kept.
+pub const NSIS_RUN_CLIENT: &str = "/LAUNCHCLIENT";
 
 /// How to install `file` from `who`. `window` is the installer window binary; `autostart` says
 /// whether the proxy starts at login (so it is started again after the update). `None`: this
@@ -747,6 +763,11 @@ pub fn plan(
         }
         (Kind::Nsis, Who::Window) => vec![spawn(&[NSIS_SILENT, NSIS_RELAUNCH])],
         (Kind::Nsis, Who::Proxy) => vec![spawn(&[NSIS_SILENT, NSIS_RUN_PROXY])],
+        // The proxy first (when it starts at login), so the client's launch finds it.
+        (Kind::Nsis, Who::Launch) if autostart => {
+            vec![spawn(&[NSIS_SILENT, NSIS_RUN_PROXY, NSIS_RUN_CLIENT])]
+        }
+        (Kind::Nsis, Who::Launch) => vec![spawn(&[NSIS_SILENT, NSIS_RUN_CLIENT])],
         // macOS and Linux replace the files of a running program without trouble; the proxy is
         // stopped after the new files are in place, so launchd / systemd start the new binary.
         (Kind::MacApp { app }, Who::Window) => vec![
@@ -783,7 +804,11 @@ pub fn plan(
                 },
             ]
         }
-        (Kind::Deb | Kind::Rpm, Who::Proxy) | (Kind::Portable, _) => return None,
+        // A launch on macOS and Linux leaves it to the proxy (launchd / systemd restart it) and
+        // the window: the client starts at once instead.
+        (Kind::Deb | Kind::Rpm | Kind::MacApp { .. }, Who::Launch)
+        | (Kind::Deb | Kind::Rpm, Who::Proxy)
+        | (Kind::Portable, _) => return None,
     })
 }
 
@@ -895,6 +920,115 @@ pub fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default()
+}
+
+/// How often a running `phoecord run` looks again (owner, 2026-12-11): [`Updater::check`] still
+/// reaches GitHub at most once per [`CHECK_EVERY`]; in between it only reports a pending download,
+/// which is then installed if no Discord runs.
+pub const RECHECK_EVERY: u64 = 6 * 60 * 60;
+
+/// The file in `<data>/updates/` with the arguments of the launch that handed over to the setup.
+pub const RELAUNCH_FILE: &str = "relaunch.json";
+/// A [`RELAUNCH_FILE`] older than this is not followed: that click is long forgotten.
+pub const RELAUNCH_MAX_AGE: u64 = 15 * 60;
+
+/// What [`save_relaunch`] keeps: the arguments of `phoecord launch` (after the program) and the
+/// environment that picked its client.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relaunch {
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// Unix seconds when it was written.
+    pub at: u64,
+}
+
+/// Keep how to start the client again after the setup ([`NSIS_RUN_CLIENT`]).
+pub fn save_relaunch(data_dir: &Path, r: &Relaunch) -> Result<()> {
+    let dir = data_dir.join(DIR);
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let file = dir.join(RELAUNCH_FILE);
+    std::fs::write(&file, serde_json::to_vec_pretty(r)?)
+        .with_context(|| format!("writing {}", file.display()))
+}
+
+/// The launch to start again, read once (the file is removed): `None` when there is none, it
+/// cannot be read, or it is older than [`RELAUNCH_MAX_AGE`] at `now`.
+pub fn take_relaunch(data_dir: &Path, now: u64) -> Option<Relaunch> {
+    let file = data_dir.join(DIR).join(RELAUNCH_FILE);
+    let bytes = std::fs::read(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    let r: Relaunch = serde_json::from_slice(&bytes).ok()?;
+    (now.saturating_sub(r.at) <= RELAUNCH_MAX_AGE).then_some(r)
+}
+
+/// Why `phoecord launch` does not install the downloaded update before it starts the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchSkip {
+    /// `[update] auto = false`.
+    AutoOff,
+    /// No verified download waits ([`Updater::ready`] said none).
+    NothingReady,
+    /// A Discord client already runs: the setup would stop the proxy under it, and the click
+    /// only brings that client forward.
+    ClientRunning,
+}
+
+/// Whether `phoecord launch` installs the update before it starts the client (owner,
+/// 2026-12-11): only with automatic updates on, a verified download, and no Discord running.
+pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<(), LaunchSkip> {
+    if !auto {
+        Err(LaunchSkip::AutoOff)
+    } else if !ready {
+        Err(LaunchSkip::NothingReady)
+    } else if client_running {
+        Err(LaunchSkip::ClientRunning)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a running `phoecord run` may install a download now: nobody uses it. `loaders` is the
+/// loader IPC connections it serves (one per Phoenix through PhoeCord), `client_running` whether
+/// any Discord client runs (an Electron client through the proxy has no loader).
+pub fn proxy_may_apply(auto: bool, loaders: usize, client_running: bool) -> bool {
+    auto && loaders == 0 && !client_running
+}
+
+/// Whether the process names in `listing` include a Discord client: one name per line, as
+/// `tasklist /FO CSV /NH` (first field, quoted) or `ps -A -o comm=` (a path or a name) prints it.
+pub fn discord_in(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        let first = match line.trim().strip_prefix('"') {
+            Some(rest) => rest.split('"').next().unwrap_or_default(),
+            None => line.trim(),
+        };
+        let name = first.rsplit(['/', '\\']).next().unwrap_or_default();
+        let name = name.to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        matches!(
+            name,
+            "discord" | "discordptb" | "discordcanary" | "discorddevelopment"
+        )
+    })
+}
+
+/// Whether a Discord client runs on this computer now. A listing that fails says yes: when in
+/// doubt, nothing is installed under a client.
+pub fn discord_running() -> bool {
+    let out = if cfg!(windows) {
+        phoecord_proxy::process::command("tasklist")
+            .args(["/FO", "CSV", "/NH"])
+            .output()
+    } else {
+        phoecord_proxy::process::command("ps")
+            .args(["-A", "-o", "comm="])
+            .output()
+    };
+    match out {
+        Ok(o) if o.status.success() => discord_in(&String::from_utf8_lossy(&o.stdout)),
+        _ => true,
+    }
 }
 
 #[cfg(test)]
@@ -1564,6 +1698,110 @@ mod tests {
         assert!(matches!(&r[0], Action::Run { args, .. } if args[0] == "rpm"));
         assert_eq!(plan(&Kind::Deb, file, Who::Proxy, win, true), None);
         assert_eq!(plan(&Kind::Portable, file, Who::Window, win, true), None);
+
+        // A launch: the setup starts the proxy (login autostart) first, then the client again.
+        let l = plan(&Kind::Nsis, file, Who::Launch, win, true).unwrap();
+        assert_eq!(args(&l), ["/S", "/LAUNCHPROXY", "/LAUNCHCLIENT"]);
+        let l = plan(&Kind::Nsis, file, Who::Launch, win, false).unwrap();
+        assert_eq!(args(&l), ["/S", "/LAUNCHCLIENT"]);
+        assert_eq!(plan(&app, file, Who::Launch, win, true), None);
+        assert_eq!(plan(&Kind::Deb, file, Who::Launch, win, true), None);
+        assert_eq!(plan(&Kind::Portable, file, Who::Launch, win, true), None);
+    }
+
+    #[test]
+    fn no_nsis_switch_is_a_prefix_of_another() {
+        // NSIS `GetOptions` matches the start of a switch.
+        let all = [NSIS_SILENT, NSIS_RELAUNCH, NSIS_RUN_PROXY, NSIS_RUN_CLIENT];
+        for a in all {
+            for b in all {
+                assert!(a == b || !b.starts_with(a), "{a} matches {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_launch_installs_only_with_auto_a_download_and_no_client() {
+        assert_eq!(apply_at_launch(true, true, false), Ok(()));
+        assert_eq!(
+            apply_at_launch(false, true, false),
+            Err(LaunchSkip::AutoOff)
+        );
+        assert_eq!(
+            apply_at_launch(true, false, false),
+            Err(LaunchSkip::NothingReady)
+        );
+        assert_eq!(
+            apply_at_launch(true, true, true),
+            Err(LaunchSkip::ClientRunning)
+        );
+    }
+
+    #[test]
+    fn the_running_proxy_installs_only_when_nobody_uses_it() {
+        assert!(proxy_may_apply(true, 0, false));
+        assert!(!proxy_may_apply(false, 0, false), "auto off");
+        assert!(
+            !proxy_may_apply(true, 1, false),
+            "a Phoenix through PhoeCord"
+        );
+        assert!(
+            !proxy_may_apply(true, 0, true),
+            "a client without the loader"
+        );
+    }
+
+    #[test]
+    fn discord_clients_are_found_in_process_listings() {
+        let tasklist = "\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"\n\
+                        \"DiscordCanary.exe\",\"4242\",\"Console\",\"1\",\"90,000 K\"\n";
+        assert!(discord_in(tasklist));
+        assert!(discord_in("\"discord.EXE\",\"1\"\n"));
+        assert!(!discord_in(
+            "\"phoecord.exe\",\"1\"\n\"Update.exe\",\"2\"\n\"DiscordSetup.exe\",\"3\"\n"
+        ));
+        let ps = "/sbin/launchd\n/Applications/Discord.app/Contents/MacOS/Discord\n";
+        assert!(discord_in(ps));
+        assert!(discord_in("DiscordPTB\n"));
+        assert!(!discord_in("bash\n/usr/bin/phoecord\n"));
+        assert!(!discord_in(""));
+    }
+
+    #[test]
+    fn the_launch_to_resume_is_read_once_and_only_while_fresh() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(take_relaunch(t.path(), 100), None);
+        let r = Relaunch {
+            args: vec!["launch".into(), "--channel".into(), "phoenix".into()],
+            env: vec![("PHOECORD_CLIENT".into(), "C:\\p".into())],
+            at: 100,
+        };
+        save_relaunch(t.path(), &r).unwrap();
+        assert_eq!(take_relaunch(t.path(), 100 + 60), Some(r.clone()));
+        assert_eq!(take_relaunch(t.path(), 100 + 60), None, "read once");
+        save_relaunch(t.path(), &r).unwrap();
+        assert_eq!(take_relaunch(t.path(), 100 + RELAUNCH_MAX_AGE + 1), None);
+        assert!(!t.path().join(DIR).join(RELAUNCH_FILE).exists());
+    }
+
+    #[test]
+    fn the_loaders_toast_marks_survive_the_updater() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let u = updater(t.path(), Kind::Nsis, &f);
+        u.check(1, false).unwrap();
+        // The loader marks the "ready" toast as shown for 0.6.0.
+        let file = t.path().join(DIR).join(STATE_FILE);
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        v["ready_toast"] = "0.6.0".into();
+        std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        u.record_error("x").unwrap();
+        assert_eq!(u.state().ready_toast.as_deref(), Some("0.6.0"));
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.current = Version::new(0, 6, 0);
+        let a = u.settle().unwrap().unwrap();
+        assert!(!a.toast_shown, "a new update is toasted once");
     }
 
     #[test]
