@@ -4538,29 +4538,34 @@ fn lists_on() -> crate::ui::lists::On {
 /// after the first menu click. The plugin's own first read is then skipped.
 #[cfg(target_arch = "x86_64")]
 fn seed_pins(log: &Logger) {
-    use phoecord_plugins::pin_dms::{KV_PINNED, PLUGIN_ID, SETTING_PINNED, shared_pins};
+    use phoecord_plugins::pin_dms::{
+        KV_CATEGORIES, KV_PINNED, PLUGIN_ID, SETTING_PINNED, shared_pins,
+    };
     use phoecord_transport::config::{Config, Paths};
     let paths = Paths::resolve();
-    let kv = phoecord_transport::host::KvStore::new(paths.data.join("plugins"))
-        .get(PLUGIN_ID, KV_PINNED);
+    let mut store = phoecord_transport::host::KvStore::new(paths.data.join("plugins"));
+    let categories = store.get(PLUGIN_ID, KV_CATEGORIES);
+    let kv = store.get(PLUGIN_ID, KV_PINNED);
     let setting = Config::load(&paths.config).ok().and_then(|cfg| {
         let v = cfg.plugins.get(PLUGIN_ID)?.get(SETTING_PINNED)?;
         Some(phoecord_core::Val::from_json(serde_json::to_value(v).ok()?))
     });
     let pins = shared_pins();
-    if pins.load_saved(kv, setting) {
+    if pins.load_saved(categories, kv, setting) {
         log.log(&format!(
-            "pin_dms: {} saved pin(s) read",
-            pins.pinned().len()
+            "pin_dms: {} saved pin(s) read in {} categor(y/ies)",
+            pins.pinned().len(),
+            pins.categories().len()
         ));
     }
 }
 
-/// Re-reads PinDMs' pins every second: through the proxy the "Pin DM" click is handled in the
-/// proxy's process, which writes the store this process's list hooks read.
+/// Re-reads PinDMs' categories every second: through the proxy the menu's clicks and the
+/// category dialog are handled in the proxy's process, which writes the store this process's
+/// list hooks read.
 #[cfg(target_arch = "x86_64")]
 fn watch_pins() {
-    use phoecord_plugins::pin_dms::{KV_PINNED, PLUGIN_ID, shared_pins};
+    use phoecord_plugins::pin_dms::{KV_CATEGORIES, KV_PINNED, PLUGIN_ID, shared_pins};
     use phoecord_transport::config::Paths;
     let dir = Paths::resolve().data.join("plugins");
     let _ = std::thread::Builder::new()
@@ -4569,7 +4574,10 @@ fn watch_pins() {
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 let mut store = phoecord_transport::host::KvStore::new(dir.clone());
-                shared_pins().refresh(store.get(PLUGIN_ID, KV_PINNED));
+                shared_pins().refresh(
+                    store.get(PLUGIN_ID, KV_CATEGORIES),
+                    store.get(PLUGIN_ID, KV_PINNED),
+                );
                 shared_pins().refresh_dms(store.get(PLUGIN_ID, phoecord_plugins::pin_dms::KV_DMS));
             }
         });
@@ -4614,8 +4622,25 @@ fn watch_groups(log: &Logger) {
     }
 }
 
-/// PinDMs' pin on a DM row (2.3.19). Registered only when `pin_dms` is on at start and the
-/// element functions (with their layout, to pin) are found.
+/// Whether PinDMs draws its categories' headers in the DM list (its `categoryHeaders`, on unless
+/// set off), read at start.
+#[cfg(target_arch = "x86_64")]
+fn pin_headers_on() -> bool {
+    use phoecord_plugins::pin_dms::{PLUGIN_ID, SETTING_HEADERS};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    config
+        .plugins
+        .get(PLUGIN_ID)
+        .and_then(|t| t.get(SETTING_HEADERS))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+/// PinDMs' pin on a DM row (2.3.19), or its category sections: a header above each category's
+/// first DM and the DMs of a collapsed one left out. Registered only when `pin_dms` is on at
+/// start and the element functions (with their layout, to pin) are found; the headers' clicks
+/// need the click functions, without which they are drawn without them.
 #[cfg(target_arch = "x86_64")]
 fn dm_pin_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -4659,7 +4684,45 @@ fn dm_pin_surface(
         ))
         .with_layout()
     };
-    log.log("pin_dms: pin on DM rows on");
+    let headers = pin_headers_on();
+    let mut builders = builders;
+    if headers {
+        match scan.element_clicks() {
+            Ok(clicks) => {
+                // SAFETY: each address is the unique match of that function's locator in this
+                // image.
+                builders = builders.with_clicks(unsafe {
+                    crate::hooks::click::Clicks::at(
+                        base + clicks.target.interactivity_rva as usize,
+                        base + clicks.target.alloc_rva as usize,
+                    )
+                });
+                let routed = crate::hooks::lists::route_headers(
+                    phoecord_plugins::pin_dms::shared_pins(),
+                    |entry, channel| {
+                        let click = phoecord_transport::menu::MenuClick::User {
+                            user_id: 0,
+                            guild_id: None,
+                            channel_id: Some(channel),
+                        };
+                        let _ = std::thread::Builder::new()
+                            .name("phoecord-pin-header".into())
+                            .spawn(move || {
+                                use crate::hooks::context_menu::MenuSink;
+                                LazyMenu.click(phoecord_plugins::pin_dms::PLUGIN_ID, entry, click);
+                            });
+                    },
+                );
+                if !routed {
+                    log.log("pin_dms: category headers without clicks (not routed)");
+                }
+            }
+            Err(e) => log.log(&format!("pin_dms: category headers without clicks ({e})")),
+        }
+        log.log("pin_dms: category headers on DM rows on");
+    } else {
+        log.log("pin_dms: pin on DM rows on");
+    }
     // SAFETY: the builders are the client's own, and `add` puts the hook on `DmRowView`'s render
     // only.
     unsafe {
@@ -4669,6 +4732,7 @@ fn dm_pin_surface(
             builders,
             phoecord_plugins::pin_dms::shared_pins(),
             on,
+            headers,
         );
     }
 }
