@@ -7,6 +7,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Added
 
 - Discord Phoenix on Linux, installer side (task 3.4.5): PhoeCord finds Discord's early-access Phoenix in `~/.config/discord`, `discordptb`, `discordcanary`, `discorddevelopment` (and the Flatpak's config) from `phoenix-<version>/bin/discord-phoenix`; `phoecord phoenix install` and the app's install card download Discord's Linux package (`platform=linux` of the manifest) into `~/.local/share/phoecord-phoenix/app` when there is none; a "Discord Phoenix (PhoeCord)" entry in `~/.local/share/applications` starts it through `phoecord launch --channel phoenix` (`uninstall` removes it); the `.deb`, `.rpm` and the tarball carry `libphoecord_loader.so` for the loader that is still being written (3.4.3), and `phoecord` looks for it beside itself or in `/usr/lib/phoecord-installer`. Nothing shows on screen in Phoenix on Linux yet.
+- `phoecord sigs` reads the Linux Phoenix build (`bin/discord-phoenix`, ELF x86-64, System V): on Stable 2.0.101321 every core target is found (107 of 111 locators); research notes on Phoenix for Linux in `docs/research/phoenix-linux.md`.
 
 ## [0.10.3] - 2026-12-11
 
