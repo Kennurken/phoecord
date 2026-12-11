@@ -230,7 +230,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "A plugin does nothing.",
-          a: "Gateway plugins start on reconnect: press Ctrl+R in Discord. Look for `config not reloaded` in the log: it means the TOML has an error. Check that the plugin is on in `phoecord plugins`.",
+          a: "Gateway plugins start when Discord reconnects: restart Phoenix with Ctrl+R (PhoeCord restarts it with itself) or with "Restart now" in PhoeCord's settings. Look for `config not reloaded` in the log: it means the TOML has an error. Check that the plugin is on in `phoecord plugins`.",
         },
         {
           q: "Plugins broke after a Discord update.",
@@ -508,7 +508,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Плагин ничего не делает.",
-          a: "Плагины Gateway стартуют при переподключении: нажмите Ctrl+R в Discord. Поищите в логе `config not reloaded`: значит, в TOML ошибка. Убедитесь, что плагин включён в `phoecord plugins`.",
+          a: "Плагины Gateway стартуют при переподключении Discord: перезапустите Phoenix по Ctrl+R (PhoeCord перезапускает его вместе с собой) или кнопкой «Перезапустить» в настройках PhoeCord. Поищите в логе `config not reloaded`: значит, в TOML ошибка. Убедитесь, что плагин включён в `phoecord plugins`.",
         },
         {
           q: "Плагины сломались после обновления Discord.",

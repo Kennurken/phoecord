@@ -5158,7 +5158,36 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
     if !keys.start() {
         return log.log("shortcuts: off, no thread for the keys");
     }
+    restart_key(log);
     shortcut::add(hooks, keys, |line: &str| Logger::from_env().log(line));
+}
+
+/// Ctrl+R restarts Phoenix through PhoeCord, the way "Restart now" in PhoeCord's settings does:
+/// Phoenix 2.0.101321's own Ctrl+R (`nav::Restart`) did nothing live. Only in a client a
+/// `phoecord launch` started and said where it is, else the key stays the client's.
+#[cfg(target_arch = "x86_64")]
+fn restart_key(log: &Logger) {
+    use crate::ui::system::{Desktop, RestartError, System};
+    let launched = std::env::var_os(crate::choice::ENV_LAUNCHER)
+        .map(std::path::PathBuf::from)
+        .is_some_and(|p| p.is_file());
+    if !launched {
+        return log.log("shortcuts: Ctrl+R stays the client's (not started by phoecord launch)");
+    }
+    crate::hooks::shortcut::on_restart(|| {
+        let log = Logger::from_env();
+        log.log("shortcuts: Ctrl+R, restarting Phoenix through PhoeCord");
+        match Desktop.restart_client() {
+            Ok(()) => {}
+            Err(RestartError::NoLauncher) => log.log("shortcuts: Ctrl+R: the launcher is gone"),
+            Err(RestartError::Failed(e)) => {
+                log.log(&format!(
+                    "shortcuts: Ctrl+R: the launcher did not start: {e}"
+                ));
+            }
+        }
+    });
+    log.log("shortcuts: Ctrl+R restarts Phoenix through PhoeCord");
 }
 
 /// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when

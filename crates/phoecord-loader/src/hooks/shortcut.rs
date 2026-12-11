@@ -9,6 +9,12 @@
 //! thread of its own, with the channel last shown ([`crate::hooks::typing::shown_channel`]). Any
 //! other key, and every key before a channel was drawn, goes to the client untouched.
 //!
+//! **Ctrl+R** is PhoeCord's own key too (`on_restart`): Phoenix 2.0.101321 has an action for it
+//! (`nav::Restart`, "Ctrl/Cmd+R, where the Electron app reloads", found in the exe's strings) but
+//! it did nothing live on Stable, so in a client a `phoecord launch` started the key is taken here
+//! and restarts Phoenix through PhoeCord, as "Restart now" in PhoeCord's settings does. Held down,
+//! it restarts once.
+//!
 //! The keys are asked of the [`MenuSink`] every few seconds, as the chat bar's buttons are.
 //! Not run on Phoenix yet (live run 2).
 
@@ -148,6 +154,23 @@ impl Shortcuts {
     }
 }
 
+/// What Ctrl+R does, set once when the client was started by `phoecord launch`.
+static RESTART: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Has the key hook take Ctrl+R and call `restart` (on a thread of its own, once per press).
+/// `false` when it was set already.
+pub fn on_restart(restart: impl Fn() + Send + Sync + 'static) -> bool {
+    RESTART.set(Box::new(restart)).is_ok()
+}
+
+/// Whether a key down is Ctrl+R with no other modifier: `Some(true)` for a fresh press,
+/// `Some(false)` for its auto-repeat (`lparam` bit 30: the key was down already), `None` for any
+/// other key.
+pub fn restart_key(vk: u16, mods: Mods, lparam: isize) -> Option<bool> {
+    let is_r = vk == u16::from(b'R');
+    (is_r && mods.ctrl && !mods.shift && !mods.alt).then_some(lparam & (1 << 30) == 0)
+}
+
 /// The keys the message hook reads.
 static SHORTCUTS: OnceLock<Arc<Shortcuts>> = OnceLock::new();
 
@@ -167,7 +190,7 @@ pub fn f1_taken() -> bool {
 
 #[cfg(windows)]
 mod win {
-    use super::{Arrow, Mods, SHORTCUTS, f1_taken};
+    use super::{Arrow, Mods, RESTART, SHORTCUTS, f1_taken, restart_key};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -195,6 +218,25 @@ mod win {
                 && f1_taken()
             {
                 msg.message = WM_NULL;
+            } else if msg.message == WM_KEYDOWN
+                && RESTART.get().is_some()
+                && let Some(fresh) = restart_key(
+                    msg.wParam as u16,
+                    Mods {
+                        ctrl: held(VK_CONTROL),
+                        shift: held(VK_SHIFT),
+                        alt: held(VK_MENU),
+                    },
+                    msg.lParam,
+                )
+            {
+                msg.message = WM_NULL;
+                if fresh && let Some(restart) = RESTART.get() {
+                    // The restart ends the process: never on the UI thread's hook.
+                    let _ = std::thread::Builder::new()
+                        .name("phoecord-restart-key".into())
+                        .spawn(move || restart());
+                }
             } else if msg.message == WM_KEYDOWN {
                 let arrow = match msg.wParam as u16 {
                     VK_UP => Some(Arrow::Up),
@@ -334,6 +376,22 @@ mod tests {
         let s = Shortcuts::new(sink, move || channel);
         s.refresh();
         (s, rx)
+    }
+
+    #[test]
+    fn ctrl_r_alone_is_the_restart_key_and_a_held_one_is_not_fresh() {
+        let r = u16::from(b'R');
+        assert_eq!(restart_key(r, CTRL, 1), Some(true));
+        assert_eq!(restart_key(r, CTRL, (1 << 30) | 1), Some(false));
+        assert_eq!(restart_key(r, Mods::default(), 1), None);
+        let shifted = Mods {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(restart_key(r, shifted, 1), None);
+        let alt = Mods { alt: true, ..CTRL };
+        assert_eq!(restart_key(r, alt, 1), None);
+        assert_eq!(restart_key(u16::from(b'T'), CTRL, 1), None);
     }
 
     #[test]
