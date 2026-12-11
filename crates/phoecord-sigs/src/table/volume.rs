@@ -242,6 +242,8 @@ fn stream_fill(code: &[Instruction], at: usize) -> bool {
 }
 
 /// The stream volume slider's step up: `test r8, r8; je; addss v, [rip]; minss v, [200]; jmp`.
+/// The direction is a flag, or an enum the build compares (`cmp r, 2; jne`), the step's branch
+/// then being the other way round.
 fn stream_keys(code: &[Instruction], at: usize) -> bool {
     code[at].mnemonic() == Mnemonic::Minss
         && near(code, at, -1).is_some_and(|insn| {
@@ -249,8 +251,8 @@ fn stream_keys(code: &[Instruction], at: usize) -> bool {
                 && insn.op0_register() == code[at].op0_register()
                 && insn.is_ip_rel_memory_operand()
         })
-        && is(code, at, -2, Mnemonic::Je)
-        && is(code, at, -3, Mnemonic::Test)
+        && (is(code, at, -2, Mnemonic::Je) || is(code, at, -2, Mnemonic::Jne))
+        && (is(code, at, -3, Mnemonic::Test) || is(code, at, -3, Mnemonic::Cmp))
         && is(code, at, 1, Mnemonic::Jmp)
 }
 
