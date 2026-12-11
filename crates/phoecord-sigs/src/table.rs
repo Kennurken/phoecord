@@ -39,6 +39,7 @@ pub const NAMES: &[&str] = &[
     "server_menu_push",
     "server_menu_after_anchor",
     "server_menu_dispatch",
+    "server_menu_submenu",
     "voice_user_row",
     "settings_header",
     "settings_title",
