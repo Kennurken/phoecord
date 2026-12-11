@@ -1268,3 +1268,65 @@ mod share_tests {
         assert_eq!(copy.base, index.base);
     }
 }
+
+#[cfg(all(test, desktop_locators))]
+mod cleanup_tests {
+    use super::*;
+    use crate::image::{DataHits, Format, Segment};
+
+    /// A Linux function keeps its landing pad in its own range (task 3.4.2): `call a; ret`, then
+    /// the pad `call drop; call _Unwind_Resume`. Only `a` is its call.
+    #[test]
+    fn calls_leave_out_the_landing_pads() {
+        const TEXT: usize = 0x1000;
+        const EH: usize = 0x4000;
+        let (func, a, drop, resume) = (TEXT, TEXT + 0x100, TEXT + 0x140, TEXT + 0x180);
+        let rel = |next: usize, to: usize| i32::try_from(to as isize - next as isize).unwrap();
+        let mut text = vec![0xCC_u8; 0x200];
+        let mut code = Vec::new();
+        code.push(0xE8);
+        code.extend(rel(func + 5, a).to_le_bytes());
+        code.push(0xC3);
+        let pad = func + code.len();
+        code.push(0xE8);
+        code.extend(rel(pad + 5, drop).to_le_bytes());
+        code.push(0xE8);
+        code.extend(rel(pad + 10, resume).to_le_bytes());
+        text[..code.len()].copy_from_slice(&code);
+        for at in [a, drop, resume] {
+            text[at - TEXT] = 0xC3;
+        }
+        let funcs = [
+            (func, func + 0x20, Some(pad)),
+            (a, a + 1, None),
+            (drop, drop + 1, None),
+            (resume, resume + 1, None),
+        ];
+        let seg = |addr, bytes: Vec<u8>, executable| Segment {
+            addr,
+            bytes: std::borrow::Cow::Owned(bytes),
+            executable,
+            writable: false,
+        };
+        let image = Image {
+            path: String::new(),
+            format: Format::Elf,
+            build_id: None,
+            segments: vec![
+                seg(TEXT, text, true),
+                seg(EH, crate::image::test_eh_frame(EH, &funcs), false),
+            ],
+            eh_frame_hdr: Some(EH),
+            arm_exidx: None,
+            pdata: None,
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        };
+        let ix = Index::new(&image, Isa::X86_64 { win64: false });
+        assert_eq!(ix.func(func).unwrap().calls(), vec![a]);
+        // Read as anything but a Linux x86-64 build, the pad's calls stay.
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(ix.func(func).unwrap().calls(), vec![a, drop, resume]);
+    }
+}

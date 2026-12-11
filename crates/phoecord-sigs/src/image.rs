@@ -671,10 +671,15 @@ impl Image<'_> {
         // The FDE's augmentation data follows `pc_begin` and `pc_range`.
         let mut at = fde + 8 + 2 * pointer_size(fde_encoding, self.pointer_width)?;
         self.uleb(&mut at)?;
-        let lsda = self.encoded(&mut at, lsda_encoding)?;
-        if lsda == 0 {
+        // A zero pointer is no LSDA, whatever the encoding would make of it.
+        if self
+            .read(at, pointer_size(lsda_encoding, self.pointer_width)?)?
+            .iter()
+            .all(|&byte| byte == 0)
+        {
             return None;
         }
+        let lsda = self.encoded(&mut at, lsda_encoding)?;
         let mut at = lsda;
         let landing_base = match self.read(at, 1)?[0] {
             OMIT => {
@@ -851,6 +856,72 @@ const fn pointer_size(encoding: u8, pointer_width: usize) -> Option<usize> {
         0x04 | 0x0C => Some(8),
         _ => None,
     }
+}
+
+/// A made-up `.eh_frame_hdr` and `.eh_frame` at `addr` for test images: one FDE per `(start,
+/// end, landing pad)` function under one `zLR` CIE (pointers `pcrel | sdata4`), each with an LSDA
+/// whose one call site lands at the pad when there is one (task 3.4.2's Linux stand-ins).
+#[cfg(test)]
+pub(crate) fn test_eh_frame(addr: usize, funcs: &[(usize, usize, Option<usize>)]) -> Vec<u8> {
+    let rel = |from: usize, to: usize| i32::try_from(to as isize - from as isize).unwrap();
+    let mut funcs = funcs.to_vec();
+    funcs.sort_unstable();
+    let count = funcs.len();
+    let cie = 12 + 8 * count;
+    let mut out = vec![0u8; cie];
+    out[..4].copy_from_slice(&[1, 0x1B, 0x03, 0x3B]);
+    out[8..12].copy_from_slice(&u32::try_from(count).unwrap().to_le_bytes());
+    // CIE: version 1, "zLR", code 1, data -8, return register 16, LSDA and FDE pointers
+    // `pcrel | sdata4`.
+    out.extend(0x14_u32.to_le_bytes());
+    out.extend(0_u32.to_le_bytes());
+    out.extend([1, b'z', b'L', b'R', 0, 1, 0x78, 0x10, 2, 0x1B, 0x1B]);
+    out.resize(cie + 0x18, 0);
+    let mut lsdas = Vec::new();
+    for (index, &(start, end, pad)) in funcs.iter().enumerate() {
+        let fde = out.len();
+        let entry = 12 + 8 * index;
+        out[entry..entry + 4].copy_from_slice(&rel(addr, start).to_le_bytes());
+        out[entry + 4..entry + 8].copy_from_slice(&rel(addr, addr + fde).to_le_bytes());
+        out.extend(0x18_u32.to_le_bytes());
+        out.extend(u32::try_from(fde + 4 - cie).unwrap().to_le_bytes());
+        out.extend(rel(addr + fde + 8, start).to_le_bytes());
+        out.extend(u32::try_from(end - start).unwrap().to_le_bytes());
+        out.push(4);
+        lsdas.push((addr + out.len(), start, end, pad));
+        out.extend(0_i32.to_le_bytes());
+        out.resize(fde + 0x1C, 0);
+    }
+    for (slot, start, end, pad) in lsdas {
+        let Some(pad) = pad else { continue };
+        let lsda = addr + out.len();
+        let at = slot - addr;
+        out[at..at + 4].copy_from_slice(&rel(slot, lsda).to_le_bytes());
+        // No `lpstart`, no type table, ULEB128 call sites: the whole body lands at `pad`.
+        let uleb = |value: usize| {
+            let mut bytes = Vec::new();
+            let mut value = value;
+            loop {
+                let byte = u8::try_from(value & 0x7F).unwrap();
+                value >>= 7;
+                if value == 0 {
+                    bytes.push(byte);
+                    return bytes;
+                }
+                bytes.push(byte | 0x80);
+            }
+        };
+        let mut site = uleb(0);
+        site.extend(uleb(pad - start));
+        site.extend(uleb(pad - start));
+        site.extend(uleb(0));
+        let _ = end;
+        out.extend([0xFF, 0xFF, 0x01]);
+        out.extend(uleb(site.len()));
+        out.extend(site);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
 }
 
 /// Index of the last of `count` ascending function starts at or below `addr`.
@@ -1034,5 +1105,36 @@ mod tests {
         assert_eq!(image.function_bounds(0x2010), Some((0x2000, 0x2080)));
         assert_eq!(image.function_bounds(0x2080), None);
         assert_eq!(image.function_containing(0x2080), Some(0x2000));
+    }
+
+    #[test]
+    fn landing_pads_come_from_the_lsda() {
+        const EH: usize = 0x1000;
+        let eh = test_eh_frame(
+            EH,
+            &[(0x2000, 0x2080, Some(0x2040)), (0x2080, 0x20C0, None)],
+        );
+        let image = Image {
+            path: String::new(),
+            format: Format::Elf,
+            build_id: None,
+            segments: vec![Segment {
+                addr: EH,
+                bytes: Cow::Owned(eh),
+                executable: false,
+                writable: false,
+            }],
+            eh_frame_hdr: Some(EH),
+            arm_exidx: None,
+            pdata: None,
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        };
+        assert_eq!(image.function_bounds(0x2010), Some((0x2000, 0x2080)));
+        assert_eq!(image.function_bounds(0x2090), Some((0x2080, 0x20C0)));
+        assert_eq!(image.landing_pads(0x2000), vec![0x2040]);
+        assert!(image.landing_pads(0x2080).is_empty());
+        assert!(image.landing_pads(0x2010).is_empty());
     }
 }

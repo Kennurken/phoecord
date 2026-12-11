@@ -8,11 +8,7 @@
 use crate::tf;
 use anyhow::{Context, Result};
 use phoecord_i18n::Localizer;
-use phoecord_sigs::{
-    check,
-    file::{BinaryFile, Machine},
-    index::{Index, Isa},
-};
+use phoecord_sigs::{check, file::BinaryFile, index::Index};
 use std::path::Path;
 
 /// The names printed with their RVAs or values: the transport's targets, the table names found
@@ -37,12 +33,10 @@ pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
         .with_context(|| tf(l10n, "cli-sigs-err-parse", &[("path", &path)]))?;
     let image = parsed.image();
     // Windows Phoenix (PE64 with `.pdata`, Win64) or Linux Phoenix (ELF, System V; task 3.4.2).
-    let win64 = match (&parsed, parsed.machine()) {
-        (BinaryFile::Pe(_), Machine::X86_64) if image.pdata.is_some() => true,
-        (BinaryFile::Elf(_), Machine::X86_64) if image.eh_frame_hdr.is_some() => false,
-        _ => anyhow::bail!(tf(l10n, "cli-sigs-not-windows", &[("path", &path)])),
+    let Some(isa) = parsed.desktop_isa() else {
+        anyhow::bail!(tf(l10n, "cli-sigs-not-windows", &[("path", &path)]));
     };
-    let ix = Index::new(image, Isa::X86_64 { win64 });
+    let ix = Index::new(image, isa);
     let (found, targets) = check::desktop(image, &ix);
     for line in lines(&found, addresses, l10n) {
         println!("{line}");

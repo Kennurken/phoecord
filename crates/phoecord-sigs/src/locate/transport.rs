@@ -569,6 +569,10 @@ mod tests {
                         bytes.extend([0x48, 0x8D, 0x15]);
                         bytes.extend(rel32(ip + 7, to));
                     }
+                    Insn::MovRbpRip(slot) => {
+                        bytes.extend([0x48, 0x8B, 0x2D]);
+                        bytes.extend(rel32(ip + 7, slot));
+                    }
                     Insn::Raw(raw) => bytes.extend_from_slice(raw),
                 }
             }
@@ -614,10 +618,47 @@ mod tests {
         }
     }
 
+    impl Mock {
+        /// The same functions as a Linux build has them: an ELF whose functions come from
+        /// `.eh_frame_hdr` (task 3.4.2).
+        fn elf_image(&self) -> Image<'_> {
+            const EH: usize = BASE + 0xA000;
+            let funcs = self
+                .funcs
+                .iter()
+                .map(|&(start, end)| (start, end, None))
+                .collect::<Vec<_>>();
+            let seg = |addr, bytes: Vec<u8>, executable| Segment {
+                addr,
+                bytes: Cow::Owned(bytes),
+                executable,
+                writable: false,
+            };
+            Image {
+                path: "discord-phoenix".into(),
+                format: Format::Elf,
+                build_id: None,
+                segments: vec![
+                    seg(TEXT, self.text.clone(), true),
+                    seg(RDATA, self.rdata.clone(), false),
+                    seg(EH, crate::image::test_eh_frame(EH, &funcs), false),
+                ],
+                eh_frame_hdr: Some(EH),
+                arm_exidx: None,
+                pdata: None,
+                pointer_width: 8,
+                function_starts: None,
+                data_hits: DataHits::default(),
+            }
+        }
+    }
+
     #[derive(Clone, Copy)]
     enum Insn {
         Call(usize),
         LeaRdx(usize),
+        /// `mov rbp, [rip + slot]`: a GOT load.
+        MovRbpRip(usize),
         Raw(&'static [u8]),
     }
 
@@ -708,6 +749,8 @@ mod tests {
         const SIZE_32: &[u8] = &[0xB9, 0x20, 0x00, 0x00, 0x00, 0xBA, 0x08, 0x00, 0x00, 0x00];
         // mov r9d, r8d; mov r8d, edx
         const SHUFFLE: &[u8] = &[0x45, 0x89, 0xC1, 0x41, 0x89, 0xD0];
+        // mov [rax], rdi; mov dword [rax + 8], ebx: the `(u64, u32)` closure.
+        const FILL: &[u8] = &[0x48, 0x89, 0x38, 0x89, 0x58, 0x08];
         let mut m = Mock::new();
         let alloc = TEXT + 0x100;
         let (schedule, sibling) = (TEXT + 0x200, TEXT + 0x300);
@@ -727,6 +770,7 @@ mod tests {
                 Insn::Raw(LIST),
                 Insn::Raw(SIZE_16),
                 Insn::Call(alloc),
+                Insn::Raw(FILL),
                 Insn::LeaRdx(vtable),
             ],
         );
@@ -799,5 +843,99 @@ mod tests {
         assert_eq!(bytes_static(&ix), Ok(vtable));
         assert_ne!(bytes_static(&ix), Ok(shared));
         assert_eq!(client_state(&ix), Ok(TEXT + 0x400));
+    }
+
+    /// The Linux build's shapes (task 3.4.2): the redacted URL and `ClientState`'s name split from
+    /// what follows them, `frame_schedule` taking System V's registers, and `App::notify` called
+    /// through a register loaded from the GOT inside the `(index, version)` loop, past a panic
+    /// helper that shuffles its arguments the same way.
+    #[test]
+    fn the_linux_build_s_transport_targets() {
+        // mov rbx, rdi; mov r12, [rbx + 0x3850]; cmp qword [r12 + 0x10], 0
+        const LIST: &[u8] = &[
+            0x48, 0x89, 0xFB, 0x4C, 0x8B, 0xA3, 0x50, 0x38, 0x00, 0x00, 0x49, 0x83, 0x7C, 0x24,
+            0x10, 0x00,
+        ];
+        // mov edi, 0x10; mov esi, 8
+        const SIZE_16: &[u8] = &[0xBF, 0x10, 0x00, 0x00, 0x00, 0xBE, 0x08, 0x00, 0x00, 0x00];
+        // mov [rax], r15; mov dword [rax + 8], ebp
+        const FILL: &[u8] = &[0x4C, 0x89, 0x38, 0x89, 0x68, 0x08];
+        // mov esi, [r15]; mov edx, [r15 + 4]; mov rdi, rbx; call rbp
+        const PAIR_CALL: &[u8] = &[
+            0x41, 0x8B, 0x37, 0x41, 0x8B, 0x57, 0x04, 0x48, 0x89, 0xDF, 0xFF, 0xD5,
+        ];
+        // mov ecx, edx; mov edx, esi
+        const SHUFFLE: &[u8] = &[0x89, 0xD1, 0x89, 0xF2];
+        let mut m = Mock::new();
+        let token = m.string(0x00, b"/d/tokensku_name");
+        let redacted = m.string(0x20, b"<token>event");
+        let client = m.string(0x40, b"ClientStatePresenceUpdate");
+        let field = m.string(0x60, b"guild_versionschannel_stubs");
+        let (send_text, text_sender, serializer) = (TEXT + 0x400, TEXT + 0x500, TEXT + 0x580);
+        m.func(send_text, 0x20, &[Insn::Call(text_sender)]);
+        m.func(
+            text_sender,
+            0x40,
+            &[Insn::LeaRdx(token), Insn::LeaRdx(redacted)],
+        );
+        m.func(
+            serializer,
+            0x40,
+            &[Insn::LeaRdx(client), Insn::LeaRdx(field)],
+        );
+
+        let alloc = TEXT + 0x100;
+        let schedule = TEXT + 0x200;
+        let (call_once, first, outer) = (TEXT + 0x600, TEXT + 0x680, TEXT + 0x700);
+        let (panicky, notify) = (TEXT + 0x800, TEXT + 0x900);
+        let vtable = RDATA + 0x100;
+        let got = RDATA + 0x200;
+        for (i, word) in [0, 0x10, 8, call_once].into_iter().enumerate() {
+            let at = 0x100 + 8 * i;
+            m.rdata[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        m.rdata[0x200..0x208].copy_from_slice(&notify.to_le_bytes());
+        m.func(alloc, 0x20, &[]);
+        m.func(
+            schedule,
+            0x80,
+            &[
+                Insn::Raw(LIST),
+                Insn::Raw(SIZE_16),
+                Insn::Call(alloc),
+                Insn::Raw(FILL),
+                Insn::LeaRdx(vtable),
+            ],
+        );
+        m.func(call_once, 0x40, &[Insn::Call(first), Insn::Call(outer)]);
+        m.func(first, 0x20, &[]);
+        m.func(
+            outer,
+            0x80,
+            &[
+                Insn::MovRbpRip(got),
+                Insn::Raw(PAIR_CALL),
+                Insn::Call(panicky),
+            ],
+        );
+        m.func(panicky, 0x40, &[Insn::Raw(SHUFFLE)]);
+        m.func(notify, 0x40, &[]);
+
+        let image = m.elf_image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: false });
+        assert_eq!(gateway_send_text(&ix), Ok(send_text));
+        assert_eq!(client_state(&ix), Ok(serializer));
+        assert_eq!(
+            frame_requests(&ix, alloc),
+            Ok(FrameRequests {
+                schedule,
+                callbacks: 0x3850,
+                closure_vtable: vtable,
+                notify,
+            })
+        );
+        // The same code read as Win64 finds none of it.
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(frame_requests(&ix, alloc).is_err());
     }
 }
