@@ -258,6 +258,16 @@ pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogF
 
 const PANEL_WIDTH: f32 = 440.0;
 const PANEL_GAP: f32 = 14.0;
+/// The panel's width with a side pane.
+const TWO_PANES_WIDTH: f32 = 760.0;
+/// The side pane's width, and the gap between the panes.
+const SIDE_WIDTH: f32 = 230.0;
+const PANE_GAP: f32 = 16.0;
+/// The element id the scrolling side pane keeps its offset under.
+const SIDE_ID: &str = "phoecord-modal-side";
+/// The side of an entry's small picture.
+const ICON_SIDE: u32 = 20;
+const GREEN: u32 = 0x23A55A;
 /// The most of the window's height a panel takes; a longer body scrolls (2.4.10).
 const PANEL_MAX_HEIGHT: f32 = 0.9;
 const _: () = assert!(PANEL_MAX_HEIGHT > 0.0 && PANEL_MAX_HEIGHT < 1.0);
@@ -292,6 +302,13 @@ fn body_style() -> Style {
         shrink: Some(1.0),
         scroll_y: true,
         ..column(PANEL_GAP)
+    }
+}
+
+fn title_style() -> Style {
+    Style {
+        shrink: Some(1.0),
+        ..text_style(20.0, PANEL_TEXT)
     }
 }
 
@@ -339,63 +356,93 @@ pub unsafe fn scrim(
     mut inputs: Option<InputDraw<'_>>,
 ) -> Option<Child> {
     let mut parts: Vec<Child> = Vec::new();
+    // The title, and a Corner button (the ✕) at its right.
+    let mut head: Vec<Child> = Vec::new();
     // SAFETY (every call below): forwarded from the caller's contract.
-    parts.extend(unsafe { text(builders, &view.title, text_style(20.0, PANEL_TEXT)) });
-    let mut body: Vec<Child> = Vec::new();
-    for DrawnItem {
-        item,
-        typed,
-        field_key,
-    } in &view.body
-    {
-        let part = match item {
-            ModalItem::Text(t) => unsafe { text(builders, t, text_style(14.0, PANEL_TEXT)) },
-            ModalItem::Muted(t) => unsafe { text(builders, t, text_style(13.0, MUTED_TEXT)) },
-            ModalItem::Alert(t) => unsafe { text(builders, t, text_style(14.0, ALERT_TEXT)) },
-            ModalItem::Field { id, label } => unsafe {
-                field(builders, mem, inputs.as_mut(), id, label, typed, *field_key)
-            },
-            ModalItem::Image { url, width, height } => unsafe {
-                image(builders, url, *width, *height)
-            },
-            // The settings pages' items: a modal says what they say.
-            ModalItem::Row { title, .. } => unsafe {
-                text(builders, title, text_style(14.0, PANEL_TEXT))
-            },
-            ModalItem::Choice { label, .. } => unsafe {
-                text(builders, label, text_style(14.0, PANEL_TEXT))
-            },
-            _ => None,
-        };
-        body.extend(part);
-    }
-    // The body scrolls when the panel would be taller than the window: the title and the
-    // buttons stay in sight.
-    if !body.is_empty() {
-        let block = Block {
-            style: body_style(),
-            children: &body,
-            id: Some(BODY_ID),
-            ..Block::default()
-        };
-        parts.extend(unsafe { builders.block(&block) }.ok().map(|b| b.element));
-    }
-    let mut buttons = Vec::new();
+    head.extend(unsafe { text(builders, &view.title, title_style()) });
     for (n, button) in view.buttons.iter().enumerate() {
-        let label = Child::Text(intern(&button.label)?);
-        let key = KEYS + click_key(view.seq, Slot::Button(n));
-        let click = Click {
-            id: intern(&format!("phoecord-modal-b{n}"))?,
-            key,
-        };
+        if button.tone == ButtonTone::Corner {
+            head.extend(unsafe { button_block(builders, view.seq, n, button) });
+        }
+    }
+    let head_style = Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        justify: Some(Justify::SpaceBetween),
+        gap: Some(PANEL_GAP),
+        ..Style::default()
+    };
+    parts.extend(unsafe { block(builders, head_style, None, &head) });
+    // The numbering of the lines that take clicks: the side pane first, then the body.
+    let mut clickable = 0;
+    let side = unsafe {
+        items(
+            builders,
+            mem,
+            &mut inputs,
+            &view.side,
+            view.seq,
+            &mut clickable,
+        )
+    };
+    let body = unsafe {
+        items(
+            builders,
+            mem,
+            &mut inputs,
+            &view.body,
+            view.seq,
+            &mut clickable,
+        )
+    };
+    // The body scrolls when the panel would be taller than the window: the title and the
+    // buttons stay in sight. With a side pane the two scroll on their own, side by side.
+    let scrolling = |style: Style, id, children: &[Child]| {
+        if children.is_empty() {
+            return None;
+        }
         let block = Block {
-            style: button_style(button.tone),
-            click: Some(click),
-            children: &[label],
+            style,
+            children,
+            id: Some(id),
             ..Block::default()
         };
         // SAFETY: forwarded from the caller's contract.
-        buttons.extend(unsafe { builders.block(&block) }.ok().map(|b| b.element));
+        unsafe { builders.block(&block) }.ok().map(|b| b.element)
+    };
+    if view.side.is_empty() {
+        parts.extend(scrolling(body_style(), BODY_ID, &body));
+    } else {
+        let left = Style {
+            width: Some(Length::Px(SIDE_WIDTH)),
+            shrink: Some(0.0),
+            gap: Some(2.0),
+            ..body_style()
+        };
+        let right = Style {
+            grow: Some(1.0),
+            min_width: Some(Length::Px(0.0)),
+            gap: Some(4.0),
+            ..body_style()
+        };
+        let panes: Vec<Child> = scrolling(left, SIDE_ID, &side)
+            .into_iter()
+            .chain(scrolling(right, BODY_ID, &body))
+            .collect();
+        let row = Style {
+            flex: Some(Direction::Row),
+            gap: Some(PANE_GAP),
+            grow: Some(1.0),
+            min_height: Some(Length::Px(0.0)),
+            ..Style::default()
+        };
+        parts.extend(unsafe { block(builders, row, None, &panes) });
+    }
+    let mut buttons = Vec::new();
+    for (n, button) in view.buttons.iter().enumerate() {
+        if button.tone != ButtonTone::Corner {
+            buttons.extend(unsafe { button_block(builders, view.seq, n, button) });
+        }
     }
     if !buttons.is_empty() {
         let style = Style {
@@ -420,6 +467,8 @@ pub unsafe fn scrim(
         text_color: Some(Hsla::rgb(PANEL_TEXT, 1.0)),
         blocks_hits: true,
         max_height: Some(Length::Fraction(PANEL_MAX_HEIGHT)),
+        // Two panes need room to scroll in: a tall panel, not one as high as its content.
+        height: (!view.side.is_empty()).then_some(Length::Fraction(PANEL_MAX_HEIGHT)),
         ..column(PANEL_GAP)
     };
     // SAFETY: forwarded from the caller's contract.
@@ -445,9 +494,274 @@ pub unsafe fn scrim(
     unsafe { block(builders, shade, Some(click), &[panel]) }
 }
 
+/// A button of the panel: a block with its click; the ✕ of a Corner button.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn button_block(
+    builders: &Builders,
+    seq: u64,
+    n: usize,
+    button: &phoecord_core::ModalButton,
+) -> Option<Child> {
+    let corner = button.tone == ButtonTone::Corner;
+    let label = Child::Text(intern(if corner { "\u{2715}" } else { &button.label })?);
+    let click = Click {
+        id: intern(&format!("phoecord-modal-b{n}"))?,
+        key: KEYS + click_key(seq, Slot::Button(n)),
+    };
+    let style = if corner {
+        Style {
+            padding: Some(Edges::xy(8.0, 2.0)),
+            text_color: Some(Hsla::rgb(MUTED_TEXT, 1.0)),
+            text_size: Some(18.0),
+            radius: Some(4.0),
+            ..Style::default()
+        }
+    } else {
+        button_style(button.tone)
+    };
+    let block = Block {
+        style,
+        click: Some(click),
+        children: &[label],
+        ..Block::default()
+    };
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { builders.block(&block) }.ok().map(|b| b.element)
+}
+
+/// The items of one pane. `clickable` counts the lines that take clicks across both panes.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn items(
+    builders: &Builders,
+    mem: &dyn Memory,
+    inputs: &mut Option<InputDraw<'_>>,
+    items: &[DrawnItem],
+    seq: u64,
+    clickable: &mut usize,
+) -> Vec<Child> {
+    let mut out: Vec<Child> = Vec::new();
+    for DrawnItem {
+        item,
+        typed,
+        field_key,
+    } in items
+    {
+        // The slot this item's click names, when it takes one.
+        let slot = item.click_action().map(|_| {
+            *clickable += 1;
+            Slot::Item(*clickable - 1)
+        });
+        // SAFETY (every call below): forwarded from the caller's contract.
+        let part = match item {
+            ModalItem::Text(t) => unsafe { text(builders, t, text_style(14.0, PANEL_TEXT)) },
+            ModalItem::Muted(t) => unsafe { text(builders, t, text_style(13.0, MUTED_TEXT)) },
+            ModalItem::Alert(t) => unsafe { text(builders, t, text_style(14.0, ALERT_TEXT)) },
+            ModalItem::Field { id, label } => unsafe {
+                field(builders, mem, inputs.as_mut(), id, label, typed, *field_key)
+            },
+            ModalItem::Image { url, width, height } => unsafe {
+                image(builders, url, *width, *height)
+            },
+            // The settings pages' items: a modal says what they say.
+            ModalItem::Row { title, .. } => unsafe {
+                text(builders, title, text_style(14.0, PANEL_TEXT))
+            },
+            ModalItem::Choice { label, .. } => unsafe {
+                text(builders, label, text_style(14.0, PANEL_TEXT))
+            },
+            ModalItem::Entry {
+                label,
+                color,
+                icon,
+                selected,
+                ..
+            } => unsafe {
+                entry(
+                    builders,
+                    seq,
+                    slot,
+                    label,
+                    *color,
+                    icon.as_deref(),
+                    *selected,
+                )
+            },
+            ModalItem::Flag {
+                label,
+                state,
+                info,
+                note,
+            } => unsafe {
+                flag(
+                    builders,
+                    seq,
+                    info.as_ref().and(slot),
+                    label,
+                    *state,
+                    note.as_deref(),
+                )
+            },
+            _ => None,
+        };
+        out.extend(part);
+    }
+    out
+}
+
+/// A click on the n-th clickable line.
+fn item_click(seq: u64, slot: Option<Slot>, what: &str) -> Option<Click> {
+    let Slot::Item(n) = slot? else {
+        return None;
+    };
+    Some(Click {
+        id: intern(&format!("phoecord-modal-{what}{n}"))?,
+        key: KEYS + click_key(seq, Slot::Item(n)),
+    })
+}
+
+/// A line of the side pane: a dot, a small picture, the label; highlighted when selected.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn entry(
+    builders: &Builders,
+    seq: u64,
+    slot: Option<Slot>,
+    label: &str,
+    color: Option<u32>,
+    icon: Option<&str>,
+    selected: bool,
+) -> Option<Child> {
+    let mut children: Vec<Child> = Vec::new();
+    if let Some(rgb) = color {
+        let dot = Style {
+            width: Some(Length::Px(10.0)),
+            height: Some(Length::Px(10.0)),
+            shrink: Some(0.0),
+            radius: Some(5.0),
+            background: Some(Hsla::rgb(rgb, 1.0)),
+            ..Style::default()
+        };
+        // SAFETY (every call below): forwarded from the caller's contract.
+        children.extend(unsafe { block(builders, dot, None, &[]) });
+    }
+    if let Some(url) = icon {
+        let side = ICON_SIDE as f32;
+        children.extend(unsafe { builders.image(url, side, side) });
+    }
+    let label_style = Style {
+        shrink: Some(1.0),
+        min_width: Some(Length::Px(0.0)),
+        ..text_style(14.0, PANEL_TEXT)
+    };
+    children.extend(unsafe { text(builders, label, label_style) });
+    let style = Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        gap: Some(8.0),
+        padding: Some(Edges::xy(10.0, 6.0)),
+        radius: Some(4.0),
+        background: selected.then(|| Hsla::rgb(GREY, 0.3)),
+        pointer: true,
+        ..Style::default()
+    };
+    unsafe { block(builders, style, item_click(seq, slot, "e"), &children) }
+}
+
+/// A line of permissions: a box (✓ green, ✕ red, empty), the label, an ⓘ at the right; the note
+/// under the line.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn flag(
+    builders: &Builders,
+    seq: u64,
+    slot: Option<Slot>,
+    label: &str,
+    state: Option<bool>,
+    note: Option<&str>,
+) -> Option<Child> {
+    let (mark, fill) = match state {
+        Some(true) => ("\u{2713}", Some(GREEN)),
+        Some(false) => ("\u{2715}", Some(RED)),
+        None => ("", None),
+    };
+    let mark_child = (!mark.is_empty())
+        .then(|| intern(mark).map(Child::Text))
+        .flatten();
+    let boxed = Style {
+        width: Some(Length::Px(20.0)),
+        height: Some(Length::Px(20.0)),
+        shrink: Some(0.0),
+        radius: Some(4.0),
+        align: Some(Align::Center),
+        justify: Some(Justify::Center),
+        background: fill.map(|rgb| Hsla::rgb(rgb, 1.0)),
+        border: fill.is_none().then(|| Border {
+            width: 2.0,
+            color: Hsla::rgb(MUTED_TEXT, 1.0),
+        }),
+        text_color: Some(Hsla::rgb(0xFFFFFF, 1.0)),
+        text_size: Some(14.0),
+        ..column(0.0)
+    };
+    let marks: Vec<Child> = mark_child.into_iter().collect();
+    // SAFETY (every call below): forwarded from the caller's contract.
+    let mut line: Vec<Child> = Vec::new();
+    line.extend(unsafe { block(builders, boxed, None, &marks) });
+    let label_style = Style {
+        grow: Some(1.0),
+        shrink: Some(1.0),
+        min_width: Some(Length::Px(0.0)),
+        ..text_style(14.0, PANEL_TEXT)
+    };
+    line.extend(unsafe { text(builders, label, label_style) });
+    if let Some(click) = item_click(seq, slot, "i") {
+        let info = Style {
+            padding: Some(Edges::xy(6.0, 0.0)),
+            shrink: Some(0.0),
+            radius: Some(10.0),
+            pointer: true,
+            ..text_style(16.0, MUTED_TEXT)
+        };
+        let glyph: Vec<Child> = intern("\u{24D8}").map(Child::Text).into_iter().collect();
+        line.extend(unsafe { block(builders, info, Some(click), &glyph) });
+    }
+    let row = Style {
+        flex: Some(Direction::Row),
+        align: Some(Align::Center),
+        gap: Some(10.0),
+        padding: Some(Edges::xy(4.0, 4.0)),
+        ..Style::default()
+    };
+    let mut lines: Vec<Child> = Vec::new();
+    lines.extend(unsafe { block(builders, row, None, &line) });
+    if let Some(note) = note {
+        let style = Style {
+            padding: Some(Edges {
+                left: 34.0,
+                right: 4.0,
+                ..Edges::default()
+            }),
+            ..text_style(13.0, MUTED_TEXT)
+        };
+        lines.extend(unsafe { text(builders, note, style) });
+    }
+    unsafe { block(builders, column(2.0), None, &lines) }
+}
+
 /// The panel's width: [`PANEL_WIDTH`], or wide enough for its widest picture and the padding,
 /// up to [`PANEL_MAX_WIDTH`].
 fn panel_width(view: &ModalView) -> f32 {
+    let base = if view.side.is_empty() {
+        PANEL_WIDTH
+    } else {
+        TWO_PANES_WIDTH
+    };
     let widest = view
         .body
         .iter()
@@ -455,7 +769,7 @@ fn panel_width(view: &ModalView) -> f32 {
             ModalItem::Image { width, .. } => Some(*width as f32 + 2.0 * PANEL_PADDING),
             _ => None,
         })
-        .fold(PANEL_WIDTH, f32::max);
+        .fold(base, f32::max);
     widest.min(PANEL_MAX_WIDTH)
 }
 
@@ -1024,5 +1338,101 @@ mod tests {
         let built = crate::hooks::image::stand_in::take().built;
         let room = PANEL_MAX_WIDTH - 2.0 * PANEL_PADDING;
         assert_eq!(built[0].3, [room, 300.0 * room / 2048.0]);
+    }
+
+    fn two_pane_view() -> ModalView {
+        let mut modals = Modals::new();
+        let entry = |n: usize, selected| ModalItem::Entry {
+            action: format!("pick:{n}"),
+            label: format!("Role {n}"),
+            color: Some(0xff0000),
+            icon: None,
+            selected,
+        };
+        let flag = |label: &str, state, info: Option<&str>, note: Option<&str>| ModalItem::Flag {
+            label: label.into(),
+            state,
+            info: info.map(String::from),
+            note: note.map(String::from),
+        };
+        modals
+            .open(
+                "p",
+                Modal::new("m", "general Permissions")
+                    .with_side(entry(0, true))
+                    .with_side(entry(1, false))
+                    .with(flag(
+                        "Send Messages",
+                        Some(true),
+                        Some("info:11"),
+                        Some("why"),
+                    ))
+                    .with(flag("Kick Members", Some(false), Some("info:1"), None))
+                    .with(flag("View Channel", None, None, None))
+                    .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner)),
+            )
+            .unwrap();
+        modals.top().unwrap()
+    }
+
+    #[test]
+    fn two_panes_draw_the_entries_the_flags_their_marks_and_a_corner_close() {
+        let view = two_pane_view();
+        take();
+        let mem = Words([0; 4]);
+        // SAFETY: the stand-in builders over stand-in memory.
+        let cover = unsafe { scrim(&BUILDERS, &mem, &view, None) };
+        assert!(matches!(cover, Some(Child::Ready(_))));
+        let texts: Vec<String> = take()
+            .iter()
+            .filter_map(|c| match c {
+                Call::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "general Permissions",
+                "\u{2715}",
+                "Role 0",
+                "Role 1",
+                "\u{2713}",
+                "Send Messages",
+                "\u{24D8}",
+                "why",
+                "\u{2715}",
+                "Kick Members",
+                "\u{24D8}",
+                "View Channel",
+            ],
+            "title and the corner close, the side pane, then the body"
+        );
+        // A modal with a side pane is wide and tall; one without is neither.
+        assert_eq!(panel_width(&view), TWO_PANES_WIDTH);
+        assert_eq!(panel_width(&image_modal(100)), PANEL_WIDTH);
+    }
+
+    #[test]
+    fn the_corner_close_is_not_in_the_foot() {
+        let view = two_pane_view();
+        assert_eq!(view.buttons.len(), 1);
+        assert_eq!(view.buttons[0].tone, ButtonTone::Corner);
+        // Every click is the modal's own: the entries and the ⓘ number 0..3 side first.
+        let mut modals = Modals::new();
+        modals
+            .open(
+                "p",
+                Modal::new("m", "t").with_side(ModalItem::Entry {
+                    action: "pick".into(),
+                    label: "l".into(),
+                    color: None,
+                    icon: None,
+                    selected: false,
+                }),
+            )
+            .unwrap();
+        let seq = modals.top().unwrap().seq;
+        assert!(modals.click(click_key(seq, Slot::Item(0))));
     }
 }

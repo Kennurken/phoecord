@@ -29,8 +29,12 @@ pub const MAX_PER_PLUGIN: usize = 3;
 /// that is drawn as its label only.
 pub const MAX_FIELDS: usize = 200;
 
-/// What the click key's low bits hold: `0` the area outside the panel, `1 + n` the n-th button.
-const SLOTS: usize = 64;
+/// What the click key's low bits hold: `0` the area outside the panel, `1 + n` the n-th button
+/// (`n` below [`BUTTON_SLOTS`]), `1 + BUTTON_SLOTS + n` the n-th clickable list line
+/// ([`Modal::item_actions`]).
+const SLOTS: usize = 1024;
+/// How many buttons a click key can name.
+const BUTTON_SLOTS: usize = 64;
 /// Modal numbers wrap here so a key stays small.
 const SEQ_WRAP: u64 = 1 << 20;
 
@@ -38,7 +42,8 @@ const SEQ_WRAP: u64 = 1 << 20;
 pub fn click_key(seq: u64, slot: Slot) -> usize {
     let slot = match slot {
         Slot::Outside => 0,
-        Slot::Button(n) => 1 + n.min(SLOTS - 2),
+        Slot::Button(n) => 1 + n.min(BUTTON_SLOTS - 1),
+        Slot::Item(n) => 1 + BUTTON_SLOTS + n.min(SLOTS - BUTTON_SLOTS - 2),
     };
     (seq % SEQ_WRAP) as usize * SLOTS + slot
 }
@@ -48,6 +53,9 @@ pub fn click_key(seq: u64, slot: Slot) -> usize {
 pub enum Slot {
     Outside,
     Button(usize),
+    /// The n-th line that takes clicks, side pane first ([`Modal::item_actions`]): an entry, a
+    /// flag's ⓘ.
+    Item(usize),
 }
 
 /// Something that happened to a modal, for the plugin that opened it.
@@ -97,6 +105,8 @@ pub struct ModalView {
     pub seq: u64,
     pub title: String,
     pub body: Vec<DrawnItem>,
+    /// The left pane (P.1); empty for a modal of one pane.
+    pub side: Vec<DrawnItem>,
     pub buttons: Vec<ModalButton>,
 }
 
@@ -138,7 +148,7 @@ impl Modals {
             return Err(format!("{MAX_OPEN} modals are open already"));
         }
         let mut field_keys = HashMap::new();
-        for item in &modal.body {
+        for item in modal.side.iter().chain(&modal.body) {
             if let ModalItem::Field { id, .. } = item
                 && self.next_field < MAX_FIELDS
             {
@@ -192,6 +202,22 @@ impl Modals {
         }
         match key % SLOTS {
             0 => self.dismiss_top(CloseReason::Outside),
+            slot if slot > BUTTON_SLOTS => {
+                // A list line (an entry, a flag's ⓘ): the plugin hears its action and the
+                // modal stays; the plugin draws it again as it wants.
+                let n = slot - 1 - BUTTON_SLOTS;
+                let Some(action) = top.modal.item_actions().get(n).map(|a| a.to_string()) else {
+                    return false;
+                };
+                let top = self.open.last().expect("checked above");
+                self.out.push(Outgoing::Action {
+                    plugin: top.plugin.clone(),
+                    modal: top.modal.id.clone(),
+                    action,
+                });
+                self.version += 1;
+                true
+            }
             slot => {
                 let Some(button) = top.modal.buttons.get(slot - 1) else {
                     return false;
@@ -225,27 +251,22 @@ impl Modals {
     /// The top modal as it is drawn, or `None` when none is open.
     pub fn top(&self) -> Option<ModalView> {
         let top = self.open.last()?;
+        let drawn = |item: &ModalItem| DrawnItem {
+            typed: match item {
+                ModalItem::Field { id, .. } => top.typed.get(id).cloned().unwrap_or_default(),
+                _ => String::new(),
+            },
+            field_key: match item {
+                ModalItem::Field { id, .. } => top.field_keys.get(id).copied(),
+                _ => None,
+            },
+            item: item.clone(),
+        };
         Some(ModalView {
             seq: top.seq,
             title: top.modal.title.clone(),
-            body: top
-                .modal
-                .body
-                .iter()
-                .map(|item| DrawnItem {
-                    typed: match item {
-                        ModalItem::Field { id, .. } => {
-                            top.typed.get(id).cloned().unwrap_or_default()
-                        }
-                        _ => String::new(),
-                    },
-                    field_key: match item {
-                        ModalItem::Field { id, .. } => top.field_keys.get(id).copied(),
-                        _ => None,
-                    },
-                    item: item.clone(),
-                })
-                .collect(),
+            body: top.modal.body.iter().map(drawn).collect(),
+            side: top.modal.side.iter().map(drawn).collect(),
             buttons: top.modal.buttons.clone(),
         })
     }
@@ -693,6 +714,72 @@ mod tests {
             heard,
             ["opened true", "field note=hi", "action ok", "closed button"]
         );
+    }
+
+    fn two_panes() -> Modal {
+        let entry = |n: usize| ModalItem::Entry {
+            action: format!("pick:{n}"),
+            label: format!("role {n}"),
+            color: None,
+            icon: None,
+            selected: false,
+        };
+        Modal::new("two", "Two")
+            .with_side(entry(0))
+            .with_side(entry(1))
+            .with(ModalItem::Flag {
+                label: "Send".into(),
+                state: Some(true),
+                info: Some("info:11".into()),
+                note: None,
+            })
+            .with(ModalItem::Flag {
+                label: "Quiet".into(),
+                state: None,
+                info: None,
+                note: None,
+            })
+            .button(ModalButton::new("close", "Close"))
+    }
+
+    #[test]
+    fn a_click_on_a_list_line_tells_the_plugin_and_keeps_the_modal_open() {
+        let mut m = Modals::new();
+        m.open("p", two_panes()).unwrap();
+        let view = m.top().unwrap();
+        assert_eq!((view.side.len(), view.body.len()), (2, 2));
+        let seq = view.seq;
+        let before = m.version();
+        // Numbered side first, then the body, only for the lines that take clicks.
+        for (n, action) in [(1, "pick:1"), (2, "info:11"), (0, "pick:0")] {
+            assert!(m.click(click_key(seq, Slot::Item(n))));
+            assert_eq!(names(&m.take_outgoing()), [format!("action {action}")]);
+            assert!(m.is_open());
+        }
+        assert!(m.version() > before);
+        assert!(
+            !m.click(click_key(seq, Slot::Item(3))),
+            "the quiet flag has none"
+        );
+        assert!(!m.click(click_key(seq + 1, Slot::Item(0))), "a stale key");
+        assert!(m.take_outgoing().is_empty());
+    }
+
+    #[test]
+    fn items_buttons_and_the_outside_never_share_a_key() {
+        let keys = [
+            click_key(1, Slot::Outside),
+            click_key(1, Slot::Button(0)),
+            click_key(1, Slot::Button(BUTTON_SLOTS - 1)),
+            click_key(1, Slot::Item(0)),
+            click_key(1, Slot::Item(2 * 256 - 1)),
+            click_key(2, Slot::Outside),
+        ];
+        let mut sorted = keys.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), keys.len());
+        assert!(click_key(1, Slot::Item(2 * 256 - 1)) < click_key(2, Slot::Outside));
     }
 
     #[test]
