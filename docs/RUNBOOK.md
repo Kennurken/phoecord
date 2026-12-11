@@ -50,6 +50,7 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 
 | Symptom | What to do |
 |:---|:---|
+| Go Live still offers no 1080p, 1440p, Source or 60 FPS with FakeNitro on | Read `loader.log` for `fake_nitro: enableStreamQualityBypass on (rva ...)`. `off (locator missed ...)` or `off (the site holds ...)`: this build's table was not found or has other bytes, send the line. `on` and still capped: the client's picker is open, so it is Discord's servers (or the Go Live encoder limits of your PC); say so in the report, with the picked preset and what the viewers got. The setting needs a client restart, and it is the table in the client's memory only: off and restart gives back Discord's own gates |
 | Phoenix (any build): a click (left or right) on a member-list row opens no profile and no menu | It is the client's, not PhoeCord's: seen with `--gate-only` too, where the access gate is the only hook. Use a message author or a DM instead |
 
 ## 2b. Is it a PhoeCord hook? `PHOECORD_SKIP`
