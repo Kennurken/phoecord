@@ -41,24 +41,28 @@ pub struct AccessGateRead {
     pub rva: u32,
 }
 
-/// Every `call rel32` target inside `[begin, end)`, in address order, duplicates kept: one
-/// function's own list of calls, the direction [`CallIndex`] does not keep (it maps a target to
-/// its callers, not a caller to its targets in order) and this locator's shape needs.
-fn calls_in(image: &Image<'_>, begin: u32, end: u32) -> Vec<u32> {
+/// Whether `rva` is a function's own start, by the function table, or (none built) by only
+/// being inside `.text`.
+fn is_function_start(image: &Image<'_>, rva: u32) -> bool {
+    if image.functions.is_empty() {
+        image.text.contains(rva)
+    } else {
+        image
+            .functions
+            .binary_search_by_key(&rva, |(b, _)| *b)
+            .is_ok()
+    }
+}
+
+/// `call rel32` targets inside `[begin, end)`, each with the code right after the call (as far as
+/// `[begin, end)` reaches), in address order, duplicates kept: one function's own list of calls,
+/// the direction [`CallIndex`] does not keep (it maps a target to its callers, not a caller to
+/// its targets in order) and this locator's two shapes both need.
+fn calls_with_tail<'img>(image: &'img Image<'_>, begin: u32, end: u32) -> Vec<(u32, &'img [u8])> {
     let Some(code) = image.text.at(begin) else {
         return Vec::new();
     };
     let code = &code[..((end - begin) as usize).min(code.len())];
-    let is_function_start = |rva: u32| {
-        if image.functions.is_empty() {
-            image.text.contains(rva)
-        } else {
-            image
-                .functions
-                .binary_search_by_key(&rva, |(b, _)| *b)
-                .is_ok()
-        }
-    };
     let disp = |at: usize| {
         code.get(at..at + 4)
             .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -69,17 +73,47 @@ fn calls_in(image: &Image<'_>, begin: u32, end: u32) -> Vec<u32> {
         if byte == 0xE8
             && let Some(rel) = disp(i + 1)
             && let Some(t) = u32::try_from(i64::from(here + 5) + i64::from(rel)).ok()
-            && is_function_start(t)
+            && is_function_start(image, t)
         {
-            out.push(t);
+            out.push((t, &code[i + 5..]));
         }
     }
     out
 }
 
+/// Every `call rel32` target inside `[begin, end)`, in address order, duplicates kept.
+fn calls_in(image: &Image<'_>, begin: u32, end: u32) -> Vec<u32> {
+    calls_with_tail(image, begin, end)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect()
+}
+
+/// `cmp al, 2`: the page's own `!= 2` check, right after the call, when the compiler inlines the
+/// stub into the page (see [`inlined_reads`]).
+const CMP_AL_2: [u8; 2] = [0x3C, 0x02];
+/// `cmp eax, 2`, the same check when the call's result stayed in the wider register.
+const CMP_EAX_2: [u8; 3] = [0x83, 0xF8, 0x02];
+
+/// `call rel32` targets inside `[begin, end)` whose very next bytes are [`CMP_AL_2`] or
+/// [`CMP_EAX_2`] (2.4.32, first needed on Canary 2.0.101405): a build whose compiler inlines the
+/// `signed_in && access(..) != 2` stub into the page itself loses [`calls_in`]'s two-call shape,
+/// because the page then calls the reader directly — more than once, for more than one check, so
+/// only the call next to the page's own `!= 2` compare is picked. No general decoder is added for
+/// this (module doc): both patterns are checked by their exact bytes, which only a compare of the
+/// call's own return register (`al`/`eax`, not some other value merely read nearby) can produce.
+fn inlined_reads(image: &Image<'_>, begin: u32, end: u32) -> Vec<u32> {
+    calls_with_tail(image, begin, end)
+        .into_iter()
+        .filter(|(_, tail)| tail.starts_with(&CMP_AL_2) || tail.starts_with(&CMP_EAX_2))
+        .map(|(t, _)| t)
+        .collect()
+}
+
 /// Locates `ClientAccessGate`'s reader by Sunbird's own shape (module doc): the function loading
 /// `"desktop_access_gate_blocked"`'s calls, taken two at a time, where the first of a pair is a
-/// stub of at most 64 bytes whose own first call is the second of the pair.
+/// stub of at most 64 bytes whose own first call is the second of the pair. A build whose compiler
+/// inlines that stub away ([`inlined_reads`]) takes over when the shape above finds nothing.
 pub fn find(image: &Image<'_>) -> Result<Found<AccessGateRead>, LocatorError> {
     let string_rva = image.find_str(BLOCKED_PAGE)?;
     let index = CallIndex::build(image);
@@ -102,6 +136,9 @@ pub fn find(image: &Image<'_>) -> Result<Found<AccessGateRead>, LocatorError> {
             (first == pair[1]).then_some(pair[1])
         })
         .collect();
+    if reads.is_empty() {
+        reads = inlined_reads(image, page_begin, page_end);
+    }
     // The same stub → reader chain can legitimately show up at more than one adjacent pair of
     // calls (the blocked-page function calling the same stub more than once); that is one
     // candidate seen twice, not two candidates.
@@ -111,7 +148,8 @@ pub fn find(image: &Image<'_>) -> Result<Found<AccessGateRead>, LocatorError> {
     Ok(Found::new(
         AccessGateRead { rva },
         "blocked-page string's loader's own calls, a <=64-byte stub whose first call is the next \
-         call in that list (Sunbird's shape, ported; no AOB signature involved)",
+         call in that list (Sunbird's shape, ported; no AOB signature involved), or, with that \
+         stub inlined away, the one call the page's own code compares against 2 right after",
     ))
 }
 
@@ -183,5 +221,41 @@ mod tests {
         // Widen `stub`'s own function bounds past STUB_MAX.
         img.functions[1] = (0x1030, 0x1030 + STUB_MAX + 1);
         assert!(matches!(find(&img), Err(LocatorError::Missing { .. })));
+    }
+
+    /// `page` @0x1000 with its stub inlined away (2.4.32): it calls `reader` directly, twice —
+    /// once right before `cmp al, 2` (what `find` must pick), once right before `test al, 1` for
+    /// an unrelated check (what it must not pick, nor count as a second candidate).
+    fn inlined_image() -> Image<'static> {
+        let mut text = vec![0x90u8; 0x100];
+        text[0x00..0x03].copy_from_slice(&[0x48, 0x8D, 0x15]);
+        text[0x03..0x07].copy_from_slice(&((0x8002i64 - 0x1007) as i32).to_le_bytes());
+        text[0x07] = 0xE8;
+        text[0x08..0x0C].copy_from_slice(&((0x1060i64 - 0x100C) as i32).to_le_bytes());
+        text[0x0C..0x0E].copy_from_slice(&[0x3C, 0x02]);
+        text[0x0E] = 0xE8;
+        text[0x0F..0x13].copy_from_slice(&((0x1060i64 - 0x1013) as i32).to_le_bytes());
+        text[0x13..0x15].copy_from_slice(&[0xA8, 0x01]);
+        text[0x15] = 0xC3;
+        text[0x60] = 0xC3;
+        let rdata = b"..desktop_access_gate_blocked..";
+        Image {
+            text: Region {
+                rva: 0x1000,
+                bytes: Box::leak(text.into_boxed_slice()),
+            },
+            rdata: Region {
+                rva: 0x8000,
+                bytes: Box::leak(rdata.to_vec().into_boxed_slice()),
+            },
+            functions: vec![(0x1000, 0x1020), (0x1060, 0x1061)],
+            image_base: 0,
+        }
+    }
+
+    #[test]
+    fn an_inlined_stub_is_found_by_the_call_a_compare_with_two_follows() {
+        let found = find(&inlined_image()).unwrap();
+        assert_eq!(found.value.rva, 0x1060);
     }
 }
