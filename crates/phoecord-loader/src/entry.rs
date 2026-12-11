@@ -708,32 +708,43 @@ fn install_context_menus(
                     },
                 },
                 // Discord 2.0.x's server menu: entries without a handler of their own, clicks
-                // through the menu's id dispatcher (`phoecord-sigs` finds it only there).
-                (MenuKind::Server, closure) => match structural()
-                    .and_then(|s| s.rva("server_menu_dispatch"))
-                    .and_then(Result::ok)
-                    .filter(|&rva| rva < scan.image_len)
-                {
-                    // Off for this release: live on Stable 2.0.101321 the entries were drawn
-                    // twice (the menu's copy pass pushes the anchor again); fixed on a follow-up
-                    // branch, not yet run live.
-                    Some(_) => {
-                        log.log(
-                            "context menu: server menu off on 2.0 (entries drawn twice, under \
-                             investigation)",
-                        );
-                        continue;
+                // through the menu's id dispatcher (`phoecord-sigs` finds it only there), shown in
+                // one PhoeCord submenu filled by the menu's submenu builder (2.4.33).
+                (MenuKind::Server, closure) => {
+                    let found = |name| {
+                        structural().and_then(|s| s.rva(name)).map(|r| {
+                            r.and_then(|rva| {
+                                (rva < scan.image_len)
+                                    .then_some(base + rva as usize)
+                                    .ok_or_else(|| format!("{rva:#x} is outside the image"))
+                            })
+                        })
+                    };
+                    match (found("server_menu_dispatch"), found("server_menu_submenu")) {
+                        (Some(Ok(entry)), Some(Ok(submenu))) => {
+                            IdSource::Dispatcher { entry, submenu }
+                        }
+                        (Some(Ok(_)), miss) => {
+                            let why = match miss {
+                                Some(Err(e)) => e,
+                                _ => "not located".to_owned(),
+                            };
+                            log.log(&format!(
+                                "context menu: server menu off (no submenu builder: {why})"
+                            ));
+                            continue;
+                        }
+                        _ => match closure {
+                            Some(c) => IdSource::Closure(c),
+                            None => continue,
+                        },
                     }
-                    None => match closure {
-                        Some(c) => IdSource::Closure(c),
-                        None => continue,
-                    },
-                },
+                }
                 (_, Some(c)) => IdSource::Closure(c),
                 (_, None) => continue,
             };
             let anchor_id = match ids {
-                IdSource::Dispatcher(_) => Some(layout::SERVER_ANCHOR_ID),
+                IdSource::Dispatcher { .. } => Some(layout::SERVER_ANCHOR_ID),
                 _ => None,
             };
             match scan.context_menu(kind) {
