@@ -21,9 +21,9 @@
 //! (`emit_send` from a REST event goes out immediately). It carries your real state; the op 4
 //! handler below sees it like any other send and puts the fake on top while the switch is on.
 //!
-//! The switch is also one entry of a channel's context menu, labelled by what it does, and a 🕶
-//! icon in the chat bar next to the client's own, red while on, with that label as its tooltip
-//! (`showButton = false` hides it). Vencord has it on the account panel, whose layout cannot be
+//! The switch is a 🕶
+//! icon in the chat bar next to the client's own, red while on, labelled by what a click does as
+//! its tooltip (`showButton = false` hides it); it is in no context menu. Vencord has it on the account panel, whose layout cannot be
 //! read on 0.1.0.2498.
 //!
 //! Not ported: the keybind and `enableKeybind`.
@@ -39,8 +39,6 @@ use std::sync::{Arc, OnceLock};
 const PLUGIN_ID: &str = "fake_deafen";
 /// The chat bar button's entry id.
 pub const BUTTON: &str = "toggle";
-/// The channel menu's one entry; its label says what a click does, as the button's tooltip.
-const MENU: &str = "switch";
 /// Gateway op 4: voice state update.
 const VOICE_STATE_UPDATE: i64 = 4;
 
@@ -85,9 +83,6 @@ impl FakeDeafen {
                 m.vencord = Some("FakeDeafen".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar),
-                    MenuEntry::new(MENU, "menu-on")
-                        .with_icon("HeadphonesSlash")
-                        .in_menu(MenuKind::Channel),
                 ];
                 m
             },
@@ -222,7 +217,7 @@ impl Plugin for FakeDeafen {
         match event {
             EventKind::Send { op } => *op == VOICE_STATE_UPDATE,
             EventKind::Ui { name } => {
-                matches!(*name, "channel_menu_action" | "chat_bar_action")
+*name == "chat_bar_action"
             }
             _ => false,
         }
@@ -233,7 +228,7 @@ impl Plugin for FakeDeafen {
     }
 
     fn menu_label(&self, entry: &str) -> Option<&'static str> {
-        (matches!(entry, MENU | BUTTON) && self.state.lock().enabled).then_some("menu-off")
+        (entry == BUTTON && self.state.lock().enabled).then_some("menu-off")
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
@@ -257,10 +252,7 @@ impl Plugin for FakeDeafen {
                     Verdict::Pass
                 }
             }
-            Event::Ui(
-                UiEvent::ChannelMenuAction { entry: MENU, .. }
-                | UiEvent::ChatBarAction { entry: BUTTON },
-            ) => {
+            Event::Ui(UiEvent::ChatBarAction { entry: BUTTON }) => {
                 let want = !self.state.lock().enabled;
                 switch(&self.state, host, want);
                 Verdict::Pass
@@ -380,30 +372,18 @@ mod tests {
     }
 
     #[test]
-    fn the_channel_menu_flips_it_and_refreshes_the_voice_state() {
+    fn it_is_in_the_chat_bar_only_and_the_button_flips_it() {
+        let p = FakeDeafen::new();
+        assert!(
+            p.manifest()
+                .menu
+                .iter()
+                .all(|e| e.menu == MenuKind::ChatBar),
+            "no context menu entry"
+        );
         let (chain, _cmd) = setup();
         let mut h = Rec::default();
         op4(&chain, &mut h, REAL);
-        let click = |h: &mut Rec, entry| {
-            let event = UiEvent::ChannelMenuAction {
-                entry,
-                channel_id: 20,
-                guild_id: Some(9),
-            };
-            assert!(chain.ui_to(h, PLUGIN_ID, event).is_some());
-        };
-        let label = || chain.menu_label(PLUGIN_ID, MENU);
-        assert_eq!(label(), None);
-        click(&mut h, MENU);
-        assert_eq!(label(), Some("menu-off"));
-        assert_eq!(h.sent.len(), 1);
-        assert_eq!(
-            op4(&chain, &mut h, REAL).1.at(&["d", "self_deaf"]),
-            Some(&Val::Bool(true))
-        );
-        click(&mut h, MENU);
-        assert_eq!(label(), None);
-        assert_eq!(op4(&chain, &mut h, REAL).0, Outcome::Untouched);
         let flip = |h: &mut Rec| {
             let event = UiEvent::ChatBarAction { entry: BUTTON };
             assert!(chain.ui_to(h, PLUGIN_ID, event).is_some());

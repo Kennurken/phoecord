@@ -14,8 +14,8 @@
 //! - per server: paused invites and DMs (`incidents_data.invites_disabled_until`,
 //!   `dms_disabled_until`, the `INVITES_DISABLED` feature) and community/discovery features.
 //!
-//! `/phoecord hiddenthings [timeouts|servers]` prints what was seen, and a channel's menu has
-//! "Show hidden things", which posts that server's part as a message only you see. Expired
+//! `/phoecord hiddenthings [timeouts|servers]` prints what was seen (no context menu entry:
+//! Vencord's plugin has none). Expired
 //! timeouts and incidents are left out. It keeps ids, names and timestamps only, bounded ([`MAX_TIMEOUTS`]
 //! members).
 //!
@@ -46,7 +46,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PLUGIN_ID: &str = "show_hidden_things";
-const MENU_SHOW: &str = "show";
 /// Most timed-out members kept.
 pub const MAX_TIMEOUTS: usize = 2000;
 /// Most members whose moderator view is kept.
@@ -494,11 +493,6 @@ impl ShowHiddenThings {
                 );
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("ShowHiddenThings".into());
-                m.menu = vec![
-                    MenuEntry::new(MENU_SHOW, "menu-show")
-                        .with_icon("Eye")
-                        .in_menu(MenuKind::Channel),
-                ];
                 m
             },
             state: model,
@@ -537,7 +531,6 @@ impl Plugin for ShowHiddenThings {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),
-            EventKind::Ui { name } => *name == "channel_menu_action",
             _ => false,
         }
     }
@@ -547,17 +540,6 @@ impl Plugin for ShowHiddenThings {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        if let Event::Ui(UiEvent::ChannelMenuAction {
-            entry: MENU_SHOW,
-            channel_id,
-            guild_id,
-        }) = event
-        {
-            let guild = guild_id.or_else(|| host.channel_guild(channel_id));
-            let text = self.state.lock().render("all", guild, now_secs());
-            host.emit_dispatch(crate::commands::local_message(channel_id, &text));
-            return Verdict::Pass;
-        }
         if let Event::Dispatch { name, payload, .. } = event
             && is_one_of(name, EVENTS)
             && let Some(d) = payload.get("d")
@@ -641,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn the_channel_menu_posts_that_servers_part_and_the_member_list_is_read() {
+    fn the_servers_part_and_the_member_list_are_read() {
         let (chain, probe) = pair();
         feed(
             &chain,
@@ -654,16 +636,7 @@ mod tests {
             "GUILD_MEMBER_UPDATE",
             r#"{"d":{"guild_id":"2","user":{"id":"8","username":"other"},"communication_disabled_until":"2999-01-01T00:00:00+00:00"}}"#,
         );
-        let mut h = Rec::default();
-        probe.on_event(
-            &mut h,
-            Event::Ui(UiEvent::ChannelMenuAction {
-                entry: MENU_SHOW,
-                channel_id: 9,
-                guild_id: Some(1),
-            }),
-        );
-        let text = h.dispatched[0].str_at(&["d", "content"]).unwrap();
+        let text = probe.state.lock().render("all", Some(1), now_secs());
         assert!(text.contains("bob") && text.contains("eve"), "{text}");
         assert!(!text.contains("other"), "{text}");
     }

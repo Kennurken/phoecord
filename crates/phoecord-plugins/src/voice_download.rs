@@ -6,18 +6,23 @@
 //!
 //! Here the message menu gets "Download voice message": it asks Discord for the clicked message
 //! (`GET /channels/{id}/messages?limit=1&around={id}`) and answers with the file's link in a
-//! message only the user sees; opening it saves the file the same way. A plugin cannot add the
-//! entry to voice messages only, so it is on every message and says when there is nothing to
+//! message only the user sees; opening it saves the file the same way. The loader asks
+//! [`is_voice`] before it draws the entry, so it shows on voice messages only (the plugin keeps
+//! the ids of the voice messages it saw in the gateway and in the history the client loads,
+//! [`shared_voice`]); a click on one it did not see still says when there is nothing to
 //! download. Only links to Discord's attachment hosts are shown.
 //!
 //! needs: a button on the player (a Phase 2 UI hook), and a host call that saves a file.
 
 use phoecord_core::plugin::HostResponse;
+use phoecord_core::route::message_route_channel;
 use phoecord_core::{Event, EventKind, Host, Manifest, MenuEntry, Plugin, UiEvent, Val, Verdict};
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 /// The message context menu entry.
-const MENU_DOWNLOAD: &str = "voice_download";
-const PLUGIN_ID: &str = "voice_download";
+pub const MENU_DOWNLOAD: &str = "voice_download";
+pub const PLUGIN_ID: &str = "voice_download";
 /// The message flag of a voice message (`IS_VOICE_MESSAGE`).
 const VOICE_MESSAGE: i64 = 1 << 13;
 /// Where Discord serves attachments.
@@ -25,6 +30,65 @@ const HOSTS: &[&str] = &[
     "https://cdn.discordapp.com/attachments/",
     "https://media.discordapp.net/attachments/",
 ];
+
+/// How many voice messages' ids are kept.
+const KEPT: usize = 4096;
+
+/// The ids of the voice messages seen, newest last.
+#[derive(Default)]
+pub struct VoiceIds {
+    inner: Mutex<(HashSet<u64>, VecDeque<u64>)>,
+}
+
+impl VoiceIds {
+    fn add(&self, id: u64) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.0.insert(id) {
+            g.1.push_back(id);
+            if g.1.len() > KEPT
+                && let Some(old) = g.1.pop_front()
+            {
+                g.0.remove(&old);
+            }
+        }
+    }
+
+    fn remove(&self, id: u64) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.0.remove(&id) {
+            g.1.retain(|i| *i != id);
+        }
+    }
+
+    /// Whether `id` is a voice message that was seen.
+    pub fn contains(&self, id: u64) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .contains(&id)
+    }
+
+    fn see(&self, message: &Val) {
+        if let Some(id) = message.id_at(&["id"])
+            && !voice_links(message).is_empty()
+        {
+            self.add(id);
+        }
+    }
+}
+
+/// The voice messages of this process, which the loader's menu asks (in the proxy, or in the
+/// engine of an in-process launch).
+pub fn shared_voice() -> &'static VoiceIds {
+    static SHARED: OnceLock<VoiceIds> = OnceLock::new();
+    SHARED.get_or_init(VoiceIds::default)
+}
+
+/// Whether the message `id` is a voice message: the entry "Download voice message" is for these.
+pub fn is_voice(id: u64) -> bool {
+    shared_voice().contains(id)
+}
 
 pub struct VoiceDownload {
     manifest: Manifest,
@@ -115,15 +179,45 @@ impl Plugin for VoiceDownload {
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(
-            event,
-            EventKind::Ui {
-                name: "menu_action"
+        match event {
+            EventKind::Ui { name } => *name == "menu_action",
+            EventKind::Dispatch { name } => {
+                matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE")
             }
-        )
+            EventKind::RestResponse { method, route } => {
+                *method == "GET"
+                    && route.trim_end_matches('/').ends_with("/messages")
+                    && message_route_channel(route).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn wants_gateway(&self) -> bool {
+        true
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        match &event {
+            Event::Dispatch { name, payload, .. } => match *name {
+                "MESSAGE_DELETE" => {
+                    if let Some(id) = payload.id_at(&["d", "id"]) {
+                        shared_voice().remove(id);
+                    }
+                }
+                _ => {
+                    if let Some(m) = payload.get("d") {
+                        shared_voice().see(m);
+                    }
+                }
+            },
+            Event::RestResponse { body, .. } => {
+                for m in body.as_list() {
+                    shared_voice().see(m);
+                }
+            }
+            _ => {}
+        }
         if let Event::Ui(UiEvent::MenuAction {
             entry: MENU_DOWNLOAD,
             channel_id,
@@ -171,6 +265,61 @@ mod tests {
             r#"{{"id":"5","flags":8192,"attachments":[{{"url":"{FILE}"}}]}}"#
         ));
         assert!(text.contains(&format!("<{FILE}>")), "{text}");
+    }
+
+    fn see(name: &str, d: &str) {
+        let mut h = Rec::default();
+        let mut payload = crate::testutil::j(&format!(r#"{{"op":0,"t":"{name}","d":{d}}}"#));
+        VoiceDownload::new().on_event(
+            &mut h,
+            Event::Dispatch {
+                name,
+                payload: &mut payload,
+                extra: &mut Vec::new(),
+            },
+        );
+    }
+
+    #[test]
+    fn the_entry_is_drawn_on_voice_messages_only() {
+        use crate::menu_gate::applies;
+        let shown = |id| applies(PLUGIN_ID, MENU_DOWNLOAD, id);
+        see(
+            "MESSAGE_CREATE",
+            &format!(r#"{{"id":"8001","flags":8192,"attachments":[{{"url":"{FILE}"}}]}}"#),
+        );
+        see(
+            "MESSAGE_CREATE",
+            &format!(r#"{{"id":"8002","attachments":[{{"url":"{FILE}","waveform":"AAA="}}]}}"#),
+        );
+        see("MESSAGE_CREATE", r#"{"id":"8003","content":"hi"}"#);
+        see(
+            "MESSAGE_CREATE",
+            &format!(r#"{{"id":"8004","flags":0,"attachments":[{{"url":"{FILE}"}}]}}"#),
+        );
+        assert!(shown(8001) && shown(8002));
+        assert!(!shown(8003) && !shown(8004) && !shown(8005));
+        see("MESSAGE_DELETE", r#"{"id":"8001"}"#);
+        assert!(!shown(8001));
+        // History the client loaded.
+        let mut h = Rec::default();
+        let mut body = crate::testutil::j(&format!(
+            r#"[{{"id":"8006","flags":8192,"attachments":[{{"url":"{FILE}"}}]}}]"#
+        ));
+        VoiceDownload::new().on_event(
+            &mut h,
+            Event::RestResponse {
+                method: "GET",
+                route: "/channels/9/messages",
+                status: 200,
+                body: &mut body,
+            },
+        );
+        assert!(shown(8006));
+        assert!(VoiceDownload::new().wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/9/messages"
+        }));
     }
 
     #[test]

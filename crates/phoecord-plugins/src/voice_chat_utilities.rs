@@ -54,9 +54,9 @@ use phoecord_core::{
     TIMER_EVENT, UiEvent, Val, Verdict,
 };
 
-const PLUGIN_ID: &str = "voice_chat_utilities";
+pub const PLUGIN_ID: &str = "voice_chat_utilities";
 /// The channel menu entry and the ids of its two windows.
-const MENU_TOOLS: &str = "voice_tools";
+pub const MENU_TOOLS: &str = "voice_tools";
 const TOOLS_WINDOW: &str = "tools";
 const MOVE_WINDOW: &str = "move";
 const CLOSE: &str = "close";
@@ -205,6 +205,23 @@ fn retry_from_429(body: Option<&Val>) -> u64 {
         .filter(|n| n.is_finite() && *n >= 0.0)
         .map(|s| (s * 1000.0).ceil() as u64)
         .unwrap_or(1000)
+}
+
+/// The servers and channels this process saw, for the loader's menu: "Voice Tools" is drawn on
+/// voice and stage channels only ([`is_voice_channel`]).
+fn shared_guilds() -> &'static std::sync::Mutex<Guilds> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<Guilds>> = std::sync::OnceLock::new();
+    SHARED.get_or_init(Default::default)
+}
+
+/// Whether the channel `id` may show "Voice Tools": a voice or stage channel, or one not seen
+/// (the entry then stays rather than vanish from a channel it belongs to).
+pub fn is_voice_channel(id: u64) -> bool {
+    shared_guilds()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .channel(id)
+        .is_none_or(|c| VOICE_KINDS.contains(&c.kind))
 }
 
 impl State {
@@ -680,6 +697,10 @@ impl Plugin for VoiceChatUtilities {
             } else {
                 if is_one_of(name, Guilds::EVENTS) {
                     st.guilds.observe(name, d);
+                    shared_guilds()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .observe(name, d);
                 }
                 if is_one_of(name, VoiceStates::EVENTS) {
                     st.voice.observe(name, d);
@@ -716,6 +737,18 @@ mod tests {
         ));
         chain.dispatch(&mut h, "GUILD_CREATE", &mut ready, &mut Vec::new());
         (chain, h, cmd)
+    }
+
+    #[test]
+    fn voice_tools_are_drawn_on_voice_and_stage_channels_only() {
+        let _ = setup();
+        assert!(crate::menu_gate::applies(PLUGIN_ID, MENU_TOOLS, SRC));
+        assert!(crate::menu_gate::applies(PLUGIN_ID, MENU_TOOLS, DST));
+        assert!(!crate::menu_gate::applies(PLUGIN_ID, MENU_TOOLS, 300));
+        assert!(
+            crate::menu_gate::applies(PLUGIN_ID, MENU_TOOLS, 999_999),
+            "a channel never seen keeps the entry"
+        );
     }
 
     fn args(pairs: &[(&str, &str)]) -> Args {

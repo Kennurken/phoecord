@@ -51,9 +51,9 @@ const DEFAULT_CACHE: usize = 5000;
 const MIN_CACHE: usize = 100;
 /// The flag of a message only you see.
 const EPHEMERAL: i64 = 1 << 6;
-const MENU_CLEAR_MESSAGE: &str = "clear_message_history";
+pub const MENU_CLEAR_MESSAGE: &str = "clear_message_history";
 const MENU_CLEAR_CHANNEL: &str = "clear_channel_log";
-const MENU_HISTORY: &str = "view_edit_history";
+pub const MENU_HISTORY: &str = "view_edit_history";
 /// The history window's modal id.
 const WINDOW: &str = "history";
 
@@ -1577,6 +1577,25 @@ hej"
             channel_id: 9,
             message_id,
         }
+    }
+
+    #[test]
+    fn the_history_entries_are_drawn_only_on_messages_it_kept_something_of() {
+        let p = MessageLogger::with_marks(shared_marks());
+        let mut h = host();
+        let create = r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"7771","channel_id":"9","content":"a","author":{"id":"2"}}}"#;
+        let edit = r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"7771","channel_id":"9","content":"b","author":{"id":"2"}}}"#;
+        let shown = |entry| crate::menu_gate::applies("message_logger", entry, 7771);
+        assert!(!shown(MENU_HISTORY) && !shown(MENU_CLEAR_MESSAGE));
+        dispatch(&p, &mut h, create);
+        assert!(!shown(MENU_HISTORY) && !shown(MENU_CLEAR_MESSAGE), "no edit yet");
+        dispatch(&p, &mut h, edit);
+        assert!(shown(MENU_HISTORY) && shown(MENU_CLEAR_MESSAGE));
+        assert!(!crate::menu_gate::applies(
+            "message_logger",
+            MENU_HISTORY,
+            7772
+        ));
     }
 
     #[test]

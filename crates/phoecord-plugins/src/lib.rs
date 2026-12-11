@@ -78,6 +78,7 @@ pub mod member_count;
 pub mod message_click_actions;
 pub mod message_latency;
 pub mod message_link_embeds;
+pub mod menu_gate;
 pub mod message_logger;
 pub mod more_quick_reactions;
 pub mod music_rich_presence;
