@@ -741,4 +741,148 @@ mod tests {
         assert_eq!(f.get_program().to_string_lossy(), "flatpak");
         assert_eq!(args(&f)[..2], ["run", "com.discordapp.DiscordCanary"]);
     }
+
+    /// The machine the 2.4.32 probes ran on (2026-12-12): ordinary Discord's early-access Phoenix
+    /// 2.0.101321 (listed first), PhoeCord's install, and beside it Stable 2.0.101321 and Canary
+    /// 2.0.101441, whose executable is `DiscordCanary.exe`.
+    struct Machine {
+        _t: tempfile::TempDir,
+        clients: Vec<Client>,
+        early: Client,
+        install: Client,
+        canary_dir: PathBuf,
+    }
+
+    fn machine() -> Machine {
+        let t = tempfile::tempdir().unwrap();
+        let file = |p: PathBuf, body: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        let early_root = t.path().join("Discord/phoenix-2.0.101321");
+        file(early_root.join("Discord.exe"), "");
+        let app = t.path().join("DiscordPhoenix/app");
+        file(app.join("Discord.exe"), "");
+        let builds = t.path().join("DiscordPhoenix/phoecord-builds");
+        file(builds.join("2.0.101321/Discord.exe"), "");
+        let canary_dir = builds.join("2.0.101441");
+        file(canary_dir.join("DiscordCanary.exe"), "");
+        file(
+            canary_dir.join("discord-packaging.json"),
+            r#"{"channel": "canary", "runtime_executable": "DiscordCanary.exe"}"#,
+        );
+        let phoenix = |root: &Path| Client {
+            channel: Channel::Phoenix,
+            source: Source::Native,
+            root: root.to_path_buf(),
+            exe: root.join("Discord.exe"),
+            version: Some("2.0.101321".into()),
+        };
+        let early = phoenix(&early_root);
+        let install = phoenix(&app);
+        assert!(crate::discover::is_early_access(&early));
+        Machine {
+            clients: vec![native(Channel::Stable), early.clone(), install.clone()],
+            _t: t,
+            early,
+            install,
+            canary_dir,
+        }
+    }
+
+    fn requested(client: &Client, build: &str) -> Option<Requested> {
+        Some(Requested {
+            client: client.clone(),
+            build: Some(build.into()),
+        })
+    }
+
+    #[test]
+    fn no_client_and_no_version_leave_the_launch_to_follow_the_release() {
+        let m = machine();
+        assert_eq!(phoenix_requested(&m.clients, None, None), Ok(None));
+        for b in ["latest", "installed", ""] {
+            assert_eq!(phoenix_requested(&m.clients, None, Some(b)), Ok(None), "{b}");
+        }
+    }
+
+    #[test]
+    fn a_build_kept_beside_the_install_starts_through_the_install_not_the_early_access_one() {
+        let m = machine();
+        // The bug: the early-access Stable 2.0.101321 started, which cannot run another build.
+        assert_eq!(
+            phoenix_requested(&m.clients, None, Some("2.0.101441")),
+            Ok(requested(&m.install, "2.0.101441"))
+        );
+        assert_eq!(
+            phoenix_requested(&m.clients, None, Some("2.0.101441.0")),
+            Ok(requested(&m.install, "2.0.101441.0"))
+        );
+    }
+
+    #[test]
+    fn the_installed_build_by_its_version_is_the_early_access_client() {
+        let m = machine();
+        assert_eq!(
+            phoenix_requested(&m.clients, None, Some("2.0.101321")),
+            Ok(requested(&m.early, "2.0.101321"))
+        );
+    }
+
+    #[test]
+    fn a_kept_build_folder_is_that_build_whatever_its_executable_is_called() {
+        let m = machine();
+        let want = requested(&m.install, "2.0.101441");
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&m.canary_dir), None),
+            Ok(want.clone())
+        );
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&m.canary_dir), Some("2.0.101441")),
+            Ok(want)
+        );
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&m.canary_dir), Some("2.0.101321")),
+            Err(BuildError::Conflict {
+                client: "2.0.101441".into(),
+                build: "2.0.101321".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_install_folder_is_that_install() {
+        let m = machine();
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&m.install.root), Some("2.0.101441")),
+            Ok(requested(&m.install, "2.0.101441"))
+        );
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&m.early.root), None),
+            Ok(Some(Requested {
+                client: m.early.clone(),
+                build: None
+            }))
+        );
+    }
+
+    #[test]
+    fn a_build_that_is_not_here_is_an_error_not_the_installed_stable() {
+        let m = machine();
+        let missing = Err(BuildError::Missing {
+            version: "2.0.999999".into(),
+            kept: vec!["2.0.101321".into(), "2.0.101441".into()],
+        });
+        assert_eq!(phoenix_requested(&m.clients, None, Some("2.0.999999")), missing);
+        // The early-access client runs only its own build.
+        assert!(matches!(
+            phoenix_requested(&m.clients, Some(&m.early.root), Some("2.0.101441")),
+            Err(BuildError::Missing { .. })
+        ));
+        let gone = m.canary_dir.with_file_name("2.0.100000");
+        assert_eq!(
+            phoenix_requested(&m.clients, Some(&gone), None),
+            Err(BuildError::NoClient(gone.clone()))
+        );
+    }
 }
