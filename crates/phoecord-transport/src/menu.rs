@@ -24,6 +24,9 @@ pub struct MenuItem {
     pub label: String,
     /// The menu it goes in ([`MenuKind::name`]).
     pub menu: String,
+    /// The client icon it shows ([`MenuEntry::icon`](phoecord_core::MenuEntry)), by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// What a click on a menu entry is about: the ids of the menu it was in.
@@ -139,6 +142,7 @@ impl Engine {
                         plugin: plugin.clone(),
                         entry: e.id,
                         menu: e.menu.name().to_string(),
+                        icon: e.icon,
                     })
                     .collect::<Vec<_>>()
             })

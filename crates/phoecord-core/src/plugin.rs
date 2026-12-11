@@ -238,6 +238,10 @@ pub struct MenuEntry {
     pub label: String,
     /// Which menu it goes in ([`MenuKind::Message`] unless set).
     pub menu: MenuKind,
+    /// The client's own icon shown beside it in a context menu, by the name of its bundled
+    /// `icons/<Name>.svg` (`Copy`, `Link`, `Trash`, `Download`, `Clock`...). `None` (the default),
+    /// or a name the running client has no icon of: no icon. Added in v1 (issue #497).
+    pub icon: Option<String>,
 }
 
 impl MenuEntry {
@@ -247,12 +251,19 @@ impl MenuEntry {
             id: id.into(),
             label: label.into(),
             menu: MenuKind::Message,
+            icon: None,
         }
     }
 
     /// The same entry in another menu.
     pub fn in_menu(mut self, menu: MenuKind) -> MenuEntry {
         self.menu = menu;
+        self
+    }
+
+    /// The same entry with the client's icon `name` ([`MenuEntry::icon`]).
+    pub fn with_icon(mut self, name: impl Into<String>) -> MenuEntry {
+        self.icon = Some(name.into());
         self
     }
 }

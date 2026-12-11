@@ -6165,6 +6165,7 @@ impl crate::hooks::context_menu::MenuSink for IpcMenu {
                         entry: i.entry,
                         label: i.label,
                         menu: i.menu,
+                        icon: i.icon,
                     })
                     .collect(),
             ),
@@ -6282,6 +6283,7 @@ impl crate::hooks::context_menu::MenuSink for InProcessMenu {
                 entry: i.entry,
                 label: i.label,
                 menu: i.menu,
+                icon: i.icon,
             })
             .collect()
     }

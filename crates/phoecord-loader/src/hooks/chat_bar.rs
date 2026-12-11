@@ -622,6 +622,7 @@ mod tests {
             entry: entry.into(),
             label: label.into(),
             menu: menu.into(),
+            icon: None,
         }
     }
 

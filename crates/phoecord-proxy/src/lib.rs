@@ -398,6 +398,7 @@ impl ipc::UiHost for Proxy {
                 entry: m.entry,
                 label: m.label,
                 menu: m.menu,
+                icon: m.icon,
             })
             .collect()
     }

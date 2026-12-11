@@ -311,6 +311,7 @@ mod tests {
             entry: entry.into(),
             label: entry.into(),
             menu: menu.into(),
+            icon: None,
         }
     }
 

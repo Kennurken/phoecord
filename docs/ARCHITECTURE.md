@@ -176,6 +176,7 @@ fetch = []                                             # outside hosts for the `
 [[menu]]                                               # optional: message context menu entries (Phoenix)
 id = "copy_clean_link"                                 # comes back as `ui:menu_action`'s `entry`
 label = "menu-copy-clean-link"                         # a key of the plugin's i18n/<lang>.ftl
+icon = "Link"                                          # optional: the client's icons/<Name>.svg beside it
 
 [[setting]]                                            # optional: what the settings tab shows
 key = "keep_utm"                                       # the config key Host::setting reads

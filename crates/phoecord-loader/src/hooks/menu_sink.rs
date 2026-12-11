@@ -13,6 +13,8 @@ pub struct Item {
     /// The menu it goes in (`message`, `user`, `channel`, `server`; `chat_bar` is the chat bar's,
     /// `hooks::chat_bar`).
     pub menu: String,
+    /// The client icon a context menu shows beside it, by name (`Copy`); `None`: no icon.
+    pub icon: Option<String>,
 }
 
 /// Where the hook gets its entries and sends its clicks: the engine of an in-process launch, or

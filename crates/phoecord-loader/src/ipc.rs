@@ -276,6 +276,10 @@ pub struct MenuItem {
     /// A switch's button: whether it is on (absent for other entries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// The client icon a context menu shows beside it, by name (absent: none, and from older
+    /// proxies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 fn message_menu() -> String {
@@ -902,6 +906,7 @@ mod tests {
                     label: "Исходник".into(),
                     menu: "message".into(),
                     on: None,
+                    icon: Some("Code".into()),
                 }],
             },
         ]

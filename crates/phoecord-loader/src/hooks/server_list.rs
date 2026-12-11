@@ -473,6 +473,7 @@ mod tests {
             entry: entry.into(),
             label: format!("{plugin}-{entry}"),
             menu: menu.into(),
+            icon: None,
         }
     }
 
