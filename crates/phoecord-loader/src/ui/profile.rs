@@ -518,7 +518,12 @@ pub fn sections(facts: &Facts, ui: Ui<'_>, enabled: &dyn Fn(&str) -> bool) -> Ve
         ),
     ]
     .into_iter()
-    .filter(|(plugin, _, rows)| !rows.is_empty() && enabled(plugin))
+    // PermissionsViewer's section stays without rows on a member's profile: it holds the roles
+    // button (2.4.16), whose click runs in the proxy when the loader knows no permissions (#508).
+    .filter(|(plugin, _, rows)| {
+        (!rows.is_empty() || (*plugin == "permissions_viewer" && facts.guild.is_some()))
+            && enabled(plugin)
+    })
     .map(|(plugin, title, rows)| Section {
         plugin,
         // MutualGroupDMs' heading is Vencord's tab label, "N Mutual Groups".
@@ -1244,6 +1249,21 @@ mod tests {
     #[test]
     fn nothing_known_means_no_sections() {
         assert!(sections(&Facts::default(), &keys, &|_| true).is_empty());
+    }
+
+    #[test]
+    fn a_member_with_no_known_permissions_keeps_the_roles_button_section() {
+        let facts = Facts {
+            guild: Some(3),
+            ..Facts::default()
+        };
+        let out = sections(&facts, &keys, &|_| true);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].plugin, "permissions_viewer");
+        assert!(out[0].rows.is_empty());
+        // No text lines for it: the button is the kit's.
+        assert!(lines(&out).is_empty());
+        assert!(sections(&facts, &keys, &|id| id != "permissions_viewer").is_empty());
     }
 
     #[test]
