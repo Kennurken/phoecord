@@ -21,6 +21,32 @@ use crate::system::{Env, Os, System};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
+/// Phoenix's own boot guard, `boot-state` in its data folder (`Discord\phoenix`): every start adds
+/// one to `attempts` and a clean exit puts it back to 0; at 5 the next start hands over to the
+/// ordinary Electron Discord (`install-state\handoff.toml`, `trigger = "boot_fallback"`). A
+/// Phoenix that was killed or crashed (a forced close, a PC shut down with Discord open, a test
+/// run) leaves its count, so after a few of those PhoeCord's shortcut would open Electron instead,
+/// stuck on "reconnecting" behind a proxy set up for Phoenix. A start through PhoeCord is a
+/// deliberate one: the count goes back to 0 first. Returns the count it found when it reset one.
+pub fn reset_boot_attempts(data: &Path) -> Option<u64> {
+    let file = data.join(BOOT_STATE);
+    let text = std::fs::read_to_string(&file).ok()?;
+    let mut state: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let attempts = state.get("attempts")?.as_u64()?;
+    if attempts == 0 {
+        return None;
+    }
+    state["attempts"] = serde_json::Value::from(0u64);
+    let out = serde_json::to_string(&state).ok()?;
+    let tmp = file.with_extension("phoecord-tmp");
+    std::fs::write(&tmp, out).ok()?;
+    std::fs::rename(&tmp, &file).ok()?;
+    Some(attempts)
+}
+
+/// Phoenix's boot guard file in its data folder ([`reset_boot_attempts`]).
+pub const BOOT_STATE: &str = "boot-state";
+
 /// The `channel` of the [`Step::LoaderWanted`] an earlier build logged when it placed the loader
 /// in early-access Phoenix; its `client_dir` is `%LOCALAPPDATA%\Discord`. Nothing logs it now;
 /// `uninstall` still reads it to sweep those folders.
@@ -364,5 +390,40 @@ mod tests {
         // Uninstall's marker.
         let removed = remove_markers(&e.data_dir);
         assert_eq!(removed.len(), 1, "{removed:?}");
+    }
+}
+
+#[cfg(test)]
+mod boot_state_tests {
+    use super::*;
+
+    #[test]
+    fn a_left_over_boot_count_goes_back_to_zero_and_the_rest_is_kept() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(
+            t.path().join(BOOT_STATE),
+            r#"{"schema":1,"version":"2.0.101321","attempts":5,"started_at":1796989706110}"#,
+        )
+        .unwrap();
+        assert_eq!(reset_boot_attempts(t.path()), Some(5));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(t.path().join(BOOT_STATE)).unwrap())
+                .unwrap();
+        assert_eq!(v["attempts"], 0);
+        assert_eq!(v["version"], "2.0.101321");
+        assert_eq!(v["started_at"], 1796989706110u64);
+        assert_eq!(reset_boot_attempts(t.path()), None, "nothing to do at 0");
+    }
+
+    #[test]
+    fn no_or_odd_boot_state_is_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(reset_boot_attempts(t.path()), None);
+        std::fs::write(t.path().join(BOOT_STATE), "not json").unwrap();
+        assert_eq!(reset_boot_attempts(t.path()), None);
+        assert_eq!(
+            std::fs::read_to_string(t.path().join(BOOT_STATE)).unwrap(),
+            "not json"
+        );
     }
 }

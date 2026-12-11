@@ -6,6 +6,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- The "Discord Phoenix (PhoeCord)" shortcut no longer opens the ordinary Discord stuck on "reconnecting": Phoenix hands a start over to Electron after 5 runs that did not end cleanly (its own `boot-state` guard), so a start through PhoeCord now resets that count first.
+
+### Fixed
+
 - #497: PhoeCord's entries in Phoenix's message, user and channel menus show their own icon (copy, trash, clock, download...) instead of the speaker of "Speak Message"; plugins pick one with `MenuEntry::with_icon` (`icon = "Copy"` in `[[menu]]`, Plugin API v1, additive).
 
 ## [0.10.2] - 2026-12-11
