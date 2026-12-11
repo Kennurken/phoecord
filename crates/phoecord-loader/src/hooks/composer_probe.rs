@@ -8,7 +8,10 @@
 //! entity type words, then the pointer offsets, then the offset in the block and the words beside
 //! the pointer (a `String`'s length and capacity sit there). Type the marker into the composer
 //! after launching with the variable set; read the `composer probe:` lines in `loader.log`.
-//! Each distinct hit is logged once.
+//! Each distinct hit is logged once. The first walk is a baseline (`BASELINE` lines: the process's
+//! own copy of the variable); only `HIT` lines from later walks are the draft. The composer asks
+//! to be rendered again every [`EVERY`] while the probe is on, since typing re-renders only the
+//! editor's own entity.
 
 use crate::hooks::abi::Memory;
 use crate::hooks::guard::LogFn;
@@ -19,7 +22,7 @@ use std::time::{Duration, Instant};
 /// The variable naming the marker.
 pub const VAR: &str = "PHOECORD_DEBUG_COMPOSER";
 /// How often a walk runs.
-const EVERY: Duration = Duration::from_secs(3);
+pub const EVERY: Duration = Duration::from_secs(3);
 /// How much of each state is read.
 const STATE: usize = 0x400;
 /// How much of each block a pointer leads to.
@@ -109,6 +112,13 @@ impl ComposerProbe {
             }
         };
         let (mut blocks, mut reads, mut found) = (HashSet::new(), 0usize, 0usize);
+        // The first walk is taken before the marker is typed: whatever it finds is the marker's
+        // other copies (the process's own environment), not the draft.
+        let tag = if self.summaries == 0 {
+            "BASELINE (before typing: the environment's copy, not the draft)"
+        } else {
+            "HIT"
+        };
         let mut state = vec![0u8; STATE];
         let mut block = vec![0u8; BLOCK];
         let mut inner = vec![0u8; BLOCK];
@@ -119,7 +129,7 @@ impl ComposerProbe {
             let report = |how: String, seen: &mut HashSet<String>, found: &mut usize| {
                 *found += 1;
                 if seen.insert(how.clone()) {
-                    log(&format!("composer probe: HIT {how}"));
+                    log(&format!("composer probe: {tag} {how}"));
                 }
             };
             for (at, form) in self.hits(&state) {

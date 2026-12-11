@@ -137,7 +137,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
         }
     }
 
-    fn ask_for_next_frame(&self, call: &RenderCall) {
+    fn ask_for_next_frame(&self, call: &RenderCall, every: Duration) {
         let Some(frames) = &self.frames else {
             return;
         };
@@ -146,9 +146,9 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
         if due != 0 && !has_come(now, due) {
             return;
         }
-        let deadline = now.wrapping_add(REFRESH.as_millis() as u32).max(1);
+        let deadline = now.wrapping_add(every.as_millis() as u32).max(1);
         // SAFETY: the window and context of the render that is running now.
-        if unsafe { frames.request_in(&self.memory, call.window, call.cx, REFRESH) }.is_ok() {
+        if unsafe { frames.request_in(&self.memory, call.window, call.cx, every) }.is_ok() {
             self.due.store(deadline, Ordering::Release);
         }
     }
@@ -160,6 +160,8 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             && let Some(probe) = probe.as_mut()
             && let Some(app) = self.memory.word(call.cx)
         {
+            // Typing re-renders only the editor's entity, so the composer asks for its own render.
+            self.ask_for_next_frame(call, crate::hooks::composer_probe::EVERY);
             // SAFETY: `new`'s contract: this runs right after `ComposerView`'s render, with that
             // render's arguments, and `inputs` are the client's own.
             unsafe {
@@ -174,7 +176,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         if self.off.load(Ordering::Acquire) || !(self.settings.enabled)() {
             return;
         }
-        self.ask_for_next_frame(call);
+        self.ask_for_next_frame(call, REFRESH);
         // The render's `&mut Context` starts with the `&mut App`.
         let Some(app) = self.memory.word(call.cx) else {
             return self.turn_off("the render's context is not readable");
