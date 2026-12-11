@@ -1,15 +1,18 @@
-//! PhoeCord native loader (UI layer). Windows first.
+//! PhoeCord native loader (UI layer). Windows first; Linux as an `LD_PRELOAD` shared object
+//! ([`linux`], task 3.4.3).
 //!
 //! Built as a `cdylib` named like a system DLL the client loads from its own folder (`version.dll`
-//! or `winhttp.dll`). Every export is forwarded to the system copy ([`proxy_dll`]); on a worker
+//! or `winhttp.dll`), or on Linux as `libphoecord_loader.so`, which `phoecord launch` preloads
+//! into Phoenix and whose constructor stands in for `DllMain`. Every export is forwarded to the system copy ([`proxy_dll`]); on a worker
 //! thread ([`entry`]) the loader identifies the client build ([`version`]), loads the signature
 //! tables ([`signatures`]), finds client functions by AOB signature ([`aob`]) and installs hooks
 //! ([`hook`]). Nothing here is needed for network plugins: if a signature misses after a Discord
 //! update, the loader turns the UI layer off and the proxy keeps working (docs/ARCHITECTURE.md,
 //! "Degradation").
 //!
-//! Everything that touches Win32 is `#[cfg(windows)]`; the parsing and resolution logic is
-//! platform-independent and tested on every OS.
+//! Everything that touches Win32 is `#[cfg(windows)]`, everything that touches Linux is
+//! `#[cfg(target_os = "linux")]`; the parsing and resolution logic is platform-independent and
+//! tested on every OS.
 //!
 //! Status: stage 1.5.1–1.5.5 (prototype): export forwarding, `DllMain` + worker, version detection,
 //! signatures, detours, and the IPC to the proxy ([`ipc`], [`pipe`]). Survival of client updates
@@ -36,6 +39,9 @@ pub mod found;
 #[cfg(windows)]
 pub mod inject;
 pub mod ipc;
+/// The Linux loader (3.4.3): its constructor, memory, image and the stop-the-world of the hooks.
+/// The parsing parts build on every OS.
+pub mod linux;
 pub mod locators;
 pub mod log;
 /// oneko's cat window (P.79).
@@ -51,6 +57,11 @@ pub mod ui;
 pub mod version;
 
 #[cfg(windows)]
+pub mod pipe;
+/// The loader ↔ proxy IPC over a per-user Unix domain socket (3.4.3): the same API as the named
+/// pipe.
+#[cfg(unix)]
+#[path = "pipe_unix.rs"]
 pub mod pipe;
 
 /// In-process hooks: locators, panic guards and the bridge to `Engine` (tasks 2.2.2, 2.2.3).
@@ -92,7 +103,10 @@ pub mod start;
 
 #[cfg(all(windows, feature = "dll"))]
 pub mod entry;
-#[cfg(all(windows, feature = "dll"))]
+#[cfg(all(
+    any(windows, all(target_os = "linux", target_arch = "x86_64")),
+    feature = "dll"
+))]
 pub mod hook;
 /// The microphone VoiceMessages records from (P.14).
 #[cfg(all(windows, feature = "dll"))]

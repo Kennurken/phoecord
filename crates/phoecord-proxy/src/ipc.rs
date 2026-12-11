@@ -1,13 +1,14 @@
 //! The proxy's end of the loader ↔ proxy IPC (protocol: [`phoecord_loader::ipc`]).
 //!
-//! `phoecord run` / `launch` call [`spawn`], which owns the per-user named pipe on Windows and does
-//! nothing elsewhere (the loader is Windows-only). Every connection is served on its own thread:
+//! `phoecord run` / `launch` call [`spawn`], which owns the per-user named pipe on Windows and the
+//! per-user Unix socket on Linux (`phoecord_loader::pipe`, task 3.4.3: the loader is preloaded into
+//! Linux Phoenix). Every connection is served on its own thread:
 //! the proxy logs one `loader connected` line, answers `settings.get` / `settings.set` from
 //! `config.toml` (the `[loader]` section only) and logs `ui.event` messages. Garbage, an
 //! oversized line or a wrong protocol version drops the connection.
 //!
 //! The serving logic works on any `BufRead` / `Write`, so the tests run on every OS; only the
-//! pipe itself is Windows code, and its `unsafe` lives in `phoecord_loader::pipe`.
+//! pipe or socket itself is OS code, and its `unsafe` lives in `phoecord_loader::pipe`.
 
 use crate::config::Config;
 use phoecord_loader::ipc::{self, Msg, Read1};
@@ -23,7 +24,7 @@ pub const SECTION: &str = "loader";
 const MAX_KEY: usize = 64;
 
 /// Most loader connections served at once; one per client process is expected.
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 const MAX_CONNECTIONS: usize = 8;
 
 /// Where the proxy writes what the loader tells it (production: the `tracing` log).
@@ -316,24 +317,25 @@ fn reply_to<W: Write>(w: &mut W, m: &Msg) -> std::io::Result<()> {
     w.flush()
 }
 
-/// Starts the pipe server for the current user on a background thread. On Windows a failure to
-/// create the pipe (another `phoecord run` owns it) is logged and the proxy goes on without IPC;
-/// elsewhere it does nothing.
+/// Starts the pipe (Windows) or socket (Unix) server for the current user on a background thread.
+/// A failure to create it (another `phoecord run` owns it) is logged and the proxy goes on without
+/// IPC.
 pub fn spawn(config: PathBuf) {
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     {
         let sink: Sink = Arc::new(|line| tracing::info!("{line}"));
         match phoecord_loader::pipe::current_pipe_name() {
             Ok(name) => spawn_on(&name, config, sink),
-            Err(e) => tracing::warn!("loader IPC is off: cannot name the pipe: {e}"),
+            Err(e) => tracing::warn!("loader IPC is off: cannot name the pipe or socket: {e}"),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, unix)))]
     let _ = config;
 }
 
-/// [`spawn`] on a named pipe of your choosing, with your own sink (the tests).
-#[cfg(windows)]
+/// [`spawn`] on a named pipe (Windows) or socket path (Unix) of your choosing, with your own sink
+/// (the tests).
+#[cfg(any(windows, unix))]
 pub fn spawn_on(pipe_name: &str, config: PathBuf, sink: Sink) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let mut server = match phoecord_loader::pipe::PipeServer::bind(pipe_name) {

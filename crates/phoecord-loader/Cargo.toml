@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-loader"
-description = "PhoeCord native loader: proxy DLL (version.dll / winhttp.dll), AOB scanner, GPUI hooks"
+description = "PhoeCord native loader: proxy DLL (version.dll / winhttp.dll) on Windows, LD_PRELOAD shared object on Linux, AOB scanner, GPUI hooks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,13 +24,25 @@ serde.workspace = true
 serde_json.workspace = true
 memchr = "2"
 # The structural locators (2.4.22): hook targets and layouts found from code flow, per build.
-phoecord-sigs = { path = "../phoecord-sigs" }
+# `file`: the Linux loader and `phoecord launch` read the client's ELF from disk (3.4.3).
+phoecord-sigs = { path = "../phoecord-sigs", features = ["file"] }
 sha2 = "0.11"
 toml = "1.2"
 # The in-process `Network` (`net`): HTTPS for plugins' `rest` and `fetch` inside the client.
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 # oneko's sprite sheet (P.79), a GIF decoded once per run.
 image = { workspace = true, optional = true }
+
+# `mprotect`, `process_vm_readv`, the stop-the-world signal (`linux`) and the IPC socket's peer
+# check (`pipe` on Unix, which the proxy uses too).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The Linux detours (`linux::detour`, 3.4.3): `retour` no longer builds for x86-64 Linux (its
+# `stdcall` / `fastcall` impls are rejected there), so the prologue is relocated with iced's block
+# encoder, the decoder `phoecord-sigs` already uses.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "block_encoder"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 retour = { version = "0.3", default-features = false, optional = true }
@@ -84,6 +96,7 @@ windows-sys = { version = "0.101", features = [
 default = ["dll"]
 dll = [
     "dep:retour",
+    "dep:iced-x86",
     "dep:phoecord-transport",
     "dep:phoecord-plugin-runtime",
     "dep:phoecord-plugins",

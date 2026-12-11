@@ -1,4 +1,6 @@
-//! Append-only log file of the loader: `%LOCALAPPDATA%\PhoeCord\loader.log` on Windows.
+//! Append-only log file of the loader: `%LOCALAPPDATA%\PhoeCord\loader.log` on Windows,
+//! `loader.log` in PhoeCord's data folder on Linux ([`linux_data_dir`]: where the proxy and the
+//! CLI keep `ca.pem` and the plugins, `~/.local/share/phoecord` by default).
 //!
 //! Plain `std::fs`, no logging framework: the loader lives inside someone else's process and must
 //! not install global state (a `tracing` subscriber, a panic hook) the client could trip over.
@@ -17,8 +19,42 @@ pub fn log_path(local_app_data: Option<OsString>) -> Option<PathBuf> {
     (!base.as_os_str().is_empty()).then(|| base.join("PhoeCord").join("loader.log"))
 }
 
-/// Default location from the `LOCALAPPDATA` environment variable.
+/// PhoeCord's data folder on Linux, as `phoecord_transport::config::Paths::resolve` finds it:
+/// `$PHOECORD_DATA`, else `$XDG_DATA_HOME/phoecord` (an absolute one only, as the XDG spec and the
+/// `dirs` crate want), else `$HOME/.local/share/phoecord`. The loader runs inside the client, which
+/// `phoecord launch` started with its own environment, so both ends read the same variables.
+pub fn linux_data_dir(
+    phoecord_data: Option<OsString>,
+    xdg_data_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Option<PathBuf> {
+    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(d) = set(phoecord_data) {
+        return Some(d);
+    }
+    // Absolute the Linux way, whatever OS runs the tests.
+    let base = match set(xdg_data_home).filter(|p| p.to_string_lossy().starts_with('/')) {
+        Some(xdg) => xdg,
+        None => set(home)?.join(".local").join("share"),
+    };
+    Some(base.join("phoecord"))
+}
+
+/// [`linux_data_dir`] from this process's environment.
+pub fn data_dir_from_env() -> Option<PathBuf> {
+    linux_data_dir(
+        std::env::var_os("PHOECORD_DATA"),
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+/// Default location: from the `LOCALAPPDATA` environment variable on Windows, in PhoeCord's data
+/// folder on Linux.
 pub fn default_log_path() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return data_dir_from_env().map(|d| d.join("loader.log"));
+    }
     log_path(std::env::var_os("LOCALAPPDATA"))
 }
 
@@ -75,6 +111,33 @@ mod tests {
         );
         assert_eq!(log_path(None), None);
         assert_eq!(log_path(Some("".into())), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_linux_data_folder_follows_the_proxy_s() {
+        let d = |p: Option<&str>, x: Option<&str>, h: Option<&str>| {
+            linux_data_dir(p.map(Into::into), x.map(Into::into), h.map(Into::into))
+        };
+        assert_eq!(
+            d(None, None, Some("/home/u")),
+            Some(PathBuf::from("/home/u/.local/share/phoecord"))
+        );
+        assert_eq!(
+            d(None, Some("/data/xdg"), Some("/home/u")),
+            Some(PathBuf::from("/data/xdg/phoecord"))
+        );
+        assert_eq!(
+            d(None, Some("relative/xdg"), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.local/share/phoecord")),
+            "a relative XDG_DATA_HOME is ignored"
+        );
+        assert_eq!(
+            d(Some("/tmp/pc"), Some("/data/xdg"), Some("/home/u")),
+            Some(PathBuf::from("/tmp/pc"))
+        );
+        assert_eq!(d(None, None, None), None);
+        assert_eq!(d(Some(""), Some(""), Some("")), None);
     }
 
     #[test]
