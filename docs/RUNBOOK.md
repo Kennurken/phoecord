@@ -39,6 +39,7 @@ Write down right away: when it started (UTC), Discord client and version, PhoeCo
 | Config change ignored | Look for `config not reloaded` in the log: the TOML has an error |
 | `phoecord dev console` cannot attach | "No dev token": the proxy is not running (start `phoecord run`). "refused the dev token": the proxy was restarted after the console opened; open it again. The console shows only events a plugin runs, and `replay` only events seen while it was attached |
 | A WASM plugin is disabled | (1.3) It hit a time or memory limit or panicked: the log names the plugin |
+| PinDMs (Phoenix): the category headers overlap or stretch the DM rows, or a collapsed category leaves empty rows | The DM list gives every row one height (not checked live, 2.5.1). Set `categoryHeaders = false` under `[plugins.pin_dms]` in `config.toml` and restart Discord: the pinned DMs are then only moved up with a 📌, as before. `loader.log` says `pin_dms: category headers on DM rows on` or `pin_dms: pin on DM rows on`; `category headers without clicks (...)` means the headers are drawn but a click on them does nothing |
 
 ## 2a. Known issues of the client
 
