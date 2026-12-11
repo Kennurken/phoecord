@@ -165,18 +165,57 @@ impl Release {
     }
 }
 
-/// Discord's own manifest of the newest Phoenix on `release` for this system's CPU, the one its
-/// installer reads (Sunbird's installer reads it too).
+/// The `platform` parameter of Discord's manifest API: its name for an operating system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Win,
+    Linux,
+    Osx,
+}
+
+impl Platform {
+    /// The OS PhoeCord runs on.
+    #[must_use]
+    pub const fn current() -> Platform {
+        if cfg!(windows) {
+            Platform::Win
+        } else if cfg!(target_os = "macos") {
+            Platform::Osx
+        } else {
+            Platform::Linux
+        }
+    }
+
+    /// The `platform` value of the manifest API.
+    #[must_use]
+    pub const fn api_name(self) -> &'static str {
+        match self {
+            Platform::Win => "win",
+            Platform::Linux => "linux",
+            Platform::Osx => "osx",
+        }
+    }
+}
+
+/// Discord's own manifest of the newest Phoenix on `release` for this system's OS and CPU, the one
+/// its installer reads (Sunbird's installer reads it too).
 #[must_use]
 pub fn latest_url(release: Release) -> String {
+    latest_url_for(release, Platform::current())
+}
+
+/// [`latest_url`] for another `platform` (the CPU is this system's).
+#[must_use]
+pub fn latest_url_for(release: Release, platform: Platform) -> String {
     let arch = if std::env::consts::ARCH == "aarch64" {
         "arm64"
     } else {
         "x64"
     };
     format!(
-        "https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel={}&platform=win&arch={arch}",
-        release.api_name()
+        "https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel={}&platform={}&arch={arch}",
+        release.api_name(),
+        platform.api_name()
     )
 }
 
@@ -582,6 +621,30 @@ pub fn unpack(package: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Erro
         if kind.is_dir() {
             continue;
         }
+        if kind.is_symlink() && cfg!(unix) {
+            // A Linux package may link a library to its versioned name. Only a link that stays
+            // inside the build is made.
+            count += 1;
+            if count > MAX_FILES {
+                return Err(Error::Unpack("the package unpacks too large".into()));
+            }
+            let target = entry
+                .link_name()
+                .map_err(bad)?
+                .ok_or_else(|| Error::Unpack(format!("{} links nowhere", path.display())))?;
+            if !link_stays_inside(&rel, &target) {
+                return Err(Error::Unpack(format!(
+                    "{} links outside the package",
+                    path.display()
+                )));
+            }
+            let dest = to.join(&rel);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            make_symlink(&target, &dest)?;
+            continue;
+        }
         if !kind.is_file() {
             return Err(Error::Unpack(format!(
                 "{} is not a regular file",
@@ -603,8 +666,50 @@ pub fn unpack(package: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Erro
         if copied != size {
             return Err(Error::Unpack(format!("{} is cut short", path.display())));
         }
+        // A Linux build runs `bin/discord-phoenix` and its helpers: the package's permission bits
+        // are kept (without setuid, setgid and the sticky bit).
+        #[cfg(unix)]
+        if let Ok(mode) = entry.header().mode() {
+            use std::os::unix::fs::PermissionsExt;
+            out.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+        }
     }
     Ok(())
+}
+
+/// Whether a symlink at `rel` (inside the build) pointing at `target` stays inside the build: a
+/// relative target without a root or drive whose `..` never climbs above the build's folder.
+fn link_stays_inside(rel: &Path, target: &Path) -> bool {
+    // The link's own folder, in the build.
+    let mut depth = rel.components().count().saturating_sub(1) as i64;
+    for c in target.components() {
+        match c {
+            Component::Normal(n) => {
+                if n.to_string_lossy().contains(['\\', ':']) {
+                    return false;
+                }
+                depth += 1;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => depth -= 1,
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, dest: &Path) -> io::Result<()> {
+    let _ = fs::remove_file(dest);
+    std::os::unix::fs::symlink(target, dest)
+}
+
+#[cfg(not(unix))]
+fn make_symlink(_target: &Path, _dest: &Path) -> io::Result<()> {
+    Err(io::Error::other("symbolic links are not made here"))
 }
 
 /// The part of a tar path under `files/`: `None` for other entries, an error for a path under
@@ -703,9 +808,17 @@ pub fn discard(data_dir: &Path) {
     let _ = fs::remove_dir_all(staging_dir(data_dir));
 }
 
-/// Phoenix's executable in `app`: the one `discord-packaging.json` names, else the higher version
-/// of the known names.
+/// Phoenix's executable in a Linux build, relative to the build's folder: Discord's `Discord`
+/// script (a shell script that starts it) sits beside the `bin` folder.
+pub const LINUX_CLIENT: &str = "bin/discord-phoenix";
+
+/// Phoenix's executable in `app`: the Linux `bin/discord-phoenix`, else the one
+/// `discord-packaging.json` names, else the higher version of the known names.
 pub fn client(app: &Path) -> Option<PathBuf> {
+    let linux = app.join(LINUX_CLIENT);
+    if linux.is_file() {
+        return Some(linux);
+    }
     packaged(app).or_else(|| {
         CLIENTS
             .iter()
@@ -1240,7 +1353,10 @@ mod tests {
             d.sha256,
             "b3c4c723ae8af2ee2953b791ca6095632bd11c987277c5092a2f986667ae2499"
         );
-        assert!(latest_url(Release::Development).contains("channel=development&platform=win"));
+        assert!(
+            latest_url_for(Release::Development, Platform::Win)
+                .contains("channel=development&platform=win")
+        );
     }
 
     #[test]
@@ -1563,5 +1679,80 @@ mod tests {
         let (m, why) = manifest(&Bad);
         assert_eq!(m, Manifest::builtin());
         assert!(why.is_some());
+    }
+}
+
+#[cfg(test)]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_url_names_the_platform() {
+        let url = latest_url_for(Release::Stable, Platform::Linux);
+        assert!(url.contains("channel=stable&platform=linux&arch="), "{url}");
+        assert!(latest_url_for(Release::Canary, Platform::Osx).contains("platform=osx"));
+        assert!(latest_url_for(Release::Ptb, Platform::Win).contains("platform=win"));
+        assert_eq!(
+            latest_url(Release::Stable),
+            latest_url_for(Release::Stable, Platform::current())
+        );
+    }
+
+    #[test]
+    fn linux_build_has_its_client_in_bin() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(client(t.path()).is_none());
+        fs::create_dir_all(t.path().join("bin")).unwrap();
+        fs::write(t.path().join(LINUX_CLIENT), b"\x7fELF").unwrap();
+        assert_eq!(client(t.path()), Some(t.path().join("bin/discord-phoenix")));
+    }
+
+    #[test]
+    fn links_must_stay_inside_the_build() {
+        let at = |link: &str, target: &str| link_stays_inside(Path::new(link), Path::new(target));
+        assert!(at("lib/libx.so", "libx.so.1"));
+        assert!(at("lib/libx.so", "./libx.so.1"));
+        assert!(at("bin/x", "../lib/libx.so.1"));
+        assert!(at("x", "bin/discord-phoenix"));
+        assert!(!at("x", "../outside"));
+        assert!(!at("bin/x", "../../outside"));
+        assert!(!at("x", "/etc/passwd"));
+        assert!(!at("bin/x", "a/../../../b"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unpack_keeps_modes_and_safe_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(3);
+        h.set_mode(0o755);
+        h.set_entry_type(tar::EntryType::Regular);
+        tar.append_data(&mut h, "files/bin/discord-phoenix", &b"elf"[..])
+            .unwrap();
+        let mut l = tar::Header::new_gnu();
+        l.set_entry_type(tar::EntryType::Symlink);
+        l.set_size(0);
+        tar.append_link(&mut l, "files/libx.so", "bin/discord-phoenix")
+            .unwrap();
+        let raw = tar.into_inner().unwrap();
+        let mut packed = Vec::new();
+        brotli::BrotliCompress(&mut &raw[..], &mut packed, &Default::default()).unwrap();
+        let pkg = t.path().join("p.distro");
+        fs::write(&pkg, packed).unwrap();
+        let out = t.path().join("out");
+        unpack(&pkg, &out, &AtomicBool::new(false)).unwrap();
+        let mode = fs::metadata(out.join("bin/discord-phoenix"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert_eq!(
+            fs::read_link(out.join("libx.so")).unwrap(),
+            Path::new("bin/discord-phoenix")
+        );
+        assert!(client(&out).is_some());
     }
 }

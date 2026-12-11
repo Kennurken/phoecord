@@ -55,19 +55,53 @@ pub fn path(env: &Env, channel: Channel) -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn desktop_text(exe: &Path, channel: Channel) -> String {
-    let exec = exe
-        .display()
-        .to_string()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
+/// One word of an `Exec=` line, quoted the way the Desktop Entry specification wants: in double
+/// quotes, with `"`, a backtick, `$` and `\` escaped, `%` doubled (it starts a field code), and
+/// every backslash doubled once more for the file's own string escapes.
+pub(crate) fn exec_word(word: &str) -> String {
+    let mut out = String::from("\"");
+    for c in word.chars() {
+        match c {
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
+                out.push(c);
+            }
+            '\\' => out.push_str("\\\\\\\\"),
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The text of a `.desktop` file that starts `exe` with `args` (each one word) under `name`.
+/// `icon` is a path or a theme icon name.
+pub(crate) fn desktop_entry(name: &str, exe: &Path, args: &[String], icon: Option<&str>) -> String {
+    let mut exec = exec_word(&exe.display().to_string());
+    for a in args {
+        exec.push(' ');
+        if a.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            exec.push_str(a);
+        } else {
+            exec.push_str(&exec_word(a));
+        }
+    }
+    let icon = icon.map(|i| format!("Icon={i}\n")).unwrap_or_default();
     format!(
-        "[Desktop Entry]\nType=Application\nName={}\n\
+        "[Desktop Entry]\nType=Application\nName={name}\n\
          Comment=Start Discord through the PhoeCord proxy\n\
-         Exec=\"{exec}\" {}\nTerminal=false\nCategories=Network;InstantMessaging;\n",
-        name(channel),
-        arguments(channel)
+         Exec={exec}\n{icon}Terminal=false\nCategories=Network;InstantMessaging;\n"
     )
+}
+
+pub(crate) fn desktop_text(exe: &Path, channel: Channel) -> String {
+    let args: Vec<String> = arguments(channel).split(' ').map(str::to_string).collect();
+    // Phoenix has no icon of its own to name here; the theme's `discord` is the nearest.
+    let icon = (channel == Channel::Phoenix).then_some("discord");
+    desktop_entry(&name(channel), exe, &args, icon)
 }
 
 /// Create the shortcut for `channel` and log it. Safe to repeat: the file is rewritten, logged once.
@@ -215,6 +249,30 @@ mod tests {
             "{text}"
         );
         assert!(!sys.calls().iter().any(|c| c.starts_with("shortcut_create")));
+    }
+
+    #[test]
+    fn exec_words_are_quoted_for_a_desktop_file() {
+        assert_eq!(exec_word("/usr/bin/phoecord"), "\"/usr/bin/phoecord\"");
+        assert_eq!(exec_word("/home/a b/50%"), "\"/home/a b/50%%\"");
+        assert_eq!(exec_word("a\"b$c`d"), "\"a\\\\\"b\\\\$c\\\\`d\"");
+        assert_eq!(exec_word("a\\b"), "\"a\\\\\\\\b\"");
+    }
+
+    #[test]
+    fn a_desktop_entry_quotes_an_argument_with_a_space_and_names_its_icon() {
+        let text = desktop_entry(
+            "Discord Phoenix (PhoeCord)",
+            Path::new("/usr/bin/phoecord"),
+            &["launch".into(), "--client".into(), "/home/a b/app".into()],
+            Some("/home/a b/discord.png"),
+        );
+        assert!(
+            text.contains("Exec=\"/usr/bin/phoecord\" launch --client \"/home/a b/app\"\n"),
+            "{text}"
+        );
+        assert!(text.contains("Icon=/home/a b/discord.png\n"), "{text}");
+        assert!(text.starts_with("[Desktop Entry]\nType=Application\n"));
     }
 
     #[test]

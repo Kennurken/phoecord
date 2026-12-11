@@ -247,6 +247,72 @@ pub fn ensure_shortcuts(
     Ok(written)
 }
 
+/// The `.desktop` entries "Discord Phoenix (PhoeCord)" on Linux, in `applications_dir`: the plain
+/// name starts the first Phoenix of `clients` through `phoecord launch --channel phoenix` (Discord's
+/// early-access one first, as `launch` picks it), and when PhoeCord's own install is also there,
+/// a second entry with [`install_shortcut_name`] starts it by its folder (`--client`). Each
+/// entry names the Phoenix package's icon when it ships one. The files are logged, so `uninstall`
+/// removes them; a file that already has the wanted text is not touched. Nothing is made when
+/// `clients` holds no Phoenix, or on another OS. Returns the files written.
+pub fn linux_shortcuts(env: &Env, clients: &[discover::Client]) -> Result<Vec<PathBuf>> {
+    if env.os != Os::Linux {
+        return Ok(Vec::new());
+    }
+    let phoenixes: Vec<&discover::Client> = clients
+        .iter()
+        .filter(|c| c.channel == crate::Channel::Phoenix)
+        .collect();
+    let Some(first) = phoenixes.first() else {
+        return Ok(Vec::new());
+    };
+    let channel = crate::Channel::Phoenix;
+    let launch: Vec<String> = crate::shortcut::arguments(channel)
+        .split(' ')
+        .map(str::to_string)
+        .collect();
+    let mut wanted = vec![(crate::shortcut::name(channel), launch.clone(), *first)];
+    if let Some(own) = phoenixes
+        .iter()
+        .find(|c| discover::is_phoecord_install(c) && !std::ptr::eq(**c, *first))
+    {
+        let mut args = launch;
+        args.push("--client".into());
+        args.push(own.root.display().to_string());
+        wanted.push((install_shortcut_name(), args, *own));
+    }
+    std::fs::create_dir_all(&env.applications_dir)?;
+    std::fs::create_dir_all(&env.data_dir)?;
+    let log = InstallLog::in_dir(&env.data_dir);
+    let entries = log.read()?;
+    let mut written = Vec::new();
+    for (name, args, client) in wanted {
+        let file = env.applications_dir.join(format!("{name}.desktop"));
+        let icon = discover::linux_icon(client);
+        let text = crate::shortcut::desktop_entry(
+            &name,
+            &env.proxy_exe,
+            &args,
+            Some(
+                &icon
+                    .as_deref()
+                    .map_or_else(|| "discord".to_string(), |p| p.display().to_string()),
+            ),
+        );
+        let logged = entries
+            .iter()
+            .any(|e| matches!(&e.step, Step::File { path } if *path == file));
+        if logged && std::fs::read_to_string(&file).ok().as_deref() == Some(text.as_str()) {
+            continue;
+        }
+        std::fs::write(&file, text)?;
+        if !logged {
+            log.record(Step::File { path: file.clone() })?;
+        }
+        written.push(file);
+    }
+    Ok(written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,6 +490,122 @@ mod boot_state_tests {
         assert_eq!(
             std::fs::read_to_string(t.path().join(BOOT_STATE)).unwrap(),
             "not json"
+        );
+    }
+}
+
+#[cfg(test)]
+mod linux_tests {
+    use super::*;
+    use crate::system::Os;
+    use crate::system::fake::{FakeSystem, env};
+    use crate::uninstall::uninstall_all;
+
+    fn phoenix_build(root: &Path) {
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/discord-phoenix"), b"\x7fELF").unwrap();
+    }
+
+    fn clients_of(config: &Path, own: Option<&Path>) -> Vec<discover::Client> {
+        let found = discover::discover_in(&discover::Roots {
+            config_dirs: vec![config.to_path_buf()],
+            ..discover::Roots::default()
+        });
+        let extra: Vec<PathBuf> = own.map(Path::to_path_buf).into_iter().collect();
+        discover::merge(found, &extra)
+            .into_iter()
+            .filter(|c| c.channel == crate::Channel::Phoenix)
+            .collect()
+    }
+
+    #[test]
+    fn a_linux_phoenix_gets_a_desktop_entry_that_uninstall_removes() {
+        let t = tempfile::tempdir().unwrap();
+        let mut e = env(Os::Linux, t.path());
+        e.proxy_exe = "/usr/bin/phoecord".into();
+        let config = t.path().join("home/.config");
+        phoenix_build(&config.join("discord/phoenix-2.0.101321"));
+        let clients = clients_of(&config, None);
+        assert_eq!(clients.len(), 1, "{clients:?}");
+        let made = linux_shortcuts(&e, &clients).unwrap();
+        let file = e
+            .applications_dir
+            .join("Discord Phoenix (PhoeCord).desktop");
+        assert_eq!(made, vec![file.clone()]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Name=Discord Phoenix (PhoeCord)\n"), "{text}");
+        assert!(
+            text.contains("Exec=\"/usr/bin/phoecord\" launch --channel phoenix\n"),
+            "{text}"
+        );
+        assert!(text.contains("Icon=discord\n"), "{text}");
+        // Asked again: nothing to rewrite, logged once.
+        assert!(linux_shortcuts(&e, &clients).unwrap().is_empty());
+        let log = InstallLog::in_dir(&e.data_dir).read().unwrap();
+        assert_eq!(
+            log.iter()
+                .filter(|x| matches!(&x.step, Step::File { path } if *path == file))
+                .count(),
+            1
+        );
+        // A deleted entry comes back; a retargeted one is rewritten.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(linux_shortcuts(&e, &clients).unwrap(), vec![file.clone()]);
+        e.proxy_exe = "/opt/phoecord".into();
+        assert_eq!(linux_shortcuts(&e, &clients).unwrap(), vec![file.clone()]);
+        let u = uninstall_all(&e, &FakeSystem::default()).unwrap();
+        assert!(u.is_clean(), "{:?}", u.failed);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn no_phoenix_no_entry_and_windows_makes_none() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Linux, t.path());
+        assert!(linux_shortcuts(&e, &[]).unwrap().is_empty());
+        assert!(!e.applications_dir.exists());
+        let config = t.path().join("home/.config");
+        phoenix_build(&config.join("discord/phoenix-2.0.101321"));
+        let w = env(Os::Windows, t.path());
+        assert!(
+            linux_shortcuts(&w, &clients_of(&config, None))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn phoecords_own_install_gets_a_second_entry_and_the_package_icon() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Linux, t.path());
+        let config = t.path().join("home/.config");
+        phoenix_build(&config.join("discord/phoenix-2.0.101321"));
+        let own = discover::linux_phoenix_app_dir(&t.path().join("home/.local/share"));
+        phoenix_build(&own);
+        std::fs::create_dir_all(own.join("share")).unwrap();
+        std::fs::write(own.join("share/discord.png"), b"png").unwrap();
+        let clients = clients_of(&config, Some(&own));
+        assert_eq!(clients.len(), 2, "{clients:?}");
+        let made = linux_shortcuts(&e, &clients).unwrap();
+        assert_eq!(made.len(), 2, "{made:?}");
+        let other = std::fs::read_to_string(
+            e.applications_dir
+                .join("Discord Phoenix (PhoeCord, other install).desktop"),
+        )
+        .unwrap();
+        assert!(
+            other.contains(&format!(
+                "--client {}",
+                crate::shortcut::exec_word(&own.display().to_string())
+            )),
+            "{other}"
+        );
+        assert!(
+            other.contains(&format!(
+                "Icon={}\n",
+                own.join("share/discord.png").display()
+            )),
+            "{other}"
         );
     }
 }
