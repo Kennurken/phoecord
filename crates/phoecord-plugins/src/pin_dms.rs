@@ -783,15 +783,13 @@ impl PinDms {
         let Some(dialog) = self.dialog().clone() else {
             return;
         };
-        let index = self
-            .pins
-            .categories()
-            .iter()
-            .position(|c| c.id == dialog.id);
-        let Some(index) = index else {
+        if !self.pins.categories().iter().any(|c| c.id == dialog.id) {
             *self.dialog() = None;
             return;
-        };
+        }
+        // Found again by its id inside each change: the store may have been read in between.
+        let id = dialog.id.clone();
+        let at = move |cats: &[Category]| cats.iter().position(|c| c.id == id);
         match action {
             SAVE => {
                 *self.dialog() = None;
@@ -811,7 +809,8 @@ impl PinDms {
                     None => None,
                 };
                 self.pins.update(|cats| {
-                    let cat = &mut cats[index];
+                    let Some(i) = at(cats) else { return false };
+                    let cat = &mut cats[i];
                     let before = (cat.name.clone(), cat.color);
                     if let Some(name) = name {
                         cat.name = name;
@@ -824,15 +823,17 @@ impl PinDms {
             }
             UP | DOWN => {
                 let step = if action == UP { -1 } else { 1 };
-                self.pins
-                    .update(|cats| categories::move_by(cats, index, step).is_some());
+                self.pins.update(|cats| {
+                    at(cats).is_some_and(|i| categories::move_by(cats, i, step).is_some())
+                });
                 self.save(host);
                 self.open_dialog(host, dialog);
                 return;
             }
             DELETE => {
                 *self.dialog() = None;
-                self.pins.update(|cats| categories::remove(cats, index));
+                self.pins
+                    .update(|cats| at(cats).is_some_and(|i| categories::remove(cats, i)));
             }
             _ => {
                 *self.dialog() = None;
