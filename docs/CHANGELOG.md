@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Removed
+
+- QuickDelete plugin: it had no menu entry and did nothing since the menu change; deleting your own message by click is MessageClickActions' job. A leftover `[plugins.quick_delete]` in the config is ignored.
+
 ### Changed
 
 - Phoenix menus show only what fits: "Download voice message" on voice messages, "View Edit History" and "Clear message history" on messages MessageLogger kept something of, "Voice Tools" on voice and stage channels. "Quick Delete", "Silent Delete History", "Show hidden things" and "Turn fake deafen on" are no longer in the menus (fake deafen stays in the chat bar). A member's profile popout no longer has the PhoeCord "Permissions" and "Moderator view" sections.

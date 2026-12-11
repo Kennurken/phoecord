@@ -444,6 +444,17 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_plugin_section_still_loads_and_is_kept() {
+        // QuickDelete was removed: a config that still names it loads, nothing reads it.
+        let c: Config = toml::from_str(
+            "[plugins.quick_delete]\nenabled = true\nshowSuccessToast = true\n[plugins.unindent]\nenabled = true\n",
+        )
+        .unwrap();
+        assert!(c.is_enabled("unindent"));
+        assert!(c.plugins.contains_key("quick_delete"));
+    }
+
+    #[test]
     fn save_keeps_unknown_sections_and_plugin_settings() {
         let dir = temp("cfg-keep");
         let path = dir.join("config.toml");

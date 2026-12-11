@@ -217,7 +217,6 @@ plugin-desc-global_badges = Badges from other client mods on profiles (downloads
 plugin-desc-usrbg = Banners from USRBG on profiles, so anyone can have a banner without Nitro (downloads the list from usrbg.is-hardly.online; Phoenix)
 plugin-desc-decor = Custom avatar decorations from Decor on everyone who has one (asks decor.fieryflames.dev about the users you see; Phoenix)
 plugin-desc-keyword_notify = Notify you when someone says one of your keywords
-plugin-desc-quick_delete = Delete your own message from its menu without confirming
 plugin-desc-spoiler_mode = Send your messages and files behind a spoiler
 plugin-desc-fix_embeds = Rewrite X, Instagram and TikTok links you send for working embeds
 plugin-desc-block_keywords = Hide messages that contain words or patterns you choose

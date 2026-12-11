@@ -82,7 +82,6 @@ pub const KNOWN: &[&str] = &[
     "show_me_your_name",
     "block_keywords",
     "fix_embeds",
-    "quick_delete",
     "keyword_notify",
     "global_badges",
     "usrbg",
@@ -1666,12 +1665,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-fix-embeds-rules",
             ),
         ],
-        "quick_delete" => vec![SettingSpec::new(
-            "showSuccessToast",
-            SettingKind::Bool,
-            Val::Bool(false),
-            "setting-quick-delete-success",
-        )],
         "keyword_notify" => vec![
             SettingSpec::new(
                 "keywords",

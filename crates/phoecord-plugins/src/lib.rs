@@ -112,7 +112,6 @@ pub mod presence;
 pub mod preview_message;
 pub mod quest_master;
 pub mod questify;
-pub mod quick_delete;
 pub mod quick_reply;
 pub mod read_all_notifications;
 pub mod relationship_notifier;
@@ -1053,16 +1052,6 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/spoiler_mode.ftl"),
     ),
     (
-        "quick_delete",
-        "en",
-        include_str!("../i18n/en/quick_delete.ftl"),
-    ),
-    (
-        "quick_delete",
-        "ru",
-        include_str!("../i18n/ru/quick_delete.ftl"),
-    ),
-    (
         "keyword_notify",
         "en",
         include_str!("../i18n/en/keyword_notify.ftl"),
@@ -1484,7 +1473,6 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(voice_chat_utilities),
         Box::new(rmcord),
         Box::new(silent_delete),
-        Box::new(quick_delete::QuickDelete::new()),
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(client_theme::ClientTheme::new()),
         Box::new(fix_codeblock_gap::FixCodeblockGap::new()),

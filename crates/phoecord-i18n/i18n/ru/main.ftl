@@ -222,7 +222,6 @@ plugin-desc-global_badges = Значки других модов клиента 
 plugin-desc-usrbg = Баннеры USRBG в профилях, чтобы баннер был у любого без Nitro (список скачивается с usrbg.is-hardly.online; Phoenix)
 plugin-desc-decor = Свои декорации аватара из Decor у всех, у кого они есть (спрашивает decor.fieryflames.dev о пользователях, которых вы видите; Phoenix)
 plugin-desc-keyword_notify = Уведомляет, когда кто-то пишет одно из ваших ключевых слов
-plugin-desc-quick_delete = Удаляет ваше сообщение из его меню без подтверждения
 plugin-desc-spoiler_mode = Отправляет сообщения и файлы под спойлером
 plugin-desc-fix_embeds = Меняет ссылки на X, Instagram и TikTok в ваших сообщениях на зеркала с рабочими превью
 plugin-desc-block_keywords = Скрывает сообщения со словами или шаблонами, которые вы задали
