@@ -24,6 +24,7 @@
 //! | `user_menu_push`, `channel_menu_push`, `server_menu_push` | entry of that menu's entry-append helper (inline hook; menus may share one) | context menus (2.3.11) |
 //! | `user_menu_after_anchor`, `channel_menu_after_anchor`, `server_menu_after_anchor` | the instruction after the call that appends the menu's anchor entry ("Block", "Copy Link", "Mark As Read") | context menus |
 //! | `server_menu_dispatch`, `server_menu_submenu` | Discord 2.0.x's server menu: the id dispatcher a click goes to by element id, and the builder that fills a submenu by its opening record's id (PhoeCord's entries are one submenu there, 2.4.33); structural only | context menus |
+//! | `server_menu_records` | Discord 2.0.x's server menu: the record-to-item pass its builder's records are handed to; where the builder has no push helper (2.0.101441) PhoeCord's record goes into the Vec there, through `rust_alloc`/`rust_dealloc`; structural only | context menus |
 //! | `link_website_trusted`, `link_protocol_trusted` | entry of the link classifier's "is this website / app protocol trusted" check (inline hook) | AlwaysTrust (2.3.20) |
 //! | `link_suspicious_download` | entry of the suspicious-download detector the classifier calls (inline hook) | AlwaysTrust |
 //! | `jump_rejection` | entry of the check that refuses jumping to a blocked, ignored or likely spamming author's message (inline hook) | NoUnblockToJump (2.3.20) |
