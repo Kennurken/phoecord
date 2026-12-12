@@ -25,7 +25,7 @@
 //! waits for the proxy.
 //!
 //! Discord 2.0.x's server menu gets one record, "PhoeCord", flagged to open a submenu as the menu's
-//! own "Notification Settings" is ([`layout::SERVER_SUBMENU_FLAG`]). The client fills a submenu
+//! own "Notification Settings" is ([`layout::RecordShape::set_submenu`]). The client fills a submenu
 //! when it opens by calling the menu's submenu builder with the opening record's element id; a
 //! detour on it ([`submenu_entry`]) answers PhoeCord's id with a `Vec` of PhoeCord's entries, copies
 //! of the menu's anchor pushed through the client's own push helper. A click on one goes to the
@@ -68,8 +68,49 @@ pub enum IdSource {
     /// PhoeCord's ids and passes the others through. PhoeCord's entries there are the items of one
     /// submenu (task 2.4.33), filled by a detour on the menu's submenu builder at `submenu`,
     /// `fn(out: &mut Vec<Item>, _, _, id_ptr, id_len) -> &mut Vec<Item>` (the opening record's id as
-    /// the fourth and fifth arguments).
-    Dispatcher { entry: usize, submenu: usize },
+    /// the fourth and fifth arguments). `records`: on a build with no push helper to append
+    /// through (2.0.101441 inlines `Vec::push` into the builder), the PhoeCord record goes into the
+    /// finished records instead ([`Records`]).
+    Dispatcher {
+        entry: usize,
+        submenu: usize,
+        records: Option<Records>,
+    },
+}
+
+/// Discord 2.0.x's server menu without a push helper (2.0.101441): the record-to-item pass its
+/// builder's records are handed to, `fn(out, records: &mut Vec<Record>, ...)`, and the client's
+/// own allocator, which PhoeCord's records go through. A detour on the pass puts the "PhoeCord"
+/// record into the Vec right after "Mark As Read" (a new buffer, the old one freed), and the
+/// submenu's items are a Vec PhoeCord allocates the same way.
+#[derive(Clone, Copy, Debug)]
+pub struct Records {
+    /// Entry of the record-to-item pass.
+    pub entry: usize,
+    /// The record size it multiplies by ([`layout::RecordShape::server`]).
+    pub size: usize,
+    /// The client's `__rust_alloc(size, align) -> ptr`.
+    pub alloc: usize,
+    /// The client's `__rust_dealloc(ptr, size, align)`.
+    pub dealloc: usize,
+}
+
+/// The record size the 2.0.x server menu's record-to-item pass at `entry` multiplies its Vec's
+/// length by: the immediate of its `imul reg, [rdx + 0x10], size` among its first bytes (what
+/// `phoecord-sigs` checked against the builder).
+pub fn record_pass_size(mem: &dyn Memory, entry: usize) -> Option<usize> {
+    const PROLOGUE: usize = 0x60;
+    let mut code = [0u8; PROLOGUE];
+    if !mem.read(entry, &mut code) {
+        return None;
+    }
+    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=010 (rdx + disp8), disp8 0x10, imm32.
+    code.windows(8).find_map(|w| {
+        let rex_w = w[0] & 0xf8 == 0x48;
+        let rdx_disp8 = w[2] & 0xc7 == 0x42;
+        (rex_w && w[1] == 0x69 && rdx_disp8 && w[3] == 0x10)
+            .then(|| u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize)
+    })
 }
 
 /// One menu to hook, as absolute addresses in the running client.
@@ -170,6 +211,9 @@ struct State {
     /// The 2.0.x server menu's anchor record ("Mark As Read") as last seen, which its PhoeCord
     /// submenu's items are copies of ([`on_submenu`]).
     server_template: Mutex<Option<Vec<u8>>>,
+    /// The client's allocator, `(alloc, dealloc)`, where the server menu has no push helper
+    /// ([`Records`]).
+    alloc: Option<(usize, usize)>,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -186,6 +230,8 @@ static USER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's submenu builder's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
 static SUBMENU_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The server menu's record-to-item pass's original (Discord 2.0.101441, [`Records`]).
+static RECORDS_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 /// Menus (by [`kind_index`]) whose first append was logged.
 static APPENDED: AtomicU32 = AtomicU32::new(0);
@@ -305,6 +351,7 @@ pub unsafe fn prepare(
     let mut user_builder = None;
     let mut dispatcher = None;
     let mut submenu = None;
+    let mut records = None;
     let mut hide = None;
     for t in targets {
         // The detour goes on the function the anchor's call enters. 2498's user menu adds its
@@ -314,7 +361,10 @@ pub unsafe fn prepare(
             MenuKind::User => called_before(&ProcessMemory, t.after_anchor).unwrap_or(t.push),
             _ => t.push,
         };
+        // A menu with no push helper (the 2.0.101441 server menu, [`Records`]) has no helper
+        // detour: its index matches no helper.
         let index = match helpers.iter().position(|h| *h == watched) {
+            _ if watched == 0 => usize::MAX,
             Some(i) => i,
             None if helpers.len() < MAX_HELPERS => {
                 helpers.push(watched);
@@ -344,10 +394,20 @@ pub unsafe fn prepare(
             IdSource::Dispatcher {
                 entry,
                 submenu: builder,
+                records: pass,
             } => {
                 dispatcher = Some(entry);
                 submenu = Some(builder);
-                shape = layout::RecordShape::SERVER_2_0;
+                shape = match pass {
+                    Some(r) => layout::RecordShape::server(r.size).ok_or_else(|| {
+                        HookError::Detour(format!(
+                            "the server menu's records are {:#x} bytes, a size no build was read with",
+                            r.size
+                        ))
+                    })?,
+                    None => layout::RecordShape::SERVER_2_0,
+                };
+                records = pass;
                 dispatched = true;
                 None
             }
@@ -378,6 +438,7 @@ pub unsafe fn prepare(
         hide,
         icons: icons.filter(|i| i.field.checked_add(2).is_some_and(|end| end <= item_size)),
         server_template: Mutex::new(None),
+        alloc: records.map(|r| (r.alloc, r.dealloc)),
     };
     if STATE.set(state).is_err() {
         return Err(HookError::Detour(
@@ -412,6 +473,13 @@ pub unsafe fn prepare(
         // and the stack on, or fills the return slot itself for PhoeCord's own submenu.
         let hook = unsafe { set.add(entry as *const (), submenu_entry as *const ()) }?;
         SUBMENU_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    }
+    if let Some(r) = records {
+        // SAFETY: forwarded from the caller's contract: the entry of the server menu's
+        // record-to-item pass, whole relocatable instructions first; the detour passes every
+        // argument register and the stack on after it has put PhoeCord's record into the Vec.
+        let hook = unsafe { set.add(r.entry as *const (), records_entry as *const ()) }?;
+        RECORDS_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(site) = build_call {
         // SAFETY: forwarded from the caller's contract for the build call.
@@ -719,31 +787,221 @@ fn fill_submenu(state: &State, vec: usize) {
     let Ok(shown) = state.shown.try_read() else {
         return;
     };
-    // SAFETY: as in `append`: `menu.append` is the server menu's push helper `(vec, item)`, copying
-    // the record from `item` (growing the Vec through the client's allocator first); `vec` is a
-    // valid empty `Vec<Item>` in the builder's return slot, on the client's UI thread.
-    let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(menu.append) };
     let click = MenuClick::Server { guild_id: 0 };
-    let mut n = 0;
-    for slot in shown
+    let items: Vec<Vec<u8>> = shown
         .iter()
         .filter(|s| s.menu == menu.kind && offered(s, &click))
-    {
-        let mut record = menu.shape.build(
-            &template,
-            (slot.rc, state.vtable),
-            slot.label.as_ptr() as usize,
-            slot.label.len(),
-            &slot.id,
-        );
-        layout::set_submenu(&mut record, false);
-        // SAFETY: see above; `record` is a complete record on our stack for the call.
-        unsafe { push(vec, record.as_ptr()) };
-        n += 1;
+        .map(|slot| {
+            let mut record = menu.shape.build(
+                &template,
+                (slot.rc, state.vtable),
+                slot.label.as_ptr() as usize,
+                slot.label.len(),
+                &slot.id,
+            );
+            menu.shape.set_submenu(&mut record, false);
+            record
+        })
+        .collect();
+    let n = items.len();
+    if menu.append == 0 {
+        // No push helper (2.0.101441): a Vec of PhoeCord's own, from the client's allocator.
+        if n > 0 && !client_vec(state, vec, menu.shape.size, &items) {
+            return;
+        }
+    } else {
+        // SAFETY: as in `append`: `menu.append` is the server menu's push helper `(vec, item)`,
+        // copying the record from `item` (growing the Vec through the client's allocator first);
+        // `vec` is a valid empty `Vec<Item>` in the builder's return slot, on the client's UI
+        // thread.
+        let push: unsafe extern "C" fn(usize, *const u8) =
+            unsafe { std::mem::transmute(menu.append) };
+        for record in &items {
+            // SAFETY: see above; `record` is a complete record for the call.
+            unsafe { push(vec, record.as_ptr()) };
+        }
     }
     once(state, LOG_SUBMENU, || {
         format!("context menu: the server menu's PhoeCord submenu opened with {n} entr(y/ies)")
     });
+}
+
+/// The record alignment of the 2.0.x server menu's `Vec<Record>` (its grow passes 8).
+const RECORD_ALIGN: usize = 8;
+
+/// Writes to the empty `Vec<Record>` at `vec` a buffer from the client's allocator holding
+/// `records` (each `size` bytes). Whether it did.
+fn client_vec(state: &State, vec: usize, size: usize, records: &[Vec<u8>]) -> bool {
+    let Some((alloc, _)) = state.alloc else {
+        return false;
+    };
+    let Some(total) = records.len().checked_mul(size) else {
+        return false;
+    };
+    // SAFETY: `alloc` is the client's `__rust_alloc(size, align) -> *mut u8` (`phoecord-sigs`'
+    // `rust_alloc`), the allocator the client's own Vecs come from, so the client frees this
+    // buffer as it frees its own.
+    let alloc: unsafe extern "C" fn(usize, usize) -> *mut u8 =
+        unsafe { std::mem::transmute(alloc) };
+    // SAFETY: see above; `total` is non-zero (callers pass at least one record).
+    let buf = unsafe { alloc(total, RECORD_ALIGN) };
+    if buf.is_null() {
+        return false;
+    }
+    for (i, record) in records.iter().enumerate() {
+        // SAFETY: `buf` holds `records.len() * size` bytes; each record is `size` bytes.
+        unsafe { std::ptr::copy_nonoverlapping(record.as_ptr(), buf.add(i * size), size) };
+    }
+    let n = records.len();
+    // SAFETY: `vec` is a `Vec<Record>` (capacity, pointer, length) the caller owns on the client's
+    // UI thread; it held no buffer, so nothing is leaked by replacing it.
+    unsafe { (vec as *mut [usize; 3]).write([n, buf as usize, n]) };
+    true
+}
+
+/// The detour on the 2.0.x server menu's record-to-item pass (2.0.101441, [`Records`]): hands
+/// the records' `Vec` (`rdx`) to [`on_records`], then jumps to the pass with every register and
+/// the stack as they came. Alignment: four pushes and `0x28`.
+#[unsafe(naked)]
+unsafe extern "C" fn records_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, rdx",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_records,
+        original = sym RECORDS_ORIGINAL,
+    );
+}
+
+extern "C" fn on_records(vec: usize) {
+    let Some(state) = STATE.get() else { return };
+    state
+        .breaker
+        .guard(&state.log, || (), || insert_record(state, vec));
+}
+
+/// Puts the "PhoeCord" record (a copy of "Mark As Read" that opens PhoeCord's submenu) into the
+/// finished server menu records at `vec`, right after "Mark As Read": a new buffer from the
+/// client's allocator with every record moved into it, the old one freed. Records holding one
+/// of PhoeCord's ids already, or no anchor, are left as they are.
+fn insert_record(state: &State, vec: usize) {
+    let Some(menu) = state.menus.iter().find(|m| m.dispatched && m.append == 0) else {
+        return;
+    };
+    let Some((alloc, dealloc)) = state.alloc else {
+        return;
+    };
+    if already_appended(state, &menu.shape, vec) {
+        return;
+    }
+    let Ok(shown) = state.shown.try_read() else {
+        return once(state, LOG_BUSY, || {
+            "context menu: the entry list was being refreshed; one frame without PhoeCord entries"
+                .into()
+        });
+    };
+    if !shown.iter().any(|s| s.menu == menu.kind) {
+        return once(state, LOG_NO_ENTRIES, || {
+            "context menu: the server menu was built, but no plugin has an entry for it (yet)"
+                .into()
+        });
+    }
+    drop(shown);
+    let mem = ProcessMemory;
+    let (Some(cap), Some(ptr), Some(len)) =
+        (mem.word(vec), mem.word(vec + 8), mem.word(vec + 0x10))
+    else {
+        return once(state, LOG_READ, || {
+            "context menu: the server menu's records are not readable".into()
+        });
+    };
+    let shape = menu.shape;
+    let size = shape.size;
+    let mut template = [0u8; ITEM_MAX];
+    let template = &mut template[..size];
+    let Some(anchor) = (0..len.min(SCAN_MAX))
+        .find(|&i| mem.read(ptr + i * size, template) && shape.id_of(template) == menu.anchor_id)
+    else {
+        // The pass also turns submenus' records into items ("Notification Settings", PhoeCord's
+        // own): those have no anchor and pass through as they are.
+        return;
+    };
+    if !layout::known_label_form(&shape, template) {
+        return once(state, LOG_NO_IDS, || {
+            format!(
+                "context menu: the server menu's anchor label is in no known form ({:#04x}); its PhoeCord entries are left out",
+                template[shape.label_ptr - 8]
+            )
+        });
+    }
+    if let Ok(mut kept) = state.server_template.lock() {
+        *kept = Some(template.to_vec());
+    }
+    let Some(id) = layout::inline_id(layout::SUBMENU_ID) else {
+        return;
+    };
+    let mut parent = shape.build(
+        template,
+        (0, 0),
+        layout::SUBMENU_LABEL.as_ptr() as usize,
+        layout::SUBMENU_LABEL.len(),
+        &id,
+    );
+    shape.set_submenu(&mut parent, true);
+    let (Some(after), Some(total)) = (
+        len.checked_add(1),
+        len.checked_add(1).and_then(|n| n.checked_mul(size)),
+    ) else {
+        return;
+    };
+    // SAFETY: `alloc` and `dealloc` are the client's `__rust_alloc(size, align)` and
+    // `__rust_dealloc(ptr, size, align)` (`phoecord-sigs`' `rust_alloc`, `rust_dealloc`), the
+    // allocator the records' Vec was grown with (alignment 8, its grow's).
+    type Alloc = unsafe extern "C" fn(usize, usize) -> *mut u8;
+    type Dealloc = unsafe extern "C" fn(usize, usize, usize);
+    let (alloc, dealloc) = unsafe {
+        (
+            std::mem::transmute::<usize, Alloc>(alloc),
+            std::mem::transmute::<usize, Dealloc>(dealloc),
+        )
+    };
+    // SAFETY: see above; `total` is at least one record.
+    let buf = unsafe { alloc(total, RECORD_ALIGN) };
+    if buf.is_null() {
+        return;
+    }
+    let head = (anchor + 1) * size;
+    // SAFETY: `ptr` holds `len` records of `size` bytes (the Vec the pass was just entered with, on
+    // this thread), `buf` holds `len + 1`; the records are moved (copied, the old buffer then
+    // freed without dropping them), PhoeCord's goes between.
+    unsafe {
+        std::ptr::copy_nonoverlapping(ptr as *const u8, buf, head);
+        std::ptr::copy_nonoverlapping(parent.as_ptr(), buf.add(head), size);
+        std::ptr::copy_nonoverlapping(
+            (ptr + head) as *const u8,
+            buf.add(head + size),
+            len * size - head,
+        );
+        if cap != 0 {
+            dealloc(ptr, cap * size, RECORD_ALIGN);
+        }
+        (vec as *mut [usize; 3]).write([after, buf as usize, after]);
+    }
+    if menu.appends_said.fetch_add(1, Ordering::Relaxed) < APPENDS_SAID {
+        (state.log)(&format!(
+            "context menu: server menu: the PhoeCord submenu record put into its records after Mark As Read (length {len} -> {after})"
+        ));
+    }
 }
 
 extern "C" fn on_user(user: u64, guild: u64) {
@@ -1281,7 +1539,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             layout::SUBMENU_LABEL.len(),
             &id,
         );
-        layout::set_submenu(&mut parent, true);
+        shape.set_submenu(&mut parent, true);
         // SAFETY: as below; `parent` is a complete record on our stack for the call.
         unsafe { push(vec, parent.as_ptr()) };
         n = 1;
@@ -1513,6 +1771,39 @@ fn alloc_near(near: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Code at `0x1000`, nothing readable past it.
+    struct Code(Vec<u8>);
+
+    impl Memory for Code {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            match addr.checked_sub(0x1000) {
+                Some(at) if at + buf.len() <= self.0.len() => {
+                    buf.copy_from_slice(&self.0[at..at + buf.len()]);
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    #[test]
+    fn the_record_pass_names_its_record_size() {
+        // The pass's prologue on 2.0.101441, then `imul r10, [rdx + 0x10], 0x498`, padded.
+        let mut code = vec![
+            0x55, 0x56, 0x48, 0x83, 0xec, 0x78, 0x4c, 0x8b, 0x42, 0x08, 0x4c, 0x69, 0x52, 0x10,
+            0x98, 0x04, 0x00, 0x00, 0x4d, 0x01, 0xca,
+        ];
+        code.resize(0x60, 0xcc);
+        assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x498));
+        // 2.0.101321's: 0x488.
+        code[14..16].copy_from_slice(&[0x88, 0x04]);
+        assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x488));
+        // No `imul` of `[rdx + 0x10]`, or nothing readable: no size.
+        code[12] = 0x51;
+        assert_eq!(record_pass_size(&Code(code), 0x1000), None);
+        assert_eq!(record_pass_size(&Code(vec![0; 8]), 0x1000), None);
+    }
 
     fn user_menu() -> Menu {
         Menu {

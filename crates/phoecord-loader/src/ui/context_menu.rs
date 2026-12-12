@@ -14,8 +14,9 @@
 //! on plain bytes.
 
 /// The largest entry record of any build and menu ([`RecordShape::size`]), for the buffers that
-/// hold one: Discord 2.0.x's server menu records are 0x488 bytes.
-pub const ITEM_MAX: usize = 0x488;
+/// hold one: Discord 2.0.x's server menu records are 0x488 bytes (2.0.101321) or 0x498 bytes
+/// (2.0.101441).
+pub const ITEM_MAX: usize = 0x498;
 /// The handler: `Rc<dyn Fn>` data pointer (to the `RcBox`) and vtable.
 pub const HANDLER_RC: usize = 0x10;
 pub const HANDLER_VTABLE: usize = 0x18;
@@ -233,6 +234,10 @@ pub struct RecordShape {
     /// the text after it), so writing only the pointer and length over one would be read back as
     /// inline bytes.
     pub static_label: bool,
+    /// The 2.0.x server menu's two submenu bytes: the one that makes a record a submenu, and the
+    /// one that makes a submenu's row clickable too ([`RecordShape::set_submenu`]); `None` for
+    /// records that hold no such bytes.
+    pub submenu: Option<(usize, usize)>,
 }
 
 /// The first byte of a compact `SharedString` holding a `&'static str` (pointer at `+8`, length at
@@ -251,6 +256,7 @@ impl RecordShape {
         label_len: LABEL_LEN,
         element_id: ELEMENT_ID,
         static_label: false,
+        submenu: None,
     };
 
     /// Discord 2.0.x's server menu (2.0.101321, 2.0.101329): the record its item constructor
@@ -264,7 +270,43 @@ impl RecordShape {
         label_len: 0x1c8,
         element_id: 0x1a0,
         static_label: true,
+        submenu: Some((0x477, 0x47b)),
     };
+
+    /// Discord 2.0.101441's server menu record (Canary): [`RecordShape::SERVER_2_0`]'s id and label
+    /// where they were, 0x10 bytes longer, its submenu bytes 0x10 further on (the submenu record
+    /// constructor sets `+0x487`, the server builder stores `+0x48b` after it).
+    pub const SERVER_2_0_498: RecordShape = RecordShape {
+        size: 0x498,
+        submenu: Some((0x487, 0x48b)),
+        ..RecordShape::SERVER_2_0
+    };
+
+    /// The 2.0.x server menu's shape for records of `size` bytes, the size the menu's
+    /// record-to-item pass multiplies by; `None` for a size no build was read with.
+    #[must_use]
+    pub const fn server(size: usize) -> Option<RecordShape> {
+        match size {
+            0x488 => Some(RecordShape::SERVER_2_0),
+            0x498 => Some(RecordShape::SERVER_2_0_498),
+            _ => None,
+        }
+    }
+
+    /// Sets whether a 2.0.x server menu `record` opens a submenu (the record's submenu byte);
+    /// either way the row itself runs nothing on a click (the clickable byte). `false` when the
+    /// shape has no submenu bytes or the record is too short.
+    pub fn set_submenu(&self, record: &mut [u8], opens: bool) -> bool {
+        let Some((flag, click)) = self.submenu else {
+            return false;
+        };
+        if record.len() <= flag.max(click) {
+            return false;
+        }
+        record[flag] = u8::from(opens);
+        record[click] = 0;
+        true
+    }
 
     /// This shape with `size` (the build's own item size).
     #[must_use]
@@ -380,27 +422,6 @@ pub fn is_phoecord_id(id: &str) -> bool {
 pub const SUBMENU_ID: &str = "phoecord-menu";
 /// Its label (the project's name, the same in every language).
 pub const SUBMENU_LABEL: &str = "PhoeCord";
-/// The byte of a 2.0.x server menu record ([`RecordShape::SERVER_2_0`]) that makes it a submenu:
-/// the submenu record constructor sets it to 1 ("Mute Server", "Notification Settings" and
-/// "Server Settings" on 2.0.101321), and the menu's record-to-item pass then builds a submenu item
-/// whose items come from the menu's submenu builder (`server_menu_submenu`) by the record's
-/// element id. Live on 2.0.101321 a record with only [`SERVER_SUBMENU_CLICK`] set drew a plain row.
-pub const SERVER_SUBMENU_FLAG: usize = 0x477;
-/// The byte of a 2.0.x server menu submenu record that also makes the row itself clickable (set on
-/// "Mute Server" and "Server Settings"): PhoeCord's submenu row has nothing to run, so it is 0.
-pub const SERVER_SUBMENU_CLICK: usize = 0x47b;
-
-/// Sets whether a 2.0.x server menu `record` opens a submenu ([`SERVER_SUBMENU_FLAG`]); either way
-/// the row itself runs nothing on a click ([`SERVER_SUBMENU_CLICK`]). `false` when the record is
-/// too short.
-pub fn set_submenu(record: &mut [u8], opens: bool) -> bool {
-    if record.len() <= SERVER_SUBMENU_FLAG.max(SERVER_SUBMENU_CLICK) {
-        return false;
-    }
-    record[SERVER_SUBMENU_FLAG] = u8::from(opens);
-    record[SERVER_SUBMENU_CLICK] = 0;
-    true
-}
 
 /// Whether the id a submenu builder was handed (`id_len` bytes) is PhoeCord's submenu.
 pub fn is_submenu_id(id: &[u8]) -> bool {
@@ -564,7 +585,7 @@ mod tests {
         let template = vec![0u8; shape.size];
         let id = inline_id(SUBMENU_ID).unwrap();
         let mut parent = shape.build(&template, (0, 0), 0x3000, SUBMENU_LABEL.len(), &id);
-        assert!(set_submenu(&mut parent, true));
+        assert!(shape.set_submenu(&mut parent, true));
         assert_eq!(parent[0x477], 1);
         assert_eq!(parent[0x47b], 0);
         assert_eq!(shape.id_of(&parent), Some(SUBMENU_ID));
@@ -584,10 +605,20 @@ mod tests {
             4,
             &inline_id("phoecord-0").unwrap(),
         );
-        assert!(set_submenu(&mut item, false));
+        assert!(shape.set_submenu(&mut item, false));
         assert_eq!(item[0x477], 0);
         assert_eq!(item[0x47b], 0);
-        assert!(!set_submenu(&mut [0u8; 0x47b], true));
+        assert!(!shape.set_submenu(&mut [0u8; 0x47b], true));
+        assert!(!RecordShape::ITEM.set_submenu(&mut [0u8; 0x488], true));
+        // Canary 2.0.101441's records: the same id and label, the submenu bytes 0x10 on.
+        let canary = RecordShape::server(0x498).unwrap();
+        let mut record = vec![0u8; canary.size];
+        record[0x48b] = 1;
+        assert!(canary.set_submenu(&mut record, true));
+        assert_eq!((record[0x487], record[0x48b]), (1, 0));
+        assert_eq!(canary.element_id, shape.element_id);
+        assert_eq!(RecordShape::server(0x488), Some(shape));
+        assert_eq!(RecordShape::server(0x490), None);
         // Not a dispatcher entry: a click on the submenu itself sends nothing.
         assert_eq!(
             phoecord_entry(SUBMENU_ID.as_bytes(), &[inline_id("phoecord-0").unwrap()]),

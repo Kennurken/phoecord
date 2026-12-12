@@ -656,13 +656,15 @@ fn install_context_menus(
         use crate::hooks::context_menu::{self, IdSource, MenuSink, MenuTarget};
         use crate::ui::context_menu as layout;
         use phoecord_core::MenuKind;
-        let Some(menus) = layout::for_build(v.file_version.as_deref()) else {
+        // Without the entry record's layout (a build whose message menu inlines its push, 2.0.101441)
+        // only the server menu can be on: its records and their pass are its own.
+        let menus = layout::for_build(v.file_version.as_deref());
+        if menus.is_none() {
             log.log(&format!(
-                "context menu: off (no menu layout for build {})",
+                "context menu: no menu layout for build {}; the message, user and channel menus are off",
                 v.file_version.as_deref().unwrap_or("unknown")
             ));
-            return false;
-        };
+        }
         let scan = crate::hooks::found::Scan {
             sigs,
             text,
@@ -675,8 +677,10 @@ fn install_context_menus(
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let mut targets = Vec::new();
-        match scan.message_menu() {
-            Ok(f) => targets.push(MenuTarget {
+        let mut server_size = None;
+        match menus.map(|_| scan.message_menu()) {
+            None => {}
+            Some(Ok(f)) => targets.push(MenuTarget {
                 kind: MenuKind::Message,
                 push: base + f.rva as usize,
                 after_anchor: f
@@ -687,13 +691,25 @@ fn install_context_menus(
                 ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
                 hide: hide_deleted_actions(log, &scan, f.rva, base),
             }),
-            Err(e) => log.log(&format!("context menu: message menu off ({e})")),
+            Some(Err(e)) => log.log(&format!("context menu: message menu off ({e})")),
         }
+        let found = |name: &str| {
+            structural().and_then(|s| s.rva(name)).map(|r| {
+                r.and_then(|rva| {
+                    (rva < scan.image_len)
+                        .then_some(base + rva as usize)
+                        .ok_or_else(|| format!("{rva:#x} is outside the image"))
+                })
+            })
+        };
         for (kind, at) in [
-            (MenuKind::User, menus.user),
-            (MenuKind::Channel, Some(menus.channel)),
-            (MenuKind::Server, Some(menus.server)),
+            (MenuKind::User, menus.and_then(|m| m.user)),
+            (MenuKind::Channel, menus.map(|m| m.channel)),
+            (MenuKind::Server, menus.map(|m| m.server)),
         ] {
+            if menus.is_none() && kind != MenuKind::Server {
+                continue;
+            }
             // The user menu's ids come from its builder's arguments wherever the structural
             // locator finds the builder (both builds), else from a native entry's closure.
             let ids = match (kind, at) {
@@ -711,19 +727,12 @@ fn install_context_menus(
                 // through the menu's id dispatcher (`phoecord-sigs` finds it only there), shown in
                 // one PhoeCord submenu filled by the menu's submenu builder (2.4.33).
                 (MenuKind::Server, closure) => {
-                    let found = |name| {
-                        structural().and_then(|s| s.rva(name)).map(|r| {
-                            r.and_then(|rva| {
-                                (rva < scan.image_len)
-                                    .then_some(base + rva as usize)
-                                    .ok_or_else(|| format!("{rva:#x} is outside the image"))
-                            })
-                        })
-                    };
                     match (found("server_menu_dispatch"), found("server_menu_submenu")) {
-                        (Some(Ok(entry)), Some(Ok(submenu))) => {
-                            IdSource::Dispatcher { entry, submenu }
-                        }
+                        (Some(Ok(entry)), Some(Ok(submenu))) => IdSource::Dispatcher {
+                            entry,
+                            submenu,
+                            records: None,
+                        },
                         (Some(Ok(_)), miss) => {
                             let why = match miss {
                                 Some(Err(e)) => e,
@@ -756,9 +765,38 @@ fn install_context_menus(
                     ids,
                     hide: None,
                 }),
-                Err(e) => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
+                // The 2.0.x server menu with no push helper (2.0.101441 inlines `Vec::push`): its
+                // PhoeCord record goes into its finished records, through the client's allocator.
+                Err(e) => match (ids, server_records(&scan, &found)) {
+                    (IdSource::Dispatcher { entry, submenu, .. }, Ok(records)) => {
+                        log.log(&format!(
+                            "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
+                            records.size
+                        ));
+                        server_size = Some(records.size);
+                        targets.push(MenuTarget {
+                            kind,
+                            push: 0,
+                            after_anchor: 0,
+                            anchor_id,
+                            ids: IdSource::Dispatcher {
+                                entry,
+                                submenu,
+                                records: Some(records),
+                            },
+                            hide: None,
+                        });
+                    }
+                    (IdSource::Dispatcher { .. }, Err(why)) => {
+                        log.log(&format!("context menu: server menu off ({e}; and {why})"))
+                    }
+                    _ => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
+                },
             }
         }
+        let Some(item_size) = menus.map(|m| m.item_size).or(server_size) else {
+            return false;
+        };
         if targets.is_empty() {
             return false;
         }
@@ -783,7 +821,7 @@ fn install_context_menus(
         // size the hook uses.
         let icons = structural()
             .map(|s| &s.targets.layouts)
-            .filter(|l| l.menu_item_size.as_ref().ok() == Some(&menus.item_size))
+            .filter(|l| l.menu_item_size.as_ref().ok() == Some(&item_size))
             .map(|l| l.menu_icon.clone());
         let icons = match icons {
             Some(Ok(icon)) => {
@@ -808,7 +846,7 @@ fn install_context_menus(
         let installed = match crate::hook::global().lock() {
             // SAFETY: every target is the unique match of its locator inside this image.
             Ok(mut set) => unsafe {
-                context_menu::prepare(&mut set, targets, menus.item_size, icons, sink, hook_log)
+                context_menu::prepare(&mut set, targets, item_size, icons, sink, hook_log)
             }
             .and_then(|()| set.install_all()),
             Err(_) => {
@@ -835,6 +873,38 @@ fn install_context_menus(
         log.log("context menu: not on this architecture");
         false
     }
+}
+
+/// The 2.0.x server menu's record-to-item pass and the client's allocator, for a build whose server
+/// builder has no push helper (`hooks::context_menu::Records`); `found` reads a structural name
+/// as an absolute address.
+#[cfg(target_arch = "x86_64")]
+fn server_records(
+    scan: &crate::hooks::found::Scan<'_>,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) -> Result<crate::hooks::context_menu::Records, String> {
+    use crate::hooks::context_menu::{Records, record_pass_size};
+    // SAFETY: a null module name returns the host exe's base, mapped for the life of the process.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let entry = match found("server_menu_records") {
+        Some(Ok(entry)) => entry,
+        Some(Err(e)) => return Err(format!("no record pass: {e}")),
+        None => return Err("no record pass: not located".into()),
+    };
+    let size = record_pass_size(&crate::hooks::detour::ProcessMemory, entry)
+        .ok_or("the record pass multiplies by no record size")?;
+    if crate::ui::context_menu::RecordShape::server(size).is_none() {
+        return Err(format!(
+            "its records are {size:#x} bytes, a size no build was read with"
+        ));
+    }
+    let allocator = scan.allocator().map_err(|e| format!("no allocator: {e}"))?;
+    Ok(Records {
+        entry,
+        size,
+        alloc: base + allocator.rva as usize,
+        dealloc: base + allocator.target.dealloc_rva as usize,
+    })
 }
 
 /// Builds whose remaining struct layouts the hooks were written against. 0.1.0.2498 moved the
