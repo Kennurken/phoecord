@@ -103,6 +103,7 @@ pub mod guard;
 pub mod http;
 /// The client's text field on PhoeCord's pages (task 2.3.24).
 pub mod input;
+pub mod input_handler;
 /// The rail's and the DM list's order, and PinDMs' pin on a DM row (task 2.3.19).
 #[cfg(feature = "dll")]
 pub mod lists;

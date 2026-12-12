@@ -492,6 +492,8 @@ pub struct ComposerField {
     words: Option<(usize, usize)>,
     /// What the rope block held when it was not read as text, for the log.
     diag: String,
+    /// The ids of the entities the last [`ComposerField::reached`] found (the view not among them).
+    ids: Vec<usize>,
 }
 
 /// One entity group seen on the way: where, and what it is.
@@ -510,6 +512,21 @@ impl ComposerField {
     /// How many renders in a row found no field yet.
     pub fn misses(&self) -> u32 {
         self.misses
+    }
+
+    /// The first entity reference in `bytes` (an entity of the same app as the reference field)
+    /// whose id is one of the entities the last [`ComposerField::reached`] found: its offset and id.
+    pub fn entity_in(&self, bytes: &[u8]) -> Option<(usize, usize)> {
+        let reference = self.reference.as_ref()?;
+        (0..bytes.len().saturating_sub(31))
+            .step_by(8)
+            .find_map(|at| {
+                let w =
+                    |i: usize| usize::from_le_bytes(bytes[at + i..at + i + 8].try_into().unwrap());
+                let words = [w(0), w(8), w(16), w(24)];
+                (self.ids.contains(&words[0]) && Self::other_kind(&words, reference).is_some())
+                    .then_some((at, words[0]))
+            })
     }
 
     /// What the last read of a rich text state saw: its text pointer and length.
@@ -759,6 +776,7 @@ impl ComposerField {
             }
             from = upto;
         }
+        self.ids = ids;
         Ok(out)
     }
 

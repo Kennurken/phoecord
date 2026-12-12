@@ -22,6 +22,7 @@ use crate::hooks::element::{Block, Builders, Child, ElementError, Placement, hol
 use crate::hooks::frames::{Frames, has_come, now_ms};
 use crate::hooks::guard::LogFn;
 use crate::hooks::input::{ComposerField, Inputs};
+use crate::hooks::input_handler::HandlerReader;
 use crate::hooks::style::{Align, Direction, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use phoecord_plugins::character_counter::{Counter, Tone};
@@ -100,6 +101,10 @@ pub struct CharacterCounterHook<M> {
     dump: Mutex<Option<ComposerDump>>,
     /// `PHOECORD_DEBUG_COMPOSER`'s targeted dump of the paths the marker was seen at.
     targeted: Mutex<Option<ComposerTargeted>>,
+    /// The draft through the editor's input handler (`PHOECORD_INPUT_HANDLER`), when asked for.
+    handler: Mutex<Option<HandlerReader>>,
+    /// The text the last draw drew was read through the handler.
+    via_handler: AtomicBool,
     settings: Settings,
     log: LogFn,
     off: AtomicBool,
@@ -134,6 +139,8 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             probe: Mutex::new(ComposerProbe::from_env()),
             dump: Mutex::new(ComposerDump::from_env()),
             targeted: Mutex::new(ComposerTargeted::from_env()),
+            handler: Mutex::new(HandlerReader::from_env()),
+            via_handler: AtomicBool::new(false),
             settings,
             log,
             off: AtomicBool::new(false),
@@ -258,6 +265,28 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             );
             (read, status)
         };
+        let handled = {
+            let mut guard = self.handler.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_mut().map(|reader| {
+                // SAFETY: as for the field's read above.
+                unsafe {
+                    reader.read(
+                        &self.inputs,
+                        &self.memory,
+                        (call.state, app, call.window),
+                        &self.log,
+                    )
+                }
+            })
+        };
+        let text = match handled {
+            Some(Ok(Some(text))) => {
+                self.via_handler.store(true, Ordering::Release);
+                Ok(Some(text))
+            }
+            Some(Err(why)) => return self.turn_off(&why),
+            _ => text,
+        };
         let text = match text {
             Ok(Some(text)) => text,
             Ok(None) => {
@@ -309,11 +338,17 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         match drawn {
             Ok(true) => {
                 if !self.drawn.swap(true, Ordering::AcqRel) {
-                    let at = self.field.lock().ok().and_then(|f| f.describe());
-                    (self.log)(&format!(
-                        "character counter: drawn (composer text field at {})",
-                        at.unwrap_or_default()
-                    ));
+                    let at = if self.via_handler.load(Ordering::Acquire) {
+                        let reader = self.handler.lock().ok();
+                        let found = reader
+                            .as_ref()
+                            .and_then(|h| h.as_ref().map(|h| h.describe()));
+                        format!("input handler: {}", found.unwrap_or_default())
+                    } else {
+                        let at = self.field.lock().ok().and_then(|f| f.describe());
+                        format!("composer text field at {}", at.unwrap_or_default())
+                    };
+                    (self.log)(&format!("character counter: drawn ({at})"));
                 }
             }
             Ok(false) => self.turn_off("the counter cannot be pinned in this client"),

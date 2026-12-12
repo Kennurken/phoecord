@@ -1,0 +1,396 @@
+//! The composer's draft through the editor's own input handler (task P.29).
+//!
+//! GPUI keeps the focused element's `Box<dyn InputHandler>` (the IME interface, with
+//! `text_for_range`) in the window. Its data is a small struct holding the entity the handler
+//! edits, so a handler is told from every other `Box<dyn ..>` by holding the entity reference of
+//! an entity reached from the composer view ([`ComposerField::entity_in`]), and by a vtable
+//! that looks like one (in the exe, a drop function, a size, a power-of-two alignment, then
+//! method pointers into the exe). It is found by walking memory from the window, once, and
+//! revalidated on every read (the vtable at the same place, the entity still in the data).
+//!
+//! Calling `text_for_range(0..usize::MAX)` returns the whole draft. Which vtable slot it is was
+//! read from the shape of the trait (`selected_text_range`, `marked_text_range`, `text_for_range`
+//! are slots 0 to 2 behind the three header words), not yet from this client's code, so the call
+//! is made only when `PHOECORD_INPUT_HANDLER` names the slot (`=2`). `=locate` only finds and logs
+//! the handler and its vtable (`input handler:` lines). Without the variable, and while
+//! `PHOECORD_DEBUG_COMPOSER` is not set, nothing here runs and the reader is off with that reason.
+
+use crate::hooks::abi::Memory;
+use crate::hooks::guard::LogFn;
+use crate::hooks::input::{ComposerField, Inputs, TEXT_LIMIT};
+use std::collections::{HashSet, VecDeque};
+use std::ops::Range;
+
+/// The variable: `locate`, or the vtable slot (counted from `selected_text_range`) of `text_for_range`.
+pub const VAR: &str = "PHOECORD_INPUT_HANDLER";
+/// Bytes read of the window, and of every block reached from it.
+const WINDOW_SCAN: usize = 0x3000;
+const BLOCK_SCAN: usize = 0x400;
+/// How deep and how many blocks the search for the handler goes, and how many tries it gets.
+const DEPTH: usize = 2;
+const READS: usize = 40_000;
+const TRIES: u32 = 8;
+/// Bytes of the handler's data looked into for the entity.
+const DATA: usize = 0x100;
+/// The header words of a vtable (drop, size, align) before the first method.
+const HEADER: usize = 3;
+/// `Option<String>`'s `None`: the capacity word.
+const NONE: usize = 0x8000_0000_0000_0000;
+
+fn pointer_like(word: usize) -> bool {
+    word > 0x1_0000 && word < 0x8000_0000_0000 && word.is_multiple_of(8)
+}
+
+/// `text_for_range(out, this, &range, &mut adjusted, window, app)`.
+type TextForRange = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize);
+
+/// What the search found.
+#[derive(Clone, Copy)]
+struct Found {
+    /// Where the `(data, vtable)` pair lives.
+    loc: usize,
+    vtable: usize,
+    /// Where in the data the entity reference is, and its id.
+    at: usize,
+    id: usize,
+}
+
+/// What is asked of the reader: only find the handler, or also call a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Locate,
+    Slot(usize),
+}
+
+impl Mode {
+    /// The mode `PHOECORD_INPUT_HANDLER` names; `Locate` when only `PHOECORD_DEBUG_COMPOSER` is set.
+    pub fn from_env() -> Option<Mode> {
+        match std::env::var(VAR).ok().as_deref() {
+            Some(value) => Self::from_env_for(Some(value)),
+            None => std::env::var(crate::hooks::composer_probe::VAR)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|_| Mode::Locate),
+        }
+    }
+
+    fn from_env_for(value: Option<&str>) -> Option<Mode> {
+        match value? {
+            "locate" => Some(Mode::Locate),
+            n => n.parse().ok().map(Mode::Slot),
+        }
+    }
+}
+
+/// The reader.
+pub struct HandlerReader {
+    mode: Mode,
+    field: ComposerField,
+    image: Range<usize>,
+    found: Option<Found>,
+    tries: u32,
+    logged: HashSet<String>,
+}
+
+impl HandlerReader {
+    /// A reader for the running exe's image; `None` when there is no mode asked for.
+    pub fn from_env() -> Option<Self> {
+        Some(Self::new(Mode::from_env()?, image_range()?))
+    }
+
+    pub fn new(mode: Mode, image: Range<usize>) -> Self {
+        HandlerReader {
+            mode,
+            field: ComposerField::default(),
+            image,
+            found: None,
+            tries: 0,
+            logged: HashSet::new(),
+        }
+    }
+
+    /// Where the handler was found, for the log.
+    pub fn describe(&self) -> String {
+        match self.found {
+            Some(f) => format!(
+                "input handler pair at {:#x}, vtable image+{:#x}, entity at data+{:#x}",
+                f.loc,
+                f.vtable.wrapping_sub(self.image.start),
+                f.at
+            ),
+            None => "no input handler".to_owned(),
+        }
+    }
+
+    fn once(&mut self, log: &LogFn, line: String) {
+        if self.logged.insert(line.clone()) {
+            log(&format!("input handler: {line}"));
+        }
+    }
+
+    fn in_image(&self, w: usize) -> bool {
+        self.image.contains(&w)
+    }
+
+    /// A vtable of a trait object: a drop function (or none), a size, a power-of-two alignment,
+    /// then method pointers into the image.
+    fn vtable_like(&self, mem: &dyn Memory, vt: usize) -> bool {
+        if !self.in_image(vt) || !vt.is_multiple_of(8) {
+            return false;
+        }
+        let w = |i: usize| mem.word(vt + 8 * i);
+        let (Some(drop), Some(size), Some(align)) = (w(0), w(1), w(2)) else {
+            return false;
+        };
+        (drop == 0 || self.in_image(drop))
+            && (8..0x400).contains(&size)
+            && matches!(align, 8 | 16)
+            && (0..6).all(|i| w(HEADER + i).is_some_and(|f| self.in_image(f)))
+    }
+
+    /// Whether the pair still stands where it was found.
+    fn still(&self, mem: &dyn Memory, f: &Found) -> bool {
+        let (Some(data), Some(vt)) = (mem.word(f.loc), mem.word(f.loc + 8)) else {
+            return false;
+        };
+        let mut bytes = [0u8; DATA];
+        vt == f.vtable
+            && pointer_like(data)
+            && mem.read(data, &mut bytes)
+            && bytes
+                .get(f.at..f.at + 8)
+                .is_some_and(|b| usize::from_le_bytes(b.try_into().unwrap()) == f.id)
+    }
+
+    /// Walks memory from the window for a `(data, vtable)` pair whose data holds an entity of the
+    /// composer.
+    fn locate(&mut self, mem: &dyn Memory, window: usize) -> Option<Found> {
+        let mut queue = VecDeque::from([(window, 0usize)]);
+        let mut seen = HashSet::from([window]);
+        let (mut reads, mut buf) = (0usize, vec![0u8; WINDOW_SCAN]);
+        let mut data = [0u8; DATA];
+        while let Some((base, depth)) = queue.pop_front() {
+            let n = if depth == 0 { WINDOW_SCAN } else { BLOCK_SCAN };
+            if reads >= READS || !mem.read(base, &mut buf[..n]) {
+                continue;
+            }
+            reads += 1;
+            let word = |i: usize| usize::from_le_bytes(buf[i..i + 8].try_into().unwrap());
+            for off in (0..n - 8).step_by(8) {
+                let (d, vt) = (word(off), word(off + 8));
+                if pointer_like(d)
+                    && !self.in_image(d)
+                    && self.in_image(vt)
+                    && reads < READS
+                    && self.vtable_like(mem, vt)
+                    && mem.read(d, &mut data)
+                {
+                    reads += 1;
+                    if let Some((at, id)) = self.field.entity_in(&data) {
+                        return Some(Found {
+                            loc: base + off,
+                            vtable: vt,
+                            at,
+                            id,
+                        });
+                    }
+                }
+            }
+            if depth < DEPTH {
+                for off in (0..n).step_by(8) {
+                    let w = word(off);
+                    if pointer_like(w) && !self.in_image(w) && seen.insert(w) {
+                        queue.push_back((w, depth + 1));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The draft, when it can be read: `Ok(None)` for nothing yet, `Err` with the reason when
+    /// this reader cannot work in this client.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]: `view`, `app` and `window` are those of the composer's render
+    /// now running, and `inputs` are the client's own.
+    pub unsafe fn read(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (view, app, window): (usize, usize, usize),
+        log: &LogFn,
+    ) -> Result<Option<String>, String> {
+        // SAFETY: the caller's contract.
+        if let Err(why) = unsafe {
+            self.field
+                .reached(inputs, mem, view, app, window, (3, 60, 0x400))
+        } {
+            self.once(log, format!("not reached: {why}"));
+            return Ok(None);
+        }
+        if self.found.is_some_and(|f| !self.still(mem, &f)) {
+            self.found = None;
+        }
+        if self.found.is_none() {
+            if self.tries >= TRIES {
+                return Err(format!(
+                    "no input handler holding a composer entity within {TRIES} tries"
+                ));
+            }
+            self.tries += 1;
+            self.found = self.locate(mem, window);
+            let Some(f) = self.found else {
+                self.once(log, format!("try {}: none found", self.tries));
+                return Ok(None);
+            };
+            self.tries = 0;
+            self.once(log, format!("found: {}", self.describe()));
+            self.dump(mem, &f, log);
+        }
+        let (Some(f), Mode::Slot(slot)) = (self.found, self.mode) else {
+            return Ok(None);
+        };
+        // SAFETY: the caller's contract; `f` was validated just above by vtable and entity.
+        unsafe { self.call(inputs, mem, (app, window), &f, slot, log) }
+    }
+
+    /// The vtable's first slots and their code, for working out which one is which.
+    fn dump(&mut self, mem: &dyn Memory, f: &Found, log: &LogFn) {
+        let start = self.image.start;
+        let rva = move |w: usize| w.wrapping_sub(start);
+        let mut line = format!(
+            "vtable image+{:#x}: drop {:#x?} size {:#x?} align {:#x?}; methods image+",
+            rva(f.vtable),
+            mem.word(f.vtable).map(rva),
+            mem.word(f.vtable + 8),
+            mem.word(f.vtable + 16)
+        );
+        for i in 0..12 {
+            if let Some(m) = mem.word(f.vtable + 8 * (HEADER + i)) {
+                if !self.in_image(m) {
+                    break;
+                }
+                line += &format!(" {:#x}", rva(m));
+            }
+        }
+        self.once(log, line);
+        for i in 0..9 {
+            let Some(m) = mem
+                .word(f.vtable + 8 * (HEADER + i))
+                .filter(|m| self.in_image(*m))
+            else {
+                break;
+            };
+            let mut code = [0u8; 0x30];
+            if mem.read(m, &mut code) {
+                let hex: String = code.iter().map(|b| format!("{b:02x}")).collect();
+                self.once(log, format!("slot {i} at image+{:#x}: {hex}", rva(m)));
+            }
+        }
+        let mut data = [0u8; DATA];
+        if mem.read(mem.word(f.loc).unwrap_or(0), &mut data) {
+            let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+            self.once(log, format!("data: {hex}"));
+        }
+    }
+
+    /// Calls the slot as `text_for_range(0..usize::MAX)` and reads the string it returns.
+    ///
+    /// # Safety
+    /// As [`HandlerReader::read`]; the slot must be `text_for_range` in this client.
+    unsafe fn call(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (app, window): (usize, usize),
+        f: &Found,
+        slot: usize,
+        log: &LogFn,
+    ) -> Result<Option<String>, String> {
+        let (Some(this), Some(method)) = (
+            mem.word(f.loc),
+            mem.word(f.vtable + 8 * (HEADER + slot))
+                .filter(|m| self.in_image(*m)),
+        ) else {
+            return Ok(None);
+        };
+        let range = [0usize, usize::MAX];
+        let mut adjusted = [0usize; 4];
+        let mut out = [0usize; 3];
+        // SAFETY: the caller's contract; the arguments are those of `InputHandler::text_for_range`
+        // (the result by pointer, `&mut self`, the range and the adjusted range by reference, then
+        // the window and app).
+        unsafe {
+            let call: TextForRange = std::mem::transmute(method);
+            call(
+                out.as_mut_ptr() as usize,
+                this,
+                range.as_ptr() as usize,
+                adjusted.as_mut_ptr() as usize,
+                window,
+                app,
+            );
+        }
+        let [cap, ptr, len] = out;
+        if cap == NONE {
+            self.once(log, "text_for_range returned None".to_owned());
+            return Ok(None);
+        }
+        if len > cap || cap >= TEXT_LIMIT * 4 || (len > 0 && !pointer_like_byte(ptr)) {
+            return Err(format!(
+                "slot {slot} did not return a string (capacity {cap:#x}, pointer {ptr:#x}, length {len:#x})"
+            ));
+        }
+        let mut bytes = vec![0u8; len];
+        let read = len == 0 || mem.read(ptr, &mut bytes);
+        if cap > 0 {
+            // SAFETY: a `String` the client's allocator made, handed over by value.
+            unsafe { (inputs.dealloc)(ptr, cap, 1) };
+        }
+        if !read {
+            return Err(format!("slot {slot}: the returned text is not readable"));
+        }
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| format!("slot {slot}: the returned text is not UTF-8"))
+    }
+}
+
+fn pointer_like_byte(word: usize) -> bool {
+    word > 0x1_0000 && word < 0x8000_0000_0000
+}
+
+/// The running exe's mapped image.
+#[cfg(windows)]
+fn image_range() -> Option<Range<usize>> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    // SAFETY: a null name is the host exe, mapped for the life of the process; its headers are in
+    // the first page.
+    unsafe {
+        let base = GetModuleHandleW(std::ptr::null()) as usize;
+        if base == 0 {
+            return None;
+        }
+        let nt = base + std::ptr::read_unaligned((base + 0x3c) as *const u32) as usize;
+        let size = std::ptr::read_unaligned((nt + 0x18 + 0x38) as *const u32) as usize;
+        Some(base..base + size)
+    }
+}
+
+#[cfg(not(windows))]
+fn image_range() -> Option<Range<usize>> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mode_is_a_slot_number_or_locate() {
+        assert_eq!(Mode::from_env_for(Some("locate")), Some(Mode::Locate));
+        assert_eq!(Mode::from_env_for(Some("2")), Some(Mode::Slot(2)));
+        assert_eq!(Mode::from_env_for(Some("x")), None);
+    }
+}
