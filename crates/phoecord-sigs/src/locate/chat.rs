@@ -62,14 +62,42 @@ pub fn pane_commands(ix: &Index<'_>) -> Found<PaneCommands> {
         .copied()
         .ok_or("message command runner has no callers")?;
     let callbacks = shim.flat_callers();
-    let callback = |command| {
-        let found = callbacks
+    let runner_callers = runner.callers();
+    let callback = |command: u64| {
+        // 101441 keeps at least one item's own small callback calling the
+        // runner directly instead of through the shared shim (the shim's
+        // own callers cover a dispatcher merged from several actions that
+        // carries no command of its own, and no pane type check either:
+        // that is hoisted to its own callers, unlike a real item's own
+        // closure). Candidates come from both routes, since which one a
+        // given command uses is no longer fixed; a plain literal count can
+        // still be ambiguous on its own (101441 duplicates at least one
+        // closure across codegen units), so the one actually wired to the
+        // menu's own item of this name is kept, exactly as the menu check
+        // below would have required of whichever this returned anyway.
+        let mut candidates = callbacks
             .iter()
             .filter(|func| passes(ix, func, shim.start, command))
+            .chain(
+                runner_callers
+                    .iter()
+                    .filter(|func| func.start != shim.start)
+                    .filter(|func| passes(ix, func, runner.start, command)),
+            )
+            .copied()
             .collect::<Vec<_>>();
-        match found.as_slice() {
+        candidates.sort_unstable_by_key(|func| func.start);
+        candidates.dedup_by_key(|func| func.start);
+        let id: &[u8] = if command == REPLY { b"reply" } else { b"edit" };
+        let wired = candidates
+            .iter()
+            .filter(|func| handler(ix, func).is_ok_and(|handler| menu_item_runs(ix, id, handler)))
+            .collect::<Vec<_>>();
+        match wired.as_slice() {
             [func] => Ok(**func),
-            funcs => Err(format!("message command {command} callbacks: {funcs:?}")),
+            _ => Err(format!(
+                "message command {command} callbacks: {candidates:?}, wired: {wired:?}"
+            )),
         }
     };
     let (reply, edit) = (callback(REPLY)?, callback(EDIT)?);
