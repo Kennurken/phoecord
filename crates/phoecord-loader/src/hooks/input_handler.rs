@@ -25,9 +25,14 @@ use std::ops::Range;
 pub const VAR: &str = "PHOECORD_INPUT_HANDLER";
 /// Bytes read of the window, and of every block reached from it.
 const WINDOW_SCAN: usize = 0x3000;
+/// Bytes read of a block one hop from the window (the platform window's state), then two.
+const STATE_SCAN: usize = 0x1000;
 const BLOCK_SCAN: usize = 0x400;
+/// How many levels of blocks are read (the window itself is the first).
+const DEPTHS: usize = 3;
+/// From a `PlatformInputHandler`'s first word (the app's cell) to its `Box<dyn InputHandler>`.
+const HANDLER_PAIR: usize = 0x90;
 /// How deep and how many blocks the search for the handler goes, and how many tries it gets.
-const DEPTH: usize = 2;
 const READS: usize = 40_000;
 const TRIES: u32 = 8;
 /// Bytes of the handler's data looked into for the entity.
@@ -53,9 +58,8 @@ struct Found {
     /// Where the `(data, vtable)` pair lives.
     loc: usize,
     vtable: usize,
-    /// Where in the data the entity reference is, and its id.
+    /// Where in the data a composer entity reference is (`usize::MAX`: none).
     at: usize,
-    id: usize,
 }
 
 /// What is asked of the reader: only find the handler, or also call a slot.
@@ -151,18 +155,17 @@ impl HandlerReader {
             && (0..6).all(|i| w(HEADER + i).is_some_and(|f| self.in_image(f)))
     }
 
-    /// Whether the pair still stands where it was found.
+    /// Whether the pair still stands where it was found: the same vtable, a data pointer, and
+    /// the handler's app word in front of it.
     fn still(&self, mem: &dyn Memory, f: &Found) -> bool {
-        let (Some(data), Some(vt)) = (mem.word(f.loc), mem.word(f.loc + 8)) else {
+        let (Some(data), Some(vt), Some(app)) = (
+            mem.word(f.loc),
+            mem.word(f.loc + 8),
+            mem.word(f.loc - HANDLER_PAIR),
+        ) else {
             return false;
         };
-        let mut bytes = [0u8; DATA];
-        vt == f.vtable
-            && pointer_like(data)
-            && mem.read(data, &mut bytes)
-            && bytes
-                .get(f.at..f.at + 8)
-                .is_some_and(|b| usize::from_le_bytes(b.try_into().unwrap()) == f.id)
+        vt == f.vtable && pointer_like(data) && pointer_like(app)
     }
 
     /// How many of the vtable's first [`METHODS`] methods begin like a function with a body (a
@@ -187,8 +190,13 @@ impl HandlerReader {
             .count()
     }
 
-    /// Walks memory from the window for `(data, vtable)` pairs whose data holds an entity of the
-    /// composer, each vtable once, with its [`HandlerReader::weight`].
+    /// Walks memory from the window for a `PlatformInputHandler`: the client's own code
+    /// (`handle_ime_composition`, image+0xd411410, and the wrapper it calls, image+0x9de5d00)
+    /// reads it as a pointer to the app's cell in the first word and the handler's
+    /// `Box<dyn InputHandler>` (data, vtable) at `+0x90`, kept in the window's state at `+0x220`.
+    /// So a pair is a candidate when the word [`HANDLER_PAIR`] bytes before it is a pointer to a
+    /// block whose first word (a strong count) is small. Each vtable once, with its
+    /// [`HandlerReader::weight`].
     fn locate(&mut self, mem: &dyn Memory, window: usize) -> Vec<(Found, usize)> {
         let mut queue = VecDeque::from([(window, 0usize)]);
         let mut seen = HashSet::from([window]);
@@ -197,36 +205,38 @@ impl HandlerReader {
         let (mut reads, mut buf) = (0usize, vec![0u8; WINDOW_SCAN]);
         let mut data = [0u8; DATA];
         while let Some((base, depth)) = queue.pop_front() {
-            let n = if depth == 0 { WINDOW_SCAN } else { BLOCK_SCAN };
+            let n = [WINDOW_SCAN, STATE_SCAN, BLOCK_SCAN][depth];
             if reads >= READS || !mem.read(base, &mut buf[..n]) {
                 continue;
             }
             reads += 1;
             let word = |i: usize| usize::from_le_bytes(buf[i..i + 8].try_into().unwrap());
-            for off in (0..n - 8).step_by(8) {
-                let (d, vt) = (word(off), word(off + 8));
+            for off in (HANDLER_PAIR..n - 8).step_by(8) {
+                let (d, vt, app) = (word(off), word(off + 8), word(off - HANDLER_PAIR));
                 if pointer_like(d)
                     && !self.in_image(d)
                     && self.in_image(vt)
-                    && reads < READS
+                    && pointer_like(app)
+                    && !self.in_image(app)
                     && !tables.contains(&vt)
                     && self.vtable_like(mem, vt)
-                    && mem.read(d, &mut data)
+                    && mem.word(app).is_some_and(|c| (1..0x10000).contains(&c))
                 {
-                    reads += 1;
-                    if let Some((at, id)) = self.field.entity_in(&data) {
-                        tables.insert(vt);
-                        let f = Found {
-                            loc: base + off,
-                            vtable: vt,
-                            at,
-                            id,
-                        };
-                        found.push((f, self.weight(mem, vt)));
-                    }
+                    tables.insert(vt);
+                    let at = if mem.read(d, &mut data) {
+                        self.field.entity_in(&data).map_or(usize::MAX, |(at, _)| at)
+                    } else {
+                        usize::MAX
+                    };
+                    let f = Found {
+                        loc: base + off,
+                        vtable: vt,
+                        at,
+                    };
+                    found.push((f, self.weight(mem, vt)));
                 }
             }
-            if depth < DEPTH {
+            if depth + 1 < DEPTHS {
                 for off in (0..n).step_by(8) {
                     let w = word(off);
                     if pointer_like(w) && !self.in_image(w) && seen.insert(w) {
@@ -326,7 +336,7 @@ impl HandlerReader {
             else {
                 break;
             };
-            let mut code = [0u8; 0x30];
+            let mut code = [0u8; 0x60];
             if mem.read(m, &mut code) {
                 let hex: String = code.iter().map(|b| format!("{b:02x}")).collect();
                 self.once(log, format!("slot {i} at image+{:#x}: {hex}", rva(m)));
