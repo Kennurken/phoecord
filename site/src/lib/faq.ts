@@ -230,7 +230,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "A plugin does nothing.",
-          a: "Gateway plugins start when Discord reconnects: restart Phoenix with Ctrl+R (PhoeCord restarts it with itself) or with "Restart now" in PhoeCord's settings. Look for `config not reloaded` in the log: it means the TOML has an error. Check that the plugin is on in `phoecord plugins`.",
+          a: "Gateway plugins start when Discord reconnects: restart Phoenix with Ctrl+R (PhoeCord restarts it with itself) or with \"Restart now\" in PhoeCord's settings. Look for `config not reloaded` in the log: it means the TOML has an error. Check that the plugin is on in `phoecord plugins`.",
         },
         {
           q: "Plugins broke after a Discord update.",
