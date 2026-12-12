@@ -35,6 +35,9 @@ const DATA: usize = 0x100;
 /// The header words of a vtable (drop, size, align) before the first method.
 const HEADER: usize = 3;
 /// `Option<String>`'s `None`: the capacity word.
+/// How many methods of a vtable are weighed, and how many of them must have a body.
+const METHODS: usize = 9;
+const HEAVY: usize = 6;
 const NONE: usize = 0x8000_0000_0000_0000;
 
 fn pointer_like(word: usize) -> bool {
@@ -162,11 +165,35 @@ impl HandlerReader {
                 .is_some_and(|b| usize::from_le_bytes(b.try_into().unwrap()) == f.id)
     }
 
-    /// Walks memory from the window for a `(data, vtable)` pair whose data holds an entity of the
-    /// composer.
-    fn locate(&mut self, mem: &dyn Memory, window: usize) -> Option<Found> {
+    /// How many of the vtable's first [`METHODS`] methods begin like a function with a body (a
+    /// push or a stack frame) rather than a tiny getter or a jump thunk. An `InputHandler`'s
+    /// methods are all real functions; the `Any`-like and style traits of other entities hold
+    /// getters.
+    fn weight(&self, mem: &dyn Memory, vt: usize) -> usize {
+        (0..METHODS)
+            .filter(|i| {
+                let Some(m) = mem
+                    .word(vt + 8 * (HEADER + i))
+                    .filter(|m| self.in_image(*m))
+                else {
+                    return false;
+                };
+                let mut b = [0u8; 3];
+                mem.read(m, &mut b)
+                    && (matches!(b[0], 0x53 | 0x55..=0x57)
+                        || (b[0] == 0x41 && (0x54..=0x57).contains(&b[1]))
+                        || (b[0] == 0x48 && matches!(b[1], 0x83 | 0x81) && b[2] == 0xec))
+            })
+            .count()
+    }
+
+    /// Walks memory from the window for `(data, vtable)` pairs whose data holds an entity of the
+    /// composer, each vtable once, with its [`HandlerReader::weight`].
+    fn locate(&mut self, mem: &dyn Memory, window: usize) -> Vec<(Found, usize)> {
         let mut queue = VecDeque::from([(window, 0usize)]);
         let mut seen = HashSet::from([window]);
+        let mut tables = HashSet::new();
+        let mut found = Vec::new();
         let (mut reads, mut buf) = (0usize, vec![0u8; WINDOW_SCAN]);
         let mut data = [0u8; DATA];
         while let Some((base, depth)) = queue.pop_front() {
@@ -182,17 +209,20 @@ impl HandlerReader {
                     && !self.in_image(d)
                     && self.in_image(vt)
                     && reads < READS
+                    && !tables.contains(&vt)
                     && self.vtable_like(mem, vt)
                     && mem.read(d, &mut data)
                 {
                     reads += 1;
                     if let Some((at, id)) = self.field.entity_in(&data) {
-                        return Some(Found {
+                        tables.insert(vt);
+                        let f = Found {
                             loc: base + off,
                             vtable: vt,
                             at,
                             id,
-                        });
+                        };
+                        found.push((f, self.weight(mem, vt)));
                     }
                 }
             }
@@ -205,7 +235,7 @@ impl HandlerReader {
                 }
             }
         }
-        None
+        found
     }
 
     /// The draft, when it can be read: `Ok(None)` for nothing yet, `Err` with the reason when
@@ -239,7 +269,21 @@ impl HandlerReader {
                 ));
             }
             self.tries += 1;
-            self.found = self.locate(mem, window);
+            let all = self.locate(mem, window);
+            for (f, weight) in &all {
+                let line = format!(
+                    "candidate: pair at {:#x}, vtable image+{:#x}, entity at data+{:#x}, weight {weight}/{METHODS}",
+                    f.loc,
+                    f.vtable.wrapping_sub(self.image.start),
+                    f.at
+                );
+                self.once(log, line);
+            }
+            self.found = all
+                .into_iter()
+                .filter(|(_, w)| *w >= HEAVY)
+                .max_by_key(|(_, w)| *w)
+                .map(|(f, _)| f);
             let Some(f) = self.found else {
                 self.once(log, format!("try {}: none found", self.tries));
                 return Ok(None);
