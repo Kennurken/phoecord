@@ -54,7 +54,10 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         ),
         (
             "volume_stream_slider_keys",
-            one(ceiling.matching(stream_keys), "stream slider keys"),
+            one(ceiling.matching(stream_keys), "stream slider keys").or_else(|first| {
+                one(ceiling.matching(stream_keys_repeated), "stream slider keys")
+                    .map_err(|second| format!("{first}; with a key-repeat count: {second}"))
+            }),
         ),
         (
             "avatar_crop_zoom_slider_call",
@@ -252,6 +255,36 @@ fn stream_keys(code: &[Instruction], at: usize) -> bool {
         && is(code, at, -2, Mnemonic::Je)
         && is(code, at, -3, Mnemonic::Test)
         && is(code, at, 1, Mnemonic::Jmp)
+}
+
+/// [`stream_keys`], folding in a key-repeat count: `cvtsi2ss count, n; movss unit, [rip];
+/// mulss count, unit; addss count, unit; minss count, [200]` (`count*unit + unit`, which is one
+/// step's worth when the key is not held, as the old guarded single add was), with no guard or
+/// trailing jump of its own, since a repeat count of 0 already gives the old result.
+///
+/// Canary 2.0.101441's stream slider has no site [`stream_keys`] matches, only this shape; but
+/// Stable 2.0.101321 already has a site of this exact shape too, for an unrelated slider (most
+/// likely a per-user row's volume key step, which this table has no name for), so this is tried
+/// only as a fallback when [`stream_keys`] itself matches nothing, never merged into one query:
+/// the two shapes are not interchangeable across one build, only across builds.
+fn stream_keys_repeated(code: &[Instruction], at: usize) -> bool {
+    code[at].mnemonic() == Mnemonic::Minss
+        && near(code, at, -1).is_some_and(|add| {
+            add.mnemonic() == Mnemonic::Addss
+                && add.op0_register() == code[at].op0_register()
+                && add.op1_kind() == OpKind::Register
+                && near(code, at, -2).is_some_and(|mul| {
+                    mul.mnemonic() == Mnemonic::Mulss
+                        && mul.op0_register() == add.op0_register()
+                        && mul.op1_register() == add.op1_register()
+                })
+                && near(code, at, -3).is_some_and(|unit| {
+                    unit.code() == Code::Movss_xmm_xmmm32
+                        && unit.is_ip_rel_memory_operand()
+                        && unit.op0_register() == add.op1_register()
+                })
+        })
+        && is(code, at, -4, Mnemonic::Cvtsi2ss)
 }
 
 /// The avatar crop slider: `movss xmm3, [rbx]; movss xmm1, [1.0]; movss xmm2, [2.0]; call`, the
