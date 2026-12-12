@@ -1008,12 +1008,23 @@ fn fills_favorite(ix: &Index<'_>, func: &Func<'_>, gif: &GifLayout) -> bool {
 /// builds an animation. Embed paths call the test elsewhere.
 ///
 /// Open on Canary 2.0.101441: the builder makes no such direct call any
-/// more. `test` is still reachable from `build` within one or two callees
-/// (see [`media_builder`]'s relaxed `reaches`), but `test` also has several
-/// unrelated callers inside those same callees (a generic per-item helper
-/// used for more than this one check), so which of them is *the* attachment
-/// path's call cannot be told apart here without a live memory read; see the
-/// ledger entry dated 2026-12-12.
+/// more. In the whole image `test` has exactly four callers; `build` calls
+/// two of them directly (`0x14dcbe7be`, 2819 bytes, nine times; `0x14dccf835`,
+/// 518 bytes, three times), all before its one direct call to `attachment`.
+/// Both candidates store into `MediaItem.url` and `MediaItem.animation`
+/// (confirmed statically) and take a similar number of stack arguments (10
+/// and 11), so both are genuinely shaped like "set this item's URL and
+/// animated flag", not a coincidental generic helper. Proximity to the
+/// `attachment` call (nearest is 31 calls away), a backward BFS from `test`
+/// over its callers, and `attachment`'s own argument values (none trace back
+/// to either candidate's `Val::Ret`, and no `compares` branches on one
+/// either) do not single either out as *the* attachment path's call over the
+/// other, or over any one of their repeated call sites being for a different
+/// item in the same batch; resolving that needs either a live memory read
+/// (which specific call's result actually gates the attachment built at
+/// runtime) or tracking memory-level, not just register-level, data flow
+/// through `MediaItem`'s fields across the whole function, which this
+/// locator's `Flow` does not do. See the ledger entry dated 2026-12-12.
 fn animated_check(build: Func<'_>, test: usize) -> Found<usize> {
     let sites = build
         .steps()
