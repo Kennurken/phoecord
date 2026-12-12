@@ -224,6 +224,20 @@ static WATCH_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// A chain not run for this long has ended (the window went, or a push was refused).
 pub const WATCH_STALE_MS: u32 = 1000;
 
+/// A task of the watch chain: told the client's `&mut App` and `&mut Window` after a frame.
+type Task = Box<dyn Fn(usize, usize) + Send + Sync>;
+
+static TASKS: std::sync::Mutex<Vec<Task>> = std::sync::Mutex::new(Vec::new());
+
+/// Adds a task the watch chain runs after every frame, on the client's UI thread, outside a draw
+/// (no entity is being updated): where PhoeCord calls client code that updates entities. It runs
+/// only while a chain runs ([`watching`]).
+pub fn add_task(task: impl Fn(usize, usize) + Send + Sync + 'static) {
+    if let Ok(mut tasks) = TASKS.lock() {
+        tasks.push(Box::new(task));
+    }
+}
+
 /// Sets what [`start_watch`] runs. The first one set stays.
 pub fn set_watch(frames: Frames, run: fn(usize)) {
     let _ = WATCH.set(Watch { frames, run });
@@ -283,6 +297,11 @@ unsafe extern "C-unwind" fn on_watch(data: usize, window: usize, app: usize) {
     WATCH_SEEN.store(now_ms().max(1), Ordering::Release);
     // Called from a client callback: a panic must not leave it.
     let _ = std::panic::catch_unwind(|| (watch.run)(app));
+    if let Ok(tasks) = TASKS.try_lock() {
+        for task in tasks.iter() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(app, window)));
+        }
+    }
     // SAFETY: the client's UI thread, after its draw, with its own window; the list is checked
     // for a borrow before the push.
     let _ = unsafe {

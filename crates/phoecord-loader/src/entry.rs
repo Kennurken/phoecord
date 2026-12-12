@@ -3685,6 +3685,16 @@ fn character_counter_surface(
             frames,
             inputs,
             settings,
+            out.clone(),
+        )
+    };
+    // The draft is fetched between frames, never in the render.
+    // SAFETY: `inputs` are the client's own.
+    unsafe {
+        character_counter::spawn_fetch(
+            hook.fetcher(),
+            inputs,
+            crate::hooks::detour::ProcessMemory,
             out,
         )
     };

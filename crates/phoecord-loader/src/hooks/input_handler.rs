@@ -272,27 +272,42 @@ impl HandlerReader {
         found
     }
 
-    /// The draft, when it can be read: `Ok(None)` for nothing yet, `Err` with the reason when
-    /// this reader cannot work in this client.
+    /// Learns the composer's entities from its render (reads only): what [`HandlerReader::fetch`]
+    /// needs to tell the handler's editor.
     ///
     /// # Safety
     /// As [`ComposerField::read`]: `view`, `app` and `window` are those of the composer's render
     /// now running, and `inputs` are the client's own.
-    pub unsafe fn read(
+    pub unsafe fn prepare(
         &mut self,
         inputs: &Inputs,
         mem: &dyn Memory,
         (view, app, window): (usize, usize, usize),
         log: &LogFn,
-    ) -> Result<Option<String>, String> {
+    ) {
         // SAFETY: the caller's contract.
         if let Err(why) = unsafe {
             self.field
                 .reached(inputs, mem, view, app, window, (3, 60, 0x400))
         } {
             self.once(log, format!("not reached: {why}"));
-            return Ok(None);
         }
+    }
+
+    /// The draft, when it can be read: `Ok(None)` for nothing yet, `Err` with the reason when
+    /// this reader cannot work in this client. Calls client code that updates the editor's
+    /// entity, so it runs between frames ([`crate::hooks::frames::add_task`]), never in a render.
+    ///
+    /// # Safety
+    /// `app` and `window` are the client's, between frames, on its UI thread, after
+    /// [`HandlerReader::prepare`]; `inputs` are the client's own.
+    pub unsafe fn fetch(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (app, window): (usize, usize),
+        log: &LogFn,
+    ) -> Result<Option<String>, String> {
         if self.mode == Mode::Pinned {
             let at = self.image.start + PINNED_VTABLE + 8 * (HEADER + TEXT_SLOT);
             if mem.word(at) != Some(self.image.start + PINNED_METHOD) {

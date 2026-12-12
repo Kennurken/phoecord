@@ -26,8 +26,8 @@ use crate::hooks::input_handler::HandlerReader;
 use crate::hooks::style::{Align, Direction, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use phoecord_plugins::character_counter::{Counter, Tone};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How soon the composer is asked to render again.
@@ -80,6 +80,129 @@ fn row_style(tone: Tone) -> Style {
     }
 }
 
+/// The draft read through the editor's input handler. The call updates the editor's entity, so
+/// it is made between frames ([`spawn_fetch`]), never in the composer's render (a keystroke can
+/// redraw the composer from inside the editor's own update, and updating a leased entity aborts
+/// the client): the render only learns the composer's entities ([`Fetcher::prepare`]) and takes
+/// the last text fetched ([`Fetcher::take_result`]).
+pub struct Fetcher {
+    reader: Mutex<Option<HandlerReader>>,
+    /// The last draft fetched, and the reason the reader gave up.
+    text: Mutex<Option<String>>,
+    failed: Mutex<Option<String>>,
+    /// When the render last learned the entities, and the fetch last ran ([`now_ms`], 0 never).
+    prepared: AtomicU32,
+    fetched: AtomicU32,
+}
+
+/// How often the entities are learned from the render, and the draft fetched.
+const PREPARE_EVERY: u32 = 1000;
+const FETCH_EVERY: u32 = 250;
+
+impl Fetcher {
+    fn new(reader: Option<HandlerReader>) -> Self {
+        Fetcher {
+            reader: Mutex::new(reader),
+            text: Mutex::new(None),
+            failed: Mutex::new(None),
+            prepared: AtomicU32::new(0),
+            fetched: AtomicU32::new(0),
+        }
+    }
+
+    fn reader_on(&self) -> bool {
+        self.reader.lock().is_ok_and(|r| r.is_some())
+    }
+
+    fn describe(&self) -> String {
+        self.reader
+            .lock()
+            .ok()
+            .and_then(|r| r.as_ref().map(|r| r.describe()))
+            .unwrap_or_default()
+    }
+
+    /// # Safety
+    /// As [`HandlerReader::prepare`].
+    unsafe fn prepare(
+        &self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        at: (usize, usize, usize),
+        log: &LogFn,
+    ) {
+        let now = now_ms();
+        let last = self.prepared.load(Ordering::Acquire);
+        if last != 0 && !has_come(now, last.wrapping_add(PREPARE_EVERY)) {
+            return;
+        }
+        self.prepared.store(now.max(1), Ordering::Release);
+        if let Ok(mut reader) = self.reader.lock()
+            && let Some(reader) = reader.as_mut()
+        {
+            // SAFETY: the caller's contract.
+            unsafe { reader.prepare(inputs, mem, at, log) };
+        }
+    }
+
+    /// The last draft fetched, or why the reader gave up.
+    fn take_result(&self) -> Result<Option<String>, String> {
+        if let Some(why) = self.failed.lock().ok().and_then(|f| f.clone()) {
+            return Err(why);
+        }
+        Ok(self.text.lock().ok().and_then(|t| t.clone()))
+    }
+}
+
+/// Registers the fetch on the watch chain ([`crate::hooks::frames::add_task`]): after a frame, at
+/// most every [`FETCH_EVERY`] ms, outside any draw.
+///
+/// # Safety
+/// `inputs` and `memory` are the running client's own.
+pub unsafe fn spawn_fetch<M: Memory + Send + Sync + 'static>(
+    fetcher: Arc<Fetcher>,
+    inputs: Inputs,
+    memory: M,
+    log: LogFn,
+) {
+    crate::hooks::frames::add_task(move |app, window| {
+        let now = now_ms();
+        let last = fetcher.fetched.load(Ordering::Acquire);
+        if last != 0 && !has_come(now, last.wrapping_add(FETCH_EVERY)) {
+            return;
+        }
+        fetcher.fetched.store(now.max(1), Ordering::Release);
+        let Ok(mut guard) = fetcher.reader.try_lock() else {
+            return;
+        };
+        let Some(reader) = guard.as_mut() else {
+            return;
+        };
+        // SAFETY: the watch chain runs after a frame on the client's UI thread with its own app
+        // and window; `inputs` are the client's own.
+        match unsafe { reader.fetch(&inputs, &memory, (app, window), &log) } {
+            Ok(Some(text)) => {
+                if let Ok(mut t) = fetcher.text.lock() {
+                    *t = Some(text);
+                }
+            }
+            Ok(None) => {}
+            Err(why) => {
+                if let Ok(mut f) = fetcher.failed.lock() {
+                    *f = Some(why);
+                }
+            }
+        }
+    });
+}
+
+impl<M> CharacterCounterHook<M> {
+    /// The fetcher of the draft, to register with [`spawn_fetch`].
+    pub fn fetcher(&self) -> Arc<Fetcher> {
+        self.handler.clone()
+    }
+}
+
 /// What the hook reads: whether `colorEffects` is on and the account's tier.
 pub struct Settings {
     pub effects: bool,
@@ -102,7 +225,7 @@ pub struct CharacterCounterHook<M> {
     /// `PHOECORD_DEBUG_COMPOSER`'s targeted dump of the paths the marker was seen at.
     targeted: Mutex<Option<ComposerTargeted>>,
     /// The draft through the editor's input handler (`PHOECORD_INPUT_HANDLER`), when asked for.
-    handler: Mutex<Option<HandlerReader>>,
+    handler: Arc<Fetcher>,
     /// The text the last draw drew was read through the handler.
     via_handler: AtomicBool,
     settings: Settings,
@@ -140,11 +263,11 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             dump: Mutex::new(ComposerDump::from_env()),
             targeted: Mutex::new(ComposerTargeted::from_env()),
             // The stand-in client of the tests has no image to read a handler from.
-            handler: Mutex::new(if cfg!(test) {
+            handler: Arc::new(Fetcher::new(if cfg!(test) {
                 None
             } else {
                 HandlerReader::from_env()
-            }),
+            })),
             via_handler: AtomicBool::new(false),
             settings,
             log,
@@ -270,27 +393,32 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             );
             (read, status)
         };
-        let handled = {
-            let mut guard = self.handler.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_mut().map(|reader| {
-                // SAFETY: as for the field's read above.
-                unsafe {
-                    reader.read(
-                        &self.inputs,
-                        &self.memory,
-                        (call.state, app, call.window),
-                        &self.log,
-                    )
-                }
-            })
-        };
+        if renders == 20 && self.handler.reader_on() && !crate::hooks::frames::watching(now_ms()) {
+            (self.log)(
+                "character counter: the frame watch is not running, the draft is not fetched",
+            );
+        }
+        let handled = self.handler.reader_on().then(|| {
+            // SAFETY: as for the field's read above; reads only.
+            unsafe {
+                self.handler.prepare(
+                    &self.inputs,
+                    &self.memory,
+                    (call.state, app, call.window),
+                    &self.log,
+                )
+            };
+            self.handler.take_result()
+        });
         let text = match handled {
+            Some(Err(why)) => return self.turn_off(&why),
             Some(Ok(Some(text))) => {
                 self.via_handler.store(true, Ordering::Release);
                 Ok(Some(text))
             }
-            Some(Err(why)) => return self.turn_off(&why),
-            _ => text,
+            // Nothing fetched yet: the draft is read between frames.
+            Some(Ok(None)) => text,
+            None => text,
         };
         let text = match text {
             Ok(Some(text)) => text,
@@ -344,11 +472,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             Ok(true) => {
                 if !self.drawn.swap(true, Ordering::AcqRel) {
                     let at = if self.via_handler.load(Ordering::Acquire) {
-                        let reader = self.handler.lock().ok();
-                        let found = reader
-                            .as_ref()
-                            .and_then(|h| h.as_ref().map(|h| h.describe()));
-                        format!("input handler: {}", found.unwrap_or_default())
+                        format!("input handler: {}", self.handler.describe())
                     } else {
                         let at = self.field.lock().ok().and_then(|f| f.describe());
                         format!("composer text field at {}", at.unwrap_or_default())
