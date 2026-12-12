@@ -34,6 +34,7 @@ impl App {
         let from_file = self.tr.t("gui-plugins-from-file");
         let from_link = self.tr.t("gui-plugins-from-link");
         let browse = self.tr.t("gui-plugins-browse");
+        let vencord = self.tr.t("gui-plugins-vencord");
         match button_row(
             ui,
             vec![
@@ -44,6 +45,7 @@ impl App {
                     .icon(icon::LINK)
                     .enabled(!self.plugin_busy),
                 Button::new(&browse, Kind::Secondary).icon(icon::STOREFRONT),
+                Button::new(&vencord, Kind::Secondary).icon(icon::DOWNLOAD_SIMPLE),
             ],
         ) {
             Some(0) => {
@@ -64,6 +66,7 @@ impl App {
                 busy: false,
             }),
             Some(2) => self.toggle_catalog(),
+            Some(3) => self.import_from_vencord(&ctx, None),
             _ => {}
         }
         ui.add_space(theme::S1);
@@ -508,6 +511,7 @@ impl App {
                 }
             }
             Dialog::ResetTheme => self.reset_theme_dialog(ui),
+            Dialog::VencordDone(_) | Dialog::VencordNone => self.vencord_dialog(ui, d),
             Dialog::StartFailed(f) => {
                 widgets::title(ui, self.tr.t("gui-start-failed-title"));
                 ui.add_space(theme::S2);

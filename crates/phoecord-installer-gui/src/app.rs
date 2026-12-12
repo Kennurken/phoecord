@@ -111,6 +111,10 @@ pub enum Dialog {
     StartFailed(Box<crate::backend::LaunchFailure>),
     /// Reset the theme project to PDSTheme's defaults.
     ResetTheme,
+    /// The result of "Import plugins from Vencord" (the text shown).
+    VencordDone(String),
+    /// No Vencord settings found: offer a file picker.
+    VencordNone,
 }
 
 pub struct Toast {

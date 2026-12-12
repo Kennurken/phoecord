@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- The Plugins tab of the installer has an "Import from Vencord" button: one click finds your Vencord, Equicord or Vesktop `settings.json`, switches on the PhoeCord plugins whose Vencord counterpart is on, copies the settings of the same name and type, and lists what PhoeCord does not have (nothing is switched off; `phoecord import-vencord` copies the settings too; no file found: pick `settings.json` yourself).
+
 ## [0.10.4] - 2026-12-12
 
 PinDMs gets categories; ForceOwnerCrown and PermissionsViewer work on every server (PermissionsViewer in Vencord's two-pane look); the server menu's PhoeCord entries sit in one submenu; rmcord is back in the title bar and can be paused and stopped; TypingTweaks works on 2.0.x; FakeNitro's stream quality bypass; Ctrl+R restarts through PhoeCord; sends are faster; menus no longer flicker; profile sections read on light themes; the installer picks a custom Phoenix folder; Linux installer side and loader start (nothing on screen yet); CharacterCounter is in, off by default, and does not read the draft yet.

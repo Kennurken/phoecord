@@ -7,3 +7,4 @@ pub(crate) mod plugins;
 mod settings;
 mod theme_preview;
 pub mod themes;
+mod vencord_import;

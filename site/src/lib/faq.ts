@@ -164,7 +164,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Can I move my Vencord settings over?",
-          a: "Yes. Plugin names match Vencord's, so `phoecord import-vencord` brings your settings across one to one. Vencord themes convert with `phoecord theme import <theme.css>`; it also lists what does not carry over.",
+          a: "Yes. Plugin names match Vencord's, so the \"Import from Vencord\" button on the installer's Plugins tab (or `phoecord import-vencord`) switches on your plugins and copies their settings. Vencord themes convert with `phoecord theme import <theme.css>`; it also lists what does not carry over.",
         },
         {
           q: "Which plugins are available?",
@@ -442,7 +442,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Можно перенести настройки Vencord?",
-          a: "Да. Названия плагинов совпадают с Vencord, поэтому `phoecord import-vencord` переносит настройки один в один. Темы Vencord конвертируются командой `phoecord theme import <theme.css>`; она же перечислит, что не перенеслось.",
+          a: "Да. Названия плагинов совпадают с Vencord, поэтому кнопка «Импорт из Vencord» на вкладке «Плагины» установщика (или `phoecord import-vencord`) включает ваши плагины и переносит их настройки. Темы Vencord конвертируются командой `phoecord theme import <theme.css>`; она же перечислит, что не перенеслось.",
         },
         {
           q: "Какие плагины есть?",

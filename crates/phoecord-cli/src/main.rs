@@ -1704,19 +1704,24 @@ fn import_vencord(paths: &Paths, path: Option<std::path::PathBuf>, l10n: &Locali
             &[("path", &file.display().to_string())],
         )
     })?;
-    let enabled = vencord::enabled_plugins(&text)?;
     let mut cfg = Config::load_or_init(&paths.config)?;
     let known: Vec<_> = chain()
         .manifests()
         .iter()
-        .map(|m| (m.id.clone(), m.vencord.clone(), cfg.is_enabled(&m.id)))
+        .map(|m| vencord::Known {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            vencord: m.vencord.clone(),
+            on: cfg.is_enabled(&m.id),
+            settings: m.settings.clone(),
+        })
         .collect();
-    let plan = vencord::plan(&enabled, &known);
-    for id in &plan.enable {
-        cfg.set_enabled(id, true)?;
+    let plan = vencord::import(&text, &known)?;
+    vencord::apply(&mut cfg, &plan)?;
+    for (id, _) in &plan.enable {
         println!("{}", tf(l10n, "cli-plugin-state-on", &[("name", id)]));
     }
-    if !plan.enable.is_empty() {
+    if !plan.enable.is_empty() || !plan.settings.is_empty() {
         cfg.save(&paths.config)?;
     }
     println!(
