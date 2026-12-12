@@ -26,7 +26,7 @@ use crate::hooks::input_handler::HandlerReader;
 use crate::hooks::style::{Align, Direction, Edges, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use phoecord_plugins::character_counter::{Counter, Tone};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -100,11 +100,18 @@ fn row_active() -> bool {
     seen != 0 && !has_come(now_ms(), seen.wrapping_add(ROW_STALE_MS))
 }
 
-fn show(value: Option<(usize, usize, Tone)>) {
-    if let Ok(mut shown) = SHOWN.lock() {
-        *shown = value;
+/// Sets what the row shows; whether that is not what it showed.
+fn show(value: Option<(usize, usize, Tone)>) -> bool {
+    match SHOWN.lock() {
+        Ok(mut shown) => std::mem::replace(&mut *shown, value) != value,
+        Err(_) => false,
     }
 }
+
+/// The composer's entity, from its last render: what a changed draft notifies (the button row is
+/// drawn inside the composer's render, and sees what the composer's hook worked out in the
+/// render before).
+static COMPOSER_ENTITY: AtomicU64 = AtomicU64::new(0);
 
 /// The count's block in the button row: the same pieces, with a gap before the buttons.
 fn row_style_in_row(tone: Tone) -> Style {
@@ -142,13 +149,12 @@ pub fn lead(builders: Builders) -> crate::hooks::chat_bar::Lead {
 
 /// The count in the client's button row ([`View::ComposerButtons`]), drawn left of the buttons
 /// (and of the chat bar), as high as they are, what the composer's hook last worked out
-/// ([`SHOWN`]). It asks to be rendered again every [`REFRESH`], so the count follows the draft.
+/// ([`SHOWN`]). It is drawn inside the composer's render, so the composer's hook and the draft
+/// fetch ask for the renders that bring it up to date.
 pub struct CounterRow<M> {
     memory: M,
     builders: Builders,
-    frames: Option<Frames>,
     log: LogFn,
-    due: AtomicU32,
     drawn: AtomicBool,
 }
 
@@ -156,13 +162,11 @@ impl<M: Memory + Send + Sync + 'static> CounterRow<M> {
     /// # Safety
     /// `builders` and `frames` are the client's own, and the hook goes on the button row's render
     /// only.
-    pub unsafe fn new(memory: M, builders: Builders, frames: Option<Frames>, log: LogFn) -> Self {
+    pub unsafe fn new(memory: M, builders: Builders, log: LogFn) -> Self {
         CounterRow {
             memory,
             builders,
-            frames,
             log,
-            due: AtomicU32::new(0),
             drawn: AtomicBool::new(false),
         }
     }
@@ -171,20 +175,6 @@ impl<M: Memory + Send + Sync + 'static> CounterRow<M> {
 impl<M: Memory + Send + Sync + 'static> ViewHook for CounterRow<M> {
     fn after(&self, call: &RenderCall) {
         ROW_SEEN.store(now_ms().max(1), Ordering::Release);
-        if let Some(frames) = &self.frames {
-            let now = now_ms();
-            let due = self.due.load(Ordering::Acquire);
-            if due == 0 || has_come(now, due) {
-                // SAFETY: the window and context of the render that is running now.
-                if unsafe { frames.request_in(&self.memory, call.window, call.cx, REFRESH) }.is_ok()
-                {
-                    self.due.store(
-                        now.wrapping_add(REFRESH.as_millis() as u32).max(1),
-                        Ordering::Release,
-                    );
-                }
-            }
-        }
         // The chat bar's hook (which runs first) put the count at the head of its own row.
         if crate::hooks::chat_bar::LEAD_TAKEN.swap(false, Ordering::AcqRel) {
             return;
@@ -342,8 +332,17 @@ pub unsafe fn spawn_fetch<M: Memory + Send + Sync + 'static>(
         // and window; `inputs` are the client's own.
         match unsafe { reader.fetch(&inputs, &memory, (app, window), &log) } {
             Ok(Some(text)) => {
-                if let Ok(mut t) = fetcher.text.lock() {
-                    *t = Some(text);
+                let changed = fetcher
+                    .text
+                    .lock()
+                    .is_ok_and(|mut t| t.replace(text.clone()).as_deref() != Some(text.as_str()));
+                // A changed draft draws the composer again at once, outside any draw, whether or
+                // not the composer's own refresh is running.
+                let entity = COMPOSER_ENTITY.load(Ordering::Acquire);
+                if changed && entity != 0 {
+                    // SAFETY: the watch chain runs after a frame on the client's UI thread with
+                    // its app; the id is the one the composer's render was given.
+                    unsafe { crate::hooks::frames::notify(app, entity) };
                 }
             }
             Ok(None) => {}
@@ -446,7 +445,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
     }
 
     fn turn_off(&self, why: &str) {
-        show(None);
+        let _ = show(None);
         if !self.off.swap(true, Ordering::AcqRel) {
             (self.log)(&format!("character counter: off ({why})"));
         }
@@ -527,10 +526,13 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             }
         }
         if self.off.load(Ordering::Acquire) || !(self.settings.enabled)() {
-            show(None);
+            let _ = show(None);
             return;
         }
         self.ask_for_next_frame(call, REFRESH);
+        if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+            COMPOSER_ENTITY.store(entity, Ordering::Release);
+        }
         // The render's `&mut Context` starts with the `&mut App`.
         let Some(app) = self.memory.word(call.cx) else {
             return self.turn_off("the render's context is not readable");
@@ -605,12 +607,18 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         }
         let Some(counter) = Counter::of(&text, (self.settings.tier)(), self.settings.effects)
         else {
-            show(None);
+            let _ = show(None);
             return;
         };
         // The button row draws the count, left of the buttons, while its render runs.
         if row_active() {
-            show(Some((counter.count, counter.limit, counter.tone)));
+            let changed = show(Some((counter.count, counter.limit, counter.tone)));
+            // The row was drawn inside this render, with the count of the render before: one
+            // more render shows the new one.
+            if changed && let Some(frames) = &self.frames {
+                // SAFETY: the window and context of the render that is running now.
+                let _ = unsafe { frames.request(&self.memory, call.window, call.cx) };
+            }
             if !self.drawn.swap(true, Ordering::AcqRel) {
                 (self.log)("character counter: drawn (in the button row)");
             }

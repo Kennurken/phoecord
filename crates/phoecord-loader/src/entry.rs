@@ -3705,7 +3705,6 @@ fn character_counter_surface(
         character_counter::CounterRow::new(
             crate::hooks::detour::ProcessMemory,
             builders,
-            frames,
             out.clone(),
         )
     };
