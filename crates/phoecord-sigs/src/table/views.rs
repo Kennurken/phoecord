@@ -285,8 +285,13 @@ pub fn voice_user_row(ix: &Index<'_>) -> Found<usize> {
 
 /// The offset of the first 8-byte read through the fifth argument (a stack argument, `[rsp + 0x28]`
 /// at the entry), from a prologue of pushes, `sub rsp, n` and `lea rbp, [rsp + m]`.
+///
+/// Canary 2.0.101441 inlines two `Rc`-style strong-count bumps ahead of the read (the builder
+/// now holds two more captures), pushing it one instruction past the old head; widened with room
+/// to spare rather than retuned to the exact new count, so the next such capture does not reopen
+/// this miss.
 fn fifth_arg_read(ix: &Index<'_>, func: usize) -> Found<usize> {
-    const HEAD: usize = 48;
+    const HEAD: usize = 96;
     const ARG5: i64 = 0x28;
     let code = ix
         .image
