@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- The taskbar button of a Phoenix started through PhoeCord showed a blank white page instead of Discord's icon. The "Discord Phoenix (PhoeCord)" shortcuts now carry the client's icon and PhoeCord's taskbar ID (Windows ties a window's icon to the shortcut with the same ID), a shortcut an earlier build made gets both on the next start of `phoecord` (no reinstall), and a pin made from the window uses the icon in the form Windows accepts.
+
 ### Added
 
 - Windows: "Open Discord with PhoeCord at sign-in", on by default (a phase of the setup, a switch in Settings, `phoecord setup --no-discord-autostart`, `phoecord autostart discord on|off`). PhoeCord adds its own start-up entry that opens Discord through PhoeCord and takes Discord's own entries (`Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`) away, so the plain Discord no longer starts at sign-in without plugins; `uninstall` and turning it off put them back exactly. `run` and `launch` take Discord's entry away again if Discord wrote it back, and Discord's own `OPEN_ON_STARTUP` is switched off while this is on. It starts Discord like the shortcut does (not minimized: `launch` has no such flag). Linux and macOS: later.
