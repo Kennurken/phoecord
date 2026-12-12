@@ -1544,6 +1544,11 @@ fn string_constructor(ix: &Index<'_>, attachment: Func<'_>) -> Found<usize> {
         .iter()
         .copied()
         .filter(|callee| calls.iter().filter(|other| *other == callee).count() == 2)
+        // Canary 2.0.101441: `attachment` also calls the media proxy helper's
+        // own proxy attempt directly (not only its constructor fallback),
+        // so that bigger function ties the constructor's count of two; a
+        // thin String constructor is never as large as that proxy logic.
+        .filter(|&callee| ix.function(callee).is_some_and(|f| f.size() <= 512))
         .collect();
     only(twice, "twice-called String constructor")
 }
