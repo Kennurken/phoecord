@@ -384,6 +384,202 @@ impl ComposerDump {
     }
 }
 
+/// One place the marker probe found the typed text: the entity (its label with each type cut to
+/// eight hex digits), then the offset in its state of a pointer to a block, the offset in that
+/// block of a pointer to the final data, and the offset in the final data the marker was seen at.
+struct Target {
+    entity: &'static str,
+    state_at: usize,
+    block_at: usize,
+    data_at: usize,
+}
+
+const TARGETS: [Target; 7] = [
+    Target {
+        entity: "view +0x0 => ent b32932c3",
+        state_at: 0x150,
+        block_at: 0x130,
+        data_at: 0x160,
+    },
+    Target {
+        entity: "view +0x0 => ent b32932c3",
+        state_at: 0x250,
+        block_at: 0x30,
+        data_at: 0x1c0,
+    },
+    Target {
+        entity: "view +0x0 => ent b32932c3",
+        state_at: 0x250,
+        block_at: 0x98,
+        data_at: 0x180,
+    },
+    Target {
+        entity: "view +0x0 => ent b32932c3 +0x30 => ent 8814a353",
+        state_at: 0x210,
+        block_at: 0x88,
+        data_at: 0x10,
+    },
+    Target {
+        entity: "view +0x0 => ent b32932c3 +0x30 => ent 8814a353",
+        state_at: 0x210,
+        block_at: 0x70,
+        data_at: 0xf0,
+    },
+    Target {
+        entity: "view +0x60 => ent c3d07de2",
+        state_at: 0x18,
+        block_at: 0x18,
+        data_at: 0x141,
+    },
+    Target {
+        entity: "view +0x0 => ent b32932c3 +0x1b8 => ent 3e09c2ee",
+        state_at: 0x3e8,
+        block_at: 0x8,
+        data_at: 0x48,
+    },
+];
+
+/// A label with every entity type word cut to its first eight hex digits.
+fn short_label(label: &str) -> String {
+    let mut after_ent = false;
+    label
+        .split(' ')
+        .map(|t| {
+            let cut = if after_ent {
+                t.split('/').next().unwrap_or(t).chars().take(8).collect()
+            } else {
+                t.to_owned()
+            };
+            after_ent = t == "ent";
+            cut
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The targeted dump (`PHOECORD_DEBUG_COMPOSER` set): every [`EVERY`], for each of [`TARGETS`]
+/// (the entity re-resolved from the live view each round), the block the state points at
+/// (0x200 bytes), the three words before the final pointer's slot (length, capacity, count),
+/// the final data's bytes and whether they start with the marker, as `composer targeted:` lines.
+pub struct ComposerTargeted {
+    field: ComposerField,
+    marker: String,
+    last: Option<Instant>,
+    runs: u32,
+}
+
+/// How many rounds are logged.
+const TARGETED_RUNS: u32 = 40;
+/// Bytes of the final data dumped.
+const FINAL: usize = 0x80;
+
+impl ComposerTargeted {
+    /// The dump the environment asks for: the variable set to anything non-empty (the marker).
+    pub fn from_env() -> Option<Self> {
+        let marker = std::env::var(VAR).ok().filter(|v| !v.is_empty())?;
+        Some(ComposerTargeted {
+            field: ComposerField::default(),
+            marker,
+            last: None,
+            runs: 0,
+        })
+    }
+
+    /// One round, when [`EVERY`] has passed.
+    ///
+    /// # Safety
+    /// As [`ComposerProbe::run`].
+    pub unsafe fn run(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (view, app, window): (usize, usize, usize),
+        log: &LogFn,
+    ) {
+        if self.runs >= TARGETED_RUNS || self.last.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        self.last = Some(Instant::now());
+        // SAFETY: the caller's contract.
+        let nodes = match unsafe {
+            self.field
+                .reached(inputs, mem, view, app, window, (DEPTH, NODES, 0x400))
+        } {
+            Ok(nodes) => nodes,
+            Err(why) => return log(&format!("composer targeted: {why}")),
+        };
+        self.runs += 1;
+        let n = self.runs;
+        let utf8 = self.marker.as_bytes().to_vec();
+        let utf16: Vec<u8> = self
+            .marker
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        log(&format!(
+            "composer targeted: round {n}, view {view:#x}, {} entities reached",
+            nodes.len()
+        ));
+        for (i, t) in TARGETS.iter().enumerate() {
+            let tag = format!(
+                "composer targeted: round {n} path {i} [{} +{:#x} -> block +{:#x} -> +{:#x}]",
+                t.entity, t.state_at, t.block_at, t.data_at
+            );
+            let Some((_, state)) = nodes.iter().find(|(l, _)| short_label(l) == t.entity) else {
+                log(&format!("{tag}: entity not reached"));
+                continue;
+            };
+            let Some(block) = mem.word(state + t.state_at).filter(|b| *b > 0x1_0000) else {
+                log(&format!(
+                    "{tag}: no block pointer at state+{:#x}",
+                    t.state_at
+                ));
+                continue;
+            };
+            let Some(data) = mem.word(block + t.block_at).filter(|b| *b > 0x1_0000) else {
+                log(&format!(
+                    "{tag}: no data pointer at block+{:#x}",
+                    t.block_at
+                ));
+                continue;
+            };
+            let mut bytes = [0u8; FINAL];
+            let readable = mem.read(data + t.data_at, &mut bytes);
+            let form = if !readable {
+                "unreadable"
+            } else if bytes.starts_with(&utf8) {
+                "STARTS WITH MARKER (utf8)"
+            } else if bytes.starts_with(&utf16) {
+                "STARTS WITH MARKER (utf16)"
+            } else if find(&bytes, &utf8).is_some() || find(&bytes, &utf16).is_some() {
+                "marker later in the bytes"
+            } else {
+                "no marker"
+            };
+            let before: Vec<String> = (1..=3)
+                .rev()
+                .map(|k| {
+                    mem.word(block + t.block_at - 8 * k.min(t.block_at / 8))
+                        .map_or("??".to_owned(), |w| format!("{w:#x}"))
+                })
+                .collect();
+            log(&format!(
+                "{tag}: state {state:#x} block {block:#x} data {data:#x}; {form}; \
+                 words before the slot (-0x18,-0x10,-0x8): {}",
+                before.join(" ")
+            ));
+            log(&format!("{tag}: block"));
+            for line in ComposerDump::hex(mem, block, BLOCK) {
+                log(&format!("composer targeted: {line}"));
+            }
+            log(&format!("{tag}: final bytes"));
+            for line in ComposerDump::hex(mem, data + t.data_at, FINAL) {
+                log(&format!("composer targeted: {line}"));
+            }
+        }
+    }
+}
+
 /// The entity-states dump: how deep, how many states, bytes of each, and for how many dumps.
 const STATES_DEPTH: usize = 3;
 const STATES_NODES: usize = 60;
@@ -409,6 +605,17 @@ mod tests {
         let wide: Vec<u8> = "xzzqq".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(probe.hits(&wide), [(2, "utf16")]);
         assert!(probe.hits(&[0u8; 32]).is_empty());
+    }
+
+    #[test]
+    fn labels_are_cut_to_eight_hex_digits_per_type() {
+        assert_eq!(
+            short_label(
+                "view +0x0 => ent b32932c3c66b4677/4a155302d871b266 +0x30 => ent 8814a3531c102f7d/ab5a00f760e83a32"
+            ),
+            "view +0x0 => ent b32932c3 +0x30 => ent 8814a353"
+        );
+        assert_eq!(short_label("view"), "view");
     }
 
     #[test]

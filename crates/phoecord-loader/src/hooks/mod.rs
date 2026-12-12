@@ -39,7 +39,6 @@ pub mod calls;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
 pub mod character_counter;
-pub mod composer_probe;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
 #[cfg(feature = "dll")]
 pub mod chat_bar;
@@ -52,6 +51,7 @@ pub mod code_block;
 pub mod collapse_channels;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
 pub mod colour_remap;
+pub mod composer_probe;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod context_menu;
 pub mod deleted_messages;
