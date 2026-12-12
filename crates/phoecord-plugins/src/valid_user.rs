@@ -473,7 +473,9 @@ fn lookup(host: &mut dyn Host, st: &mut State, id: u64, per_minute: i64) -> Got 
                     Got::Found(u)
                 }
                 None => {
-                    host.log(&format!("lookup of user {id} skipped: answer without a user"));
+                    host.log(&format!(
+                        "lookup of user {id} skipped: answer without a user"
+                    ));
                     Got::Later(Why::Failed)
                 }
             }
@@ -485,7 +487,11 @@ fn lookup(host: &mut dyn Host, st: &mut State, id: u64, per_minute: i64) -> Got 
         // 429, 5xx or our own limiter: try again later.
         Ok(r) => {
             host.log(&format!("lookup of user {id} skipped: status {}", r.status));
-            Got::Later(if r.status == 429 { Why::Rate } else { Why::Failed })
+            Got::Later(if r.status == 429 {
+                Why::Rate
+            } else {
+                Why::Failed
+            })
         }
         Err(e) => {
             host.log(&format!("lookup of user {id} skipped: {e}"));
@@ -1122,16 +1128,14 @@ mod tests {
 
     /// The owner's embed: roles with `·` and newlines, 15 users that nobody has seen.
     fn staff_embed() -> Val {
-        j(
-            r#"{"id":"900","channel_id":"7","content":"","mentions":[],
+        j(r#"{"id":"900","channel_id":"7","content":"","mentions":[],
                 "author":{"id":"2","username":"log","bot":true},
                 "embeds":[{"title":"Staff",
                   "fields":[
                     {"name":"Redwood","value":"Redwood · ГА <@100>\nRedwood · ГА <@!101>"},
                     {"name":"Special","value":"Special Administrator\n<@102>\n<@103>\n<@104>"},
                     {"name":"More","value":"<@105> <@106> <@107> <@108>"}],
-                  "description":"<@109> <@110> <@111> <@112> <@113> <@114>"}]}"#,
-        )
+                  "description":"<@109> <@110> <@111> <@112> <@113> <@114>"}]}"#)
     }
 
     fn timer(p: &ValidUser, h: &mut Rec) {
@@ -1165,7 +1169,10 @@ mod tests {
         assert_eq!(msg.get("mentions").unwrap().as_list().len(), 5);
         assert_eq!(h.scheduled, [(RETRY_MS, RETRY_TAG.to_string())]);
         let line = h.logs.iter().find(|l| l.contains("not resolved")).unwrap();
-        assert!(line.contains("message 900") && line.contains("10 mention"), "{line}");
+        assert!(
+            line.contains("message 900") && line.contains("10 mention"),
+            "{line}"
+        );
         assert!(line.contains("114 (rate limit)"), "{line}");
         // Nothing goes out before the pace window is over.
         timer(&p, &mut h);
@@ -1228,10 +1235,8 @@ mod tests {
         let mut h = Rec::default()
             .answer("GET", &profile_route(55), 403, "{}")
             .answer("GET", "/users/55", 404, "{}");
-        let mut msg = j(
-            r#"{"id":"1","channel_id":"7","content":"","mentions":[],
-                "embeds":[{"fields":[{"name":"Left","value":"Redwood · ГА <@55>"}]}]}"#,
-        );
+        let mut msg = j(r#"{"id":"1","channel_id":"7","content":"","mentions":[],
+                "embeds":[{"fields":[{"name":"Left","value":"Redwood · ГА <@55>"}]}]}"#);
         assert_eq!(
             dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
             Verdict::Changed
@@ -1257,10 +1262,8 @@ mod tests {
         let p = ValidUser::new();
         p.state.lock().pace.window = Duration::ZERO;
         let mut h = Rec::default().answer("GET", &profile_route(55), 500, "{}");
-        let mut msg = j(
-            r#"{"id":"1","channel_id":"7","content":"","mentions":[],
-                "embeds":[{"description":"<@55>"}]}"#,
-        );
+        let mut msg = j(r#"{"id":"1","channel_id":"7","content":"","mentions":[],
+                "embeds":[{"description":"<@55>"}]}"#);
         assert_eq!(
             dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
             Verdict::Pass
@@ -1357,9 +1360,7 @@ mod tests {
     fn mentions_in_places_the_client_does_not_render_are_reported() {
         let p = ValidUser::new();
         let mut h = Rec::default();
-        let mut msg = j(
-            r#"{"id":"1","content":"","embeds":[{"footer":{"text":"by <@66>"}}]}"#,
-        );
+        let mut msg = j(r#"{"id":"1","content":"","embeds":[{"footer":{"text":"by <@66>"}}]}"#);
         assert_eq!(
             dispatch(&p, &mut h, "MESSAGE_CREATE", &mut msg),
             Verdict::Pass
