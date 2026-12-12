@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-12
+
+PinDMs gets categories; ForceOwnerCrown and PermissionsViewer work on every server (PermissionsViewer in Vencord's two-pane look); the server menu's PhoeCord entries sit in one submenu; rmcord is back in the title bar and can be paused and stopped; TypingTweaks works on 2.0.x; FakeNitro's stream quality bypass; Ctrl+R restarts through PhoeCord; sends are faster; menus no longer flicker; profile sections read on light themes; the installer picks a custom Phoenix folder; Linux installer side and loader start (nothing on screen yet); CharacterCounter is in, off by default, and does not read the draft yet.
+
 ### Added
 
 - CharacterCounter (P.29): the composer's draft is not in the rich text state's own string (live: pointer 1, length 0); when that is empty the count is read from the block at `state+0xb8` if its words at `+0x190` read as a string (capacity, pointer, length). The log line names those words when they do not.
