@@ -326,8 +326,69 @@ impl ComposerDump {
         for line in out {
             log(&format!("composer dump: {line}"));
         }
+        if self.runs <= STATES_RUNS {
+            // SAFETY: as above.
+            unsafe { self.states(inputs, mem, (view, app, window), log) };
+        }
+    }
+
+    /// Every entity state reached from the view ([`STATES_DEPTH`] deep, [`STATES_NODES`] at most):
+    /// its first [`STATES_BYTES`] bytes, and 0x40 bytes behind each word that points into the
+    /// same heap region as the state (once each), so that two dumps, one with the composer empty
+    /// and one with text typed, can be diffed for the words that changed.
+    ///
+    /// # Safety
+    /// As [`ComposerDump::run`].
+    unsafe fn states(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (view, app, window): (usize, usize, usize),
+        log: &LogFn,
+    ) {
+        // SAFETY: the caller's contract.
+        let nodes = match unsafe {
+            self.field.reached(
+                inputs,
+                mem,
+                view,
+                app,
+                window,
+                (STATES_DEPTH, STATES_NODES, STATES_BYTES),
+            )
+        } {
+            Ok(nodes) => nodes,
+            Err(why) => return log(&format!("composer dump: states: {why}")),
+        };
+        let mut seen = HashSet::new();
+        for (label, state) in &nodes {
+            log(&format!(
+                "composer dump: == entity state {state:#x} ({label}), dump {}",
+                self.runs
+            ));
+            for line in Self::hex(mem, *state, STATES_BYTES) {
+                log(&format!("composer dump: {line}"));
+            }
+            for target in Self::pointers(mem, *state, STATES_BYTES, &mut seen) {
+                if target >> 32 != state >> 32 {
+                    continue;
+                }
+                log(&format!(
+                    "composer dump: -- behind {target:#x} (from {state:#x})"
+                ));
+                for line in Self::hex(mem, target, DUMP_BEHIND) {
+                    log(&format!("composer dump: {line}"));
+                }
+            }
+        }
     }
 }
+
+/// The entity-states dump: how deep, how many states, bytes of each, and for how many dumps.
+const STATES_DEPTH: usize = 3;
+const STATES_NODES: usize = 60;
+const STATES_BYTES: usize = 0x400;
+const STATES_RUNS: u32 = 6;
 
 #[cfg(test)]
 mod tests {
