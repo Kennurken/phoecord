@@ -133,6 +133,8 @@ pub struct HandlerReader {
     /// Where a handler was last found: the window state's slot stays put while the handler
     /// in it is replaced every frame.
     home: Option<Found>,
+    /// Slots with the pinned vtable whose data held no composer entity for [`STALE_ROUNDS`].
+    avoid: HashSet<usize>,
     /// Calls in a row skipped for want of the composer's entity in the data.
     stale: u32,
     dumped: bool,
@@ -157,6 +159,7 @@ impl HandlerReader {
             tries: 0,
             searched: None,
             home: None,
+            avoid: HashSet::new(),
             stale: 0,
             dumped: false,
             candidate_lines: 0,
@@ -389,19 +392,42 @@ impl HandlerReader {
                 self.once(log, line);
             }
             let pinned = self.image.start + PINNED_VTABLE;
-            self.found = all
+            // The handler's data holds the composer's entity only in some rounds (the handler
+            // in the window's slot is replaced every frame), so a search that happens to see the
+            // slot between two handlers must still find it: a pair with the pinned vtable is
+            // taken even then, one with the entity first, and only called in a round whose data
+            // holds the entity. A slot that never does is set aside for a while.
+            let mut ours: Vec<(Found, usize)> = all
                 .into_iter()
                 .filter(|(f, w)| {
                     if self.mode == Mode::Pinned {
-                        // Only a handler whose data holds a composer entity: another pair with
-                        // the same vtable (another view's, or a dropped one) is never called.
-                        f.vtable == pinned && f.at != usize::MAX
+                        f.vtable == pinned
                     } else {
                         *w >= HEAVY
                     }
                 })
-                .max_by_key(|(_, w)| *w)
+                .collect();
+            for (f, _) in &ours {
+                if self.mode == Mode::Pinned && self.candidate_lines < CANDIDATE_LINES + 20 {
+                    self.candidate_lines += 1;
+                    let why = if self.avoid.contains(&f.loc) {
+                        "set aside: its data held no composer entity for several rounds"
+                    } else if f.at == usize::MAX {
+                        "no composer entity in its data this round (taken, to be called only in a round that has one)"
+                    } else {
+                        "accepted"
+                    };
+                    self.once(log, format!("pinned-vtable pair at {:#x}: {why}", f.loc));
+                }
+            }
+            ours.retain(|(f, _)| !self.avoid.contains(&f.loc));
+            self.found = ours
+                .into_iter()
+                .max_by_key(|(f, w)| (f.at != usize::MAX, *w))
                 .map(|(f, _)| f);
+            if self.tries.is_multiple_of(10) {
+                self.avoid.clear();
+            }
             let Some(f) = self.found else {
                 if self.tries == 1 || self.tries.is_power_of_two() {
                     self.once(log, format!("try {}: none found yet", self.tries));
@@ -516,6 +542,7 @@ impl HandlerReader {
             // handlers): wait for the next round; a slot that stays so is not the one.
             self.stale += 1;
             if self.stale >= STALE_ROUNDS {
+                self.avoid.insert(f.loc);
                 self.found = None;
                 self.home = None;
                 self.stale = 0;
