@@ -19,6 +19,7 @@ use crate::hooks::guard::LogFn;
 use crate::hooks::input::{ComposerField, Inputs, TEXT_LIMIT};
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 /// The variable: `locate`, or the vtable slot (counted from `selected_text_range`) of `text_for_range`.
 pub const VAR: &str = "PHOECORD_INPUT_HANDLER";
@@ -31,9 +32,15 @@ const BLOCK_SCAN: usize = 0x400;
 const DEPTHS: usize = 3;
 /// From a `PlatformInputHandler`'s first word (the app's cell) to its `Box<dyn InputHandler>`.
 const HANDLER_PAIR: usize = 0x90;
-/// How deep and how many blocks the search for the handler goes, and how many tries it gets.
+/// How many blocks the search for the handler reads.
 const READS: usize = 40_000;
-const TRIES: u32 = 8;
+/// How long between two searches (the handler exists only while the editor has the focus, so a
+/// search that finds none is not a failure), and how much longer after [`SLOW_AFTER`] of them.
+const SEARCH_EVERY: Duration = Duration::from_secs(1);
+const SLOW_EVERY: Duration = Duration::from_secs(5);
+const SLOW_AFTER: u32 = 30;
+/// The most `candidate:` lines logged in one run.
+const CANDIDATE_LINES: u32 = 40;
 /// Bytes of the handler's data looked into for the entity.
 const DATA: usize = 0x100;
 /// The header words of a vtable (drop, size, align) before the first method.
@@ -116,6 +123,9 @@ pub struct HandlerReader {
     image: Range<usize>,
     found: Option<Found>,
     tries: u32,
+    searched: Option<Instant>,
+    dumped: bool,
+    candidate_lines: u32,
     logged: HashSet<String>,
     calls: u32,
     skipped: u32,
@@ -134,6 +144,9 @@ impl HandlerReader {
             image,
             found: None,
             tries: 0,
+            searched: None,
+            dumped: false,
+            candidate_lines: 0,
             logged: HashSet::new(),
             calls: 0,
             skipped: 0,
@@ -320,14 +333,22 @@ impl HandlerReader {
             self.found = None;
         }
         if self.found.is_none() {
-            if self.tries >= TRIES {
-                return Err(format!(
-                    "no input handler for the composer found within {TRIES} tries"
-                ));
+            let every = if self.tries >= SLOW_AFTER {
+                SLOW_EVERY
+            } else {
+                SEARCH_EVERY
+            };
+            if self.searched.is_some_and(|t| t.elapsed() < every) {
+                return Ok(None);
             }
-            self.tries += 1;
+            self.searched = Some(Instant::now());
+            self.tries = self.tries.saturating_add(1);
             let all = self.locate(mem, window);
             for (f, weight) in &all {
+                if self.candidate_lines >= CANDIDATE_LINES {
+                    break;
+                }
+                self.candidate_lines += 1;
                 let line = format!(
                     "candidate: pair at {:#x}, vtable image+{:#x}, entity at data+{:#x}, weight {weight}/{METHODS}",
                     f.loc,
@@ -349,12 +370,23 @@ impl HandlerReader {
                 .max_by_key(|(_, w)| *w)
                 .map(|(f, _)| f);
             let Some(f) = self.found else {
-                self.once(log, format!("try {}: none found", self.tries));
+                if self.tries == 1 || self.tries.is_power_of_two() {
+                    self.once(log, format!("try {}: none found yet", self.tries));
+                }
                 return Ok(None);
             };
             self.tries = 0;
             self.once(log, format!("found: {}", self.describe()));
-            self.dump(mem, &f, log);
+            if !std::mem::replace(&mut self.dumped, true) {
+                self.dump(mem, &f, log);
+            }
+        }
+        if self.mode == Mode::Pinned
+            && self
+                .found
+                .is_some_and(|f| f.vtable != self.image.start + PINNED_VTABLE)
+        {
+            return Ok(None);
         }
         let (Some(f), slot) = (
             self.found,
