@@ -424,8 +424,9 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
                 self.via_handler.store(true, Ordering::Release);
                 Ok(Some(text))
             }
-            // Nothing fetched yet: the draft is read between frames.
-            Some(Ok(None)) => text,
+            // Nothing fetched yet: the draft is read between frames. The field reader is not
+            // used while the handler is (it finds several text fields in this composer).
+            Some(Ok(None)) => Ok(None),
             None => text,
         };
         let text = match text {

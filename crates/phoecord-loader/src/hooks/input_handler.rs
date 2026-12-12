@@ -237,7 +237,7 @@ impl HandlerReader {
     fn locate(&mut self, mem: &dyn Memory, window: usize) -> Vec<(Found, usize)> {
         let mut queue = VecDeque::from([(window, 0usize)]);
         let mut seen = HashSet::from([window]);
-        let mut tables = HashSet::new();
+        let mut pairs = HashSet::new();
         let mut found = Vec::new();
         let (mut reads, mut buf) = (0usize, vec![0u8; WINDOW_SCAN]);
         let mut data = [0u8; DATA];
@@ -255,11 +255,11 @@ impl HandlerReader {
                     && self.in_image(vt)
                     && pointer_like(app)
                     && !self.in_image(app)
-                    && !tables.contains(&vt)
+                    && !pairs.contains(&(base + off))
                     && self.vtable_like(mem, vt)
                     && mem.word(app).is_some_and(|c| (1..0x10000).contains(&c))
                 {
-                    tables.insert(vt);
+                    pairs.insert(base + off);
                     let at = if mem.read(d, &mut data) {
                         self.field.entity_in(&data).map_or(usize::MAX, |(at, _)| at)
                     } else {
@@ -362,7 +362,9 @@ impl HandlerReader {
                 .into_iter()
                 .filter(|(f, w)| {
                     if self.mode == Mode::Pinned {
-                        f.vtable == pinned
+                        // Only a handler whose data holds a composer entity: another pair with
+                        // the same vtable (another view's, or a dropped one) is never called.
+                        f.vtable == pinned && f.at != usize::MAX
                     } else {
                         *w >= HEAVY
                     }
@@ -455,39 +457,34 @@ impl HandlerReader {
         slot: usize,
         log: &LogFn,
     ) -> Result<Option<String>, String> {
-        // The editor the handler edits: an entity reference in its data, one of the composer's
-        // entities if there is one, else any. Between frames none is leased; where one is
-        // found, it must still be in the entity map.
+        // The editor the handler edits: an entity of the composer in its data. A pair whose
+        // data holds none is not the composer's handler (another view's, or one that was
+        // dropped), and calling it crashed the client: it is never called. The entity must
+        // also be in the entity map.
         let mut data = [0u8; DATA];
         let seen = mem
             .word(f.loc)
             .filter(|d| mem.read(*d, &mut data))
-            .and_then(|_| {
-                self.field
-                    .entity_in(&data)
-                    .or_else(|| self.field.any_entity_in(&data))
-            });
+            .and_then(|_| self.field.entity_in(&data));
         let editor = seen.map(|(_, id)| id);
         // SAFETY: the caller's contract.
         let present = editor.and_then(|id| unsafe { self.field.entity_present(app, id) });
-        if present == Some(false) {
+        if present != Some(true) {
             self.skipped += 1;
             if self.skipped <= 3 || self.skipped.is_power_of_two() {
                 self.once(
                     log,
                     format!(
-                        "skipped call {} (editor entity {editor:x?} is not in the entity map)",
+                        "skipped call {} (composer entity in the handler's data: {seen:x?}, in the entity map: {present:?})",
                         self.skipped
                     ),
                 );
             }
+            // A handler without the composer's entity is not the one: look for another.
+            if seen.is_none() {
+                self.found = None;
+            }
             return Ok(None);
-        }
-        if present.is_none() {
-            self.once(
-                log,
-                format!("no editor entity in the handler's data (found {seen:x?}); calling between frames anyway"),
-            );
         }
         let (Some(this), Some(method)) = (
             mem.word(f.loc),
