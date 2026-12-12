@@ -235,6 +235,7 @@ pub fn ensure_shortcuts(
             &args,
             &format!("Start {name} through PhoeCord"),
         )?;
+        crate::shortcut::brand(sys, &file, Some(&env.proxy_exe));
         let logged = entries
             .iter()
             .any(|e| matches!(&e.step, Step::File { path } if *path == file));
@@ -245,6 +246,60 @@ pub fn ensure_shortcuts(
     }
     let _ = std::fs::write(&marker, &state);
     Ok(written)
+}
+
+/// The shortcuts a Phoenix `client` of `listed` is started by: its own name (the plain one for the
+/// first Phoenix, a folder-tagged one for another) and, for PhoeCord's own install, the "other
+/// install" one, each in the Start menu and on `desktop`. Only the files that exist.
+#[must_use]
+pub fn phoenix_shortcut_files(
+    env: &Env,
+    desktop: Option<&Path>,
+    listed: &[discover::Client],
+    client: &discover::Client,
+) -> Vec<PathBuf> {
+    if env.os != Os::Windows || client.channel != crate::Channel::Phoenix {
+        return Vec::new();
+    }
+    let target = crate::shortcut::Target::of(listed, client);
+    let mut names = vec![crate::shortcut::target_name(&target)];
+    if target.root.is_some() && discover::is_phoecord_install(client) {
+        names.push(install_shortcut_name());
+    }
+    let mut files = Vec::new();
+    for dir in std::iter::once(env.start_menu.as_path()).chain(desktop) {
+        for name in &names {
+            let f = dir.join(format!("{name}.lnk"));
+            if f.is_file() {
+                files.push(f);
+            }
+        }
+    }
+    files
+}
+
+/// Gives every existing Phoenix shortcut that lacks them the client's own icon and PhoeCord's
+/// AppUserModel ID (a shortcut an earlier build made has neither, and the taskbar then shows a
+/// blank page for the running window). Nothing is touched when it already has both. Returns the
+/// files changed.
+pub fn repair_shortcut_icons(
+    env: &Env,
+    sys: &dyn System,
+    desktop: Option<&Path>,
+    clients: &[discover::Client],
+) -> Vec<PathBuf> {
+    let mut changed = Vec::new();
+    for client in clients
+        .iter()
+        .filter(|c| c.channel == crate::Channel::Phoenix)
+    {
+        for file in phoenix_shortcut_files(env, desktop, clients, client) {
+            if crate::shortcut::repair(sys, &file, &client.exe) {
+                changed.push(file);
+            }
+        }
+    }
+    changed
 }
 
 /// The `.desktop` entries "Discord Phoenix (PhoeCord)" on Linux, in `applications_dir`: the plain
@@ -412,8 +467,17 @@ mod tests {
         assert!(
             calls
                 .iter()
+                .filter(|c| c.starts_with("shortcut_create"))
                 .all(|c| c.contains("launch --channel phoenix") && !c.contains("--client")),
             "{calls:?}"
+        );
+        // Each one is branded too (the taskbar icon), with the loader's AppUserModel ID.
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.starts_with("shortcut_brand"))
+                .count(),
+            2
         );
         let entries = InstallLog::in_dir(&e.data_dir).read().unwrap();
         for f in [&start, &on_desktop] {
@@ -456,6 +520,45 @@ mod tests {
         // Uninstall's marker.
         let removed = remove_markers(&e.data_dir);
         assert_eq!(removed.len(), 1, "{removed:?}");
+    }
+
+    #[test]
+    fn old_shortcuts_get_the_clients_icon_and_the_id_once() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        let desktop = t.path().join("Desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        // Shortcuts as 0.10.4 made them: no ID, no icon.
+        let plain = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
+        std::fs::create_dir_all(plain.parent().unwrap()).unwrap();
+        std::fs::write(&plain, b"old").unwrap();
+        let on_desktop = desktop.join("Discord Phoenix (PhoeCord).lnk");
+        std::fs::write(&on_desktop, b"old").unwrap();
+        let client = discover::Client {
+            channel: crate::Channel::Phoenix,
+            source: discover::Source::Native,
+            root: "C:/L/Discord/phoenix-2.0.101321".into(),
+            exe: "C:/L/Discord/phoenix-2.0.101321/Discord.exe".into(),
+            version: None,
+        };
+        let listed = [client.clone()];
+        let done = repair_shortcut_icons(&e, &sys, Some(&desktop), &listed);
+        assert_eq!(done, vec![plain.clone(), on_desktop.clone()]);
+        let calls = sys.calls();
+        assert!(
+            calls
+                .iter()
+                .all(|c| c.contains("Discord.exe PhoeCord.DiscordPhoenix")),
+            "{calls:?}"
+        );
+        // The next start leaves them alone; a missing file is not made.
+        assert!(repair_shortcut_icons(&e, &sys, Some(&desktop), &listed).is_empty());
+        assert_eq!(sys.calls().len(), calls.len());
+        // Another channel's client is never touched.
+        let mut canary = client;
+        canary.channel = crate::Channel::Canary;
+        assert!(repair_shortcut_icons(&e, &sys, Some(&desktop), &[canary]).is_empty());
     }
 }
 

@@ -93,6 +93,9 @@ pub trait System {
         args: &str,
         description: &str,
     ) -> Result<()>;
+    /// Windows: give the existing shortcut `lnk` the icon (index 0 of `icon`, when given) and the
+    /// AppUserModel ID `app_id`, so a window with that ID shows the icon in the taskbar.
+    fn shortcut_brand(&self, lnk: &Path, icon: Option<&Path>, app_id: &str) -> Result<()>;
 }
 
 /// The process ids in `listing` (lines of pid, a tab or space, command line) that run one of `exes` as a proxy:
@@ -254,6 +257,14 @@ impl System for RealSystem {
         ]))
     }
 
+    fn shortcut_brand(&self, lnk: &Path, icon: Option<&Path>, app_id: &str) -> Result<()> {
+        run(phoecord_proxy::process::command("powershell").args([
+            "-NoProfile",
+            "-EncodedCommand",
+            &crate::shortcut::encoded_command(&crate::shortcut::brand_script(lnk, icon, app_id)),
+        ]))
+    }
+
     fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>> {
         let os = Os::current();
         let out = if os == Os::Windows {
@@ -382,6 +393,17 @@ pub mod fake {
             ))?;
             // Stand-in for the .lnk the real system makes, so that uninstall has a file to remove.
             std::fs::write(lnk, b"lnk")?;
+            Ok(())
+        }
+        fn shortcut_brand(&self, lnk: &Path, icon: Option<&Path>, app_id: &str) -> Result<()> {
+            let icon = icon.map(|i| i.display().to_string()).unwrap_or_default();
+            self.hit(format!("shortcut_brand {} {icon} {app_id}", lnk.display()))?;
+            // Stand-in for what the shell writes into the file (UTF-16), so `is_branded` can read it.
+            let mut bytes = std::fs::read(lnk).unwrap_or_default();
+            for s in [icon.as_str(), app_id] {
+                bytes.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
+            }
+            std::fs::write(lnk, bytes)?;
             Ok(())
         }
         fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>> {

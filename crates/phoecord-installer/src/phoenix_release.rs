@@ -323,6 +323,7 @@ pub fn create_shortcuts(
             &shortcut::arguments(Channel::Phoenix),
             &format!("Start {name} through PhoeCord"),
         )?;
+        shortcut::brand(sys, &file, Some(&env.proxy_exe));
         if !existed {
             log.record(Step::File { path: file.clone() })?;
         }

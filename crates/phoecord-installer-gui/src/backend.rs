@@ -185,6 +185,9 @@ impl System for DrySystem {
         std::fs::write(lnk, b"dry-run shortcut")?;
         Ok(())
     }
+    fn shortcut_brand(&self, _: &Path, _: Option<&Path>, _: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

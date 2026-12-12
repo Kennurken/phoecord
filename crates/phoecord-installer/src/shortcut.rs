@@ -252,12 +252,18 @@ pub fn install_target_shortcut(
         create_dir_logged(log, dir)?;
     }
     match env.os {
-        Os::Windows => sys.shortcut_create(
-            &file,
-            &env.proxy_exe,
-            &target_arguments(t),
-            &format!("Start {name} through PhoeCord"),
-        )?,
+        Os::Windows => {
+            sys.shortcut_create(
+                &file,
+                &env.proxy_exe,
+                &target_arguments(t),
+                &format!("Start {name} through PhoeCord"),
+            )?;
+            if t.channel == Channel::Phoenix {
+                // The client's own icon replaces this one when `phoecord launch` starts.
+                brand(sys, &file, Some(&env.proxy_exe));
+            }
+        }
         _ => std::fs::write(&file, desktop_text(&env.proxy_exe, t))
             .with_context(|| format!("writing {}", file.display()))?,
     }
@@ -280,6 +286,156 @@ pub fn lnk_script(lnk: &Path, target: &Path, args: &str, description: &str) -> S
         q(args),
         q(description),
     )
+}
+
+/// The AppUserModel ID the loader gives the Phoenix window (`phoecord_loader::taskbar`). The
+/// shortcuts that start Phoenix carry the same ID: a window with an explicit ID takes its
+/// taskbar icon (and its pin) from the Start menu shortcut with that ID, and without one the
+/// taskbar showed a blank page.
+pub const PHOENIX_APP_ID: &str = phoecord_loader::taskbar::APP_ID;
+
+/// C# that gives an existing `.lnk` an icon and an AppUserModel ID: `IShellLinkW` for the icon,
+/// the same object's `IPropertyStore` for `System.AppUserModel.ID`, saved in place. (WScript's
+/// shortcut object has no property store, and `unsafe` stays in the loader crate.)
+const BRAND_CSHARP: &str = r#"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PcLnk {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr fd, uint fl);
+    void GetIDList(out IntPtr p);
+    void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short h);
+    void SetHotkey(short h);
+    void GetShowCmd(out int c);
+    void SetShowCmd(int c);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, out int i);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string f, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string f, uint r);
+    void Resolve(IntPtr w, uint f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string f);
+  }
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("0000010B-0000-0000-C000-000000000046")]
+  interface IPersistFile {
+    void GetClassID(out Guid g);
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string f, uint m);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string f, [MarshalAs(UnmanagedType.Bool)] bool r);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string f);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string f);
+  }
+  [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PropKey { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Sequential)] struct PropVar { public ushort vt; public ushort r1; public ushort r2; public ushort r3; public IntPtr p; public IntPtr q; }
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+  interface IPropertyStore {
+    void GetCount(out uint c);
+    void GetAt(uint i, out PropKey k);
+    void GetValue(ref PropKey k, out PropVar v);
+    void SetValue(ref PropKey k, ref PropVar v);
+    void Commit();
+  }
+  public static void Brand(string lnk, string icon, string id) {
+    object o = new ShellLink();
+    ((IPersistFile)o).Load(lnk, 2);
+    if (!string.IsNullOrEmpty(icon)) ((IShellLinkW)o).SetIconLocation(icon, 0);
+    PropKey k = new PropKey();
+    k.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    k.pid = 5;
+    PropVar v = new PropVar();
+    v.vt = 31;
+    v.p = Marshal.StringToCoTaskMemUni(id);
+    try {
+      IPropertyStore s = (IPropertyStore)o;
+      s.SetValue(ref k, ref v);
+      s.Commit();
+    } finally { Marshal.FreeCoTaskMem(v.p); }
+    ((IPersistFile)o).Save(lnk, true);
+  }
+}
+"#;
+
+/// The PowerShell that gives `lnk` the icon (index 0 of `icon`, when there is one) and the
+/// AppUserModel ID `app_id`. Every value is a single-quoted PowerShell string.
+pub fn brand_script(lnk: &Path, icon: Option<&Path>, app_id: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let icon = icon
+        .map(|i| q(&i.display().to_string()))
+        .unwrap_or_else(|| "''".into());
+    format!(
+        "Add-Type -TypeDefinition @'{BRAND_CSHARP}'@; [PcLnk]::Brand({}, {icon}, {})",
+        q(&lnk.display().to_string()),
+        q(app_id),
+    )
+}
+
+/// `-EncodedCommand` text of `script`: Base64 of its UTF-16LE bytes, so a multi-line script goes
+/// through the command line without any quoting.
+pub fn encoded_command(script: &str) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ABC[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn utf16le(s: &str) -> Vec<u8> {
+    s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Whether the bytes of a `.lnk` already carry `app_id` (property store) and, when given, `icon`
+/// (the icon location string), both as UTF-16, as the shell writes them. A `false` only costs one
+/// more [`brand`].
+pub fn is_branded(lnk: &[u8], icon: Option<&Path>, app_id: &str) -> bool {
+    contains(lnk, &utf16le(app_id))
+        && icon.is_none_or(|i| contains(lnk, &utf16le(&i.display().to_string())))
+}
+
+/// Gives the shortcut an explicit icon (the client's exe) and [`PHOENIX_APP_ID`]. A failure only
+/// costs the icon, so it is logged and not returned. `true` when the shortcut was changed.
+pub fn brand(sys: &dyn System, lnk: &Path, icon: Option<&Path>) -> bool {
+    match sys.shortcut_brand(lnk, icon, PHOENIX_APP_ID) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("{}: taskbar icon not set: {e:#}", lnk.display());
+            false
+        }
+    }
+}
+
+/// [`brand`] for a shortcut that exists and is not branded yet, so a PhoeCord that is already
+/// installed fixes its old shortcuts on the next start. `true` when it changed the file.
+pub fn repair(sys: &dyn System, lnk: &Path, icon: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(lnk) else {
+        return false;
+    };
+    if is_branded(&bytes, Some(icon), PHOENIX_APP_ID) {
+        return false;
+    }
+    brand(sys, lnk, Some(icon))
 }
 
 #[cfg(test)]
@@ -531,6 +687,98 @@ mod tests {
                     .any(|s| matches!(s, Step::File { path: p } if *p == path))
             );
         }
+    }
+
+    #[test]
+    fn the_app_id_is_the_one_the_loader_gives_the_window() {
+        assert_eq!(PHOENIX_APP_ID, "PhoeCord.DiscordPhoenix");
+    }
+
+    #[test]
+    fn encoded_command_is_base64_of_utf16le() {
+        // PowerShell's own documented example: "dir" -> "ZABpAHIA".
+        assert_eq!(encoded_command("dir"), "ZABpAHIA");
+        assert_eq!(encoded_command("a"), "YQA=");
+        assert_eq!(encoded_command(""), "");
+        assert_eq!(encoded_command("ab"), "YQBiAA==");
+    }
+
+    #[test]
+    fn the_brand_script_quotes_every_value_and_sets_icon_and_id() {
+        let s = brand_script(
+            Path::new(r"C:\Users\O'Neil\Start Menu\Discord Phoenix (PhoeCord).lnk"),
+            Some(Path::new(r"C:\Discord\phoenix-2\Discord.exe")),
+            "PhoeCord.DiscordPhoenix",
+        );
+        assert!(s.starts_with("Add-Type -TypeDefinition @'\n"), "{s}");
+        assert!(s.contains("\n'@; [PcLnk]::Brand("), "{s}");
+        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (PhoeCord).lnk'"));
+        assert!(s.contains(r"'C:\Discord\phoenix-2\Discord.exe', 'PhoeCord.DiscordPhoenix')"));
+        let none = brand_script(Path::new("a.lnk"), None, "X");
+        assert!(none.ends_with("Brand('a.lnk', '', 'X')"), "{none}");
+    }
+
+    #[test]
+    fn a_lnk_counts_as_branded_only_with_the_id_and_the_icon_in_it() {
+        let icon = Path::new(r"C:\D\Discord.exe");
+        let u = |s: &str| {
+            s.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<u8>>()
+        };
+        let mut bytes = b"L\0\0\0 header".to_vec();
+        assert!(!is_branded(&bytes, Some(icon), PHOENIX_APP_ID));
+        bytes.extend(u(PHOENIX_APP_ID));
+        assert!(!is_branded(&bytes, Some(icon), PHOENIX_APP_ID));
+        assert!(is_branded(&bytes, None, PHOENIX_APP_ID));
+        bytes.extend(u(r"C:\D\Discord.exe"));
+        assert!(is_branded(&bytes, Some(icon), PHOENIX_APP_ID));
+        assert!(!is_branded(
+            &bytes,
+            Some(Path::new(r"C:\Other\Discord.exe")),
+            PHOENIX_APP_ID
+        ));
+    }
+
+    #[test]
+    fn a_phoenix_shortcut_is_made_with_the_id_and_the_other_channels_are_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        install_with(&e, &sys, Some(Channel::Phoenix)).unwrap();
+        install_with(&e, &sys, Some(Channel::Canary)).unwrap();
+        let brands: Vec<_> = sys
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("shortcut_brand"))
+            .collect();
+        assert_eq!(brands.len(), 1, "{brands:?}");
+        assert!(
+            brands[0].contains("Discord Phoenix (PhoeCord).lnk"),
+            "{brands:?}"
+        );
+        assert!(brands[0].ends_with(PHOENIX_APP_ID), "{brands:?}");
+    }
+
+    #[test]
+    fn repair_brands_an_old_shortcut_once() {
+        let t = tempfile::tempdir().unwrap();
+        let lnk = t.path().join("Discord Phoenix (PhoeCord).lnk");
+        std::fs::write(&lnk, b"lnk").unwrap();
+        let sys = FakeSystem::default();
+        let exe = Path::new(r"C:\D\Discord.exe");
+        assert!(repair(&sys, &lnk, exe));
+        assert!(!repair(&sys, &lnk, exe), "second start leaves it alone");
+        assert!(!repair(&sys, &t.path().join("missing.lnk"), exe));
+        assert_eq!(
+            sys.calls()
+                .iter()
+                .filter(|c| c.starts_with("shortcut_brand"))
+                .count(),
+            1
+        );
+        // Another client's exe is another icon.
+        assert!(repair(&sys, &lnk, Path::new(r"C:\E\Discord.exe")));
     }
 
     #[test]
