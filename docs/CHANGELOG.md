@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- Server menu on Discord Phoenix Canary 2.0.101441 (task 2.4.33, live): the "PhoeCord" submenu row is there too, as on Stable. Canary's menu builder inlines the push helper, so the row is put into the menu's finished records through the client's own allocator (`loader.log`: `the PhoeCord submenu record put into its records after Mark As Read`). `phoecord sigs` prints the new `server_menu_records`.
+
 ## [0.10.4] - 2026-12-12
 
 PinDMs gets categories; ForceOwnerCrown and PermissionsViewer work on every server (PermissionsViewer in Vencord's two-pane look); the server menu's PhoeCord entries sit in one submenu; rmcord is back in the title bar and can be paused and stopped; TypingTweaks works on 2.0.x; FakeNitro's stream quality bypass; Ctrl+R restarts through PhoeCord; sends are faster; menus no longer flicker; profile sections read on light themes; the installer picks a custom Phoenix folder; Linux installer side and loader start (nothing on screen yet); CharacterCounter is in, off by default, and does not read the draft yet.
