@@ -77,6 +77,9 @@ pub const SUMS_SIG: &str = "SHA256SUMS.minisig";
 /// the key). A file with no key line makes every update refused ([`Refused::NoKey`]);
 /// `release.yml` refuses to build a release from such a tree.
 pub const UPDATE_KEY: &str = include_str!("../update-key.pub");
+/// A second release key: a release signed with either key is accepted (only for [`UPDATE_KEY`]
+/// builds, not for a test key).
+pub const UPDATE_KEY_2: &str = include_str!("../update-key-2.pub");
 /// The trusted comment the owner signs `SHA256SUMS` of `version` with (`minisign -t`). Tied to the
 /// version, so a signed list of one release cannot be reused under another tag.
 pub fn trusted_comment(version: &Version) -> String {
@@ -559,7 +562,15 @@ impl<'a> Updater<'a> {
         let key = minisign_verify::PublicKey::decode(&self.key).map_err(|_| Refused::NoKey)?;
         let sums = self.fetch.get(&sums.url, SUMS_LIMIT)?;
         let sig = self.fetch.get(&sig.url, SIG_LIMIT)?;
-        verify_sums(&key, &sums, &sig, &rel.version)?;
+        match verify_sums(&key, &sums, &sig, &rel.version) {
+            // The build's own key set: the second release key is accepted too.
+            Err(Refused::BadSignature) if self.key == UPDATE_KEY => {
+                let second =
+                    minisign_verify::PublicKey::decode(UPDATE_KEY_2).map_err(|_| Refused::NoKey)?;
+                verify_sums(&second, &sums, &sig, &rel.version)?;
+            }
+            other => other?,
+        }
         let sums = String::from_utf8_lossy(&sums).into_owned();
         let expected = parse_sums(&sums)
             .remove(&name)
@@ -1251,6 +1262,18 @@ mod tests {
             updater(t.path(), Kind::Nsis, &f).check(1, true).unwrap(),
             Checked::Ready(_)
         ));
+    }
+
+    #[test]
+    fn the_second_release_key_is_a_valid_minisign_key_and_not_the_first() {
+        let second = minisign_verify::PublicKey::decode(UPDATE_KEY_2).unwrap();
+        let first = minisign_verify::PublicKey::decode(UPDATE_KEY).unwrap();
+        assert_ne!(
+            UPDATE_KEY_2.lines().nth(1),
+            UPDATE_KEY.lines().nth(1),
+            "two different keys"
+        );
+        drop((first, second));
     }
 
     #[test]

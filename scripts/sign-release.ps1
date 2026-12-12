@@ -13,7 +13,8 @@
 # Needs gh (signed in) and minisign. minisign asks for the key's password.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
-    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key')
+    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key'),
+    [string]$PublicKey = 'crates/phoecord-installer/update-key.pub'
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -30,7 +31,7 @@ function Find-Minisign {
 $minisign = Find-Minisign
 if ($Tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { throw "not a release tag: $Tag" }
 $version = $Matches[1]
-$pub = 'crates/phoecord-installer/update-key.pub'
+$pub = $PublicKey
 if ((Get-Content $pub | Where-Object { $_.Trim() }).Count -lt 2) {
     throw "$pub holds no key yet: run scripts/new-update-key.ps1 first"
 }
