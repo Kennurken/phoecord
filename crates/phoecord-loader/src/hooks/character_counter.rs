@@ -505,16 +505,35 @@ mod tests {
     use crate::hooks::input::stand_in::{All, INPUTS, type_into};
     use std::sync::{Arc, Mutex};
 
+    /// An 8-word view followed by the page [`Edge`] makes unreadable, so nothing else the test
+    /// allocates (the app, the fields) can land in that range and read as unreadable too (it did,
+    /// now and then, on Linux CI).
+    #[repr(C)]
+    struct View8 {
+        view: [usize; 8],
+        past: [usize; 0x200],
+    }
+
+    impl std::ops::Deref for View8 {
+        type Target = [usize; 8];
+        fn deref(&self) -> &[usize; 8] {
+            &self.view
+        }
+    }
+
     /// Two fields exist before the hook makes its reference (state 3); the composer's entity
     /// is the first of them, at word 3 of an 8-word view.
-    fn view_and_app() -> (Box<[usize; 8]>, Box<[usize; 1]>) {
+    fn view_and_app() -> (Box<View8>, Box<[usize; 1]>) {
         for _ in 0..2 {
             let mut entity = [0usize; 4];
             // SAFETY: the stand-in constructor writes four words.
             unsafe { (INPUTS.new)((&raw mut entity) as usize, 0xA99, 0x11) };
         }
         (
-            Box::new([1, 2, 0, 1, 0x11, 0x1D, 0x2D, 0]),
+            Box::new(View8 {
+                view: [1, 2, 0, 1, 0x11, 0x1D, 0x2D, 0],
+                past: [0; 0x200],
+            }),
             Box::new([0xA99usize]),
         )
     }
