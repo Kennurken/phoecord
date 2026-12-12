@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- Windows: "Open Discord with PhoeCord at sign-in", on by default (a phase of the setup, a switch in Settings, `phoecord setup --no-discord-autostart`, `phoecord autostart discord on|off`). PhoeCord adds its own start-up entry that opens Discord through PhoeCord and takes Discord's own entries (`Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`) away, so the plain Discord no longer starts at sign-in without plugins; `uninstall` and turning it off put them back exactly. `run` and `launch` take Discord's entry away again if Discord wrote it back, and Discord's own `OPEN_ON_STARTUP` is switched off while this is on. It starts Discord like the shortcut does (not minimized: `launch` has no such flag). Linux and macOS: later.
 - The Plugins tab of the installer has an "Import from Vencord" button: one click finds your Vencord, Equicord or Vesktop `settings.json`, switches on the PhoeCord plugins whose Vencord counterpart is on, copies the settings of the same name and type, and lists what PhoeCord does not have (nothing is switched off; `phoecord import-vencord` copies the settings too; no file found: pick `settings.json` yourself).
 
 ## [0.10.4] - 2026-12-12
