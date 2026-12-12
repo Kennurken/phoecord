@@ -54,16 +54,17 @@ pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<C
     }
     let cfg = changed.as_ref().unwrap_or(cfg);
     let discord_dir = discover::early_access_dir(&local);
-    if discover::early_access_in(&discord_dir).is_some()
-        && let Ok(env) = Env::system()
-    {
+    if let Ok(env) = Env::system() {
         let log = InstallLog::in_dir(&env.data_dir);
         let set_up = log.read().is_ok_and(|e| {
             e.iter()
                 .any(|e| matches!(e.step, Step::CaTrusted { .. } | Step::RunKey { .. }))
         });
         if set_up {
-            shortcuts(&env, cfg);
+            if discover::early_access_in(&discord_dir).is_some() {
+                shortcuts(&env, cfg);
+            }
+            shortcut_icons(&env, cfg);
         }
     }
     changed
@@ -84,6 +85,22 @@ fn linux_startup(cfg: &Config) {
         Ok(files) if !files.is_empty() => tracing::info!("Phoenix entries: {files:?}"),
         Ok(_) => {}
         Err(e) => tracing::warn!("Phoenix .desktop entries: {e:#}"),
+    }
+}
+
+/// Phoenix shortcuts of an earlier build get the client's icon and PhoeCord's AppUserModel ID, so
+/// the running window's taskbar button shows Discord's icon, not a blank page. Only a shortcut
+/// that lacks them is touched.
+fn shortcut_icons(env: &Env, cfg: &Config) {
+    let clients = discover::discover_with(&cfg.clients);
+    let files = early_access::repair_shortcut_icons(
+        env,
+        &RealSystem,
+        dirs::desktop_dir().as_deref(),
+        &clients,
+    );
+    if !files.is_empty() {
+        tracing::info!("Phoenix shortcuts got their icon: {files:?}");
     }
 }
 
