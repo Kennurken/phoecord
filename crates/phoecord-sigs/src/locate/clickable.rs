@@ -9,6 +9,59 @@ use crate::{
     locate::{channel, gpui, gpui_layout},
 };
 
+/// How many steps a field's length `Imm` may sit before the call it feeds,
+/// where the compiler calls the statically linked `memcpy` for a struct
+/// field instead of inlining `rep movsb` (Canary 2.0.101441's channel
+/// toolbar button: [`Index::is_block_copy`]).
+const CALL_REACH: usize = 8;
+
+/// How many steps `placement()` looks back for the call that builds the
+/// value, not counting whole block-copy chains ([`skip_copy_chains`]), which
+/// are free. Measured on Canary 2.0.101441: the real call sits 16 such steps
+/// behind the tooltip field's own copy, past two sibling fields' chains.
+const WINDOW: usize = 20;
+
+/// Steps back past zero or more contiguous block-copy calls (`memcpy`, see
+/// [`Index::is_block_copy`]) and their own destination/source/length setup,
+/// each one sibling struct-update field's copy on a build like Canary
+/// 2.0.101441's channel toolbar button, where several such calls chain
+/// between the real constructing call and one field's own. Returns the
+/// index right past the earliest one found, or `at` unchanged if `steps[at
+/// - 1]` is not such a call.
+fn skip_copy_chains(ix: &Index<'_>, isa: Isa, steps: &[Step], mut at: usize) -> usize {
+    let args = [isa.arg(0), isa.arg(1)];
+    let length = isa.arg(2);
+    loop {
+        let Some(call) = at.checked_sub(1) else {
+            return at;
+        };
+        let Op::Call(callee) = steps[call].op else {
+            return at;
+        };
+        if !ix.is_block_copy(callee) {
+            return at;
+        }
+        at = call;
+        // The call's own up-to-3 destination/source/length setup steps,
+        // immediately before it.
+        for _ in 0..3 {
+            let Some(setup) = at.checked_sub(1) else {
+                break;
+            };
+            let is_setup = match steps[setup].op {
+                Op::Imm { reg, .. } => Some(reg) == length,
+                Op::Offset { reg, .. } => args.contains(&Some(reg)),
+                Op::Move { dst, .. } => args.contains(&Some(dst)),
+                _ => false,
+            };
+            if !is_setup {
+                break;
+            }
+            at = setup;
+        }
+    }
+}
+
 /// `(destination, length)` registers of a block copy: `rep movsb` on x86-64,
 /// `memcpy(x0, x1, x2)` on arm64.
 fn copy_regs(isa: Isa) -> Option<(Reg, Reg)> {
@@ -45,10 +98,14 @@ const TYPE_NAME: &[u8] = b"mana_gpui::components::clickable::Clickable";
 /// call Clickable::new; ..; mov ecx, tooltip; rep movsb; mov [rdx + tooltip], cl
 /// ```
 ///
-/// where the copy before the field is as long as the field's offset.
-/// `Clickable::new` copies the inner `Div` it built into place the same way
-/// (`lea rdi, [out + inner]; mov ecx, size; rep movsb`), and `into_any` is the
-/// busiest function naming the type.
+/// where the copy before the field is as long as the field's offset. On
+/// Canary 2.0.101441 the compiler calls the statically linked `memcpy`
+/// instead of inlining `rep movsb` for every sibling struct-update field
+/// (`mov r8, tooltip; mov rcx, out; call memcpy; mov [out + tooltip], cl`),
+/// chaining one such call per field between `Clickable::new`'s own call and
+/// this one's ([`skip_copy_chains`]). `Clickable::new` copies the inner
+/// `Div` it built into place the same way (`lea rdi, [out + inner]; mov ecx,
+/// size; rep movsb`), and `into_any` is the busiest function naming the type.
 pub fn clickable(ix: &Index<'_>) -> Found<Clickable> {
     let into_any = ix
         .literal(TYPE_NAME)
@@ -84,7 +141,7 @@ fn toolbar_placement(ix: &Index<'_>) -> Found<(usize, usize, usize)> {
     );
     let found = works
         .iter()
-        .filter_map(|func| placement(ix.isa, func).map(|(new, field, _)| (new, field)))
+        .filter_map(|func| placement(ix, func).map(|(new, field, _)| (new, field)))
         .collect::<Vec<_>>();
     let (new, tooltip) = match found.as_slice() {
         [found] => *found,
@@ -143,11 +200,9 @@ fn element_placement(ix: &Index<'_>, into_any: &Func<'_>) -> Found<(usize, usize
         .map(|stub| stub.start)
         .collect::<Vec<_>>();
     for caller in new.flat_callers().iter() {
-        if let Some((_, tooltip, value)) =
-            placement(ix.isa, caller).filter(|&(called, tooltip, _)| {
-                (called == new.start || stubs.contains(&called)) && unset.contains(&tooltip)
-            })
-        {
+        if let Some((_, tooltip, value)) = placement(ix, caller).filter(|&(called, tooltip, _)| {
+            (called == new.start || stubs.contains(&called)) && unset.contains(&tooltip)
+        }) {
             *placements.entry(tooltip).or_default() |= matches!(value, Value::Imm(_));
         }
     }
@@ -200,14 +255,21 @@ fn element_placement(ix: &Index<'_>, into_any: &Func<'_>) -> Found<(usize, usize
 
 /// `(new, field, value)`: a copy as long as a byte field's offset, the field
 /// stored right after, and the call building the value before them.
-fn placement(isa: Isa, func: &Func<'_>) -> Option<(usize, usize, Value)> {
+fn placement(ix: &Index<'_>, func: &Func<'_>) -> Option<(usize, usize, Value)> {
+    let isa = ix.isa;
     let (destination, length) = copy_regs(isa)?;
+    let call_length = isa.arg(2);
     let steps = func.steps();
     steps.iter().enumerate().find_map(|(at, step)| {
         let Op::Imm { reg, value } = step.op else {
             return None;
         };
-        if reg != length {
+        let via_call = call_length == Some(reg)
+            && steps[at + 1..]
+                .iter()
+                .take(CALL_REACH)
+                .any(|step| matches!(step.op, Op::Call(callee) if ix.is_block_copy(callee)));
+        if reg != length && !via_call {
             return None;
         }
         let field = isize::try_from(value).ok().filter(|&field| field > 0x100)?;
@@ -258,14 +320,26 @@ fn placement(isa: Isa, func: &Func<'_>) -> Option<(usize, usize, Value)> {
                 .unwrap_or(stored),
             Value::Imm(_) => stored,
         };
-        let new = steps[..at]
-            .iter()
-            .rev()
-            .take(12)
-            .find_map(|step| match step.op {
-                Op::Call(callee) => Some(callee),
-                _ => None,
-            })?;
+        // The nearest preceding call that builds the value. Canary
+        // 2.0.101441's builder chains one block-copy call per sibling
+        // struct-update field between the real constructing call and this
+        // field's own copy; each whole chain link (the call and its own
+        // destination/source/length setup) is skipped for free, since it can
+        // never be `new` itself, while anything else still counts against
+        // the window.
+        let mut budget = WINDOW;
+        let mut pos = at;
+        let new = loop {
+            pos = skip_copy_chains(ix, isa, &steps, pos);
+            if pos == 0 || budget == 0 {
+                break None;
+            }
+            pos -= 1;
+            match steps[pos].op {
+                Op::Call(callee) => break Some(callee),
+                _ => budget -= 1,
+            }
+        }?;
         Some((new, usize::try_from(field).ok()?, stored))
     })
 }
@@ -317,10 +391,13 @@ fn unset_bytes(isa: Isa, new: &Func<'_>) -> Vec<usize> {
 /// `(offset, bytes)` of the largest block `new` copies into its return slot.
 /// macOS also copies a smaller one with `rep movsb` before it.
 fn inner_copy(ix: &Index<'_>, new: &Func<'_>) -> Option<(usize, usize)> {
-    let (destination, length) = copy_regs(ix.isa)?;
+    let isa = ix.isa;
+    let (destination, length) = copy_regs(isa)?;
+    let arg0 = isa.arg(0);
+    let call_length = isa.arg(2);
     // arm64 builds make the copy in an outlined stub.
     let steps = new.flat_steps();
-    let copies = steps.iter().enumerate().filter_map(|(at, step)| {
+    let movsb = steps.iter().enumerate().filter_map(|(at, step)| {
         let Op::Offset { reg, offset, .. } = step.op else {
             return None;
         };
@@ -336,5 +413,29 @@ fn inner_copy(ix: &Index<'_>, new: &Func<'_>) -> Option<(usize, usize)> {
             })?;
         Some((usize::try_from(offset).ok()?, size))
     });
-    copies.max_by_key(|&(_, size)| size)
+    // Where `new` itself calls the statically linked `memcpy` for the inner
+    // `Div` instead of inlining `rep movsb` (Canary 2.0.101441): the
+    // destination is `new`'s own return slot, right at its start (`inner`
+    // 0, a plain `mov`) or past it (`lea`), and the length its own `Imm`,
+    // both within reach of the call.
+    let memcpy = steps.iter().enumerate().filter_map(|(at, step)| {
+        let Op::Call(callee) = step.op else {
+            return None;
+        };
+        if !ix.is_block_copy(callee) {
+            return None;
+        }
+        let mut before = steps[..at].iter().rev().take(CALL_REACH);
+        let size = before.clone().find_map(|step| match step.op {
+            Op::Imm { reg, value } if Some(reg) == call_length => usize::try_from(value).ok(),
+            _ => None,
+        })?;
+        let offset = before.find_map(|step| match step.op {
+            Op::Offset { reg, offset, .. } if Some(reg) == arg0 => Some(offset),
+            Op::Move { dst, .. } if Some(dst) == arg0 => Some(0),
+            _ => None,
+        })?;
+        Some((usize::try_from(offset).ok()?, size))
+    });
+    movsb.chain(memcpy).max_by_key(|&(_, size)| size)
 }
