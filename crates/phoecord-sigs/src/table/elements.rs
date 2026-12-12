@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use crate::{
     Found,
-    index::{Func, Index, Op, Reg, Step, Value},
+    index::{Func, Index, Op, Reg, Step, Value, flow},
     locate::{self, fields::TextFields, gpui::Gpui, gpui_layout::GpuiLayout},
     one,
 };
@@ -141,12 +141,20 @@ pub struct ImageBuilders {
     pub source: usize,
 }
 
-/// The constructors of the client's image element: small functions whose one call is
+/// The constructors of the client's image element: small functions that call
 /// `StyleRefinement::default` (into the frame, then copied to the element's start), which keep
 /// their second argument, the source, past the style in the element. `(start, source offset,
 /// whether the id is the `&'static str` its third and fourth arguments make)`.
+///
+/// Canary 2.0.101441 inlines two more calls before `StyleRefinement::default` and two after into
+/// every such constructor (the same four callees, shared with unrelated element kinds too), which
+/// grows them past the old size cap and, because a call clobbers the registers an argument was
+/// read into, loses an argument this locator tracked only through register-to-register moves. Both
+/// are generalized: the size cap is loosened to fit the growth, and [`holds_at`] follows each
+/// argument through [`flow::follow`], which already knows a call clobbers its caller-saved copies
+/// unless the value was first spilled to the stack and reloaded after.
 fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, bool)>> {
-    const LONGEST: usize = 0x100;
+    const LONGEST: usize = 0x200;
     let default = style_default(ix, layout)?;
     let style = isize::try_from(layout.style.bytes).map_err(|e| e.to_string())?;
     let (Some(out), Some(source), Some(id), Some(id_len)) =
@@ -161,39 +169,54 @@ fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, b
         let Some(func) = ix.function(site).filter(|f| f.size() <= LONGEST) else {
             continue;
         };
-        if func.calls() != [default] {
+        if !func.calls().contains(&default) {
             continue;
         }
         let steps = func.steps();
-        // Where each entry argument is held, through moves.
-        let mut held = [1_u32 << out, 1_u32 << source, 1_u32 << id, 1_u32 << id_len];
-        let mut kept = None;
-        let mut named = [false; 2];
-        for step in &steps {
-            if let Op::Move { dst, src } = step.op {
-                for set in &mut held {
-                    if *set & 1 << src != 0 {
-                        *set |= 1 << dst;
-                    } else {
-                        *set &= !(1 << dst);
-                    }
-                }
-            }
-            if let Op::Store {
+        let base_is_out = holds_at(ix, &steps, out, |step| match step.op {
+            Op::Store { base, size: 8, .. } => Some(base),
+            _ => None,
+        });
+        let value_is_source = holds_at(ix, &steps, source, |step| match step.op {
+            Op::Store {
+                value: Value::Reg(reg),
+                size: 8,
+                ..
+            } => Some(reg),
+            _ => None,
+        });
+        let value_is_id = holds_at(ix, &steps, id, |step| match step.op {
+            Op::Store {
                 value: Value::Reg(reg),
                 base,
-                offset,
                 size: 8,
+                ..
+            } if base == sp || base == frame => Some(reg),
+            _ => None,
+        });
+        let value_is_id_len = holds_at(ix, &steps, id_len, |step| match step.op {
+            Op::Store {
+                value: Value::Reg(reg),
+                base,
+                size: 8,
+                ..
+            } if base == sp || base == frame => Some(reg),
+            _ => None,
+        });
+        let mut kept = None;
+        let mut named = [false; 2];
+        for (at, step) in steps.iter().enumerate() {
+            if let Op::Store {
+                offset, size: 8, ..
             } = step.op
+                && base_is_out[at]
+                && value_is_source[at]
+                && offset >= style
             {
-                if held[1] & 1 << reg != 0 && held[0] & 1 << base != 0 && offset >= style {
-                    kept = Some(offset);
-                }
-                if base == sp || base == frame {
-                    named[0] |= held[2] & 1 << reg != 0;
-                    named[1] |= held[3] & 1 << reg != 0;
-                }
+                kept = Some(offset);
             }
+            named[0] |= value_is_id[at];
+            named[1] |= value_is_id_len[at];
         }
         if let Some(at) = kept {
             news.push((func.start, at, named == [true, true]));
@@ -202,6 +225,26 @@ fn image_news(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Vec<(usize, isize, b
     news.sort_unstable();
     news.dedup();
     Ok(news)
+}
+
+/// For each of `steps`, whether the register `select` names there (when it returns `Some`) still
+/// carries what `entry` held when `steps` began: a copy of it, or a reload of a slot it was
+/// spilled to, surviving a call that would otherwise clobber the register itself.
+fn holds_at(
+    ix: &Index<'_>,
+    steps: &[Step],
+    entry: Reg,
+    select: impl Fn(&Step) -> Option<Reg>,
+) -> Vec<bool> {
+    let mut found = vec![false; steps.len()];
+    let mut at = 0;
+    flow::follow(ix.isa, steps, entry, |step, holds| {
+        if let Some(reg) = select(step) {
+            found[at] = holds(reg);
+        }
+        at += 1;
+    });
+    found
 }
 
 /// The image constructor that names its element with the `&'static str` it is given
