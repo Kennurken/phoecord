@@ -900,6 +900,14 @@ fn loads_prefix(ix: &Index<'_>, func: &Func<'_>, prefix: &[u8]) -> bool {
 /// one `(url, animated)` helper the favorite builder calls and the test jumps
 /// to after picking the URL. The favorite builder clears its `video` flag. The
 /// builder calls both and names `.gif`.
+///
+/// Canary 2.0.101441 (not yet seen on Stable 2.0.101321) splits what used to
+/// be one function further: the list builder itself only calls the favorite
+/// builder directly; its call to the format test now goes through one more
+/// per-item helper it calls once, the same helper the attachment path shares
+/// with the embed path's indirect call (see [`embed_animated_check`]). The
+/// builder is still the one caller of the favorite builder that loads `.gif`
+/// and *reaches* a test, one call deeper than before; see [`reaches`].
 fn media_builder<'a>(ix: &'a Index<'a>, gif: &GifLayout) -> Found<(Func<'a>, Func<'a>, usize)> {
     let checks = ix
         .literal(b"gif")
@@ -934,16 +942,44 @@ fn media_builder<'a>(ix: &'a Index<'a>, gif: &GifLayout) -> Found<(Func<'a>, Fun
         .collect::<Vec<_>>();
     let build = attachment
         .callers()
-        .filter(|func| {
-            loads_prefix(ix, func, b".gif") && func.calls().iter().any(|c| tests.contains(c))
-        })
+        .filter(|func| loads_prefix(ix, func, b".gif") && reaches(ix, func, &tests))
         .one("media list builder")?;
     let calls = build.calls();
-    let test = tests
-        .into_iter()
+    // Direct first, exactly as every build before Canary 2.0.101441 needs: only
+    // widen to one callee deeper (see `reaches`) when nothing direct qualifies,
+    // so a build that already has a unique direct match (Stable 2.0.101321,
+    // 0.1.0.2498, 0.1.0.2208) keeps picking it and nothing else.
+    let direct = tests
+        .iter()
+        .copied()
         .filter(|test| calls.contains(test))
-        .collect();
+        .collect::<Vec<_>>();
+    let test = if direct.is_empty() {
+        let deeper = calls
+            .iter()
+            .filter_map(|&callee| ix.function(callee))
+            .flat_map(|callee| callee.calls())
+            .collect::<Vec<_>>();
+        tests
+            .into_iter()
+            .filter(|test| deeper.contains(test))
+            .collect()
+    } else {
+        direct
+    };
     Ok((build, attachment, only(test, "animated format check")?))
+}
+
+/// Whether `func` calls one of `targets`, directly or through one callee it calls: Canary
+/// 2.0.101441's list builder reaches its format test only through an extra per-item helper (see
+/// [`media_builder`]), one call deeper than the direct call every other build so far makes.
+fn reaches(ix: &Index<'_>, func: &Func<'_>, targets: &[usize]) -> bool {
+    let calls = func.calls();
+    calls.iter().any(|c| targets.contains(c))
+        || calls
+            .iter()
+            .filter_map(|&c| ix.function(c))
+            .any(|callee| callee.calls().iter().any(|c| targets.contains(c)))
 }
 
 /// Whether `func` stores a cleared `video` flag beside a `GifFavorite`'s width
@@ -970,6 +1006,14 @@ fn fills_favorite(ix: &Index<'_>, func: &Func<'_>, gif: &GifLayout) -> bool {
 /// The builder's one call to its animated format test for an attachment
 /// (both URLs and the attachment's animated flag), which decides whether it
 /// builds an animation. Embed paths call the test elsewhere.
+///
+/// Open on Canary 2.0.101441: the builder makes no such direct call any
+/// more. `test` is still reachable from `build` within one or two callees
+/// (see [`media_builder`]'s relaxed `reaches`), but `test` also has several
+/// unrelated callers inside those same callees (a generic per-item helper
+/// used for more than this one check), so which of them is *the* attachment
+/// path's call cannot be told apart here without a live memory read; see the
+/// ledger entry dated 2026-12-12.
 fn animated_check(build: Func<'_>, test: usize) -> Found<usize> {
     let sites = build
         .steps()
