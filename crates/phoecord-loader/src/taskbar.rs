@@ -8,6 +8,10 @@
 //! properties (`RelaunchCommand`, `RelaunchDisplayNameResource`, `RelaunchIconResource`, then
 //! `ID`). A pin made from the window afterwards runs `phoecord launch --channel phoenix`.
 //!
+//! A window with an explicit ID takes its taskbar icon from a Start menu shortcut with the same
+//! ID, so the "Discord Phoenix (PhoeCord)" shortcuts `phoecord` makes carry [`APP_ID`] and the
+//! client's icon (`phoecord_installer::shortcut::brand`); `RelaunchIconResource` is the fallback.
+//!
 //! Plan §2.4 item 6 stays: Discord's own files and shortcuts are not touched, and there is no
 //! IFEO. Only pins made after this change are affected; an older pin keeps starting plain
 //! `Discord.exe`. Only a client a `phoecord launch` started is changed
@@ -20,7 +24,7 @@
 
 use std::path::Path;
 
-/// The AppUserModel ID given to the Phoenix window.
+/// The AppUserModel ID given to the Phoenix window, and to the Start menu shortcuts that start it.
 pub const APP_ID: &str = "PhoeCord.DiscordPhoenix";
 
 /// The name a pin shows: the same as the Start menu shortcut `phoecord install` creates.
@@ -36,10 +40,19 @@ pub fn relaunch_command(launcher: &Path) -> Option<String> {
     Some(format!("\"{path}\" launch --channel phoenix"))
 }
 
-/// The pin's icon: the first icon of the client's own exe, `<exe>,0`. `None` when the path is not
+/// The pin's icon in the "standard resource format" Microsoft documents for
+/// `System.AppUserModel.RelaunchIconResource`: `<exe>,-<id>`, the `-` before the resource id of
+/// an icon group being required. (`<exe>,0` is the form for a bare `.ico` file; on an exe the
+/// shell took it for nothing and the taskbar drew a blank page.) `None` when the path is not
 /// valid Unicode.
-pub fn icon_resource(exe: &Path) -> Option<String> {
-    Some(format!("{},0", exe.to_str()?))
+pub fn icon_resource(exe: &Path, id: u16) -> Option<String> {
+    Some(format!("{},-{id}", exe.to_str()?))
+}
+
+/// The icon group to show among the integer ids of an exe's `RT_GROUP_ICON` resources: the lowest,
+/// which is the icon Explorer draws for the file. `None` when the exe has none.
+pub fn main_icon_id(ids: &[u16]) -> Option<u16> {
+    ids.iter().copied().filter(|&id| id != 0).min()
 }
 
 /// `s` as a NUL-terminated UTF-16 buffer.
@@ -74,7 +87,7 @@ pub fn start(launcher: std::path::PathBuf) {
 
 #[cfg(all(windows, feature = "dll"))]
 mod win {
-    use super::{APP_ID, DISPLAY_NAME, icon_resource, relaunch_command, wide};
+    use super::{APP_ID, DISPLAY_NAME, icon_resource, main_icon_id, relaunch_command, wide};
     use std::ffi::c_void;
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -83,11 +96,12 @@ mod win {
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
     };
+    use windows_sys::Win32::System::LibraryLoader::EnumResourceNamesW;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::System::Variant::VT_LPWSTR;
     use windows_sys::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, RT_GROUP_ICON,
     };
     use windows_sys::core::{GUID, HRESULT};
 
@@ -238,16 +252,49 @@ mod win {
         }
     }
 
+    unsafe extern "system" fn collect_icon(
+        _module: windows_sys::Win32::Foundation::HMODULE,
+        _kind: windows_sys::core::PCWSTR,
+        name: windows_sys::core::PCWSTR,
+        lparam: isize,
+    ) -> i32 {
+        // An integer id is a pointer value below 0x10000 (`IS_INTRESOURCE`); a named group is a
+        // real string pointer and has no `-id` form.
+        let id = name as usize;
+        if id != 0 && id <= usize::from(u16::MAX) {
+            // SAFETY: `lparam` is the `Vec<u16>` `icon_group_ids` passed to `EnumResourceNamesW`.
+            unsafe { (*(lparam as *mut Vec<u16>)).push(id as u16) };
+        }
+        1
+    }
+
+    /// The integer ids of the icon groups of the process's own exe (the client).
+    fn icon_group_ids() -> Vec<u16> {
+        let mut ids: Vec<u16> = Vec::new();
+        // SAFETY: a null module is this process's exe; `collect_icon` only uses `lparam` as the
+        // `ids` that outlives the call.
+        unsafe {
+            EnumResourceNamesW(
+                std::ptr::null_mut(),
+                RT_GROUP_ICON,
+                Some(collect_icon),
+                &mut ids as *mut Vec<u16> as isize,
+            )
+        };
+        ids
+    }
+
     /// Finds the window and sets its relaunch properties. The first failure is the error.
     pub fn run(launcher: &Path) -> Result<(), String> {
         let command = relaunch_command(launcher).ok_or("launcher path cannot be quoted")?;
         let exe = std::env::current_exe().map_err(|e| format!("client exe unknown: {e}"))?;
-        let icon = icon_resource(&exe).ok_or("client exe path is not Unicode")?;
+        // No icon group found: the property is left out and the shell uses the launcher's icon.
+        let icon = main_icon_id(&icon_group_ids()).and_then(|id| icon_resource(&exe, id));
         let hwnd = wait_for_window().ok_or("no main window in 60 s")?;
 
         // SAFETY: balanced with `CoUninitialize` below when it succeeds (S_OK or S_FALSE).
         let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-        let result = apply(hwnd, &command, &icon);
+        let result = apply(hwnd, &command, icon.as_deref());
         if init >= 0 {
             // SAFETY: the matching call for the successful `CoInitializeEx` above; every COM
             // pointer (the store) was released inside `apply`.
@@ -256,7 +303,7 @@ mod win {
         result
     }
 
-    fn apply(hwnd: HWND, command: &str, icon: &str) -> Result<(), String> {
+    fn apply(hwnd: HWND, command: &str, icon: Option<&str>) -> Result<(), String> {
         let mut ptr: *mut c_void = std::ptr::null_mut();
         // SAFETY: `ptr` receives an owned interface pointer on success.
         let hr = unsafe { SHGetPropertyStoreForWindow(hwnd, &IID_IPROPERTY_STORE, &mut ptr) };
@@ -267,7 +314,9 @@ mod win {
         let store = Store(ptr.cast());
         store.set_string(PID_RELAUNCH_COMMAND, command)?;
         store.set_string(PID_RELAUNCH_DISPLAY_NAME_RESOURCE, DISPLAY_NAME)?;
-        store.set_string(PID_RELAUNCH_ICON_RESOURCE, icon)?;
+        if let Some(icon) = icon {
+            store.set_string(PID_RELAUNCH_ICON_RESOURCE, icon)?;
+        }
         // Last: Windows ignores the relaunch values of a window without an ID.
         store.set_string(PID_ID, APP_ID)?;
         store.commit()
@@ -303,12 +352,19 @@ mod tests {
     }
 
     #[test]
-    fn icon_is_the_first_of_the_exe() {
+    fn icon_is_a_negative_resource_id_of_the_exe() {
         let p = PathBuf::from(r"C:\Users\me\AppData\Local\Discord Phoenix\Discord.exe");
         assert_eq!(
-            icon_resource(&p).as_deref(),
-            Some(r"C:\Users\me\AppData\Local\Discord Phoenix\Discord.exe,0")
+            icon_resource(&p, 101).as_deref(),
+            Some(r"C:\Users\me\AppData\Local\Discord Phoenix\Discord.exe,-101")
         );
+    }
+
+    #[test]
+    fn the_main_icon_is_the_lowest_group() {
+        assert_eq!(main_icon_id(&[7, 101, 3]), Some(3));
+        assert_eq!(main_icon_id(&[0, 5]), Some(5));
+        assert_eq!(main_icon_id(&[]), None);
     }
 
     #[test]
@@ -323,6 +379,6 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let p = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/phoecord"));
         assert_eq!(relaunch_command(p), None);
-        assert_eq!(icon_resource(p), None);
+        assert_eq!(icon_resource(p, 1), None);
     }
 }
