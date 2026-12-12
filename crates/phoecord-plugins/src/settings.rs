@@ -1355,13 +1355,13 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingSpec::new(
                 "max_per_message",
                 SettingKind::Number,
-                Val::Int(3),
+                Val::Int(15),
                 "setting-max-per-message",
             ),
             SettingSpec::new(
                 "max_per_minute",
                 SettingKind::Number,
-                Val::Int(20),
+                Val::Int(30),
                 "setting-max-per-minute",
             ),
         ],
