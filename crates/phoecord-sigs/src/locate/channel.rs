@@ -96,19 +96,13 @@ pub fn channel_sidebar(ix: &Index<'_>) -> Found<ChannelSidebar> {
       .collect::<Vec<_>>();
     widths.sort_unstable_by_key(|func| func.start);
     widths.dedup_by_key(|func| func.start);
-    let width = one("sidebar width getter", &widths)?;
-
-    let small = width
-        .callers()
-        .filter(|func| func.size() <= SMALL)
-        .into_iter()
-        .collect::<Vec<_>>();
     let target = ix.isa.arg(2).ok_or("no third argument register")?;
-    let (publishes, columns) = small
-        .iter()
-        .partition::<Vec<_>, _>(|func| passes_stack(ix, func, width.start, target));
-    let publish = one("sidebar width publish", &publishes)?;
-    let column = one("sidebar column width", &columns)?;
+    let (width, publish, column) = one("sidebar width getter", &widths)
+        .and_then(|width| {
+            let (publish, column) = width_callers(ix, &width, &[target])?;
+            Ok((width, publish, column))
+        })
+        .or_else(|err| inlined_read(ix, &named, target).map_err(|_| err))?;
     let rail = flat_calls(&column)
         .into_iter()
         .map(|(_, callee)| callee)
@@ -128,7 +122,7 @@ pub fn channel_sidebar(ix: &Index<'_>) -> Found<ChannelSidebar> {
     if ix.func(rail)?.size() > SMALL {
         return Err(format!("sidebar rail width {rail:#x} is no small function"));
     }
-    let gate = covered(ix, publish.start)?;
+    let gate = covered(ix, &publish, width.start)?;
     Ok(ChannelSidebar {
         width: width.start,
         column: column.start,
@@ -137,6 +131,54 @@ pub fn channel_sidebar(ix: &Index<'_>) -> Found<ChannelSidebar> {
         rail,
         gate,
     })
+}
+
+/// The width getter's two small callers: `publish`, whose first call past the width gets a stack
+/// slot in one of `args`, and `column`.
+fn width_callers<'ix>(
+    ix: &Index<'_>,
+    width: &Func<'ix>,
+    args: &[Reg],
+) -> Found<(Func<'ix>, Func<'ix>)> {
+    let small = width
+        .callers()
+        .filter(|func| func.size() <= SMALL)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let (publishes, columns) = small.iter().partition::<Vec<_>, _>(|func| {
+        args.iter()
+            .any(|&arg| passes_stack(ix, func, width.start, arg, args.len() > 1))
+    });
+    let publish = one("sidebar width publish", &publishes)?;
+    let column = one("sidebar column width", &columns)?;
+    Ok((publish, column))
+}
+
+/// [`channel_sidebar`]'s width getter where `Entity::read` is inlined into it (Canary
+/// 2.0.101441): the getter is itself a function naming `SidebarResize`, under twice the size, and
+/// `publish` first hands the app to a new call, then the width's slot to the next in the fourth
+/// argument. Only the getter with one such publish and one column is taken.
+fn inlined_read<'ix>(
+    ix: &'ix Index<'_>,
+    named: &crate::index::Funcs<'ix>,
+    target: Reg,
+) -> Found<(Func<'ix>, Func<'ix>, Func<'ix>)> {
+    let fourth = ix.isa.arg(3).ok_or("no fourth argument register")?;
+    let found = named
+        .iter()
+        .filter(|func| func.size() <= 2 * SMALL)
+        .filter_map(|width| {
+            let (publish, column) = width_callers(ix, width, &[target, fourth]).ok()?;
+            Some((*width, publish, column))
+        })
+        .collect::<Vec<_>>();
+    match found[..] {
+        [one] => Ok(one),
+        _ => Err(format!(
+            "sidebar width getter with its read inlined matched {} times",
+            found.len()
+        )),
+    }
 }
 
 /// Whether `func` runs to its one `ret` without branching, as the width
@@ -149,8 +191,9 @@ fn straight(func: &Func<'_>) -> bool {
             .any(|step| matches!(step.op, Op::Branch(_) | Op::Jump(_)))
 }
 
-/// Whether `func`'s first call past `width` gets a stack slot in `arg`.
-fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg) -> bool {
+/// Whether `func`'s first call past `width` gets a stack slot in `arg`, or with `any_call` any of
+/// its calls past `width`.
+fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg, any_call: bool) -> bool {
     let steps = func.flat_steps();
     let mut past_width = false;
     let mut passes = None;
@@ -160,7 +203,7 @@ fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg) -> bool
         };
         if callee == width {
             past_width = true;
-        } else if past_width && passes.is_none() {
+        } else if past_width && (passes.is_none() || any_call && passes == Some(false)) {
             passes = Some(matches!(regs[usize::from(arg)], Val::Stack(_)));
         }
     });
@@ -171,11 +214,26 @@ fn passes_stack(ix: &Index<'_>, func: &Func<'_>, width: usize, arg: Reg) -> bool
 /// resize handle's id soon after (build 2383 moved the load into a
 /// `sidebar_resize` helper that `Workspace::render` alone calls there), and
 /// its site.
-fn covered(ix: &Index<'_>, publish: usize) -> Found<HandleGate> {
+fn covered(ix: &Index<'_>, publish_fn: &Func<'_>, width: usize) -> Found<HandleGate> {
+    let publish = publish_fn.start;
     let (mut load, id) = exact_load(ix, SIDEBAR_HANDLE_ID)?;
     let mut render = ix
         .function(load)
         .ok_or_else(|| format!("the sidebar handle id load at {load:#x} is in no function"))?;
+    // Canary 2.0.101441 inlines `publish` into the render, which then calls the width and
+    // `publish`'s own calls after it in a row: the gate's test follows the last of them.
+    if !render.calls().contains(&publish)
+        && let Some(publish_at) = inlined_publish(&render, publish_fn, width)
+    {
+        let steps = render.steps();
+        return field_gate(ix, &steps, publish_at).unwrap_or_else(|| {
+            Err(format!(
+                "{render:?} inlines the sidebar width publish at {publish_at:#x} but tests no flag \
+                 after it"
+            ))
+        })
+        .map(HandleGate::Field);
+    }
     if !render.calls().contains(&publish)
         && let [site] = ix.call_sites(render.start)[..]
     {
@@ -222,6 +280,40 @@ fn covered(ix: &Index<'_>, publish: usize) -> Found<HandleGate> {
         ));
     }
     Ok(HandleGate::Call { covered, site })
+}
+
+/// Where `render` runs `publish` inlined: the one call to `width` followed straight by the
+/// calls `publish` makes after its own call to `width`, in order. The last of those calls' site.
+fn inlined_publish(render: &Func<'_>, publish: &Func<'_>, width: usize) -> Option<usize> {
+    let own = flat_calls(publish)
+        .into_iter()
+        .map(|(_, callee)| callee)
+        .skip_while(|&callee| callee != width)
+        .collect::<Vec<_>>();
+    if own.len() < 2 {
+        return None;
+    }
+    let calls = render
+        .steps()
+        .iter()
+        .filter_map(|step| match step.op {
+            Op::Call(callee) => Some((step.at, callee)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let found = calls
+        .windows(own.len())
+        .filter(|run| {
+            run.iter()
+                .map(|&(_, callee)| callee)
+                .eq(own.iter().copied())
+        })
+        .filter_map(|run| run.last().map(|&(at, _)| at))
+        .collect::<Vec<_>>();
+    match found[..] {
+        [at] => Some(at),
+        _ => None,
+    }
 }
 
 /// The inlined gate: right after the publish at `publish_at` the render loads
