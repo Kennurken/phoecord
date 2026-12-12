@@ -22,6 +22,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - ValidUser: a bot embed that lists many users (a staff list of 15) left most names as "@unknown-user" because only 3 users were looked up per message. The default is now 15 per message and 30 per minute, within the 5 Discord calls per 5 s the host allows; what the cap, the minute budget or the pace stops is queued and resolved by a timer, and the finished message is pushed to the client as an update. An edit that carries only embeds no longer replaces the message's mentions. Single messages, pins and the mentions inbox are fixed too, and the log has one line per message with the ids left and why. Tested on stand-ins; not yet checked live.
+### Fixed
+
+- Server menu on Discord Phoenix Canary 2.0.101441 (task 2.4.33, live): the "PhoeCord" submenu row is there too, as on Stable. Canary's menu builder inlines the push helper, so the row is put into the menu's finished records through the client's own allocator (`loader.log`: `the PhoeCord submenu record put into its records after Mark As Read`). `phoecord sigs` prints the new `server_menu_records`.
 
 ## [0.10.4] - 2026-12-12
 
