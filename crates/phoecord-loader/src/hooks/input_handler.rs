@@ -12,7 +12,7 @@
 //! the vtable at image+0x14e3f3e8 and `text_for_range` is its slot 2 ([`PINNED_VTABLE`]): the
 //! default reads the draft that way and is off with its reason on any other build.
 //! `PHOECORD_INPUT_HANDLER=locate` only finds and logs handlers (`input handler:` lines);
-//! `=<slot>` calls that slot of the best-weighing vtable; `=pinned` is the default.
+//! `=<slot>` calls that slot of the best-weighing vtable.
 
 use crate::hooks::abi::Memory;
 use crate::hooks::guard::LogFn;
@@ -68,7 +68,7 @@ struct Found {
 pub enum Mode {
     Locate,
     Slot(usize),
-    /// The default: the one handler and slot confirmed on 2.0.101321 ([`PINNED_VTABLE`]).
+    /// Opt-in (`=pinned`): the one handler and slot confirmed on 2.0.101321 ([`PINNED_VTABLE`]).
     Pinned,
 }
 
@@ -87,17 +87,13 @@ const RANGE_END: usize = 1 << 20;
 
 impl Mode {
     /// The mode `PHOECORD_INPUT_HANDLER` names; `Locate` when only `PHOECORD_DEBUG_COMPOSER` is
-    /// set; else [`Mode::Pinned`].
+    /// set; else none: the call crashed the client on the first live default run, so it is opt-in (`=pinned`).
     pub fn from_env() -> Option<Mode> {
         match std::env::var(VAR).ok().as_deref() {
             Some(value) => Self::from_env_for(Some(value)),
-            None => Some(
-                if std::env::var(crate::hooks::composer_probe::VAR).is_ok_and(|v| !v.is_empty()) {
-                    Mode::Locate
-                } else {
-                    Mode::Pinned
-                },
-            ),
+            None => std::env::var(crate::hooks::composer_probe::VAR)
+                .is_ok_and(|v| !v.is_empty())
+                .then_some(Mode::Locate),
         }
     }
 
