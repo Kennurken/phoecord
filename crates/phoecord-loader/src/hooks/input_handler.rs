@@ -63,6 +63,9 @@ struct Found {
     at: usize,
 }
 
+/// How many calls log a line before them (the last line before a crash names the call).
+const LOGGED_CALLS: u32 = 40;
+
 /// What is asked of the reader: only find the handler, or also call a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -114,6 +117,8 @@ pub struct HandlerReader {
     found: Option<Found>,
     tries: u32,
     logged: HashSet<String>,
+    calls: u32,
+    skipped: u32,
 }
 
 impl HandlerReader {
@@ -130,6 +135,8 @@ impl HandlerReader {
             found: None,
             tries: 0,
             logged: HashSet::new(),
+            calls: 0,
+            skipped: 0,
         }
     }
 
@@ -401,6 +408,27 @@ impl HandlerReader {
         slot: usize,
         log: &LogFn,
     ) -> Result<Option<String>, String> {
+        // The handler's editor must not be leased: an update of an entity that an update in
+        // progress holds aborts the client, and a keystroke can redraw the composer from inside
+        // the editor's own update. Nothing is called then.
+        let editor = (f.at != usize::MAX)
+            .then(|| mem.word(mem.word(f.loc)? + f.at))
+            .flatten();
+        // SAFETY: the caller's contract.
+        let present = editor.and_then(|id| unsafe { self.field.entity_present(app, id) });
+        if present != Some(true) {
+            self.skipped += 1;
+            if self.skipped <= 3 || self.skipped.is_power_of_two() {
+                self.once(
+                    log,
+                    format!(
+                        "skipped call {} (editor entity {editor:x?}, present {present:?})",
+                        self.skipped
+                    ),
+                );
+            }
+            return Ok(None);
+        }
         let (Some(this), Some(method)) = (
             mem.word(f.loc),
             mem.word(f.vtable + 8 * (HEADER + slot))
@@ -410,6 +438,13 @@ impl HandlerReader {
         };
         let mut adjusted = [0usize; 4];
         let mut out = [0usize; 3];
+        self.calls += 1;
+        if self.calls <= LOGGED_CALLS {
+            log(&format!(
+                "input handler: call {} of slot {slot} (editor entity present, end {RANGE_END})",
+                self.calls
+            ));
+        }
         // SAFETY: the caller's contract; the arguments are those of `InputHandler::text_for_range`
         // (the result by pointer, `&mut self`, the range's two words, the adjusted range by
         // reference, then the window and app).
@@ -426,6 +461,12 @@ impl HandlerReader {
             );
         }
         let [cap, ptr, len] = out;
+        if self.calls <= LOGGED_CALLS {
+            log(&format!(
+                "input handler: call {} returned capacity {cap:#x}, pointer {ptr:#x}, length {len:#x}",
+                self.calls
+            ));
+        }
         if cap == NONE {
             self.once(log, "text_for_range returned None".to_owned());
             return Ok(None);

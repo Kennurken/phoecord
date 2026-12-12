@@ -529,6 +529,20 @@ impl ComposerField {
             })
     }
 
+    /// Whether the client's entity map holds the entity `id` now (`Some(false)` while it is leased
+    /// by an update in progress, which is when reading or updating it again aborts the client);
+    /// `None` when the map's `get` is not known.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`]; `reached` has run, so `get` is the client's.
+    pub unsafe fn entity_present(&self, app: usize, id: usize) -> Option<bool> {
+        let Some(Some(get)) = self.get else {
+            return None;
+        };
+        // SAFETY: the caller's contract; `get` is the client's `EntityMap::get`.
+        Some(unsafe { get(app + APP_ENTITIES, id as u32, (id >> 32) as u32) } != 0)
+    }
+
     /// What the last read of a rich text state saw: its text pointer and length.
     pub fn words(&self) -> Option<(usize, usize)> {
         self.words
