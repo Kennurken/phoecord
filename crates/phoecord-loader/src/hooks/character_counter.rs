@@ -139,7 +139,12 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             probe: Mutex::new(ComposerProbe::from_env()),
             dump: Mutex::new(ComposerDump::from_env()),
             targeted: Mutex::new(ComposerTargeted::from_env()),
-            handler: Mutex::new(HandlerReader::from_env()),
+            // The stand-in client of the tests has no image to read a handler from.
+            handler: Mutex::new(if cfg!(test) {
+                None
+            } else {
+                HandlerReader::from_env()
+            }),
             via_handler: AtomicBool::new(false),
             settings,
             log,
