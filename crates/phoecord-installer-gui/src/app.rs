@@ -76,7 +76,7 @@ pub enum Flow {
     Installing {
         channel: Option<Channel>,
         repair: bool,
-        phases: [PState; 3],
+        phases: [PState; Phase::ALL.len()],
     },
     Ready {
         channel: Option<Channel>,
@@ -84,7 +84,7 @@ pub enum Flow {
     },
     Failed {
         channel: Option<Channel>,
-        phases: [PState; 3],
+        phases: [PState; Phase::ALL.len()],
         error: String,
         failed: Option<Phase>,
     },
@@ -460,7 +460,7 @@ impl App {
                         repair,
                         phases,
                     } => (*channel, *repair, *phases),
-                    _ => (None, false, [PState::Waiting; 3]),
+                    _ => (None, false, [PState::Waiting; Phase::ALL.len()]),
                 };
                 self.flow = match r {
                     Ok(()) => Flow::Ready { channel, repair },
@@ -480,6 +480,12 @@ impl App {
                         error,
                     },
                 };
+            }
+            Msg::DiscordAutostart(r) => {
+                if let Err(e) = r {
+                    let t = self.tr.f("gui-pkg-err-io", &[("why", &e)]);
+                    self.toast(ctx, t, Tone::Danger);
+                }
             }
             Msg::UninstallDone(r) => {
                 self.flow = match r {

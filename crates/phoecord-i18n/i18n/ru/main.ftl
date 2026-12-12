@@ -1454,3 +1454,13 @@ cli-discord-autostart-unsupported = Открывать Discord с PhoeCord пр�
 cli-step-discord-run-key = значение Run в реестре { $name } (Discord через PhoeCord)
 cli-step-discord-run-key-removed = собственное значение Run у Discord { $name } (возвращено)
 cli-step-discord-open-on-startup = настройка Discord «открывать при входе» в { $path } (возвращена)
+
+# Открывать Discord с PhoeCord при входе (Windows)
+gui-phase-discord-autostart = Открывать Discord с PhoeCord при входе
+gui-phase-discord-autostart-sub = Собственная запись автозапуска Discord заменяется записью PhoeCord. Всё вернётся, если выключить это или удалить PhoeCord.
+gui-phase-discord-autostart-off = Выключено в настройках.
+gui-err-discord-autostart-title = Не удалось включить открытие Discord при входе
+gui-err-discord-autostart = PhoeCord установлен и работает, если открывать Discord из этого окна. Попробуйте ещё раз; если не выйдет, скопируйте подробности и сообщите о проблеме.
+gui-settings-discord-autostart = Discord при входе
+gui-settings-discord-autostart-hint = При входе в систему Discord запускается через PhoeCord, так что плагины работают с первой секунды. Собственная запись автозапуска Discord убирается (и возвращается, когда вы выключаете это или удаляете PhoeCord). Относится к Discord, выбранному на вкладке установки.
+gui-settings-discord-autostart-switch = Открывать Discord с PhoeCord при входе

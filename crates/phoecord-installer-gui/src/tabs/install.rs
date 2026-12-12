@@ -29,14 +29,14 @@ impl App {
         let channel = target.as_ref().map(|t| t.channel);
         self.install_target = target.clone();
         let ctx = self.backend.ctx_clone();
-        for i in 0..3 {
+        for i in 0..Phase::ALL.len() {
             motion::forget(&ctx, Id::new(("phase-done", i)));
         }
         motion::forget(&ctx, Id::new("ready-burst"));
         self.flow = Flow::Installing {
             channel,
             repair,
-            phases: [PState::Waiting; 3],
+            phases: [PState::Waiting; Phase::ALL.len()],
         };
         self.backend.install(target);
     }
@@ -626,7 +626,13 @@ impl App {
             .iter()
             .filter(|p| matches!(p, PState::Done | PState::Skipped))
             .count() as f32;
-        let frac = motion::tween(&ctx, Id::new("overall"), done / 3.0, 0.4, motion::out_cubic);
+        let frac = motion::tween(
+            &ctx,
+            Id::new("overall"),
+            done / Phase::ALL.len() as f32,
+            0.4,
+            motion::out_cubic,
+        );
         let (bar, _) =
             ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 4.0), Sense::hover());
         ui.painter()
@@ -644,6 +650,10 @@ impl App {
         ui.add_space(theme::S4);
 
         for (i, ph) in Phase::ALL.iter().enumerate() {
+            // Windows only: no empty row on the other systems.
+            if *ph == Phase::DiscordAutostart && Os::current() != Os::Windows {
+                continue;
+            }
             self.phase_row(ui, i, *ph, phases[i], channel);
         }
 
@@ -692,6 +702,14 @@ impl App {
             Phase::Autostart => (
                 self.tr.t("gui-phase-autostart"),
                 self.tr.t("gui-phase-autostart-sub"),
+            ),
+            Phase::DiscordAutostart => (
+                self.tr.t("gui-phase-discord-autostart"),
+                self.tr.t(if skipped {
+                    "gui-phase-discord-autostart-off"
+                } else {
+                    "gui-phase-discord-autostart-sub"
+                }),
             ),
             Phase::Shortcut => {
                 let cap = if skipped {
@@ -816,6 +834,7 @@ impl App {
             Some(Phase::Certificate) => "gui-err-cert",
             Some(Phase::Autostart) => "gui-err-autostart",
             Some(Phase::Shortcut) => "gui-err-shortcut",
+            Some(Phase::DiscordAutostart) => "gui-err-discord-autostart",
             None => "gui-err-generic",
         };
         (self.tr.t(&format!("{key}-title")), self.tr.t(key))
@@ -1105,6 +1124,7 @@ mod tests {
             listen: String::new(),
             proxy_exe: PathBuf::new(),
             proxy_exe_found: true,
+            discord_autostart: false,
         }
     }
 

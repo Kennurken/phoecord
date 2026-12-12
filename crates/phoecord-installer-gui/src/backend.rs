@@ -163,6 +163,9 @@ impl System for DrySystem {
     fn run_key_delete(&self, _: &str) -> Result<()> {
         Ok(())
     }
+    fn run_key_list(&self) -> Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
     fn launchctl_load(&self, _: &Path) -> Result<()> {
         Ok(())
     }
@@ -259,6 +262,8 @@ pub struct Status {
     pub listen: String,
     pub proxy_exe: PathBuf,
     pub proxy_exe_found: bool,
+    /// PhoeCord's Run value that opens Discord at sign-in is in place (Windows).
+    pub discord_autostart: bool,
 }
 
 impl Status {
@@ -343,6 +348,9 @@ pub fn read_status(mode: &Mode) -> Status {
         listen,
         proxy_exe_found: mode.is_dry() || proxy_exe.is_file(),
         proxy_exe,
+        discord_autostart: log
+            .iter()
+            .any(|e| matches!(e.step, Step::DiscordRunKey { .. })),
     }
 }
 
@@ -367,6 +375,8 @@ pub enum Msg {
     Install(Phase, PhaseState),
     InstallDone(Result<(), String>),
     UninstallDone(Result<Box<UninstallReport>, String>),
+    /// [`Backend::set_discord_autostart`] finished.
+    DiscordAutostart(Result<(), String>),
     Launched(Result<(), Box<LaunchFailure>>),
     Plugin(crate::packages::Msg),
     /// PhoeCord's own update (`crate::update`).
@@ -478,6 +488,29 @@ impl Backend {
                 Ok(())
             })();
             b.send(Msg::InstallDone(r.map_err(|e| format!("{e:#}"))));
+        });
+    }
+
+    /// Turn "open Discord with PhoeCord at sign-in" on (for `target`) or off, and say how it went.
+    pub fn set_discord_autostart(&self, on: bool, target: Option<Target>) {
+        self.spawn("discord-autostart", move |b| {
+            let r = (|| -> Result<()> {
+                use phoecord_installer::discord_autostart as da;
+                let env = b.mode.env()?;
+                let sys = b.mode.system();
+                std::fs::create_dir_all(&env.data_dir)?;
+                let log = InstallLog::in_dir(&env.data_dir);
+                if on {
+                    da::set_opted_out(&env, false)?;
+                    if let Some(t) = &target {
+                        da::enable(&env, sys.as_ref(), &log, t)?;
+                    }
+                    Ok(())
+                } else {
+                    da::disable(&env, sys.as_ref(), &log)
+                }
+            })();
+            b.send(Msg::DiscordAutostart(r.map_err(|e| format!("{e:#}"))));
         });
     }
 

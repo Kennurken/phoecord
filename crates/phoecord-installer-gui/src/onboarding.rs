@@ -376,7 +376,11 @@ impl App {
                         (Phase::Certificate, icon::CERTIFICATE),
                         (Phase::Autostart, icon::POWER),
                         (Phase::Shortcut, icon::ROCKET_LAUNCH),
+                        (Phase::DiscordAutostart, icon::POWER),
                     ] {
+                        if ph == Phase::DiscordAutostart && Os::current() != Os::Windows {
+                            continue;
+                        }
                         let (title, sub) = self.phase_text(
                             ph,
                             mac && ph == Phase::Shortcut,

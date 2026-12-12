@@ -192,6 +192,34 @@ impl App {
             }
         });
 
+        // Open Discord with PhoeCord at sign-in (Windows).
+        if phoecord_installer::system::Os::current() == phoecord_installer::system::Os::Windows {
+            let t = self.tr.t("gui-settings-discord-autostart");
+            let h = self.tr.t("gui-settings-discord-autostart-hint");
+            self.setting(ui, &t, &h, |app, ui| {
+                ui.horizontal(|ui| {
+                    let label = app.tr.t("gui-settings-discord-autostart-switch");
+                    let on = app.status.as_ref().is_some_and(|s| s.discord_autostart);
+                    if widgets::switch(ui, on, &label).clicked() {
+                        // The install the Run value starts: the picked one, else the first.
+                        let target = app.status.as_ref().and_then(|s| {
+                            app.selected
+                                .as_ref()
+                                .and_then(|p| s.target_of(p))
+                                .or_else(|| {
+                                    let listed: Vec<_> =
+                                        s.clients.iter().map(|c| c.client.clone()).collect();
+                                    phoecord_installer::discord_autostart::default_target(&listed)
+                                })
+                        });
+                        app.backend.set_discord_autostart(!on, target);
+                    }
+                    ui.add_space(theme::S2);
+                    widgets::body(ui, label);
+                });
+            });
+        }
+
         // Upstream proxy.
         let t = self.tr.t("gui-settings-upstream");
         let h = self.tr.t("gui-settings-upstream-hint");

@@ -1458,3 +1458,13 @@ cli-discord-autostart-unsupported = Opening Discord with PhoeCord at sign-in wor
 cli-step-discord-run-key = Run key value { $name } (Discord through PhoeCord)
 cli-step-discord-run-key-removed = Discord's own Run key value { $name } (put back)
 cli-step-discord-open-on-startup = Discord's "open at sign-in" setting in { $path } (set back)
+
+# Open Discord with PhoeCord at sign-in (Windows)
+gui-phase-discord-autostart = Open Discord with PhoeCord at sign-in
+gui-phase-discord-autostart-sub = Discord's own start-up entry is replaced by PhoeCord's. It all comes back if you turn this off or remove PhoeCord.
+gui-phase-discord-autostart-off = Turned off in Settings.
+gui-err-discord-autostart-title = Opening Discord at sign-in could not be set
+gui-err-discord-autostart = PhoeCord is installed and works when you open Discord from this window. Try again; if it keeps failing, copy the details and report it.
+gui-settings-discord-autostart = Discord at sign-in
+gui-settings-discord-autostart-hint = At sign-in Discord starts through PhoeCord, so plugins work from the first second. Discord's own start-up entry is taken away (and put back when you turn this off or uninstall). Applies to the Discord picked on the Install tab.
+gui-settings-discord-autostart-switch = Open Discord with PhoeCord at sign-in
