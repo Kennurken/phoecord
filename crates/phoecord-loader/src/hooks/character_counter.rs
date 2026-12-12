@@ -23,7 +23,7 @@ use crate::hooks::frames::{Frames, has_come, now_ms};
 use crate::hooks::guard::LogFn;
 use crate::hooks::input::{ComposerField, Inputs};
 use crate::hooks::input_handler::HandlerReader;
-use crate::hooks::style::{Align, Direction, Hsla, Length, Style};
+use crate::hooks::style::{Align, Direction, Edges, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use phoecord_plugins::character_counter::{Counter, Tone};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -33,15 +33,20 @@ use std::time::Duration;
 /// How soon the composer is asked to render again.
 const REFRESH: Duration = Duration::from_millis(300);
 
-/// Vencord's `bottom: 4px; right: 11px`, raised so that the text sits inside the composer's box:
-/// 4 px put it half over the box's bottom border (live), and the text is about 12 px high; 11 px
-/// from the right put "32/4000" half over the box's right edge, so it is 34.
-const AT: Placement = Placement {
-    top: 13.0,
-    right: 34.0,
-    from_bottom: true,
-    from_left: false,
-};
+/// Where the count is pinned over the composer when the client's button row is not hooked (the
+/// row draws it otherwise): left of the client's first button, vertically centred on the row. The
+/// client's own buttons are 32 px slots whose bottom edge is 14 px above the composer's, the first
+/// 172 px from the right (the gift button's slot is not there when it is hidden); the text is
+/// about 12 px high. Measured live on Stable 2.0.101321 (see `chat_bar::placement`).
+fn at() -> Placement {
+    let gift_hidden = crate::hooks::chat_bar::GIFT_HIDDEN.load(Ordering::Relaxed);
+    Placement {
+        top: 14.0 + (32.0 - 12.0) / 2.0,
+        right: 172.0 + 8.0 - if gift_hidden { 32.0 } else { 0.0 },
+        from_bottom: true,
+        from_left: false,
+    }
+}
 
 static DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
@@ -79,6 +84,124 @@ fn row_style(tone: Tone) -> Style {
         text_size: Some(12.0),
         text_color: Some(colour(tone)),
         ..Style::default()
+    }
+}
+
+/// What the count in the client's button row shows (count, limit, tone); `None`: nothing.
+static SHOWN: Mutex<Option<(usize, usize, Tone)>> = Mutex::new(None);
+/// When the button row's render last ran ([`now_ms`], 0 never): while it does, the count is drawn
+/// there, left of the buttons and as high as they are, and not pinned over the composer.
+static ROW_SEEN: AtomicU32 = AtomicU32::new(0);
+/// How long after its last render the button row still counts as drawing the count.
+const ROW_STALE_MS: u32 = 2000;
+
+fn row_active() -> bool {
+    let seen = ROW_SEEN.load(Ordering::Acquire);
+    seen != 0 && !has_come(now_ms(), seen.wrapping_add(ROW_STALE_MS))
+}
+
+fn show(value: Option<(usize, usize, Tone)>) {
+    if let Ok(mut shown) = SHOWN.lock() {
+        *shown = value;
+    }
+}
+
+/// The count's block in the button row: the same pieces, with a gap before the buttons.
+fn row_style_in_row(tone: Tone) -> Style {
+    Style {
+        margin: Some(Edges {
+            right: 8.0,
+            ..Edges::default()
+        }),
+        ..row_style(tone)
+    }
+}
+
+/// The count in the client's button row ([`View::ComposerButtons`]), drawn left of the buttons
+/// (and of the chat bar), as high as they are, what the composer's hook last worked out
+/// ([`SHOWN`]). It asks to be rendered again every [`REFRESH`], so the count follows the draft.
+pub struct CounterRow<M> {
+    memory: M,
+    builders: Builders,
+    frames: Option<Frames>,
+    log: LogFn,
+    due: AtomicU32,
+    drawn: AtomicBool,
+}
+
+impl<M: Memory + Send + Sync + 'static> CounterRow<M> {
+    /// # Safety
+    /// `builders` and `frames` are the client's own, and the hook goes on the button row's render
+    /// only.
+    pub unsafe fn new(memory: M, builders: Builders, frames: Option<Frames>, log: LogFn) -> Self {
+        CounterRow {
+            memory,
+            builders,
+            frames,
+            log,
+            due: AtomicU32::new(0),
+            drawn: AtomicBool::new(false),
+        }
+    }
+}
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for CounterRow<M> {
+    fn after(&self, call: &RenderCall) {
+        ROW_SEEN.store(now_ms().max(1), Ordering::Release);
+        if let Some(frames) = &self.frames {
+            let now = now_ms();
+            let due = self.due.load(Ordering::Acquire);
+            if due == 0 || has_come(now, due) {
+                // SAFETY: the window and context of the render that is running now.
+                if unsafe { frames.request_in(&self.memory, call.window, call.cx, REFRESH) }.is_ok()
+                {
+                    self.due.store(
+                        now.wrapping_add(REFRESH.as_millis() as u32).max(1),
+                        Ordering::Release,
+                    );
+                }
+            }
+        }
+        let shown = SHOWN.lock().ok().and_then(|s| *s);
+        let Some((count, limit, tone)) = shown else {
+            return;
+        };
+        if !holds_element(&self.memory, call.out) {
+            return;
+        }
+        let children: Vec<Child> = pieces(count, limit).into_iter().map(Child::Text).collect();
+        let block = Block {
+            style: row_style_in_row(tone),
+            children: &children,
+            ..Block::default()
+        };
+        // SAFETY: the contract of `new`: this runs right after the button row's render, on the
+        // client's UI thread; the block is used once, right here.
+        let drawn = unsafe {
+            match self.builders.block(&block) {
+                Ok(built) if built.styled => {
+                    self.builders
+                        .beside(&self.memory, call.out, &[built.element], 0.0)
+                }
+                Ok(_) => return,
+                Err(e) => Err(e),
+            }
+        };
+        match drawn {
+            Ok(true) => {
+                if !self.drawn.swap(true, Ordering::AcqRel) {
+                    (self.log)("character counter: drawn in the button row (left of the buttons)");
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                if !self.drawn.swap(true, Ordering::AcqRel) {
+                    (self.log)(&format!(
+                        "character counter: nothing added to the button row: {e:?}"
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -296,6 +419,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
     }
 
     fn turn_off(&self, why: &str) {
+        show(None);
         if !self.off.swap(true, Ordering::AcqRel) {
             (self.log)(&format!("character counter: off ({why})"));
         }
@@ -376,6 +500,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             }
         }
         if self.off.load(Ordering::Acquire) || !(self.settings.enabled)() {
+            show(None);
             return;
         }
         self.ask_for_next_frame(call, REFRESH);
@@ -453,8 +578,18 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         }
         let Some(counter) = Counter::of(&text, (self.settings.tier)(), self.settings.effects)
         else {
+            show(None);
             return;
         };
+        // The button row draws the count, left of the buttons, while its render runs.
+        if row_active() {
+            show(Some((counter.count, counter.limit, counter.tone)));
+            if !self.drawn.swap(true, Ordering::AcqRel) {
+                (self.log)("character counter: drawn (in the button row)");
+            }
+            return;
+        }
+        show(None);
         // Checked before anything is built: an element made for nothing would never be dropped.
         if !holds_element(&self.memory, call.out) {
             return self.turn_off("the render's output is not an element");
@@ -473,7 +608,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             match self.builders.block(&block) {
                 Ok(built) if built.styled => {
                     self.builders
-                        .overlay(&self.memory, call.out, &[built.element], AT)
+                        .overlay(&self.memory, call.out, &[built.element], at())
                 }
                 Ok(_) => return self.turn_off("the style layout is not in this client"),
                 Err(e) => Err::<bool, ElementError>(e),

@@ -3699,6 +3699,17 @@ fn character_counter_surface(
             out.clone(),
         )
     };
+    // The count is drawn in the client's button row, left of the buttons, where that row is hooked.
+    // SAFETY: the builders and frames are the client's own; the hook goes on that row's render.
+    let row = unsafe {
+        character_counter::CounterRow::new(
+            crate::hooks::detour::ProcessMemory,
+            builders,
+            frames,
+            out.clone(),
+        )
+    };
+    hooks.add(crate::found::View::ComposerButtons, row);
     // The draft is fetched between frames, never in the render.
     // SAFETY: `inputs` are the client's own.
     unsafe {
