@@ -73,6 +73,9 @@ pub trait System {
     /// Windows: set `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\<name>`.
     fn run_key_set(&self, name: &str, value: &str) -> Result<()>;
     fn run_key_delete(&self, name: &str) -> Result<()>;
+    /// Windows: every string (`REG_SZ`) value of that Run key as (name, value). Values of other
+    /// kinds are left out: they cannot be put back exactly the way a string can.
+    fn run_key_list(&self) -> Result<Vec<(String, String)>>;
     /// macOS: `launchctl load -w <plist>`.
     fn launchctl_load(&self, plist: &Path) -> Result<()>;
     fn launchctl_unload(&self, plist: &Path) -> Result<()>;
@@ -145,6 +148,16 @@ pub fn select_proxy_pids(listing: &str, exes: &[PathBuf], os: Os, own: u32) -> V
     pids
 }
 
+/// The (name, value) lines of [`System::run_key_list`]'s PowerShell output: name, a tab, value.
+pub fn parse_run_listing(text: &str) -> Vec<(String, String)> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|l| l.trim_end_matches('\r').split_once('\t'))
+        .filter(|(n, _)| !n.is_empty())
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect()
+}
+
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 fn run(cmd: &mut Command) -> Result<()> {
@@ -183,6 +196,26 @@ impl System for RealSystem {
 
     fn run_key_delete(&self, name: &str) -> Result<()> {
         run(phoecord_proxy::process::command("reg").args(["delete", RUN_KEY, "/v", name, "/f"]))
+    }
+
+    fn run_key_list(&self) -> Result<Vec<(String, String)>> {
+        // PowerShell with UTF-8 output: `reg query` prints in the console code page, which would
+        // mangle a user name with non-Latin letters in a path we are going to write back.
+        let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+            $k = Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; \
+            foreach ($n in $k.GetValueNames()) { \
+              if ($k.GetValueKind($n) -eq 'String') { \"$n`t$($k.GetValue($n))\" } }";
+        let out = phoecord_proxy::process::command("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .context("reading the Run key")?;
+        if !out.status.success() {
+            bail!(
+                "reading the Run key failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(parse_run_listing(&String::from_utf8_lossy(&out.stdout)))
     }
 
     fn launchctl_load(&self, plist: &Path) -> Result<()> {
@@ -269,6 +302,8 @@ pub mod fake {
         pub store: RefCell<Vec<String>>,
         /// When set, `is_trusted` fails.
         pub check_fails: RefCell<bool>,
+        /// The Run key "in the registry": `run_key_set` and `run_key_delete` change it.
+        pub run_values: RefCell<Vec<(String, String)>>,
     }
 
     impl FakeSystem {
@@ -304,10 +339,22 @@ pub mod fake {
             Ok(self.store.borrow().contains(&fp))
         }
         fn run_key_set(&self, name: &str, value: &str) -> Result<()> {
-            self.hit(format!("run_key_set {name} {value}"))
+            self.hit(format!("run_key_set {name} {value}"))?;
+            let mut v = self.run_values.borrow_mut();
+            v.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+            v.push((name.to_string(), value.to_string()));
+            Ok(())
         }
         fn run_key_delete(&self, name: &str) -> Result<()> {
-            self.hit(format!("run_key_delete {name}"))
+            self.hit(format!("run_key_delete {name}"))?;
+            self.run_values
+                .borrow_mut()
+                .retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+            Ok(())
+        }
+        fn run_key_list(&self) -> Result<Vec<(String, String)>> {
+            self.hit("run_key_list".into())?;
+            Ok(self.run_values.borrow().clone())
         }
         fn launchctl_load(&self, plist: &Path) -> Result<()> {
             self.hit(format!("launchctl_load {}", plist.display()))

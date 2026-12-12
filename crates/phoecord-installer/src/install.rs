@@ -9,7 +9,7 @@ use crate::autostart::install_autostart;
 use crate::ca::ensure_ca;
 use crate::log::{Entry, InstallLog};
 use crate::shortcut::{Outcome, Target, install_target_shortcut};
-use crate::system::{Env, System};
+use crate::system::{Env, Os, System};
 use anyhow::Result;
 use std::path::PathBuf;
 
@@ -22,6 +22,8 @@ pub struct InstallReport {
     pub added: usize,
     /// What happened to the menu shortcut.
     pub shortcut: Outcome,
+    /// What happened to "open Discord with PhoeCord at sign-in"; `None`: no install was chosen.
+    pub discord_autostart: Option<crate::discord_autostart::Outcome>,
 }
 
 /// Create and trust the CA and register autostart. Stops at the first failing step; what was done
@@ -48,10 +50,17 @@ pub enum Phase {
     Autostart,
     /// The menu shortcut for the chosen channel.
     Shortcut,
+    /// Windows: open Discord through PhoeCord at sign-in instead of Discord's own Run value.
+    DiscordAutostart,
 }
 
 impl Phase {
-    pub const ALL: [Phase; 3] = [Phase::Certificate, Phase::Autostart, Phase::Shortcut];
+    pub const ALL: [Phase; 4] = [
+        Phase::Certificate,
+        Phase::Autostart,
+        Phase::Shortcut,
+        Phase::DiscordAutostart,
+    ];
 }
 
 /// Where a [`Phase`] is.
@@ -123,11 +132,25 @@ pub fn install_target_with_progress(
             Outcome::NotRequested
         }
     };
+    // The chosen install, opened at sign-in instead of Discord's own Run value. On by default; the
+    // user's "off" (the Settings switch, `--no-discord-autostart`) is kept and respected.
+    let discord_autostart = match target {
+        Some(t) if env.os == Os::Windows && !crate::discord_autostart::opted_out(env) => {
+            Some(step(on, Phase::DiscordAutostart, || {
+                crate::discord_autostart::enable(env, sys, &log, t)
+            })?)
+        }
+        _ => {
+            on(Phase::DiscordAutostart, PhaseState::Skipped);
+            None
+        }
+    };
     let entries = log.read()?;
     Ok(InstallReport {
         ca_pem,
         added: entries.len() - before,
         shortcut,
+        discord_autostart,
         log: entries,
     })
 }
@@ -233,6 +256,7 @@ mod tests {
                 (Phase::Autostart, PhaseState::Started),
                 (Phase::Autostart, PhaseState::Done),
                 (Phase::Shortcut, PhaseState::Skipped),
+                (Phase::DiscordAutostart, PhaseState::Skipped),
             ]
         );
     }

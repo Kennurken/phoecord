@@ -29,6 +29,7 @@ impl Channel {
 
 pub mod autostart;
 pub mod ca;
+pub mod discord_autostart;
 pub mod discord_build;
 pub mod discover;
 pub mod early_access;

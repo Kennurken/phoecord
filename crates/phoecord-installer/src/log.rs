@@ -41,6 +41,15 @@ pub enum Step {
     /// The loader DLL was copied to `path` (`<app-x.y.z>\version.dll`); `sha256` (hex) is the hash
     /// of what was written. Uninstall removes the file only while it still has that hash.
     LoaderCopy { path: PathBuf, sha256: String },
+    /// Windows: PhoeCord's own Run value that opens Discord through PhoeCord at sign-in
+    /// (`HKCU\...\Run\<name>`, the command of the "Discord (PhoeCord)" shortcut).
+    DiscordRunKey { name: String, value: String },
+    /// Windows: one of Discord's own Run values, taken away so that plain Discord does not start at
+    /// sign-in. Undoing the step (uninstall, or turning the option off) writes it back exactly.
+    DiscordRunKeyRemoved { name: String, value: String },
+    /// Windows: Discord's own `OPEN_ON_STARTUP` in the `settings.json` at `path` was `true` and was
+    /// set to `false`, so Discord stops adding its Run value again. Undoing sets it back to `true`.
+    DiscordOpenOnStartup { path: PathBuf },
 }
 
 impl Step {
@@ -57,6 +66,13 @@ impl Step {
             Step::SystemdUnit { unit } => format!("systemd user unit {unit}"),
             Step::LoaderWanted { channel, .. } => format!("loader opt-in for Discord {channel}"),
             Step::LoaderCopy { path, .. } => format!("loader DLL {}", path.display()),
+            Step::DiscordRunKey { name, .. } => format!("Run key value {name} (Discord)"),
+            Step::DiscordRunKeyRemoved { name, .. } => {
+                format!("Discord's own Run key value {name}")
+            }
+            Step::DiscordOpenOnStartup { path } => {
+                format!("Discord's open-at-sign-in setting in {}", path.display())
+            }
         }
     }
 }
