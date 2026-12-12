@@ -53,6 +53,7 @@ PhoeCord 1.0. Discord Phoenix on Linux: PhoeCord's settings, plugin menus, profi
 ### Fixed
 
 - Server menu on Discord Phoenix Canary 2.0.101441 (task 2.4.33, live): the "PhoeCord" submenu row is there too, as on Stable. Canary's menu builder inlines the push helper, so the row is put into the menu's finished records through the client's own allocator (`loader.log`: `the PhoeCord submenu record put into its records after Mark As Read`). `phoecord sigs` prints the new `server_menu_records`.
+- Server menu on Discord Canary 2.0.101441 (task 2.4.33's remaining scope): the "PhoeCord" submenu now also opens there. Canary's server builder inlines `Vec<MenuItem>::push`, so the menu hook has no append helper to detour there; the new `server_menu_records` structural locator finds the record-to-item pass the builder's records are handed to instead, and a detour on that pass puts PhoeCord's record into the finished records (a new buffer from the client's `__rust_alloc`, the old one freed with `__rust_dealloc`) right after "Mark As Read". Stable 2.0.101321's push-helper path is unchanged. `phoecord sigs` now prints `server_menu_records` on both builds (Stable `0x0400c6cf`, Canary `0x04597519`). Verified statically (`phoecord sigs`/`check`, no regressions on Stable 2.0.101321, Canary 2.0.101441, 0.1.0.2208 and 0.1.0.2498); a live click-through on Canary needs Windows and has not been done yet.
 
 ## [0.10.4] - 2026-12-12
 
