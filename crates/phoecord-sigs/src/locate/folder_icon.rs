@@ -36,7 +36,8 @@ pub struct FolderGrid {
     /// `<ImageSource as From<&str>>::from(out, ptr, len) -> out`, which reads
     /// a string that parses as no URL as an asset path.
     pub source: usize,
-    /// `fn(out: &mut ElementId, name: *const u8, len: usize, id: u64) -> out`.
+    /// `fn(out: &mut ElementId, name: *const u8, len: usize, id: u64) -> out`, or where the folder
+    /// builds the id inline (Canary 2.0.101441) the load of [`FOLDER`] it names the id with.
     pub folder_id: usize,
     /// x86-64 only. arm64 sets the tag in an outlined stub the walk cannot see
     /// into, and `scale_fade` reads the same layout there.
@@ -219,7 +220,20 @@ pub fn folder_grid(ix: &Index<'_>, img_new: usize) -> Found<FolderGrid> {
         ));
     }
     layout.size = size;
-    let folder_id = folder_id(ix, folders, grid)?;
+    let (folder_id, id) = match folder_id(ix, folders, grid) {
+        Ok(ctor) => (
+            ctor,
+            (ix.isa != Isa::Aarch64)
+                .then(|| id_layout(ix, ctor))
+                .transpose()?,
+        ),
+        // Canary 2.0.101441 inlines the constructor into the folder.
+        Err(err) if matches!(ix.isa, Isa::X86_64 { .. }) => {
+            let (load, id) = inlined_id(ix, folders, grid).map_err(|_| err)?;
+            (load, Some(id))
+        }
+        Err(err) => return Err(err),
+    };
     Ok(FolderGrid {
         grid,
         args: crate::locate::stack_arity(ix, &ix.func(grid)?),
@@ -228,9 +242,7 @@ pub fn folder_grid(ix: &Index<'_>, img_new: usize) -> Found<FolderGrid> {
         layout,
         source: source_from_str(ix, img_new, layout.source)?,
         folder_id,
-        id: (ix.isa != Isa::Aarch64)
-            .then(|| id_layout(ix, folder_id))
-            .transpose()?,
+        id,
         takes_name,
     })
 }
@@ -551,6 +563,128 @@ fn folder_id(ix: &Index<'_>, folders: usize, grid: usize) -> Found<usize> {
     ctors.sort_unstable();
     ctors.dedup();
     one("the folder id the grid is named with", &ctors)
+}
+
+/// [`folder_id`] and [`id_layout`] where the folder builds the grid's `ElementId` in its own frame
+/// slot: before its call handing the grid that slot, it stores [`FOLDER`]'s address and length as
+/// the id's name, the hash it computed as a word of the id, and the id's tag as a constant byte.
+/// The name keeps a tag byte of its own just before its address, which is not the id's. The site
+/// loading [`FOLDER`] for the name, and the layout.
+fn inlined_id(ix: &Index<'_>, folders: usize, grid: usize) -> Found<(usize, IdLayout)> {
+    let isa = ix.isa;
+    let id_arg = isa.slot_arg(0).ok_or("no register for an element id")?;
+    let name = |at: usize| ix.image.read(at, FOLDER.len()) == Some(FOLDER);
+    let steps = ix.func(folders)?.flat_steps();
+    let mut stores = Vec::<Stored>::new();
+    let mut loads = Vec::<usize>::new();
+    let mut found = Vec::new();
+    flow::walk(isa, &steps, |_, step, regs| {
+        let val = |reg: Reg| regs[usize::from(reg)];
+        match step.op {
+            Op::Addr { target, .. } if name(target) => loads.push(step.at),
+            Op::Store {
+                value,
+                base,
+                offset,
+                size,
+            } => {
+                if let Val::Stack(at) = val(base) {
+                    stores.push(Stored {
+                        slot: at + offset,
+                        size,
+                        value: match value {
+                            Value::Reg(reg) => val(reg),
+                            Value::Imm(imm) => Val::Imm(imm),
+                        },
+                        site: step.at,
+                    });
+                }
+            }
+            Op::Call(callee) if callee == grid => {
+                if let Val::Stack(id) = val(id_arg) {
+                    found.extend(id_stores(&stores, id, name));
+                }
+            }
+            _ => {}
+        }
+    });
+    found.sort_unstable_by_key(|&(site, id)| (site, id.tag_at, id.tag, id.key_at));
+    found.dedup_by_key(|&mut (site, id)| (site, id.tag_at, id.tag, id.key_at));
+    let [(stored, layout)] = found[..] else {
+        return Err(format!(
+            "the folder id built inline for the grid matched {} times",
+            found.len()
+        ));
+    };
+    let load = loads
+        .into_iter()
+        .filter(|&load| load < stored)
+        .max()
+        .ok_or("the folder id's name is never loaded")?;
+    Ok((load, layout))
+}
+
+/// A store into the frame: where, how many bytes, what, and its step.
+#[derive(Clone, Copy)]
+struct Stored {
+    slot: isize,
+    size: u8,
+    value: Val,
+    site: usize,
+}
+
+/// The id layout the last stores in `stores` leave in the `ElementId` at `id`, and the step
+/// storing its name's address.
+fn id_stores(
+    stores: &[Stored],
+    id: isize,
+    name: impl Fn(usize) -> bool,
+) -> Option<(usize, IdLayout)> {
+    /// How far into the id its name sits, and how many bytes past it are read.
+    const REACH: isize = 0x40;
+    let mut last = Vec::<Stored>::new();
+    for store in stores.iter().rev() {
+        let inside = (id..id + REACH).contains(&store.slot);
+        if inside && !last.iter().any(|seen| seen.slot == store.slot) {
+            last.push(*store);
+        }
+    }
+    let names = last
+        .iter()
+        .filter(|store| store.size == 8 && matches!(store.value, Val::Addr(at) if name(at)))
+        .filter(|store| {
+            last.iter()
+                .any(|len| len.slot == store.slot + 8 && len.value == Val::Imm(FOLDER.len() as u64))
+        })
+        .collect::<Vec<_>>();
+    let [named] = names[..] else {
+        return None;
+    };
+    let before = |store: &&Stored| store.slot < named.slot - 8;
+    let keys = last
+        .iter()
+        .filter(before)
+        .filter(|store| store.size == 8 && !matches!(store.value, Val::Imm(_) | Val::Addr(_)))
+        .collect::<Vec<_>>();
+    let tags = last
+        .iter()
+        .filter(before)
+        .filter_map(|store| match store.value {
+            Val::Imm(tag) if store.size == 1 => Some((store.slot, tag)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let ([key], [(tag_at, tag)]) = (&keys[..], &tags[..]) else {
+        return None;
+    };
+    Some((
+        named.site,
+        IdLayout {
+            tag_at: usize::try_from(tag_at - id).ok()?,
+            tag: u8::try_from(*tag).ok()?,
+            key_at: usize::try_from(key.slot - id).ok()?,
+        },
+    ))
 }
 
 /// The tag is the one constant byte `ctor` writes through its slot, and the
