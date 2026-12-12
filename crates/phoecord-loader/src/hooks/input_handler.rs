@@ -455,26 +455,39 @@ impl HandlerReader {
         slot: usize,
         log: &LogFn,
     ) -> Result<Option<String>, String> {
-        // The handler's editor must not be leased: an update of an entity that an update in
-        // progress holds aborts the client, and a keystroke can redraw the composer from inside
-        // the editor's own update. Nothing is called then.
-        let editor = (f.at != usize::MAX)
-            .then(|| mem.word(mem.word(f.loc)? + f.at))
-            .flatten();
+        // The editor the handler edits: an entity reference in its data, one of the composer's
+        // entities if there is one, else any. Between frames none is leased; where one is
+        // found, it must still be in the entity map.
+        let mut data = [0u8; DATA];
+        let seen = mem
+            .word(f.loc)
+            .filter(|d| mem.read(*d, &mut data))
+            .and_then(|_| {
+                self.field
+                    .entity_in(&data)
+                    .or_else(|| self.field.any_entity_in(&data))
+            });
+        let editor = seen.map(|(_, id)| id);
         // SAFETY: the caller's contract.
         let present = editor.and_then(|id| unsafe { self.field.entity_present(app, id) });
-        if present != Some(true) {
+        if present == Some(false) {
             self.skipped += 1;
             if self.skipped <= 3 || self.skipped.is_power_of_two() {
                 self.once(
                     log,
                     format!(
-                        "skipped call {} (editor entity {editor:x?}, present {present:?})",
+                        "skipped call {} (editor entity {editor:x?} is not in the entity map)",
                         self.skipped
                     ),
                 );
             }
             return Ok(None);
+        }
+        if present.is_none() {
+            self.once(
+                log,
+                format!("no editor entity in the handler's data (found {seen:x?}); calling between frames anyway"),
+            );
         }
         let (Some(this), Some(method)) = (
             mem.word(f.loc),

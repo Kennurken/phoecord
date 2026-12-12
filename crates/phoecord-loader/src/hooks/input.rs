@@ -529,6 +529,20 @@ impl ComposerField {
             })
     }
 
+    /// The first entity reference in `bytes` of any entity of the reference field's app (its map
+    /// word shared, its own id): its offset and id. Not limited to the composer's own entities.
+    pub fn any_entity_in(&self, bytes: &[u8]) -> Option<(usize, usize)> {
+        let reference = self.reference.as_ref()?;
+        (0..bytes.len().saturating_sub(31))
+            .step_by(8)
+            .find_map(|at| {
+                let w =
+                    |i: usize| usize::from_le_bytes(bytes[at + i..at + i + 8].try_into().unwrap());
+                let words = [w(0), w(8), w(16), w(24)];
+                Self::other_kind(&words, reference).map(|_| (at, words[0]))
+            })
+    }
+
     /// Whether the client's entity map holds the entity `id` now (`Some(false)` while it is leased
     /// by an update in progress, which is when reading or updating it again aborts the client);
     /// `None` when the map's `get` is not known.

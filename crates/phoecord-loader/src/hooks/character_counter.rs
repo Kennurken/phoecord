@@ -165,7 +165,12 @@ pub unsafe fn spawn_fetch<M: Memory + Send + Sync + 'static>(
     memory: M,
     log: LogFn,
 ) {
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    let gave = std::sync::atomic::AtomicBool::new(false);
     crate::hooks::frames::add_task(move |app, window| {
+        if !ran.swap(true, Ordering::AcqRel) {
+            log("character counter: the draft fetch runs between frames");
+        }
         let now = now_ms();
         let last = fetcher.fetched.load(Ordering::Acquire);
         if last != 0 && !has_come(now, last.wrapping_add(FETCH_EVERY)) {
@@ -176,6 +181,9 @@ pub unsafe fn spawn_fetch<M: Memory + Send + Sync + 'static>(
             return;
         };
         let Some(reader) = guard.as_mut() else {
+            if !gave.swap(true, Ordering::AcqRel) {
+                log("character counter: the draft fetch has no reader (no image)");
+            }
             return;
         };
         // SAFETY: the watch chain runs after a frame on the client's UI thread with its own app
