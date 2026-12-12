@@ -380,22 +380,26 @@ pub fn is_phoecord_id(id: &str) -> bool {
 pub const SUBMENU_ID: &str = "phoecord-menu";
 /// Its label (the project's name, the same in every language).
 pub const SUBMENU_LABEL: &str = "PhoeCord";
-/// The byte of a 2.0.x server menu record ([`RecordShape::SERVER_2_0`]) that makes it open a
-/// submenu: the builder sets it to 1 on "Mute Server", "Notification Settings" and "Server
-/// Settings" (2.0.101321), and the submenu's items come from the menu's submenu builder
-/// (`server_menu_submenu`) by the record's element id. `phoecord-sigs` checks it.
-pub const SERVER_SUBMENU_FLAG: usize = 0x47b;
+/// The byte of a 2.0.x server menu record ([`RecordShape::SERVER_2_0`]) that makes it a submenu:
+/// the submenu record constructor sets it to 1 ("Mute Server", "Notification Settings" and
+/// "Server Settings" on 2.0.101321), and the menu's record-to-item pass then builds a submenu item
+/// whose items come from the menu's submenu builder (`server_menu_submenu`) by the record's
+/// element id. Live on 2.0.101321 a record with only [`SERVER_SUBMENU_CLICK`] set drew a plain row.
+pub const SERVER_SUBMENU_FLAG: usize = 0x477;
+/// The byte of a 2.0.x server menu submenu record that also makes the row itself clickable (set on
+/// "Mute Server" and "Server Settings"): PhoeCord's submenu row has nothing to run, so it is 0.
+pub const SERVER_SUBMENU_CLICK: usize = 0x47b;
 
-/// Sets whether a 2.0.x server menu `record` opens a submenu ([`SERVER_SUBMENU_FLAG`]). `false`
-/// when the record is too short.
+/// Sets whether a 2.0.x server menu `record` opens a submenu ([`SERVER_SUBMENU_FLAG`]); either way
+/// the row itself runs nothing on a click ([`SERVER_SUBMENU_CLICK`]). `false` when the record is
+/// too short.
 pub fn set_submenu(record: &mut [u8], opens: bool) -> bool {
-    match record.get_mut(SERVER_SUBMENU_FLAG) {
-        Some(flag) => {
-            *flag = u8::from(opens);
-            true
-        }
-        None => false,
+    if record.len() <= SERVER_SUBMENU_FLAG.max(SERVER_SUBMENU_CLICK) {
+        return false;
     }
+    record[SERVER_SUBMENU_FLAG] = u8::from(opens);
+    record[SERVER_SUBMENU_CLICK] = 0;
+    true
 }
 
 /// Whether the id a submenu builder was handed (`id_len` bytes) is PhoeCord's submenu.
@@ -561,7 +565,8 @@ mod tests {
         let id = inline_id(SUBMENU_ID).unwrap();
         let mut parent = shape.build(&template, (0, 0), 0x3000, SUBMENU_LABEL.len(), &id);
         assert!(set_submenu(&mut parent, true));
-        assert_eq!(parent[0x47b], 1);
+        assert_eq!(parent[0x477], 1);
+        assert_eq!(parent[0x47b], 0);
         assert_eq!(shape.id_of(&parent), Some(SUBMENU_ID));
         // Its id counts as PhoeCord's, so a copy pass of the menu does not append it again.
         assert!(is_phoecord_id(SUBMENU_ID));
@@ -570,6 +575,7 @@ mod tests {
         assert!(!is_submenu_id(b"phoecord-menu2"));
         // An item copied from a native record that opens a submenu does not open one.
         let mut flagged = template.clone();
+        flagged[0x477] = 1;
         flagged[0x47b] = 1;
         let mut item = shape.build(
             &flagged,
@@ -579,6 +585,7 @@ mod tests {
             &inline_id("phoecord-0").unwrap(),
         );
         assert!(set_submenu(&mut item, false));
+        assert_eq!(item[0x477], 0);
         assert_eq!(item[0x47b], 0);
         assert!(!set_submenu(&mut [0u8; 0x47b], true));
         // Not a dispatcher entry: a click on the submenu itself sends nothing.
