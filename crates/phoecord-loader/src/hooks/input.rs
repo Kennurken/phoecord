@@ -517,6 +517,33 @@ impl ComposerField {
         self.words
     }
 
+    /// The state of the `RichTextState` entity the path leads to, once [`ComposerField::read`]
+    /// has found it: the pointer the client's entity map holds for it. `None` for a path to a
+    /// `FieldState`, or when the entity is gone.
+    ///
+    /// # Safety
+    /// As [`ComposerField::read`].
+    pub unsafe fn rich_state(&self, mem: &dyn Memory, view: usize, app: usize) -> Option<usize> {
+        let (path, Some(Some(get)), true) = (self.path.as_ref()?, self.get, self.rich_path) else {
+            return None;
+        };
+        let mut base = view;
+        for (n, at) in path.iter().enumerate() {
+            let words = Self::quad(mem, base, *at)?;
+            // SAFETY: the caller's contract; the words are an entity found by its type.
+            let state =
+                unsafe { get(app + APP_ENTITIES, words[0] as u32, (words[0] >> 32) as u32) };
+            if state == 0 {
+                return None;
+            }
+            if n + 1 == path.len() {
+                return Some(state);
+            }
+            base = state;
+        }
+        None
+    }
+
     /// What the rope block held on the last read of an empty `state+0x38` string.
     pub fn rope(&self) -> &str {
         &self.diag

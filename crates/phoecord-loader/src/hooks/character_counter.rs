@@ -17,7 +17,7 @@
 //! rest (the first render of a composer says which).
 
 use crate::hooks::abi::Memory;
-use crate::hooks::composer_probe::ComposerProbe;
+use crate::hooks::composer_probe::{ComposerDump, ComposerProbe};
 use crate::hooks::element::{Block, Builders, Child, ElementError, Placement, holds_element};
 use crate::hooks::frames::{Frames, has_come, now_ms};
 use crate::hooks::guard::LogFn;
@@ -96,6 +96,8 @@ pub struct CharacterCounterHook<M> {
     field: Mutex<ComposerField>,
     /// `PHOECORD_DEBUG_COMPOSER`'s probe, when asked for.
     probe: Mutex<Option<ComposerProbe>>,
+    /// `PHOECORD_DEBUG_COMPOSER`'s dump of the rich text state, when asked for.
+    dump: Mutex<Option<ComposerDump>>,
     settings: Settings,
     log: LogFn,
     off: AtomicBool,
@@ -128,6 +130,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             inputs,
             field: Mutex::default(),
             probe: Mutex::new(ComposerProbe::from_env()),
+            dump: Mutex::new(ComposerDump::from_env()),
             settings,
             log,
             off: AtomicBool::new(false),
@@ -177,6 +180,21 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
     fn after(&self, call: &RenderCall) {
+        if let Ok(mut dump) = self.dump.lock()
+            && let Some(dump) = dump.as_mut()
+            && let Some(app) = self.memory.word(call.cx)
+        {
+            self.ask_for_next_frame(call, crate::hooks::composer_probe::EVERY);
+            // SAFETY: as for the probe below.
+            unsafe {
+                dump.run(
+                    &self.inputs,
+                    &self.memory,
+                    (call.state, app, call.window),
+                    &self.log,
+                );
+            }
+        }
         if let Ok(mut probe) = self.probe.lock()
             && let Some(probe) = probe.as_mut()
             && let Some(app) = self.memory.word(call.cx)

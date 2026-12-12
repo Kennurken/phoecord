@@ -221,3 +221,4 @@ The CA key or a token may have leaked, or the proxy accepted a non-local connect
 - A test that catches it, a new row in this runbook, or both.
 
 - Where does the composer keep its draft? Set `PHOECORD_DEBUG_COMPOSER=zzqq1234` before `phoecord launch --channel phoenix`, type that marker in the chat input, and read the `composer probe:` lines in `loader.log` (`HIT` lines give the path: view offsets, entity type words, pointer offsets). Debug only; remove the variable afterwards.
+- Dump of the composer's rich text state: with `PHOECORD_DEBUG_COMPOSER` set to anything, `loader.log` gets `composer dump:` lines every 5 s (12 times): hex (32 bytes a line) of the state, of what each pointer in it points at, and of the block at `+0xb8` with what its pointers point at. Type text in the composer first. Debug only.

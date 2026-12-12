@@ -211,6 +211,124 @@ impl ComposerProbe {
     }
 }
 
+/// The dump of the composer's `RichTextState` (`PHOECORD_DEBUG_COMPOSER` set to anything): every
+/// [`DUMP_EVERY`], hex of the state, of what each pointer-like word in it points at, and of the
+/// block at `+0xb8` with what its pointers point at, 32 bytes a line, as `composer dump:` lines.
+pub struct ComposerDump {
+    field: ComposerField,
+    last: Option<Instant>,
+    runs: u32,
+}
+
+/// How often the dump is made, and how many times.
+const DUMP_EVERY: Duration = Duration::from_secs(5);
+const DUMPS: u32 = 12;
+/// The state's bytes dumped, the bytes behind each pointer, the block's bytes.
+const DUMP_STATE: usize = 0x200;
+const DUMP_BEHIND: usize = 0x40;
+/// Where the state holds the block the draft was seen behind.
+const DUMP_BLOCK_AT: usize = 0xb8;
+
+impl ComposerDump {
+    /// The dump the environment asks for: the variable set to anything non-empty.
+    pub fn from_env() -> Option<Self> {
+        std::env::var(VAR).ok().filter(|v| !v.is_empty())?;
+        Some(ComposerDump {
+            field: ComposerField::default(),
+            last: None,
+            runs: 0,
+        })
+    }
+
+    /// Hex lines of `len` bytes at `addr`, 32 a line; `??` where unreadable.
+    fn hex(mem: &dyn Memory, addr: usize, len: usize) -> Vec<String> {
+        (0..len)
+            .step_by(32)
+            .map(|at| {
+                let mut line = [0u8; 32];
+                let n = 32.min(len - at);
+                let text = if mem.read(addr + at, &mut line[..n]) {
+                    line[..n]
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                } else {
+                    "??".repeat(n)
+                };
+                format!("{:#x}+{at:#05x}: {text}", addr)
+            })
+            .collect()
+    }
+
+    /// The pointer-like words of the first `len` bytes at `addr`, each once.
+    fn pointers(
+        mem: &dyn Memory,
+        addr: usize,
+        len: usize,
+        seen: &mut HashSet<usize>,
+    ) -> Vec<usize> {
+        (0..len)
+            .step_by(8)
+            .filter_map(|at| mem.word(addr + at).map(|w| (at, w)))
+            .filter(|(_, w)| *w > 0x1_0000 && *w < 0x8000_0000_0000 && seen.insert(*w))
+            .map(|(_, w)| w)
+            .collect()
+    }
+
+    /// One dump, when [`DUMP_EVERY`] has passed.
+    ///
+    /// # Safety
+    /// As [`ComposerProbe::run`].
+    pub unsafe fn run(
+        &mut self,
+        inputs: &Inputs,
+        mem: &dyn Memory,
+        (view, app, window): (usize, usize, usize),
+        log: &LogFn,
+    ) {
+        if self.runs >= DUMPS || self.last.is_some_and(|t| t.elapsed() < DUMP_EVERY) {
+            return;
+        }
+        self.last = Some(Instant::now());
+        // SAFETY: the caller's contract.
+        let read = unsafe { self.field.read(inputs, mem, view, app, window) };
+        // SAFETY: as above.
+        let Some(state) = (unsafe { self.field.rich_state(mem, view, app) }) else {
+            log(&format!(
+                "composer dump: no rich text state yet ({read:?}; path {:?})",
+                self.field.describe()
+            ));
+            return;
+        };
+        self.runs += 1;
+        let mut out = vec![format!(
+            "composer dump {}: rich text state at {state:#x}, path {:?}, read {read:?}",
+            self.runs,
+            self.field.describe()
+        )];
+        let mut seen = HashSet::new();
+        out.push("-- state".to_owned());
+        out.extend(Self::hex(mem, state, DUMP_STATE));
+        for target in Self::pointers(mem, state, DUMP_STATE, &mut seen) {
+            out.push(format!("-- behind a pointer in the state: {target:#x}"));
+            out.extend(Self::hex(mem, target, DUMP_BEHIND));
+        }
+        if let Some(block) = mem.word(state + DUMP_BLOCK_AT).filter(|b| *b > 0x1_0000) {
+            out.push(format!("-- block at state+{DUMP_BLOCK_AT:#x}: {block:#x}"));
+            out.extend(Self::hex(mem, block, DUMP_STATE));
+            for target in Self::pointers(mem, block, DUMP_STATE, &mut seen) {
+                out.push(format!("-- behind a pointer in the block: {target:#x}"));
+                out.extend(Self::hex(mem, target, DUMP_BEHIND));
+            }
+        } else {
+            out.push(format!("-- no block at state+{DUMP_BLOCK_AT:#x}"));
+        }
+        for line in out {
+            log(&format!("composer dump: {line}"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +348,29 @@ mod tests {
         let wide: Vec<u8> = "xzzqq".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(probe.hits(&wide), [(2, "utf16")]);
         assert!(probe.hits(&[0u8; 32]).is_empty());
+    }
+
+    #[test]
+    fn hex_lines_are_32_bytes_and_pointers_are_found_once() {
+        struct All;
+        impl Memory for All {
+            fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+                // SAFETY: the test reads its own array.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(addr as *const u8, buf.as_mut_ptr(), buf.len())
+                };
+                true
+            }
+        }
+        let words = [0x1122u64, 0x7000_0000_1000, 0x7000_0000_1000, 0];
+        let at = words.as_ptr() as usize;
+        let lines = ComposerDump::hex(&All, at, 32);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("2211000000000000"));
+        let mut seen = HashSet::new();
+        assert_eq!(
+            ComposerDump::pointers(&All, at, 32, &mut seen),
+            [0x7000_0000_1000]
+        );
     }
 }
