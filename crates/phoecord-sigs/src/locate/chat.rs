@@ -1,11 +1,13 @@
 //! The chat pane's message commands (reply, edit), which the message menu's
 //! items and the row's hover buttons run.
 
+use std::collections::HashMap;
+
 use crate::arm64::Insn;
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Native, Op, Step, flow::Val},
+    index::{Func, Index, Isa, Native, Op, Reg, Step, flow::Val},
     one,
 };
 
@@ -263,24 +265,83 @@ fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
 
 /// Whether `func` calls `shim` with `command` in the second argument. A
 /// short arm64 shim is inlined into the flattened steps, which then reach
-/// its first instruction in place of the call.
+/// its first instruction in place of the call. The function's last action
+/// can also be a tail jump straight into `shim` instead of a `call`.
+///
+/// 101441 merges every menu action's callback into one shared function: a
+/// jump table sets a per-action register to its own literal and jumps into
+/// one shared tail that moves it into the argument register and tail-calls
+/// `shim`. A single forward walk would meet all of the table's arms at that
+/// tail and conclude the register could be anything, so this instead walks
+/// backward from each call to `shim` over plain register copies
+/// (`Op::Move`), and where a point has several such arms jumping in, checks
+/// each on its own rather than merging them.
 fn passes(ix: &Index<'_>, func: &Func<'_>, shim: usize, command: u64) -> bool {
     let Some(arg) = ix.isa.arg(1) else {
         return false;
     };
     let steps = func.flat_steps();
-    steps.iter().enumerate().any(|(at, step)| {
-        (step.op == Op::Call(shim) || step.at == shim)
-            && steps[..at]
-                .iter()
-                .rev()
-                .take(6)
-                .find_map(|step| match step.op {
-                    Op::Imm { reg, value } if reg == arg => Some(value == command),
-                    _ if step.writes & (1 << arg) != 0 => Some(false),
-                    _ => None,
-                })
-                == Some(true)
+    let index_of = |addr: usize| steps.binary_search_by_key(&addr, |step| step.at).ok();
+    // Every jump or branch's target index, with the indices of the steps
+    // that reach it that way (a switch's arms share one target, a loop's
+    // back edge is harmless here since the search below cannot revisit a
+    // register at a step it has already queued).
+    let mut joins = HashMap::<usize, Vec<usize>>::new();
+    for (at, step) in steps.iter().enumerate() {
+        if let Op::Jump(target) | Op::Branch(target) = step.op
+            && let Some(into) = index_of(target)
+        {
+            joins.entry(into).or_default().push(at);
+        }
+    }
+    let reaches_shim = |step: &Step| {
+        matches!(step.op, Op::Call(target) | Op::Jump(target) if target == shim) || step.at == shim
+    };
+    let call_sites = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| reaches_shim(step))
+        .map(|(at, _)| at);
+    call_sites.into_iter().any(|call_at| {
+        let mut seen = std::collections::HashSet::<(Reg, usize)>::new();
+        let mut work = vec![(arg, call_at)];
+        while let Some((reg, before)) = work.pop() {
+            if !seen.insert((reg, before)) {
+                continue;
+            }
+            let mut at = before;
+            loop {
+                if let Some(preds) = joins.get(&at) {
+                    work.extend(preds.iter().map(|&pred| (reg, pred + 1)));
+                    // A join's own step still falls through from `at - 1`
+                    // when that step does not itself end execution; this
+                    // loop keeps scanning it below. Otherwise there is no
+                    // further physical predecessor to this arm.
+                    if at == 0 || matches!(steps[at - 1].op, Op::Jump(_) | Op::Ret) {
+                        break;
+                    }
+                }
+                let Some(prior) = at.checked_sub(1) else {
+                    break;
+                };
+                at = prior;
+                match steps[at].op {
+                    Op::Imm { reg: set, value } if set == reg => {
+                        if value == command {
+                            return true;
+                        }
+                        break;
+                    }
+                    Op::Move { dst, src } if dst == reg => {
+                        work.push((src, at));
+                        break;
+                    }
+                    _ if steps[at].writes & (1 << reg) != 0 => break,
+                    _ => {}
+                }
+            }
+        }
+        false
     })
 }
 
