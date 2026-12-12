@@ -1439,3 +1439,18 @@ cli-phoenix-update-early-access = Discord Phoenix: PhoeCord обновляет �
 cli-phoenix-install-adopted = Discord Phoenix, установленный PhoeCord ({ $path }), теперь в списке «установлен в другом месте»: работает как раньше
 cli-stable-is-phoenix = Discord в { $path } переключён на Phoenix в своих настройках: запускается Discord Phoenix { $version }, а не старый Discord
 cli-early-access-setup = Discord Phoenix (ранний доступ) подключён: открывайте его ярлыком «Discord Phoenix (PhoeCord)»
+
+# CLI: открывать Discord с PhoeCord при входе (Windows)
+cmd-autostart = Записи автозапуска, которыми управляет PhoeCord
+cmd-autostart-discord = Открывать Discord через PhoeCord при входе вместо собственной записи Discord (Windows): `on` или `off`
+cli-arg-autostart-discord-state = on: добавить запись PhoeCord и убрать запись самого Discord (`off` и `uninstall` возвращают её); off: вернуть записи Discord
+cli-arg-autostart-discord-channel = Какой Discord открывать при входе: stable, ptb, canary или phoenix (по умолчанию: единственный установленный)
+cli-arg-setup-no-discord-autostart = Не открывать Discord через PhoeCord при входе (Windows; по умолчанию открывается)
+cli-discord-autostart-enabled = Discord будет открываться через PhoeCord при входе. Выключить: `phoecord autostart discord off`.
+cli-discord-autostart-enabled-removed = Discord будет открываться через PhoeCord при входе. Собственные записи автозапуска Discord убраны: { $removed }. `phoecord autostart discord off` (и `uninstall`) вернут их.
+cli-discord-autostart-off = Собственные записи автозапуска Discord вернулись; PhoeCord больше не открывает Discord при входе.
+cli-discord-autostart-opted-out = «Открывать Discord с PhoeCord при входе» выключено; включить: `phoecord autostart discord on`.
+cli-discord-autostart-unsupported = Открывать Discord с PhoeCord при входе пока можно только в Windows.
+cli-step-discord-run-key = значение Run в реестре { $name } (Discord через PhoeCord)
+cli-step-discord-run-key-removed = собственное значение Run у Discord { $name } (возвращено)
+cli-step-discord-open-on-startup = настройка Discord «открывать при входе» в { $path } (возвращена)

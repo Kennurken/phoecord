@@ -1443,3 +1443,18 @@ cli-phoenix-update-early-access = Discord Phoenix: only PhoeCord's own install i
 cli-phoenix-install-adopted = Discord Phoenix installed by PhoeCord ({ $path }) is now listed as installed somewhere else: it keeps working as before
 cli-stable-is-phoenix = Discord in { $path } is switched to Phoenix in its settings: starting Discord Phoenix { $version } instead of the old Discord
 cli-early-access-setup = Discord Phoenix (early access) is set up: open it with the "Discord Phoenix (PhoeCord)" shortcut
+
+# CLI: open Discord with PhoeCord at sign-in (Windows)
+cmd-autostart = Start-up entries PhoeCord manages
+cmd-autostart-discord = Open Discord through PhoeCord at sign-in instead of Discord's own start-up entry (Windows): `on` or `off`
+cli-arg-autostart-discord-state = on: add PhoeCord's start-up entry and take Discord's own away (they are put back by `off` and by `uninstall`); off: put them back
+cli-arg-autostart-discord-channel = Which Discord to open at sign-in: stable, ptb, canary or phoenix (default: the only one installed)
+cli-arg-setup-no-discord-autostart = Do not open Discord through PhoeCord at sign-in (Windows; the default is to)
+cli-discord-autostart-enabled = Discord will open through PhoeCord at sign-in. Turn it off with `phoecord autostart discord off`.
+cli-discord-autostart-enabled-removed = Discord will open through PhoeCord at sign-in. Discord's own start-up entries taken away: { $removed }. `phoecord autostart discord off` (and `uninstall`) put them back.
+cli-discord-autostart-off = Discord's own start-up entries are back; PhoeCord no longer opens Discord at sign-in.
+cli-discord-autostart-opted-out = "Open Discord with PhoeCord at sign-in" is off; turn it on with `phoecord autostart discord on`.
+cli-discord-autostart-unsupported = Opening Discord with PhoeCord at sign-in works on Windows only for now.
+cli-step-discord-run-key = Run key value { $name } (Discord through PhoeCord)
+cli-step-discord-run-key-removed = Discord's own Run key value { $name } (put back)
+cli-step-discord-open-on-startup = Discord's "open at sign-in" setting in { $path } (set back)

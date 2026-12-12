@@ -91,6 +91,8 @@ pub fn localize(mut cmd: Command, l: &Localizer) -> Command {
                         a.help(l.t("cli-arg-release"))
                     } else if id == "build" {
                         a.help(l.t("cli-arg-build"))
+                    } else if id == "no_discord_autostart" {
+                        a.help(l.t("cli-arg-setup-no-discord-autostart"))
                     } else if id == "loader" {
                         a.help(l.t("cli-arg-setup-loader"))
                     } else {

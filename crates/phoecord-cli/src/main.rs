@@ -103,6 +103,24 @@ impl From<ReleaseArg> for PhoenixRelease {
     }
 }
 
+/// `on` or `off`.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum AutostartCmd {
+    /// Open Discord through PhoeCord at sign-in instead of Discord's own start-up entry (Windows).
+    Discord {
+        #[arg(value_enum)]
+        state: OnOff,
+        #[arg(long, value_enum, hide_possible_values = true)]
+        channel: Option<ChannelArg>,
+    },
+}
+
 #[derive(Subcommand)]
 enum PhoenixCmd {
     /// Installs Discord Phoenix on a PC that does not have it, with shortcuts through PhoeCord.
@@ -197,6 +215,14 @@ enum Cmd {
         channel: Option<ChannelArg>,
         #[arg(long)]
         loader: bool,
+        /// Do not open Discord through PhoeCord at sign-in (Windows).
+        #[arg(long)]
+        no_discord_autostart: bool,
+    },
+    /// Start-up entries PhoeCord manages.
+    Autostart {
+        #[command(subcommand)]
+        cmd: AutostartCmd,
     },
     /// Discord Phoenix on this PC.
     Phoenix {
@@ -441,6 +467,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             accept_terms,
             channel,
             loader,
+            no_discord_autostart,
         } => setup(
             &paths,
             l10n,
@@ -448,7 +475,11 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             accept_terms,
             channel.map(Into::into),
             loader,
+            no_discord_autostart,
         ),
+        Cmd::Autostart {
+            cmd: AutostartCmd::Discord { state, channel },
+        } => autostart_discord(&paths, l10n, state == OnOff::On, channel.map(Into::into)),
         Cmd::Phoenix {
             cmd:
                 PhoenixCmd::Install {
@@ -592,6 +623,25 @@ fn reconcile_loader(l10n: &Localizer) {
     }
 }
 
+/// With "open Discord with PhoeCord at sign-in" on, take Discord's own Run value away again when
+/// Discord wrote it back (it does when its own "Open Discord" setting is on). Never fails the caller.
+fn reconcile_discord_autostart() {
+    let Ok(env) = phoecord_installer::system::Env::system() else {
+        return;
+    };
+    match phoecord_installer::discord_autostart::enforce(
+        &env,
+        &phoecord_installer::system::RealSystem,
+    ) {
+        Ok(removed) if !removed.is_empty() => tracing::info!(
+            "Discord's own start-up entries taken away again: {}",
+            removed.join(", ")
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Discord start-up entries: {e:#}"),
+    }
+}
+
 /// What happened to the loader of Discord `channel`, in words.
 fn loader_line(
     l10n: &Localizer,
@@ -666,6 +716,7 @@ async fn run(
     // `run` is what autostart starts and `launch` starts the client: both keep the loader in place,
     // before Discord can load the DLL.
     reconcile_loader(l10n);
+    reconcile_discord_autostart();
     let cfg = Config::load_or_init(&paths.config)?;
     // Early-access Phoenix (ordinary Discord's own): PhoeCord's own Phoenix install into `clients`
     // once, and the "Discord Phoenix (PhoeCord)" shortcut for it.
@@ -1462,6 +1513,7 @@ fn setup(
     accept_terms: bool,
     want: Option<phoecord_installer::Channel>,
     loader: bool,
+    no_discord_autostart: bool,
 ) -> Result<()> {
     // Same rules as `launch`: `--channel` must be installed (checked before anything changes); with
     // no flag the only installed client gets the shortcut, and with none or several setup goes on
@@ -1493,11 +1545,26 @@ fn setup(
     println!("{}", config_line(l10n, paths));
     // CA, trust and autostart, each step recorded in `install.log` so `uninstall` can undo it.
     let env = phoecord_installer::system::Env::system()?;
-    let report = phoecord_installer::install::install_with(
+    if no_discord_autostart {
+        // The user's choice sticks: a later setup or repair leaves it off.
+        phoecord_installer::discord_autostart::disable(
+            &env,
+            &phoecord_installer::system::RealSystem,
+            &phoecord_installer::log::InstallLog::in_dir(&env.data_dir),
+        )?;
+    }
+    let target = chosen
+        .as_ref()
+        .map(|c| phoecord_installer::shortcut::Target::of(&clients, c));
+    let report = phoecord_installer::install::install_target_with_progress(
         &env,
         &phoecord_installer::system::RealSystem,
-        channel,
+        target.as_ref(),
+        &mut |_, _| {},
     )?;
+    if let Some(line) = discord_autostart_line(l10n, report.discord_autostart.as_ref()) {
+        println!("{line}");
+    }
     println!(
         "{}",
         tf(
@@ -1556,6 +1623,62 @@ fn setup(
     Ok(())
 }
 
+/// What "open Discord with PhoeCord at sign-in" did, in words (`None`: nothing to say).
+fn discord_autostart_line(
+    l10n: &Localizer,
+    o: Option<&phoecord_installer::discord_autostart::Outcome>,
+) -> Option<String> {
+    use phoecord_installer::discord_autostart::Outcome;
+    Some(match o? {
+        Outcome::Unsupported(_) => l10n.t("cli-discord-autostart-unsupported"),
+        Outcome::OptedOut => l10n.t("cli-discord-autostart-opted-out"),
+        Outcome::Enabled { removed } if removed.is_empty() => {
+            l10n.t("cli-discord-autostart-enabled")
+        }
+        Outcome::Enabled { removed } => tf(
+            l10n,
+            "cli-discord-autostart-enabled-removed",
+            &[("removed", &removed.join(", "))],
+        ),
+    })
+}
+
+/// `phoecord autostart discord on|off`.
+fn autostart_discord(
+    paths: &Paths,
+    l10n: &Localizer,
+    on: bool,
+    want: Option<phoecord_installer::Channel>,
+) -> Result<()> {
+    use phoecord_installer::discord_autostart as da;
+    let env = phoecord_installer::system::Env::system()?;
+    let sys = phoecord_installer::system::RealSystem;
+    if env.os != phoecord_installer::system::Os::Windows {
+        println!("{}", l10n.t("cli-discord-autostart-unsupported"));
+        return Ok(());
+    }
+    std::fs::create_dir_all(&env.data_dir)?;
+    let log = phoecord_installer::log::InstallLog::in_dir(&env.data_dir);
+    if !on {
+        da::disable(&env, &sys, &log)?;
+        println!("{}", l10n.t("cli-discord-autostart-off"));
+        return Ok(());
+    }
+    let extra = Config::load(&paths.config)
+        .map(|c| c.clients)
+        .unwrap_or_default();
+    let clients = phoecord_installer::discover::discover_with(&extra);
+    let chosen = phoecord_installer::launch::choose(&clients, want)
+        .map_err(|e| anyhow::anyhow!(describe_error(&e, l10n)))?;
+    let target = phoecord_installer::shortcut::Target::of(&clients, &chosen);
+    da::set_opted_out(&env, false)?;
+    let outcome = da::enable(&env, &sys, &log, &target)?;
+    if let Some(line) = discord_autostart_line(l10n, Some(&outcome)) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 /// What an install step was, in words.
 fn describe_step(l10n: &Localizer, step: &Step) -> String {
     match step {
@@ -1583,6 +1706,15 @@ fn describe_step(l10n: &Localizer, step: &Step) -> String {
         Step::LoaderCopy { path, .. } => tf(
             l10n,
             "cli-step-loader-copy",
+            &[("path", &path.display().to_string())],
+        ),
+        Step::DiscordRunKey { name, .. } => tf(l10n, "cli-step-discord-run-key", &[("name", name)]),
+        Step::DiscordRunKeyRemoved { name, .. } => {
+            tf(l10n, "cli-step-discord-run-key-removed", &[("name", name)])
+        }
+        Step::DiscordOpenOnStartup { path } => tf(
+            l10n,
+            "cli-step-discord-open-on-startup",
             &[("path", &path.display().to_string())],
         ),
     }
