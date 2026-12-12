@@ -426,6 +426,13 @@ const FIELD_RICH: usize = 0xb0;
 /// copies the string from (`mov rbx,[state+0x38]; mov rdi,[state+0x40]`, then a copy of `rdi` bytes).
 const RICH_TEXT: usize = 0x38;
 const RICH_LEN: usize = 0x40;
+/// In a `RichTextState`: a pointer to the block that holds the live draft while the composer is
+/// typed in (live probe, 2026-12-12: the marker's bytes were at `state+0xb8 -> +0x198 -> +0x0`),
+/// where `+0x190`, `+0x198` and `+0x1a0` read as a `String`'s capacity, pointer and length. The
+/// `state+0x38` string of a field stays empty for the composer. Not read from the client's code:
+/// the triple is trusted only when it reads as a string (see [`ComposerField::rope_text`]).
+const RICH_ROPE: usize = 0xb8;
+const ROPE_CAP: usize = 0x190;
 
 /// The client's `EntityMap::get(map, id_low, id_high)`: the state behind an entity id, or 0 when
 /// there is none. It does not look at the type, which is why it can walk entities of any type.
@@ -483,6 +490,8 @@ pub struct ComposerField {
     misses: u32,
     /// The pointer and length last read from a rich text state, for the log.
     words: Option<(usize, usize)>,
+    /// What the rope block held when it was not read as text, for the log.
+    diag: String,
 }
 
 /// One entity group seen on the way: where, and what it is.
@@ -506,6 +515,11 @@ impl ComposerField {
     /// What the last read of a rich text state saw: its text pointer and length.
     pub fn words(&self) -> Option<(usize, usize)> {
         self.words
+    }
+
+    /// What the rope block held on the last read of an empty `state+0x38` string.
+    pub fn rope(&self) -> &str {
+        &self.diag
     }
 
     /// The path found, `+0x18` or `+0x18 -> +0x40`; `None` before it is.
@@ -744,6 +758,27 @@ impl ComposerField {
         Some(Entity(words))
     }
 
+    /// The draft held behind `state + RICH_ROPE`: a block whose [`ROPE_CAP`] words read as a
+    /// `String` (capacity, pointer, length). `None`, with the words in `diag`, unless they do:
+    /// the length at most the capacity and [`TEXT_LIMIT`], and that many readable bytes of UTF-8.
+    fn rope_text(mem: &dyn Memory, state: usize, diag: &mut String) -> Option<String> {
+        let block = mem.word(state + RICH_ROPE)?;
+        if block <= 0xffff {
+            return None;
+        }
+        let word = |at: usize| mem.word(block + at);
+        let (cap, ptr, len) = (word(ROPE_CAP)?, word(ROPE_CAP + 8)?, word(ROPE_CAP + 16)?);
+        *diag = format!("rope block {block:#x}: cap {cap:#x}, pointer {ptr:#x}, length {len:#x}");
+        if len > cap || len > TEXT_LIMIT {
+            return None;
+        }
+        let mut text = vec![0; len];
+        if len > 0 && !mem.read(ptr, &mut text) {
+            return None;
+        }
+        String::from_utf8(text).ok()
+    }
+
     /// The text of the `RichTextState` entity `id`: `state + RICH_TEXT` points at its bytes, and
     /// `state + RICH_LEN` is their count, as the client's own `text_get` reads them. `None` when
     /// the entity is gone or the bytes are not readable text.
@@ -757,6 +792,7 @@ impl ComposerField {
         app: usize,
         id: usize,
         words: &mut Option<(usize, usize)>,
+        diag: &mut String,
     ) -> Option<String> {
         // SAFETY: the caller's contract.
         let state = unsafe { get(app + APP_ENTITIES, id as u32, (id >> 32) as u32) };
@@ -765,6 +801,9 @@ impl ComposerField {
         }
         let (bytes, len) = (mem.word(state + RICH_TEXT)?, mem.word(state + RICH_LEN)?);
         *words = Some((bytes, len));
+        if len == 0 {
+            return Self::rope_text(mem, state, diag);
+        }
         if len > TEXT_LIMIT {
             return None;
         }
@@ -849,7 +888,7 @@ impl ComposerField {
                     // SAFETY: the caller's contract; the entity agrees with the type a field of
                     // this client holds its text in.
                     return Ok(unsafe {
-                        Self::rich_text(mem, get, app, words[0], &mut self.words)
+                        Self::rich_text(mem, get, app, words[0], &mut self.words, &mut self.diag)
                     });
                 }
                 if !Self::agrees(&words, &reference) {
@@ -1356,6 +1395,30 @@ mod composer_walk_tests {
             found.describe().as_deref(),
             Some("+0x10 -> +0x20, rich text state")
         );
+    }
+
+    #[test]
+    fn an_empty_state_string_falls_back_to_the_string_in_the_rope_block() {
+        let text = "typed".to_owned();
+        let mut block = vec![0usize; 0x100];
+        block[ROPE_CAP / 8..ROPE_CAP / 8 + 3].copy_from_slice(&[8, text.as_ptr() as usize, 5]);
+        let mut state = vec![0usize; 0x200];
+        state[RICH_ROPE / 8] = block.as_ptr() as usize;
+        let (s, b, t) = (
+            state.as_ptr() as usize,
+            block.as_ptr() as usize,
+            text.as_ptr() as usize,
+        );
+        let mem = Ranges(vec![s..s + 0x1000, b..b + 0x800, t..t + 5]);
+        let mut diag = String::new();
+        assert_eq!(
+            ComposerField::rope_text(&mem, s, &mut diag).as_deref(),
+            Some("typed")
+        );
+        // A length over the capacity is no string.
+        block[ROPE_CAP / 8 + 2] = 9;
+        assert_eq!(ComposerField::rope_text(&mem, s, &mut diag), None);
+        assert!(diag.contains("length 0x9"), "{diag}");
     }
 
     #[test]

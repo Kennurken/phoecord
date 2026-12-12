@@ -6,6 +6,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- CharacterCounter (P.29): the composer's draft is not in the rich text state's own string (live: pointer 1, length 0); when that is empty the count is read from the block at `state+0xb8` if its words at `+0x190` read as a string (capacity, pointer, length). The log line names those words when they do not.
 - CharacterCounter (P.29): `loader.log` now always says where it stands: `character counter: on, waiting for the composer`, `first composer render`, `nothing to read yet: <path, renders, text pointer and length>` (renders 2, 5, 20, 100), `first read, N bytes`, and why the next frame could not be asked for or why it was not registered.
 - CharacterCounter (P.29) on Stable 2.0.101321: the draft lives in a rich text state two entities down from the composer view (found live, 2026-12-12). The counter now finds that entity by its type (the type a text field holds its text in) and reads the text from the state's bytes and length, as the client's own `text_get` does.
 - CharacterCounter (P.29) on Stable 2.0.101321: the composer view does not hold its text field itself (loader.log said `off (no text field entity in the first 0x1000 bytes ...)`), so the search now also follows the entities the view holds (up to 3 deep) to a text field, keeps the path, and when none is found says which entity types it reached in loader.log.
