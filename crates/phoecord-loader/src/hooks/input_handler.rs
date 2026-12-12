@@ -8,12 +8,11 @@
 //! method pointers into the exe). It is found by walking memory from the window, once, and
 //! revalidated on every read (the vtable at the same place, the entity still in the data).
 //!
-//! Calling `text_for_range(0..usize::MAX)` returns the whole draft. Which vtable slot it is was
-//! read from the shape of the trait (`selected_text_range`, `marked_text_range`, `text_for_range`
-//! are slots 0 to 2 behind the three header words), not yet from this client's code, so the call
-//! is made only when `PHOECORD_INPUT_HANDLER` names the slot (`=2`). `=locate` only finds and logs
-//! the handler and its vtable (`input handler:` lines). Without the variable, and while
-//! `PHOECORD_DEBUG_COMPOSER` is not set, nothing here runs and the reader is off with that reason.
+//! Calling `text_for_range(0..)` returns the whole draft. On Stable 2.0.101321 the handler is
+//! the vtable at image+0x14e3f3e8 and `text_for_range` is its slot 2 ([`PINNED_VTABLE`]): the
+//! default reads the draft that way and is off with its reason on any other build.
+//! `PHOECORD_INPUT_HANDLER=locate` only finds and logs handlers (`input handler:` lines);
+//! `=<slot>` calls that slot of the best-weighing vtable; `=pinned` is the default.
 
 use crate::hooks::abi::Memory;
 use crate::hooks::guard::LogFn;
@@ -50,7 +49,9 @@ fn pointer_like(word: usize) -> bool {
 }
 
 /// `text_for_range(out, this, &range, &mut adjusted, window, app)`.
-type TextForRange = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize);
+/// The client's Rust calling convention passes a `Range<usize>` as two words: the result,
+/// `&mut self`, `start`, `end`, `&mut adjusted_range`, `&mut Window`, `&mut App`.
+type TextForRange = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, usize, usize);
 
 /// What the search found.
 #[derive(Clone, Copy)]
@@ -67,23 +68,43 @@ struct Found {
 pub enum Mode {
     Locate,
     Slot(usize),
+    /// The default: the one handler and slot confirmed on 2.0.101321 ([`PINNED_VTABLE`]).
+    Pinned,
 }
 
+/// The `InputHandler` vtable of the composer's editor on Stable 2.0.101321 (image offset), found
+/// live (handler pair at `PlatformInputHandler+0x90`) and read statically: nine real methods at
+/// image+0x9622e70..0x9623a70, slot 0 `selected_text_range` (5 args), slot 2 `text_for_range`
+/// (7 args, a 24-byte `Option<String>` result), slot 5 `unmark_text`. It is a reader of this build
+/// only: another build has other offsets, and the reader is off with that reason.
+const PINNED_VTABLE: usize = 0x14e3_f3e8;
+/// The image offset of that vtable's `text_for_range`, which the vtable must hold in slot 2.
+const PINNED_METHOD: usize = 0x962_2f30;
+/// `text_for_range`'s slot, counted after the header.
+const TEXT_SLOT: usize = 2;
+/// The end of the range asked for, in UTF-16 units: past any draft.
+const RANGE_END: usize = 1 << 20;
+
 impl Mode {
-    /// The mode `PHOECORD_INPUT_HANDLER` names; `Locate` when only `PHOECORD_DEBUG_COMPOSER` is set.
+    /// The mode `PHOECORD_INPUT_HANDLER` names; `Locate` when only `PHOECORD_DEBUG_COMPOSER` is
+    /// set; else [`Mode::Pinned`].
     pub fn from_env() -> Option<Mode> {
         match std::env::var(VAR).ok().as_deref() {
             Some(value) => Self::from_env_for(Some(value)),
-            None => std::env::var(crate::hooks::composer_probe::VAR)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map(|_| Mode::Locate),
+            None => Some(
+                if std::env::var(crate::hooks::composer_probe::VAR).is_ok_and(|v| !v.is_empty()) {
+                    Mode::Locate
+                } else {
+                    Mode::Pinned
+                },
+            ),
         }
     }
 
     fn from_env_for(value: Option<&str>) -> Option<Mode> {
         match value? {
             "locate" => Some(Mode::Locate),
+            "pinned" => Some(Mode::Pinned),
             n => n.parse().ok().map(Mode::Slot),
         }
     }
@@ -269,13 +290,21 @@ impl HandlerReader {
             self.once(log, format!("not reached: {why}"));
             return Ok(None);
         }
+        if self.mode == Mode::Pinned {
+            let at = self.image.start + PINNED_VTABLE + 8 * (HEADER + TEXT_SLOT);
+            if mem.word(at) != Some(self.image.start + PINNED_METHOD) {
+                return Err(
+                    "the composer's input handler is not known in this client build".to_owned(),
+                );
+            }
+        }
         if self.found.is_some_and(|f| !self.still(mem, &f)) {
             self.found = None;
         }
         if self.found.is_none() {
             if self.tries >= TRIES {
                 return Err(format!(
-                    "no input handler holding a composer entity within {TRIES} tries"
+                    "no input handler for the composer found within {TRIES} tries"
                 ));
             }
             self.tries += 1;
@@ -289,9 +318,16 @@ impl HandlerReader {
                 );
                 self.once(log, line);
             }
+            let pinned = self.image.start + PINNED_VTABLE;
             self.found = all
                 .into_iter()
-                .filter(|(_, w)| *w >= HEAVY)
+                .filter(|(f, w)| {
+                    if self.mode == Mode::Pinned {
+                        f.vtable == pinned
+                    } else {
+                        *w >= HEAVY
+                    }
+                })
                 .max_by_key(|(_, w)| *w)
                 .map(|(f, _)| f);
             let Some(f) = self.found else {
@@ -302,7 +338,14 @@ impl HandlerReader {
             self.once(log, format!("found: {}", self.describe()));
             self.dump(mem, &f, log);
         }
-        let (Some(f), Mode::Slot(slot)) = (self.found, self.mode) else {
+        let (Some(f), slot) = (
+            self.found,
+            match self.mode {
+                Mode::Slot(slot) => slot,
+                Mode::Pinned => TEXT_SLOT,
+                Mode::Locate => return Ok(None),
+            },
+        ) else {
             return Ok(None);
         };
         // SAFETY: the caller's contract; `f` was validated just above by vtable and entity.
@@ -349,7 +392,7 @@ impl HandlerReader {
         }
     }
 
-    /// Calls the slot as `text_for_range(0..usize::MAX)` and reads the string it returns.
+    /// Calls the slot as `text_for_range(0..RANGE_END)` and reads the string it returns.
     ///
     /// # Safety
     /// As [`HandlerReader::read`]; the slot must be `text_for_range` in this client.
@@ -369,18 +412,18 @@ impl HandlerReader {
         ) else {
             return Ok(None);
         };
-        let range = [0usize, usize::MAX];
         let mut adjusted = [0usize; 4];
         let mut out = [0usize; 3];
         // SAFETY: the caller's contract; the arguments are those of `InputHandler::text_for_range`
-        // (the result by pointer, `&mut self`, the range and the adjusted range by reference, then
-        // the window and app).
+        // (the result by pointer, `&mut self`, the range's two words, the adjusted range by
+        // reference, then the window and app).
         unsafe {
             let call: TextForRange = std::mem::transmute(method);
             call(
                 out.as_mut_ptr() as usize,
                 this,
-                range.as_ptr() as usize,
+                0,
+                RANGE_END,
                 adjusted.as_mut_ptr() as usize,
                 window,
                 app,
@@ -445,6 +488,7 @@ mod tests {
     fn the_mode_is_a_slot_number_or_locate() {
         assert_eq!(Mode::from_env_for(Some("locate")), Some(Mode::Locate));
         assert_eq!(Mode::from_env_for(Some("2")), Some(Mode::Slot(2)));
+        assert_eq!(Mode::from_env_for(Some("pinned")), Some(Mode::Pinned));
         assert_eq!(Mode::from_env_for(Some("x")), None);
     }
 }
