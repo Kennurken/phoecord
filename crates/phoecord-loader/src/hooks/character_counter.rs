@@ -34,10 +34,11 @@ use std::time::Duration;
 const REFRESH: Duration = Duration::from_millis(300);
 
 /// Vencord's `bottom: 4px; right: 11px`, raised so that the text sits inside the composer's box:
-/// 4 px put it half over the box's bottom border (live), and the text is about 12 px high.
+/// 4 px put it half over the box's bottom border (live), and the text is about 12 px high; 11 px
+/// from the right put "32/4000" half over the box's right edge, so it is 34.
 const AT: Placement = Placement {
     top: 13.0,
-    right: 11.0,
+    right: 34.0,
     from_bottom: true,
     from_left: false,
 };

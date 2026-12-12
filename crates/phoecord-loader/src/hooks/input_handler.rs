@@ -208,17 +208,21 @@ impl HandlerReader {
             && (0..6).all(|i| w(HEADER + i).is_some_and(|f| self.in_image(f)))
     }
 
-    /// Whether the data of the pair at `f.loc` holds an entity of the composer now.
+    /// Whether the data of the pair at `f.loc` holds an entity of this app now.
     fn holds_entity(&self, mem: &dyn Memory, f: &Found) -> bool {
         let mut data = [0u8; DATA];
         mem.word(f.loc)
             .is_some_and(|d| pointer_like(d) && mem.read(d, &mut data))
-            && self.field.entity_in(&data).is_some()
+            && self
+                .field
+                .entity_in(&data)
+                .or_else(|| self.field.any_entity_in(&data))
+                .is_some()
     }
 
     /// Whether the pair still stands where it was found: the same vtable, a data pointer, and
     /// the handler's app word in front of it.
-    fn still(&self, mem: &dyn Memory, f: &Found) -> bool {
+    fn still(&self, mem: &dyn Memory, f: &Found, app_ptr: usize) -> bool {
         let (Some(data), Some(vt), Some(app)) = (
             mem.word(f.loc),
             mem.word(f.loc + 8),
@@ -226,7 +230,7 @@ impl HandlerReader {
         ) else {
             return false;
         };
-        vt == f.vtable && pointer_like(data) && pointer_like(app)
+        vt == f.vtable && pointer_like(data) && is_app_cell(app, app_ptr)
     }
 
     /// How many of the vtable's first [`METHODS`] methods begin like a function with a body (a
@@ -258,7 +262,7 @@ impl HandlerReader {
     /// So a pair is a candidate when the word [`HANDLER_PAIR`] bytes before it is a pointer to a
     /// block whose first word (a strong count) is small. Each vtable once, with its
     /// [`HandlerReader::weight`].
-    fn locate(&mut self, mem: &dyn Memory, window: usize) -> Vec<(Found, usize)> {
+    fn locate(&mut self, mem: &dyn Memory, window: usize, app: usize) -> Vec<(Found, usize)> {
         let mut queue = VecDeque::from([(window, 0usize)]);
         let mut seen = HashSet::from([window]);
         let mut pairs = HashSet::new();
@@ -273,12 +277,11 @@ impl HandlerReader {
             reads += 1;
             let word = |i: usize| usize::from_le_bytes(buf[i..i + 8].try_into().unwrap());
             for off in (HANDLER_PAIR..n - 8).step_by(8) {
-                let (d, vt, app) = (word(off), word(off + 8), word(off - HANDLER_PAIR));
+                let (d, vt) = (word(off), word(off + 8));
                 if pointer_like(d)
                     && !self.in_image(d)
                     && self.in_image(vt)
-                    && pointer_like(app)
-                    && !self.in_image(app)
+                    && is_app_cell(word(off - HANDLER_PAIR), app)
                     && !pairs.contains(&(base + off))
                     && self.vtable_like(mem, vt)
                     && mem.word(app).is_some_and(|c| (1..0x10000).contains(&c))
@@ -353,7 +356,7 @@ impl HandlerReader {
                 );
             }
         }
-        if self.found.is_some_and(|f| !self.still(mem, &f)) {
+        if self.found.is_some_and(|f| !self.still(mem, &f, app)) {
             self.found = None;
         }
         // The handler is taken out of the window's state and put back around events, and a
@@ -361,7 +364,7 @@ impl HandlerReader {
         // found before is looked at again at once, before any search of memory.
         if self.found.is_none()
             && let Some(home) = self.home
-            && self.still(mem, &home)
+            && self.still(mem, &home, app)
             && self.holds_entity(mem, &home)
         {
             self.found = Some(home);
@@ -377,7 +380,7 @@ impl HandlerReader {
             }
             self.searched = Some(Instant::now());
             self.tries = self.tries.saturating_add(1);
-            let all = self.locate(mem, window);
+            let all = self.locate(mem, window, app);
             for (f, weight) in &all {
                 if self.candidate_lines >= CANDIDATE_LINES {
                     break;
@@ -515,15 +518,19 @@ impl HandlerReader {
         slot: usize,
         log: &LogFn,
     ) -> Result<Option<String>, String> {
-        // The editor the handler edits: an entity of the composer in its data. A pair whose
-        // data holds none is not the composer's handler (another view's, or one that was
-        // dropped), and calling it crashed the client: it is never called. The entity must
-        // also be in the entity map.
+        // The slot is read fresh every round (the handler in it is replaced every frame). It
+        // is called only if its data holds the entity it edits (the composer's, else any of this
+        // app's): a pair whose data holds none is a dropped or stale handler, and calling one
+        // crashed the client. That entity must also be in the entity map.
         let mut data = [0u8; DATA];
         let seen = mem
             .word(f.loc)
             .filter(|d| mem.read(*d, &mut data))
-            .and_then(|_| self.field.entity_in(&data));
+            .and_then(|_| {
+                self.field
+                    .entity_in(&data)
+                    .or_else(|| self.field.any_entity_in(&data))
+            });
         let editor = seen.map(|(_, id)| id);
         // SAFETY: the caller's contract.
         let present = editor.and_then(|id| unsafe { self.field.entity_present(app, id) });
@@ -533,7 +540,7 @@ impl HandlerReader {
                 self.once(
                     log,
                     format!(
-                        "skipped call {} (composer entity in the handler's data: {seen:x?}, in the entity map: {present:?})",
+                        "skipped call {} (entity in the handler's data: {seen:x?}, in the entity map: {present:?})",
                         self.skipped
                     ),
                 );
@@ -610,6 +617,13 @@ impl HandlerReader {
             .map(Some)
             .map_err(|_| format!("slot {slot}: the returned text is not UTF-8"))
     }
+}
+
+/// Whether `cell` is the `Weak<AppCell>` a `PlatformInputHandler` of this app holds in its first
+/// word: a heap pointer a little below the `&mut App` the client's code derives from it (the
+/// wrapper at image+0x9de5d00 passes `cell + 0x80` on as the app).
+fn is_app_cell(cell: usize, app: usize) -> bool {
+    pointer_like(cell) && app > cell && app - cell < 0x1000
 }
 
 fn pointer_like_byte(word: usize) -> bool {

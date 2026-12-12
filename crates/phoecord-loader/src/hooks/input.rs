@@ -804,7 +804,14 @@ impl ComposerField {
             }
             from = upto;
         }
-        self.ids = ids;
+        // The entities found are kept across calls: a call made while the editor is being updated
+        // does not reach it (its slot in the entity map is empty then), and its id must not be
+        // forgotten for that.
+        for id in ids {
+            if !self.ids.contains(&id) && self.ids.len() < 256 {
+                self.ids.push(id);
+            }
+        }
         Ok(out)
     }
 
