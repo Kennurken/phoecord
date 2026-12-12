@@ -209,9 +209,10 @@ const SERVER_ID_AT: u64 = 0x1a0;
 const SERVER_LABEL_AT: u64 = 0x1b8;
 /// The element id of the server menu's "Mark As Read" on 2.0.x.
 const SERVER_ANCHOR_ID: &[u8] = b"mark-guild-read";
-/// The byte the server builder sets to 1 on a record that opens a submenu ("Mute Server",
-/// "Notification Settings", "Server Settings" on 2.0.101321); `hooks::context_menu`'s
-/// `SERVER_SUBMENU_FLAG`.
+/// The byte the server builder stores right after building a submenu record ("Mute Server",
+/// "Notification Settings", "Server Settings" on 2.0.101321): whether the row is clickable too
+/// (`hooks::context_menu`'s `SERVER_SUBMENU_CLICK`). Only a submenu record gets that store, so it
+/// marks "Notification Settings" in the builder.
 const SERVER_SUBMENU_AT: isize = 0x47b;
 /// The element id of the server menu's "Notification Settings", a submenu.
 const SERVER_SUBMENU_ID: &[u8] = b"guild-notifications";
