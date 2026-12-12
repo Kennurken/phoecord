@@ -3710,6 +3710,8 @@ fn character_counter_surface(
         )
     };
     hooks.add(crate::found::View::ComposerButtons, row);
+    // In the chat bar's row the count goes first, so the two do not lie over each other.
+    crate::hooks::chat_bar::set_lead(character_counter::lead(builders));
     // The draft is fetched between frames, never in the render.
     // SAFETY: `inputs` are the client's own.
     unsafe {

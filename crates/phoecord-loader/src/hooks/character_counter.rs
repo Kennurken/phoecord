@@ -117,6 +117,29 @@ fn row_style_in_row(tone: Tone) -> Style {
     }
 }
 
+/// The count's element for the chat bar's row ([`crate::hooks::chat_bar::set_lead`]): built anew
+/// each draw from [`SHOWN`], `None` when there is nothing to show.
+pub fn lead(builders: Builders) -> crate::hooks::chat_bar::Lead {
+    std::sync::Arc::new(move || {
+        let (count, limit, tone) = SHOWN.lock().ok().and_then(|s| *s)?;
+        let children: Vec<Child> = pieces(count, limit).into_iter().map(Child::Text).collect();
+        let block = Block {
+            style: Style {
+                shrink: Some(0.0),
+                ..row_style(tone)
+            },
+            children: &children,
+            ..Block::default()
+        };
+        // SAFETY: called by the chat bar's hook right after the button row's render, on the
+        // client's UI thread; the block is used once, in its row.
+        match unsafe { builders.block(&block) } {
+            Ok(built) if built.styled => Some(built.element),
+            _ => None,
+        }
+    })
+}
+
 /// The count in the client's button row ([`View::ComposerButtons`]), drawn left of the buttons
 /// (and of the chat bar), as high as they are, what the composer's hook last worked out
 /// ([`SHOWN`]). It asks to be rendered again every [`REFRESH`], so the count follows the draft.
@@ -161,6 +184,10 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CounterRow<M> {
                     );
                 }
             }
+        }
+        // The chat bar's hook (which runs first) put the count at the head of its own row.
+        if crate::hooks::chat_bar::LEAD_TAKEN.swap(false, Ordering::AcqRel) {
+            return;
         }
         let shown = SHOWN.lock().ok().and_then(|s| *s);
         let Some((count, limit, tone)) = shown else {

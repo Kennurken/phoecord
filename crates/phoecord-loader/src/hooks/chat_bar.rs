@@ -465,6 +465,23 @@ impl ChatBar {
 }
 
 /// The chat bar surface.
+/// An element that goes first in the bar's row, left of its buttons (the character counter's
+/// count), built anew each draw; `None` when there is nothing to show.
+pub type Lead = Arc<dyn Fn() -> Option<Child> + Send + Sync>;
+
+static LEAD: Mutex<Option<Lead>> = Mutex::new(None);
+
+/// Set by the bar's row hook when the lead element went into its row: whoever made it need not
+/// draw it (and clears the flag).
+pub static LEAD_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Sets the element that goes first in the bar's row.
+pub fn set_lead(lead: Lead) {
+    if let Ok(mut slot) = LEAD.lock() {
+        *slot = Some(lead);
+    }
+}
+
 pub struct ChatBarHook<M> {
     memory: M,
     builders: Builders,
@@ -472,6 +489,8 @@ pub struct ChatBarHook<M> {
     label: String,
     /// The bell's tooltip while a send is not silent, and while it is.
     tips: [String; 2],
+    /// The lead element of this hook, else [`set_lead`]'s.
+    lead: Option<Lead>,
 }
 
 impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
@@ -486,7 +505,14 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
             bar,
             label,
             tips: Default::default(),
+            lead: None,
         }
+    }
+
+    /// With the element that goes first in the row ([`Lead`]).
+    pub fn with_lead(mut self, lead: Lead) -> Self {
+        self.lead = Some(lead);
+        self
     }
 
     /// With the bell's tooltips: "enable" and "disable".
@@ -562,9 +588,23 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
     /// As [`ViewHook::after`] of this hook, `out` being the button row's render's.
     unsafe fn beside(&self, out: usize) {
         // SAFETY: forwarded from the caller's contract.
-        let elements = unsafe { self.elements() };
+        let mut elements = unsafe { self.elements() };
+        // The counter's count goes first, in this row: a second row beside the client's would
+        // lie over this one, both ending at the client row's left edge.
+        let lead = self
+            .lead
+            .clone()
+            .or_else(|| LEAD.lock().ok().and_then(|l| l.clone()))
+            .and_then(|make| make());
+        let led = lead.is_some();
+        if let Some(lead) = lead {
+            elements.insert(0, lead);
+        }
         // SAFETY: as above. A refusal leaves the client's row as it drew it.
-        let _ = unsafe { self.builders.beside(&self.memory, out, &elements, GAP) };
+        let placed = unsafe { self.builders.beside(&self.memory, out, &elements, GAP) };
+        if led && matches!(placed, Ok(true)) {
+            LEAD_TAKEN.store(true, Ordering::Release);
+        }
     }
 
     /// # Safety
@@ -753,6 +793,15 @@ mod tests {
         builders: Builders,
         bar: Arc<ChatBar>,
     ) -> ([u64; 4], Vec<stand_in::Call>) {
+        draw_on_with(view, builders, bar, None)
+    }
+
+    fn draw_on_with(
+        view: View,
+        builders: Builders,
+        bar: Arc<ChatBar>,
+        lead: Option<Lead>,
+    ) -> ([u64; 4], Vec<stand_in::Call>) {
         let mut out = ORIGINAL;
         let at = (&raw mut out) as usize;
         let mut words = Words::default();
@@ -761,7 +810,10 @@ mod tests {
         }
         stand_in::take();
         // SAFETY: the stand-in builders over buffers of this test.
-        let hook = unsafe { ChatBarHook::new(words, builders, bar, "Translate".into()) };
+        let mut hook = unsafe { ChatBarHook::new(words, builders, bar, "Translate".into()) };
+        if let Some(lead) = lead {
+            hook = hook.with_lead(lead);
+        }
         hook.after(&RenderCall {
             view,
             out: at,
@@ -977,6 +1029,45 @@ mod tests {
                 .any(|c| matches!(c, stand_in::Call::Push { child, .. } if *child == ORIGINAL)),
             "{calls:?}"
         );
+    }
+
+    #[test]
+    fn a_lead_element_goes_first_in_the_same_row_left_of_the_bar() {
+        let (bar, _clicks) = plugin_bar(
+            vec![item("other", "go", "Go", "chat_bar")],
+            Arc::new(AtomicBool::new(false)),
+        );
+        LEAD_TAKEN.store(false, Ordering::Release);
+        stand_in::take_looks();
+        let lead: Lead = Arc::new(|| Some(Child::Text("17/4000")));
+        let (_, calls) = draw_on_with(View::ComposerButtons, stand_in::BUILDERS, bar, Some(lead));
+        // The row's children, in the order they were pushed: the count's text first.
+        // A text element: its tag and its length (7 bytes).
+        let pushes: Vec<(usize, [u64; 4])> = calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Push { children, child } => Some((*children, *child)),
+                _ => None,
+            })
+            .collect();
+        let at = pushes
+            .iter()
+            .position(|(_, child)| child[0] == 126 && child[2] == 7)
+            .expect("the count is a child");
+        let row = pushes[at].0;
+        let siblings = pushes.iter().filter(|(c, _)| *c == row).count();
+        assert!(siblings >= 2, "the bar is in the same row: {pushes:?}");
+        assert_eq!(
+            pushes.iter().position(|(c, _)| *c == row),
+            Some(at),
+            "the count is the row's first child: {pushes:?}"
+        );
+        assert!(LEAD_TAKEN.swap(false, Ordering::AcqRel));
+        let rows = stand_in::take_looks()
+            .iter()
+            .filter(|l| l.layout.right == (crate::hooks::element::RELATIVE, 1.0))
+            .count();
+        assert_eq!(rows, 1, "one row, not two over each other");
     }
 
     #[test]
