@@ -146,23 +146,200 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
             sites.map(|s| rva(s.after_anchor)),
         ));
     }
-    names.push((
-        "server_menu_dispatch".to_owned(),
-        found
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|f| f.server_dispatch.clone())
-            .map(rva),
-    ));
-    names.push((
-        "server_menu_submenu".to_owned(),
-        found
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|f| f.server_submenu.clone())
-            .map(rva),
-    ));
+    // Taken from the server builder alone: on a build whose message menu inlines its push
+    // (Canary 2.0.101441) the menus' push sites miss, but the server menu is hooked without one.
+    let parts = server_parts(ix);
+    for (name, pick) in [
+        (
+            "server_menu_dispatch",
+            (|p: &ServerParts| p.dispatch.clone()) as fn(&_) -> _,
+        ),
+        ("server_menu_submenu", |p: &ServerParts| p.submenu.clone()),
+        ("server_menu_records", |p: &ServerParts| p.records.clone()),
+    ] {
+        names.push((
+            name.to_owned(),
+            parts.as_ref().map_err(Clone::clone).and_then(pick).map(rva),
+        ));
+    }
     names
+}
+
+/// Discord 2.0.x's server menu functions the loader hooks besides its push sites, each found from
+/// the server builder alone ([`server_parts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerParts {
+    /// The id dispatcher a click on one of its records goes to (`server_menu_dispatch`).
+    pub dispatch: Found<usize>,
+    /// The submenu builder (`server_menu_submenu`).
+    pub submenu: Found<usize>,
+    /// The record-to-item pass the builder's records are handed to (`server_menu_records`),
+    /// `fn(out, records: &mut Vec<Record>, dispatch closure, its vtable, submenu closure, its
+    /// vtable)`, which makes each record a `MenuItem`. A build that inlines `Vec::push` into the
+    /// builder (Canary 2.0.101441) leaves the loader no push helper: it adds PhoeCord's record to
+    /// the Vec here instead.
+    pub records: Found<usize>,
+}
+
+/// The id dispatcher, the submenu builder and the record-to-item pass of the 2.0.x server menu.
+///
+/// - dispatch: the one other loader of `mark-guild-read` (2.0.101321), else the one loader of
+///   `guild-notify-` (the prefix of the notification submenu's own ids, 2.0.101441, where the
+///   dispatcher matches whole ids by their bytes);
+/// - records: the call right after the builder's in the builder's one caller that takes the
+///   dispatch closure's vtable in `r9` and the submenu closure's at `[rsp + 0x28]`; the record size
+///   it multiplies the length by (`imul reg, [rdx + 0x10], size`) is a constant of the builder too;
+/// - submenu: the other loader of `guild-notifications` (2.0.101321), else what the submenu
+///   closure's call slot (vtable `+0x20`) calls last.
+pub fn server_parts(ix: &Index<'_>) -> Found<ServerParts> {
+    let [_, _, builder] = locate::menu::menu_builders(ix)?;
+    let dispatch = server_dispatcher(ix, builder).or_else(|first| {
+        let found = loaders_of(ix, SERVER_DISPATCH_PREFIX, &[builder]);
+        crate::one("server menu id dispatcher", &found)
+            .map_err(|second| format!("{first}; by {:?}: {second}", "guild-notify-"))
+    });
+    let handed = server_handoff(ix, builder);
+    let records = handed.clone().map(|h| h.records);
+    let submenu = match &dispatch {
+        Ok(d) => server_submenu(ix, builder, *d),
+        Err(e) => Err(e.clone()),
+    }
+    .or_else(|first| {
+        let h = handed.clone()?;
+        closure_callee(ix, h.submenu_vtable)
+            .map_err(|second| format!("{first}; by the submenu closure: {second}"))
+    });
+    Ok(ServerParts {
+        dispatch,
+        submenu,
+        records,
+    })
+}
+
+/// The prefix of the notification submenu's own element ids, which only the server menu's id
+/// dispatcher compares with.
+const SERVER_DISPATCH_PREFIX: &[u8] = b"guild-notify-";
+/// Where a closure vtable keeps its call slot (`drop`, size, alignment, then the `Fn` slots; the
+/// server menu's submenu closure is called through `+0x20` on 2.0.101321 and 2.0.101441).
+const CLOSURE_CALL_SLOT: usize = 0x20;
+/// The x86-64 registers [`server_handoff`] reads.
+const R9: u8 = 9;
+/// The fifth argument's slot in the caller's frame.
+const FIFTH_ARG: isize = 0x28;
+
+/// The functions other than `but` that load one of the copies of `text`.
+fn loaders_of(ix: &Index<'_>, text: &[u8], but: &[usize]) -> Vec<usize> {
+    let mut found = ix
+        .text(text)
+        .into_iter()
+        .flat_map(|hit| {
+            ix.loaders(hit..hit + 1)
+                .iter()
+                .map(|f| f.start)
+                .collect::<Vec<_>>()
+        })
+        .filter(|start| !but.contains(start))
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// What the server builder's caller hands the builder's records to.
+#[derive(Debug, Clone, Copy)]
+struct Handoff {
+    records: usize,
+    submenu_vtable: usize,
+}
+
+/// [`ServerParts::records`] and the submenu closure's vtable it is handed.
+fn server_handoff(ix: &Index<'_>, builder: usize) -> Found<Handoff> {
+    const REACH: usize = 40;
+    let caller = ix.func(builder)?.callers().one("server builder caller")?;
+    let steps = caller.steps();
+    let at = steps
+        .iter()
+        .position(|step| step.op == Op::Call(builder))
+        .ok_or("the server builder's caller does not call it directly")?;
+    let sp = ix.isa.sp();
+    let mut addr: [Option<usize>; 16] = [None; 16];
+    let (mut dispatch_vt, mut submenu_vt) = (None, None);
+    for step in steps[at + 1..].iter().take(REACH) {
+        match step.op {
+            Op::Addr { reg, target } if usize::from(reg) < addr.len() => {
+                addr[usize::from(reg)] = Some(target);
+                if reg == R9 {
+                    dispatch_vt = Some(target);
+                }
+            }
+            Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset: FIFTH_ARG,
+                size: 8,
+            } if base == sp => submenu_vt = addr.get(usize::from(reg)).copied().flatten(),
+            Op::Call(records) => {
+                if let (Some(_), Some(submenu_vtable)) = (dispatch_vt, submenu_vt) {
+                    record_pass_size(ix, records, builder)?;
+                    return Ok(Handoff {
+                        records,
+                        submenu_vtable,
+                    });
+                }
+                dispatch_vt = None;
+                submenu_vt = None;
+            }
+            _ => {}
+        }
+    }
+    Err("no call after the server builder takes two closure vtables".into())
+}
+
+/// The record size the pass at `records` multiplies its Vec's length by, when the server builder
+/// at `builder` names the same size (its record copies).
+fn record_pass_size(ix: &Index<'_>, records: usize, builder: usize) -> Found<usize> {
+    const PROLOGUE: usize = 0x60;
+    const LEN: u64 = 0x10;
+    let code = ix
+        .image
+        .read(records, PROLOGUE)
+        .ok_or("the record pass is not readable")?;
+    let mut decoder =
+        iced_x86::Decoder::with_ip(64, code, records as u64, iced_x86::DecoderOptions::NONE);
+    let size = std::iter::from_fn(|| decoder.can_decode().then(|| decoder.decode()))
+        .find(|insn| {
+            insn.mnemonic() == iced_x86::Mnemonic::Imul
+                && insn.op_count() == 3
+                && insn.op1_kind() == iced_x86::OpKind::Memory
+                && insn.memory_displacement64() == LEN
+        })
+        .map(|insn| insn.immediate32() as usize)
+        .ok_or("the record pass multiplies no Vec length by a record size")?;
+    let named = ix
+        .func(builder)?
+        .steps()
+        .iter()
+        .any(|step| matches!(step.op, Op::Imm { value, .. } if value == size as u64));
+    if named {
+        Ok(size)
+    } else {
+        Err(format!(
+            "the record pass's records are {size:#x} bytes, a size the server builder does not name"
+        ))
+    }
+}
+
+/// What the call slot of the closure vtable at `vtable` calls last.
+fn closure_callee(ix: &Index<'_>, vtable: usize) -> Found<usize> {
+    let slot = ix
+        .image
+        .read_usize(vtable + CLOSURE_CALL_SLOT)
+        .ok_or("the closure vtable is not readable")?;
+    ix.func(slot)?
+        .calls()
+        .last()
+        .copied()
+        .ok_or_else(|| format!("the closure's call slot {slot:#x} calls nothing"))
 }
 
 /// The user menu's builder names itself after the place it is opened from; this one is loaded
@@ -197,9 +374,6 @@ pub struct TargetMenuFound {
     /// Discord 2.0.x's server menu id dispatcher (`server_menu_dispatch`), which a click on one
     /// of its entries goes to by the entry's element id.
     pub server_dispatch: Found<usize>,
-    /// Discord 2.0.x's server menu submenu builder (`server_menu_submenu`), which fills the items
-    /// of the submenu a record flagged at [`SERVER_SUBMENU_AT`] opens, by that record's element id.
-    pub server_submenu: Found<usize>,
 }
 
 /// Discord 2.0.x's server menu record size and where its item constructor writes the element id
@@ -266,20 +440,10 @@ fn server_record(ix: &Index<'_>, builder: usize) -> Found<()> {
 /// The server menu's id dispatcher: the one function other than the builder that loads
 /// `mark-guild-read` (it compares the chosen element id with each of the menu's).
 fn server_dispatcher(ix: &Index<'_>, builder: usize) -> Found<usize> {
-    let mut found = ix
-        .text(SERVER_ANCHOR_ID)
-        .into_iter()
-        .flat_map(|hit| {
-            ix.loaders(hit..hit + 1)
-                .iter()
-                .map(|f| f.start)
-                .collect::<Vec<_>>()
-        })
-        .filter(|&start| start != builder)
-        .collect::<Vec<_>>();
-    found.sort_unstable();
-    found.dedup();
-    crate::one("server menu id dispatcher", &found)
+    crate::one(
+        "server menu id dispatcher",
+        &loaders_of(ix, SERVER_ANCHOR_ID, &[builder]),
+    )
 }
 
 /// The server menu's submenu builder, `fn(out: &mut Vec<Item>, _, _, id_ptr, id_len)`: the one
@@ -344,12 +508,8 @@ pub fn target_menu_sites(ix: &Index<'_>, item_size: usize) -> Found<TargetMenuFo
         (Ok(_), Ok(())) => vec![item_size, SERVER_RECORD],
         _ => vec![item_size],
     };
-    let server_submenu = server_dispatch
-        .clone()
-        .and_then(|dispatcher| server_submenu(ix, server, dispatcher));
     Ok(TargetMenuFound {
         server_dispatch,
-        server_submenu,
         user: sites(ix, user, item_size, |func, _| user_anchor(ix, func)),
         channel: sites(ix, channel, item_size, |func, push| {
             let helper = channel_helper.clone()?;
