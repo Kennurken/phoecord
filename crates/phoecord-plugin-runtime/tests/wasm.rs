@@ -112,7 +112,13 @@ fn a_guest_can_schedule_and_cancel_timers() {
         &mut vec![],
     );
     assert_eq!(out, Some(Outcome::Untouched));
-    assert_eq!(host.logs, vec!["timer fired".to_string()]);
+    // A slow CI runner may add the chain's own "slow: N ms on …" timing line.
+    let guest_logs: Vec<&String> = host
+        .logs
+        .iter()
+        .filter(|l| !l.starts_with("slow: "))
+        .collect();
+    assert_eq!(guest_logs, vec!["timer fired"]);
 }
 
 mod limits {
