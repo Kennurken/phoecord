@@ -39,6 +39,8 @@ const READS: usize = 40_000;
 const SEARCH_EVERY: Duration = Duration::from_secs(1);
 const SLOW_EVERY: Duration = Duration::from_secs(5);
 const SLOW_AFTER: u32 = 30;
+/// How many rounds in a row without the composer's entity drop the handler found.
+const STALE_ROUNDS: u32 = 12;
 /// The most `candidate:` lines logged in one run.
 const CANDIDATE_LINES: u32 = 40;
 /// Bytes of the handler's data looked into for the entity.
@@ -101,9 +103,13 @@ impl Mode {
     pub fn from_env() -> Option<Mode> {
         match std::env::var(VAR).ok().as_deref() {
             Some(value) => Self::from_env_for(Some(value)),
-            None => std::env::var(crate::hooks::composer_probe::VAR)
-                .is_ok_and(|v| !v.is_empty())
-                .then_some(Mode::Locate),
+            None => Some(
+                if std::env::var(crate::hooks::composer_probe::VAR).is_ok_and(|v| !v.is_empty()) {
+                    Mode::Locate
+                } else {
+                    Mode::Pinned
+                },
+            ),
         }
     }
 
@@ -124,6 +130,11 @@ pub struct HandlerReader {
     found: Option<Found>,
     tries: u32,
     searched: Option<Instant>,
+    /// Where a handler was last found: the window state's slot stays put while the handler
+    /// in it is replaced every frame.
+    home: Option<Found>,
+    /// Calls in a row skipped for want of the composer's entity in the data.
+    stale: u32,
     dumped: bool,
     candidate_lines: u32,
     logged: HashSet<String>,
@@ -145,6 +156,8 @@ impl HandlerReader {
             found: None,
             tries: 0,
             searched: None,
+            home: None,
+            stale: 0,
             dumped: false,
             candidate_lines: 0,
             logged: HashSet::new(),
@@ -190,6 +203,14 @@ impl HandlerReader {
             && (8..0x400).contains(&size)
             && matches!(align, 8 | 16)
             && (0..6).all(|i| w(HEADER + i).is_some_and(|f| self.in_image(f)))
+    }
+
+    /// Whether the data of the pair at `f.loc` holds an entity of the composer now.
+    fn holds_entity(&self, mem: &dyn Memory, f: &Found) -> bool {
+        let mut data = [0u8; DATA];
+        mem.word(f.loc)
+            .is_some_and(|d| pointer_like(d) && mem.read(d, &mut data))
+            && self.field.entity_in(&data).is_some()
     }
 
     /// Whether the pair still stands where it was found: the same vtable, a data pointer, and
@@ -332,6 +353,16 @@ impl HandlerReader {
         if self.found.is_some_and(|f| !self.still(mem, &f)) {
             self.found = None;
         }
+        // The handler is taken out of the window's state and put back around events, and a
+        // new one is set every frame, so its data changes while the slot does not: the slot
+        // found before is looked at again at once, before any search of memory.
+        if self.found.is_none()
+            && let Some(home) = self.home
+            && self.still(mem, &home)
+            && self.holds_entity(mem, &home)
+        {
+            self.found = Some(home);
+        }
         if self.found.is_none() {
             let every = if self.tries >= SLOW_AFTER {
                 SLOW_EVERY
@@ -378,6 +409,7 @@ impl HandlerReader {
                 return Ok(None);
             };
             self.tries = 0;
+            self.home = Some(f);
             self.once(log, format!("found: {}", self.describe()));
             if !std::mem::replace(&mut self.dumped, true) {
                 self.dump(mem, &f, log);
@@ -480,12 +512,17 @@ impl HandlerReader {
                     ),
                 );
             }
-            // A handler without the composer's entity is not the one: look for another.
-            if seen.is_none() {
+            // The data of this round holds no composer entity (the slot is between two
+            // handlers): wait for the next round; a slot that stays so is not the one.
+            self.stale += 1;
+            if self.stale >= STALE_ROUNDS {
                 self.found = None;
+                self.home = None;
+                self.stale = 0;
             }
             return Ok(None);
         }
+        self.stale = 0;
         let (Some(this), Some(method)) = (
             mem.word(f.loc),
             mem.word(f.vtable + 8 * (HEADER + slot))

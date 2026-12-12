@@ -33,9 +33,10 @@ use std::time::Duration;
 /// How soon the composer is asked to render again.
 const REFRESH: Duration = Duration::from_millis(300);
 
-/// Vencord's `bottom: 4px; right: 11px`.
+/// Vencord's `bottom: 4px; right: 11px`, raised so that the text sits inside the composer's box:
+/// 4 px put it half over the box's bottom border (live), and the text is about 12 px high.
 const AT: Placement = Placement {
-    top: 4.0,
+    top: 13.0,
     right: 11.0,
     from_bottom: true,
     from_left: false,
