@@ -628,8 +628,6 @@ pub struct NameColor {
 /// what their fourth argument points to, arm64 stepping past it to the color
 /// with the same load.
 pub fn name_color(ix: &Index<'_>, header: &MessageHeader) -> Found<NameColor> {
-    const REACH: usize = 0x100;
-    let color = ix.isa.arg(3).ok_or("no fourth argument register")?;
     let mut producers = header
         .sites
         .iter()
@@ -637,49 +635,83 @@ pub fn name_color(ix: &Index<'_>, header: &MessageHeader) -> Found<NameColor> {
         .collect::<Vec<_>>();
     producers.sort_unstable();
     producers.dedup();
-    producers.retain(|&producer| {
-        let Ok(func) = ix.func(producer) else {
-            return false;
-        };
-        let flat = func.flat_steps();
-        let mut tagged = false;
-        flow::follow(
-            ix.isa,
-            &flat[..flat.len().min(REACH)],
-            color,
-            |step, holds| {
-                if let Op::CmpMem {
-                    base,
-                    offset: 0,
-                    size: 1 | 4,
-                    value: 0,
-                }
-                | Op::Load {
-                    base,
-                    offset: 0,
-                    size: 1 | 4,
-                    ..
-                } = step.op
-                {
-                    tagged |= holds(base);
-                }
-                if let Native::Arm64(Insn::Writeback {
-                    rn,
-                    imm: 4,
-                    load: true,
-                    ..
-                }) = step.native
-                {
-                    tagged |= holds(rn);
-                }
-            },
-        );
-        tagged
-    });
+    producers.retain(|&producer| reads_color_tag(ix, producer));
+    if producers.is_empty() {
+        // Canary 2.0.101584 passes the producer's node through several builder methods (an id,
+        // a hover closure) before adding it, so the site's feeder is the last of those: the
+        // producer is then the builders' own callee, called by no one else, that reads the tag.
+        let builders = header
+            .sites
+            .iter()
+            .map(|site| site.builder)
+            .collect::<Vec<_>>();
+        producers = builders
+            .iter()
+            .filter_map(|&builder| ix.func(builder).ok())
+            .flat_map(|builder| builder.calls())
+            .collect();
+        producers.sort_unstable();
+        producers.dedup();
+        producers.retain(|&callee| {
+            ix.func(callee).is_ok_and(|func| {
+                let callers = func.flat_callers();
+                !callers.is_empty()
+                    && callers
+                        .iter()
+                        .all(|caller| builders.contains(&caller.start))
+            }) && reads_color_tag(ix, callee)
+        });
+    }
     if producers.is_empty() {
         return Err("no header name producer reads a color tag".into());
     }
     Ok(NameColor { producers })
+}
+
+/// Whether `producer` reads the tag at the start of what its fourth argument points to, arm64
+/// stepping past it to the color with the same load.
+fn reads_color_tag(ix: &Index<'_>, producer: usize) -> bool {
+    const REACH: usize = 0x100;
+    let Some(color) = ix.isa.arg(3) else {
+        return false;
+    };
+    let Ok(func) = ix.func(producer) else {
+        return false;
+    };
+    let flat = func.flat_steps();
+    let mut tagged = false;
+    flow::follow(
+        ix.isa,
+        &flat[..flat.len().min(REACH)],
+        color,
+        |step, holds| {
+            if let Op::CmpMem {
+                base,
+                offset: 0,
+                size: 1 | 4,
+                value: 0,
+            }
+            | Op::Load {
+                base,
+                offset: 0,
+                size: 1 | 4,
+                ..
+            } = step.op
+            {
+                tagged |= holds(base);
+            }
+            if let Native::Arm64(Insn::Writeback {
+                rn,
+                imm: 4,
+                load: true,
+                ..
+            }) = step.native
+            {
+                tagged |= holds(rn);
+            }
+        },
+    );
+    tagged
 }
 
 /// The functions holding the header name calls.
