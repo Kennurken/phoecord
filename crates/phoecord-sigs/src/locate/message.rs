@@ -274,6 +274,73 @@ pub fn message_body(ix: &Index<'_>, render_row: usize) -> Found<MessageBody> {
     let flat = without_restores(ix.isa, &func.flat_steps());
     let head = &flat[..flat.len().min(HEAD)];
 
+    // Canary 2.0.101584 renders the body in a closure: the message and the
+    // config are its first two captures, behind the second argument.
+    let captured = |at: isize| {
+        let mut found = None;
+        flow::follow(ix.isa, head, config, |step, holds| {
+            if let Op::Load {
+                reg,
+                base,
+                offset,
+                size: 8,
+            } = step.op
+                && found.is_none()
+                && holds(base)
+                && offset == at
+            {
+                found = head.iter().position(|s| s.at == step.at).map(|i| (i, reg));
+            }
+        });
+        found
+    };
+    let id_load = |steps: &[Step], from: Reg| {
+        let mut found = None;
+        flow::follow(ix.isa, steps, from, |step, holds| {
+            if let Op::Load {
+                base,
+                offset,
+                size: 8,
+                ..
+            } = step.op
+                && found.is_none()
+                && holds(base)
+                && (0x100..0x800).contains(&offset)
+            {
+                found = usize::try_from(offset).ok();
+            }
+        });
+        found
+    };
+    let closure = |at: isize| captured(at).filter(|_| id_load(head, message).is_none());
+    if let (Some((after, held)), Some((config_at, config_reg))) = (closure(0), closure(8)) {
+        let message_id =
+            id_load(&head[after + 1..], held).ok_or("message body id load not found")?;
+        let mut row_colors = None;
+        let block = &flat[..flat.len().min(BLOCK)];
+        flow::follow(
+            ix.isa,
+            &block[config_at + 1..],
+            config_reg,
+            |step, holds| {
+                if let Op::Offset { base, offset, .. } = step.op
+                    && row_colors.is_none()
+                    && holds(base)
+                {
+                    row_colors = u64::try_from(offset)
+                        .ok()
+                        .filter(|offset| COLORS.contains(offset))
+                        .and_then(|offset| usize::try_from(offset).ok());
+                }
+            },
+        );
+        return Ok(MessageBody {
+            func: func.start,
+            message_id,
+            row_colors: row_colors.ok_or("message body colors not found")?,
+        });
+    }
+
     let mut message_id = None;
     flow::follow(ix.isa, head, message, |step, holds| {
         if let Op::Load {
