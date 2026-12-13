@@ -147,6 +147,9 @@ pub(super) struct Ui {
     pub(super) log: VecDeque<String>,
     /// The app the open consent prompt asks about.
     consent: Option<String>,
+    /// The user asked for the window (a click or `open`), not `autoStart`: a window that cannot
+    /// be shown is then also said in a notification, once.
+    asked: bool,
 }
 
 impl Ui {
@@ -743,10 +746,18 @@ impl Engine {
     /// the window, starting QuestMaster (the picker) when it is not running.
     pub(super) fn ui_show(&mut self, host: &mut dyn Host) {
         self.ui.open = true;
+        self.ui.asked = false;
         self.ui.drawn = None;
         if !self.active() {
             self.open(host, None);
         }
+    }
+
+    /// The user asked for the window: [`Engine::ui_show`], and a notification if it cannot be
+    /// shown.
+    pub(super) fn ui_ask(&mut self, host: &mut dyn Host) {
+        self.ui_show(host);
+        self.ui.asked = true;
     }
 
     pub(super) fn ui_event(&mut self, host: &mut dyn Host, event: UiEvent<'_>) {
@@ -755,7 +766,7 @@ impl Engine {
                 entry: TITLE_BUTTON,
                 ..
             }
-            | UiEvent::SettingsPageAction { entry: PAGE } => self.ui_show(host),
+            | UiEvent::SettingsPageAction { entry: PAGE } => self.ui_ask(host),
             UiEvent::ModalAction {
                 modal: WINDOW,
                 action,
@@ -967,9 +978,11 @@ impl Engine {
                     self.ui.open = false;
                     self.ui.drawn = None;
                     self.say(host, Lvl::Warn, "qm-ui-no-window", &[("error", &e)]);
-                    let title = host.t("qm-notify-title", &[]);
-                    let body = host.t("qm-ui-no-window", &[("error", &e)]);
-                    host.notify(&title, &body);
+                    if std::mem::take(&mut self.ui.asked) {
+                        let title = host.t("qm-notify-title", &[]);
+                        let body = host.t("qm-ui-no-window", &[("error", &e)]);
+                        host.notify(&title, &body);
+                    }
                 }
             },
         }
