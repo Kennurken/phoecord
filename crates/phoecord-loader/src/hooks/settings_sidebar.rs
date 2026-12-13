@@ -328,7 +328,7 @@ pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
     row_vtable: usize,
-    wrappers: &'static [VTable; 8],
+    wrappers: &'static [VTable; 9],
     captures: CaptureLayout,
 }
 
@@ -660,14 +660,14 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
     ]
 }
 
-/// PhoeCord's eight vtables, made once for the client's one: the client rows' first, then each
-/// page's at its number.
+/// PhoeCord's vtables, made once for the client's one: the client rows' first, then each page's
+/// at its number (1 to 8), so one more than there are pages.
 fn wrappers(
     drop_in_place: usize,
     client: [usize; 3],
     size: usize,
-) -> Result<&'static [VTable; 8], SidebarError> {
-    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 8])> = OnceLock::new();
+) -> Result<&'static [VTable; 9], SidebarError> {
+    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 9])> = OnceLock::new();
     let (made_drop, made_for, made_size, tables) = WRAPPERS.get_or_init(|| {
         for (slot, call) in CLIENT_CALLS.iter().zip(client) {
             slot.store(call, Ordering::Release);
@@ -687,6 +687,7 @@ fn wrappers(
             table(calls::<5>()),
             table(calls::<6>()),
             table(calls::<7>()),
+            table(calls::<8>()),
         ];
         (drop_in_place, client, size, tables)
     });
