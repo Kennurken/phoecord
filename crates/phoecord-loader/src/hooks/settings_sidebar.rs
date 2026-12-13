@@ -131,11 +131,12 @@ pub enum PhoeCordPage {
     Experiments,
     Sessions,
     Implicit,
+    Quests,
 }
 
 impl PhoeCordPage {
     /// In the sidebar's order.
-    pub const ALL: [PhoeCordPage; 7] = [
+    pub const ALL: [PhoeCordPage; 8] = [
         PhoeCordPage::Main,
         PhoeCordPage::Plugins,
         PhoeCordPage::Themes,
@@ -143,6 +144,7 @@ impl PhoeCordPage {
         PhoeCordPage::Experiments,
         PhoeCordPage::Sessions,
         PhoeCordPage::Implicit,
+        PhoeCordPage::Quests,
     ];
 
     /// The plugin whose page this is: listed only while it is on.
@@ -151,6 +153,7 @@ impl PhoeCordPage {
             PhoeCordPage::Experiments => Some(crate::ui::plugin_pages::EXPERIMENTS),
             PhoeCordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
             PhoeCordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
+            PhoeCordPage::Quests => Some(crate::ui::plugin_pages::QUESTS),
             _ => None,
         }
     }
@@ -165,6 +168,7 @@ impl PhoeCordPage {
             PhoeCordPage::Experiments => "phoenix-sidebar-experiments",
             PhoeCordPage::Sessions => "phoenix-sidebar-sessions",
             PhoeCordPage::Implicit => "phoenix-sidebar-implicit",
+            PhoeCordPage::Quests => "phoenix-sidebar-quests",
         }
     }
 
@@ -178,6 +182,7 @@ impl PhoeCordPage {
             PhoeCordPage::Experiments => "phoecord-sidebar-experiments",
             PhoeCordPage::Sessions => "phoecord-sidebar-sessions",
             PhoeCordPage::Implicit => "phoecord-sidebar-implicit",
+            PhoeCordPage::Quests => "phoecord-sidebar-quests",
         }
     }
 
@@ -192,10 +197,11 @@ impl PhoeCordPage {
             PhoeCordPage::Experiments => CARRIER,
             PhoeCordPage::Sessions => 1,
             PhoeCordPage::Implicit => 3,
+            PhoeCordPage::Quests => 11,
         }
     }
 
-    /// 1 to 7; 0 stands for no page of PhoeCord's.
+    /// 1 to 8; 0 stands for no page of PhoeCord's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
@@ -266,13 +272,13 @@ pub static SELECTION: Selection = Selection::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
-    pub pages: [&'static str; 7],
+    pub pages: [&'static str; 8],
 }
 
 impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
-        let mut pages = [""; 7];
+        let mut pages = [""; 8];
         for (slot, page) in pages.iter_mut().zip(PhoeCordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }

@@ -1900,7 +1900,8 @@ pub fn modal_surface(
         Some(transport) => transport.modal_said(said),
         None => relay_said(said),
     });
-    // The Sessions, Experiments and Implicit Friends settings pages open their plugin's window and answer it.
+    // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
+    // window and answer it.
     crate::ui::plugin_pages::connect(
         std::sync::Arc::new(|plugin, entry| {
             use crate::hooks::context_menu::MenuSink as _;

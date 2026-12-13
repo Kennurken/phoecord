@@ -1,6 +1,7 @@
 //! The windows of the plugins whose window is a page of PhoeCord's settings section instead
-//! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings, and
-//! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498): the plugin
+//! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings,
+//! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498, and QuestMaster,
+//! whose dashboard Vencord opens from its settings): the plugin
 //! still builds a [`Modal`]; it is kept here and `ui::section` lays it out as the page. Opening
 //! the page's row asks the plugin for it, and a button of the page answers as the modal's would.
 
@@ -16,11 +17,14 @@ pub const EXPERIMENTS: &str = "experiments";
 pub const SESSIONS: &str = "better_sessions";
 /// ImplicitRelationships' plugin id.
 pub const IMPLICIT: &str = "implicit_relationships";
+/// QuestMaster's plugin id.
+pub const QUESTS: &str = "quest_master";
 /// Each page's plugin and its `MenuKind::SettingsPage` entry.
-const PAGES: [(&str, &str); 3] = [
+const PAGES: [(&str, &str); 4] = [
     (EXPERIMENTS, "experiments"),
     (SESSIONS, "sessions"),
     (IMPLICIT, "implicit"),
+    (QUESTS, "page"),
 ];
 
 /// How long a page waits for its plugin's window before it says there is no answer: longer than

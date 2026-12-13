@@ -97,6 +97,8 @@ pub enum SectionPage {
     Sessions,
     /// ImplicitRelationships' window as a page.
     Implicit,
+    /// QuestMaster's window as a page.
+    Quests,
 }
 
 /// How a button looks.

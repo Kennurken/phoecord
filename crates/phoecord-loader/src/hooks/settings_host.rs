@@ -256,7 +256,10 @@ impl Host {
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
         let window = matches!(
             which,
-            SectionPage::Experiments | SectionPage::Sessions | SectionPage::Implicit
+            SectionPage::Experiments
+                | SectionPage::Sessions
+                | SectionPage::Implicit
+                | SectionPage::Quests
         );
         if !window
             && let Some((at, page, nodes)) = &lock(&self.cache).section
@@ -343,6 +346,7 @@ impl Host {
             SectionPage::Experiments => window_page(&state, PhoeCordPage::Experiments, &ui),
             SectionPage::Sessions => window_page(&state, PhoeCordPage::Sessions, &ui),
             SectionPage::Implicit => window_page(&state, PhoeCordPage::Implicit, &ui),
+            SectionPage::Quests => window_page(&state, PhoeCordPage::Quests, &ui),
         }
     }
 
