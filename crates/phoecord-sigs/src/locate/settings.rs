@@ -280,10 +280,17 @@ pub struct Section {
 pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     const HEAD: usize = 96;
 
-    let func = ix
-        .literal(b"privacy-loading")
-        .and(&ix.literal(b"notifications-loading"))
-        .one("settings page loading ids load")?;
+    // Canary 2.0.101584 dropped `notifications-loading`; Accessibility's id
+    // is loaded by the same function on every build that has both.
+    let privacy = ix.literal(b"privacy-loading");
+    let paired = privacy.and(&ix.literal(b"notifications-loading"));
+    let func = if paired.is_empty() {
+        ix.literal(b"privacy-loading")
+            .and(&ix.literal(b"accessibility-loading"))
+    } else {
+        paired
+    }
+    .one("settings page loading ids load")?;
     // The hidden return pointer takes the first argument register on x86-64
     // and x8 on arm64, so `self` arrives second or first.
     let this = ix.isa.slot_arg(0).ok_or("no self register")?;
