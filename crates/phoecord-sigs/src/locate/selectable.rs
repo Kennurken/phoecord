@@ -517,7 +517,7 @@ fn zeroes(ix: &Index<'_>, step: &Step) -> impl Iterator<Item = (Reg, isize)> {
 }
 
 /// The handle's constructor: three allocations of alignment 8 from one
-/// allocator, two `Rc`s and a box, in or calling into
+/// allocator, two `Rc`s and a box (four since Canary 2.0.101584), in or calling into
 /// `components/selectable.rs`. Linux builds move its borrow check, the only
 /// panic, into a function of its own, and 100825 builds the first `Rc` in a
 /// helper taking no arguments. Helpers count only when no function makes all
@@ -549,7 +549,7 @@ fn handle_new<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
     };
     let (own, rest): (Vec<Func<'ix>>, Vec<Func<'ix>>) = near
         .into_iter()
-        .partition(|func| allocations(ix, func) == ALLOCATIONS);
+        .partition(|func| (ALLOCATIONS..=ALLOCATIONS + 1).contains(&allocations(ix, func)));
     let found = if own.is_empty() {
         rest.into_iter()
             .filter(|func| with_helpers(func) == ALLOCATIONS)
