@@ -45,10 +45,25 @@ pub struct ViewLayoutFound {
 pub struct ViewerLayoutFound {
     /// `Viewer`'s zoom (`f32`).
     pub zoom: usize,
-    /// `Viewer`'s pan (two `f32`).
-    pub pan: usize,
+    /// Where the pan (two `f32`, x then y) is kept.
+    pub pan: Pan,
     /// The mouse in `Window` (two `f32`).
     pub window_mouse: usize,
+}
+
+/// Where the media viewer keeps its pan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Pan {
+    /// In `Viewer` itself, at this offset (0.1.0.2498 to Stable 2.0.101321).
+    Field(usize),
+    /// In an entity of its own (Canary 2.0.101584): `Viewer` holds the entity's id at `id` (the
+    /// version, then the slot index, as `EntityMap::get` takes them), the entity's state is the
+    /// type whose `TypeId` is `type_id`, and the pan sits at `offset` in that state.
+    Entity {
+        id: usize,
+        type_id: [u8; 16],
+        offset: usize,
+    },
 }
 
 /// The view wraps' layout; never `Err` itself, each field says why it missed.
@@ -155,7 +170,11 @@ pub fn viewer_layout(ix: &Index<'_>) -> Found<ViewerLayoutFound> {
     )?;
     let render = ix.func(render)?;
     let zoom = field_after(ix, &render, ZOOM_ID)?;
-    let pan = field_after(ix, &render, PAN_ID)?;
+    let pan = match field_after(ix, &render, PAN_ID) {
+        Ok(offset) => Pan::Field(offset),
+        // Canary 2.0.101584 animates the pan two calls down, from an entity of its own.
+        Err(field) => pan_entity(ix, &render).map_err(|entity| format!("{field}; {entity}"))?,
+    };
     let window_mouse = window_mouse(ix)?;
     Ok(ViewerLayoutFound {
         zoom,
@@ -207,6 +226,135 @@ fn field_after(ix: &Index<'_>, render: &Func<'_>, id: &[u8]) -> Found<usize> {
         .find_map(|step| operand(ix, step, &[Mnemonic::Movss]))
         .and_then(|disp| usize::try_from(disp).ok())
         .ok_or_else(|| format!("no field read after {what}"))
+}
+
+/// The pan kept in an entity of its own (Canary 2.0.101584): the render looks the entity up by
+/// the id in `Viewer` (`mov edx,[viewer+id]; mov r8d,[viewer+id+4]; call EntityMap::get`), checks
+/// its type against a 16-byte `TypeId` (`pcmpeqb xmm0,[type id]`), reads the pan from it into the
+/// second and third float arguments (`movss xmm1,[state+offset]; movss xmm2,[state+offset+4]`)
+/// and calls the function that animates it under `mv-ox`, at most two calls above its loader.
+fn pan_entity(ix: &Index<'_>, render: &Func<'_>) -> Found<Pan> {
+    const BACK: usize = 40;
+    let animators = animators(ix, PAN_ID, 2);
+    let steps = render.steps();
+    let call = steps
+        .iter()
+        .position(|step| matches!(step.op, Op::Call(c) if animators.contains(&c)))
+        .ok_or("the viewer render calls nothing that animates mv-ox")?;
+    let from = call.saturating_sub(BACK);
+    let window = &steps[from..call];
+    // The two floats, each the last load into its argument register before the call.
+    let float = |xmm: Register| {
+        window.iter().rev().find_map(|step| {
+            let insn = x86(ix, step)?;
+            (insn.mnemonic() == Mnemonic::Movss && insn.op0_register() == xmm)
+                .then(|| (insn.memory_base(), insn.memory_displacement64()))
+        })
+    };
+    let (Some((base, x)), Some((base_y, y))) = (float(Register::XMM1), float(Register::XMM2))
+    else {
+        return Err("no pan read into the animation's float arguments".into());
+    };
+    if base != base_y || y != x + 4 || !base.is_gpr64() {
+        return Err(format!(
+            "the pan reads {base:?}+{x:#x} and {base_y:?}+{y:#x}"
+        ));
+    }
+    // The entity lookup: the call whose result lands in the pan's base register.
+    let base_reg = gpr(base).ok_or("the pan's base is no general-purpose register")?;
+    let moved = window
+        .iter()
+        .rposition(|step| {
+            step.op
+                == Op::Move {
+                    dst: base_reg,
+                    src: 0,
+                }
+        })
+        .ok_or("the pan's base is not the result of a call")?;
+    let lookup = window[..moved]
+        .iter()
+        .rposition(|step| matches!(step.op, Op::Call(_)))
+        .ok_or("no entity lookup before the pan")?;
+    let id_reg = ix.isa.arg(1).ok_or("no second argument register")?;
+    let id = window[..lookup]
+        .iter()
+        .rev()
+        .take(4)
+        .find_map(|step| match step.op {
+            Op::Load {
+                reg,
+                offset,
+                size: 4,
+                ..
+            } if reg == id_reg => usize::try_from(offset).ok(),
+            _ => None,
+        })
+        .ok_or("the entity lookup takes no id from the viewer")?;
+    // The type check between the lookup and the pan.
+    let type_id = window[lookup..]
+        .iter()
+        .find_map(|step| {
+            let insn = x86(ix, step)?;
+            (insn.mnemonic() == Mnemonic::Pcmpeqb && insn.is_ip_rel_memory_operand())
+                .then(|| insn.ip_rel_memory_address())
+        })
+        .and_then(|at| ix.image.read(usize::try_from(at).ok()?, 16))
+        .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
+        .ok_or("no type check of the pan's entity")?;
+    Ok(Pan::Entity {
+        id,
+        type_id,
+        offset: usize::try_from(x).map_err(|_| "the pan's offset")?,
+    })
+}
+
+/// The functions that load `id`, and those up to `depth` calls above them.
+fn animators(ix: &Index<'_>, id: &[u8], depth: usize) -> Vec<usize> {
+    let mut found: Vec<usize> = dedup(
+        ix.text(id)
+            .into_iter()
+            .flat_map(|hit| {
+                ix.loaders(hit..hit + 1)
+                    .iter()
+                    .map(|f| f.start)
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    );
+    let mut layer = found.clone();
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for &f in &layer {
+            for site in ix.call_sites(f) {
+                if let Some((start, _)) = ix.image.function_bounds(site)
+                    && !found.contains(&start)
+                {
+                    next.push(start);
+                }
+            }
+        }
+        next = dedup(next);
+        found.extend(&next);
+        layer = next;
+    }
+    found
+}
+
+/// `step` decoded by iced, on an x86 build.
+fn x86(ix: &Index<'_>, step: &crate::index::Step) -> Option<iced_x86::Instruction> {
+    let Native::X86(_) = step.native else {
+        return None;
+    };
+    let code = ix.image.read(step.at, usize::from(step.len))?;
+    Some(Decoder::with_ip(64, code, step.at as u64, DecoderOptions::NONE).decode())
+}
+
+/// The index's number of a 64-bit general-purpose register.
+fn gpr(reg: Register) -> Option<crate::index::Reg> {
+    reg.is_gpr64()
+        .then(|| crate::index::Reg::try_from(reg as u32 - Register::RAX as u32).ok())
+        .flatten()
 }
 
 /// The one `Window` offset the anchored tooltip's functions read 8 bytes from into a vector
