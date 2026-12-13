@@ -1007,7 +1007,7 @@ fn helpers_match_the_script() {
 /* ── the windows (ui.rs) ───────────────────────────────────────── */
 
 use phoecord_core::modal::{MAX_PARTS, MAX_ROWS};
-use phoecord_core::{CloseReason, Modal, ModalItem, UiEvent};
+use phoecord_core::{CloseReason, Modal, ModalButton, ModalItem, UiEvent};
 
 fn ui(p: &QuestMaster, h: &mut Rec, event: UiEvent<'_>) {
     assert_eq!(p.on_event(h, Event::Ui(event)), Verdict::Pass);
@@ -1686,4 +1686,64 @@ fn retry_shows_loading_until_the_picker_is_back() {
     fire_last(&p, &mut h, "open");
     assert_eq!(st.lock().phase, Phase::Picker);
     assert_eq!(entries(last_window(&h)).len(), 2);
+}
+
+#[test]
+fn a_window_larger_than_the_loader_pipe_is_cut_to_fit_keeping_title_and_buttons() {
+    let long = "x".repeat(3_900);
+    let mut m = Modal::new(ui::WINDOW, "QuestMaster").button(ModalButton::new("close", "Close"));
+    for i in 0..30 {
+        m = m.with_side(ModalItem::Muted(format!("{i} {long}")));
+    }
+    for i in 0..200 {
+        m = m.with(ModalItem::Entry {
+            action: format!("pick:{i}"),
+            label: long[..300].to_string(),
+            color: None,
+            icon: None,
+            selected: true,
+        });
+    }
+    assert!(ui::window_bytes(&m) > ui::WINDOW_BUDGET);
+    let fitted = ui::fit(m.clone());
+    assert!(ui::window_bytes(&fitted) <= ui::WINDOW_BUDGET);
+    assert_eq!(fitted.title, m.title);
+    assert_eq!(fitted.buttons, m.buttons);
+    // The oldest log lines (the last ones, drawn newest first) go before any body line.
+    assert!(fitted.side.len() < m.side.len());
+    assert!(
+        fitted
+            .side
+            .iter()
+            .all(|i| m.side[..fitted.side.len()].contains(i))
+    );
+    // A window that already fits is left as it is.
+    let small = Modal::new(ui::WINDOW, "QuestMaster").with(ModalItem::Text("hi".into()));
+    assert_eq!(ui::fit(small.clone()), small);
+}
+
+#[test]
+fn a_window_the_host_refuses_is_logged_and_notified_not_dropped_silently() {
+    let (p, _) = plugin();
+    let mut h = Rec::default();
+    h.draws_modals = false;
+    ui(
+        &p,
+        &mut h,
+        UiEvent::TitleBarAction {
+            entry: ui::TITLE_BUTTON,
+            channel_id: None,
+        },
+    );
+    assert!(h.modals.is_empty());
+    assert!(
+        h.logs.iter().any(|l| l.contains("no modals on this host")),
+        "{:?}",
+        h.logs
+    );
+    assert!(
+        h.notes
+            .iter()
+            .any(|(_, body)| body.contains("no modals on this host"))
+    );
 }

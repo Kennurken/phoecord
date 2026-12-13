@@ -1,5 +1,5 @@
 # QuestMaster: the script's log lines (PhoeCord log and questmaster.log) and notifications.
-qm-file-path = [System] Logging to file: { $path }
+qm-file-path = [System] Logging to file: { $path } in PhoeCord's data folder
 qm-session-start = === QuestMaster { $version } session start ===
 qm-timer-failed = [System] Could not set a timer: { $error }
 qm-fatal = [System] FATAL: { $error }
@@ -90,6 +90,7 @@ setting-file-logging = Write a log file
 qm-ui-open = QuestMaster
 qm-ui-title = QuestMaster { $version }
 qm-ui-close = Close
+qm-ui-no-window = [UI] The QuestMaster window cannot be shown: { $error }. The `/phoecord quests` commands still work.
 qm-ui-phase-idle = Stopped
 qm-ui-phase-loading = Loading quests…
 qm-ui-phase-picker = Pick quests to run

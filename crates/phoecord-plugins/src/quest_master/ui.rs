@@ -54,6 +54,69 @@ const KINDS: [Kind; 5] = [
 ];
 /// The colour of a claim line (the script's success green).
 const CLAIM_GREEN: u32 = 0x3BA55C;
+/// How large a window may be, roughly as JSON: the proxy hands a window to the loader as one line
+/// of its pipe, at most 64 KiB, and refuses a larger one. [`fit`] keeps a margin under that.
+pub(super) const WINDOW_BUDGET: usize = 48 * 1024;
+/// What one item costs beyond its texts once encoded (field names, quotes, a colour, a flag).
+const ITEM_COST: usize = 96;
+
+/// About how many bytes `m` takes once encoded for the loader's pipe.
+pub(super) fn window_bytes(m: &Modal) -> usize {
+    let item = |i: &ModalItem| -> usize {
+        ITEM_COST
+            + match i {
+                ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => t.len(),
+                ModalItem::Field { id, label } => id.len() + label.len(),
+                ModalItem::Image { url, .. } => url.len(),
+                ModalItem::Row {
+                    action,
+                    title,
+                    detail,
+                    tag,
+                } => action.len() + title.len() + detail.len() + tag.len(),
+                ModalItem::Choice {
+                    action,
+                    label,
+                    options,
+                    ..
+                } => {
+                    action.len() + label.len() + options.iter().map(|o| o.len() + 8).sum::<usize>()
+                }
+                ModalItem::Entry {
+                    action,
+                    label,
+                    icon,
+                    ..
+                } => action.len() + label.len() + icon.as_ref().map_or(0, String::len),
+                ModalItem::Flag {
+                    label, info, note, ..
+                } => {
+                    label.len()
+                        + info.as_ref().map_or(0, String::len)
+                        + note.as_ref().map_or(0, String::len)
+                }
+                _ => 0,
+            }
+    };
+    m.id.len()
+        + m.title.len()
+        + m.body.iter().chain(&m.side).map(item).sum::<usize>()
+        + m.buttons
+            .iter()
+            .map(|b| ITEM_COST + b.id.len() + b.label.len())
+            .sum::<usize>()
+}
+
+/// `m` cut to [`WINDOW_BUDGET`]: the oldest log lines of the side pane go first (they are drawn
+/// newest first), then the last lines of the body. The title and the buttons always stay.
+pub(super) fn fit(mut m: Modal) -> Modal {
+    while window_bytes(&m) > WINDOW_BUDGET {
+        if m.side.pop().is_none() && m.body.pop().is_none() {
+            break;
+        }
+    }
+    m
+}
 
 /// The run's options the picker offers (the script's picker toggles), taken from the settings
 /// each time a new picker opens and applied to the run on START.
@@ -867,8 +930,10 @@ impl Engine {
             }
             Some(app) => {
                 let modal = consent(self, &*host, &app);
-                if host.open_modal(modal).is_ok() {
-                    self.ui.consent = Some(app);
+                match host.open_modal(modal) {
+                    Ok(()) => self.ui.consent = Some(app),
+                    // The `consent` command still answers; the engine already logged the ask.
+                    Err(e) => self.say(host, Lvl::Warn, "qm-ui-no-window", &[("error", &e)]),
                 }
             }
         }
@@ -881,7 +946,7 @@ impl Engine {
             return;
         }
         self.ui_sync_picker();
-        let modal = window(self, &*host);
+        let modal = fit(window(self, &*host));
         let changed = self.ui.drawn.as_ref() != Some(&modal);
         let now = self.now();
         match redraw(changed, force, now, self.ui.drawn_at, self.ui.timer) {
@@ -896,10 +961,15 @@ impl Engine {
                     self.ui.drawn = Some(modal);
                     self.ui.drawn_at = Some(now);
                 }
-                // The host draws no windows: the commands and the log remain.
-                Err(_) => {
+                // The host draws no windows: the commands and the log remain. Say why, once per
+                // try, so a window that never shows is not silent.
+                Err(e) => {
                     self.ui.open = false;
                     self.ui.drawn = None;
+                    self.say(host, Lvl::Warn, "qm-ui-no-window", &[("error", &e)]);
+                    let title = host.t("qm-notify-title", &[]);
+                    let body = host.t("qm-ui-no-window", &[("error", &e)]);
+                    host.notify(&title, &body);
                 }
             },
         }

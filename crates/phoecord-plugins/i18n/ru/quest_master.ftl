@@ -1,5 +1,5 @@
 # QuestMaster: строки журнала скрипта (журнал PhoeCord и questmaster.log) и уведомления.
-qm-file-path = [System] Журнал пишется в файл: { $path }
+qm-file-path = [System] Журнал пишется в файл { $path } в папке данных PhoeCord
 qm-session-start = === Сеанс QuestMaster { $version } начат ===
 qm-timer-failed = [System] Не удалось поставить таймер: { $error }
 qm-fatal = [System] ОШИБКА: { $error }
@@ -90,6 +90,7 @@ setting-file-logging = Писать файл журнала
 qm-ui-open = QuestMaster
 qm-ui-title = QuestMaster { $version }
 qm-ui-close = Закрыть
+qm-ui-no-window = [UI] Окно QuestMaster не показать: { $error }. Команды `/phoecord quests` работают.
 qm-ui-phase-idle = Остановлен
 qm-ui-phase-loading = Загружаю задания…
 qm-ui-phase-picker = Выберите задания для запуска
