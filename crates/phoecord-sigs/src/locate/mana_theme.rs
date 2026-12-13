@@ -648,11 +648,21 @@ fn decode_drop_layout(
 fn locate_sync_theme(ix: &Index<'_>, set_global: usize) -> Found<usize> {
     let func = ix.func(set_global)?;
     let shadow_loaders: Vec<usize> = ix.literal(b"shadow-low").iter().map(|f| f.start).collect();
+    // Canary 2.0.101584 moved the shadow tokens into a helper the sync
+    // calls first, so the sync loads them itself or through a direct call.
+    let builds_shadows = |callee: usize| {
+        shadow_loaders.binary_search(&callee).is_ok()
+            || ix.func(callee).is_ok_and(|sync| {
+                sync.calls()
+                    .iter()
+                    .any(|call| shadow_loaders.binary_search(call).is_ok())
+            })
+    };
     let mut next_callees = Vec::new();
     for caller in func.callers() {
         let calls = caller.calls();
         for pair in calls.windows(2) {
-            if pair[0] == set_global && shadow_loaders.binary_search(&pair[1]).is_ok() {
+            if pair[0] == set_global && builds_shadows(pair[1]) {
                 next_callees.push(pair[1]);
             }
         }
