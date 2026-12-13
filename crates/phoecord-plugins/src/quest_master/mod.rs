@@ -23,7 +23,8 @@
 //!   "Authorize application?" dialog (Authorize, "don't ask again this session", Cancel; 60 s).
 //!
 //! Progress and the script's log lines go to the PhoeCord log; with `fileLogging` every line,
-//! debug included, is also appended to `data/plugins/quest_master/questmaster.log` (the script's
+//! debug included, is also appended to `plugins/quest_master/questmaster.log` in PhoeCord's data
+//! folder (`%APPDATA%\phoecord` on Windows; the script's
 //! `Documents/QuestMaster/questmaster.log`). A completed quest raises a desktop notification, as
 //! the script's `Notification` does; its toasts are notifications too.
 //!
@@ -115,7 +116,8 @@ const MAX_TIME_MS: u64 = 25 * 60 * 1000;
 const MAX_TASK_FAILURES: u32 = 5;
 const MAX_RETRIES: u32 = 3;
 const LOG_FILE: &str = "questmaster.log";
-const LOG_PATH: &str = "data/plugins/quest_master/questmaster.log";
+/// Where [`LOG_FILE`] is, in PhoeCord's data folder (`Paths::plugin_dir`).
+const LOG_PATH: &str = "plugins/quest_master/questmaster.log";
 /// Timer that runs what a `/phoecord quests` command asked for, in this plugin's own scope.
 const CMD_TAG: &str = "cmd";
 const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 408];
