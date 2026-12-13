@@ -397,6 +397,19 @@ fn draws_editor(ix: &Index<'_>, render: &Func<'_>, editor: usize) -> bool {
             homes.push(dst);
         }
     });
+    // Canary 2.0.101584 copies the saved pane once more, register to register,
+    // into the one it takes the editor's address from.
+    for step in &body {
+        if let Op::Move { dst, src } = step.op
+            && homes.contains(&src)
+            && !homes.contains(&dst)
+            && ix.isa.caller_saved() & (1 << dst) == 0
+            && dst != ix.isa.sp()
+        {
+            saved.push(Expr::Arg(dst).offset(offset));
+            homes.push(dst);
+        }
+    }
     let frame = |base: Reg| {
         base == ix.isa.sp()
             || match ix.isa {
