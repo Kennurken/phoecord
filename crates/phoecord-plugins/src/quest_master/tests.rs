@@ -1725,8 +1725,8 @@ fn a_window_larger_than_the_loader_pipe_is_cut_to_fit_keeping_title_and_buttons(
 #[test]
 fn a_window_the_host_refuses_is_logged_and_notified_not_dropped_silently() {
     let (p, _) = plugin();
+    // A host that draws no windows (`draws_modals` is off by default).
     let mut h = Rec::default();
-    h.draws_modals = false;
     ui(
         &p,
         &mut h,
