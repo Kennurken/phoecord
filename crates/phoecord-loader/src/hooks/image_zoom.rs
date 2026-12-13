@@ -32,6 +32,7 @@
 //! of PhoeCord's own that follows the cursor until the button is let go. Not run live yet.
 
 use crate::hooks::guard::LogFn;
+use crate::hooks::input_handler::{Slot, entity_slot, type_id_of};
 use crate::hooks::theme::MemoryWrite;
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::image_zoom::{Decision, Point, Seen, Session, Settings, WheelInbox};
@@ -45,18 +46,33 @@ pub struct ViewerLayout {
     /// likely the step; the drag's start and mouse (`+0x4ac`, `+0x4b4`, `NaN` until the first
     /// press) are not read.
     pub zoom: usize,
-    /// `Viewer`'s pan (two `f32`, x then y, logical px).
-    pub pan: usize,
+    /// Where the pan is (two `f32`, x then y, logical px).
+    pub pan: PanAt,
     /// The mouse in `Window` (two `f32`, logical px), once confirmed during this render.
     pub window_mouse: Option<usize>,
     /// Whether a zoom written into the viewer is known to be taken.
     pub zoom_writable: bool,
 }
 
+/// Where a build keeps the viewer's pan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanAt {
+    /// In `Viewer`, at this offset (0.1.0.2498 to Stable 2.0.101321).
+    Field(usize),
+    /// In an entity of its own (Canary 2.0.101584): `Viewer` holds its id at `id`; the state is
+    /// taken only when its `Any` vtable's `type_id` is `type_id`, and the pan is at `offset` in it.
+    /// Found by reads only, as `hooks::input_handler` reads the composer's editor.
+    Entity {
+        id: usize,
+        type_id: [u8; 16],
+        offset: usize,
+    },
+}
+
 /// 0.1.0.2498 (live probe, 2026-12-08).
 pub const LAYOUT_2498: ViewerLayout = ViewerLayout {
     zoom: 0x4c0,
-    pan: 0x490,
+    pan: PanAt::Field(0x490),
     // Probe v7 (recon §8): the OS cursor's position during the viewer's render.
     window_mouse: Some(0x3d58),
     // Probe v7 (recon §8): a zoom written before the render stays.
@@ -76,10 +92,22 @@ pub fn for_build(file_version: Option<&str>) -> Option<ViewerLayout> {
 /// reads. Writing the zoom is taken as on 0.1.0.2498, where the same render reads the same field
 /// every frame (probe v7); not confirmed live on these builds.
 fn structural_layout() -> Option<ViewerLayout> {
+    use phoecord_sigs::table::views::Pan;
     let found = crate::structural::layouts()?.viewer_layout.as_ref().ok()?;
     Some(ViewerLayout {
         zoom: found.zoom,
-        pan: found.pan,
+        pan: match found.pan {
+            Pan::Field(offset) => PanAt::Field(offset),
+            Pan::Entity {
+                id,
+                type_id,
+                offset,
+            } => PanAt::Entity {
+                id,
+                type_id,
+                offset,
+            },
+        },
         window_mouse: Some(found.window_mouse),
         zoom_writable: true,
     })
@@ -109,6 +137,8 @@ pub struct ViewerZoom<M> {
     /// Whether the render puts the message hook on its thread (off in tests).
     hook_messages: bool,
     layout: ViewerLayout,
+    /// The client's image, where an entity's vtable and its `type_id` must be ([`PanAt::Entity`]).
+    image: Option<std::ops::Range<usize>>,
     settings: Settings,
     session: Mutex<Session>,
     /// Cleared by the first refused write: the field is not where the layout says.
@@ -123,6 +153,7 @@ impl<M: MemoryWrite> ViewerZoom<M> {
             inbox: &WHEEL,
             hook_messages: true,
             layout,
+            image: crate::hooks::input_handler::image_range(),
             settings,
             session: Mutex::new(Session::new()),
             writes: AtomicBool::new(layout.zoom_writable),
@@ -137,6 +168,33 @@ impl<M: MemoryWrite> ViewerZoom<M> {
         self
     }
 
+    /// Takes `image` as the client's image (tests).
+    pub fn with_image(mut self, image: std::ops::Range<usize>) -> ViewerZoom<M> {
+        self.image = Some(image);
+        self
+    }
+
+    /// The address of the pan's `x` for this render, `None` when it cannot be reached now.
+    fn pan_at(&self, call: &RenderCall) -> Option<usize> {
+        match self.layout.pan {
+            PanAt::Field(offset) => call.state.checked_add(offset),
+            PanAt::Entity {
+                id,
+                type_id,
+                offset,
+            } => {
+                let id = self.mem.word(call.state.checked_add(id)?)?;
+                let app = self.mem.word(call.cx)?;
+                let Slot::Live { state, vtable } = entity_slot(&self.mem, app, id) else {
+                    return None;
+                };
+                let image = self.image.as_ref()?;
+                let (_, id) = type_id_of(&self.mem, image, vtable)?;
+                (id == type_id).then(|| state.checked_add(offset)).flatten()
+            }
+        }
+    }
+
     fn f32_at(&self, addr: usize) -> Option<f32> {
         let mut b = [0u8; 4];
         self.mem.read(addr, &mut b).then(|| f32::from_le_bytes(b))
@@ -149,7 +207,7 @@ impl<M: MemoryWrite> ViewerZoom<M> {
     /// What the viewer shows now, `None` when its fields cannot be read.
     pub fn read(&self, call: &RenderCall) -> Option<Seen> {
         let zoom = self.f32_at(call.state.checked_add(self.layout.zoom)?)?;
-        let pan = self.pair_at(call.state.checked_add(self.layout.pan)?)?;
+        let pan = self.pair_at(self.pan_at(call)?)?;
         let mouse = self
             .layout
             .window_mouse
@@ -171,24 +229,23 @@ impl<M: MemoryWrite> ViewerZoom<M> {
             return false;
         }
         let mut wrote = false;
-        let mut put = |at: usize, value: f32| {
-            let ok = call
-                .state
-                .checked_add(at)
-                .is_some_and(|addr| self.mem.write_u32(addr, value.to_bits()));
+        let mut put = |addr: Option<usize>, value: f32, what: &str| {
+            let ok = addr.is_some_and(|addr| self.mem.write_u32(addr, value.to_bits()));
             if !ok && self.writes.swap(false, Ordering::AcqRel) {
                 (self.log)(&format!(
-                    "image zoom: writes off (the viewer's field at +{at:#x} refused a write)"
+                    "image zoom: writes off (the viewer's {what} refused a write)"
                 ));
             }
             wrote |= ok;
             ok
         };
+        let zoom_at = call.state.checked_add(self.layout.zoom);
         if let Some(zoom) = decision.zoom
-            && put(self.layout.zoom, zoom)
+            && put(zoom_at, zoom, &format!("field at +{:#x}", self.layout.zoom))
             && let Some((x, y)) = decision.pan
+            && let Some(pan) = self.pan_at(call)
         {
-            let _ = put(self.layout.pan, x) && put(self.layout.pan + 4, y);
+            let _ = put(Some(pan), x, "pan") && put(pan.checked_add(4), y, "pan");
         }
         wrote
     }
@@ -334,6 +391,19 @@ mod tests {
     impl Words {
         fn put(&self, addr: usize, value: f32) {
             self.words.lock().unwrap().insert(addr, value.to_bits());
+        }
+        fn put_bytes(&self, addr: usize, bytes: &[u8]) {
+            for (i, chunk) in bytes.chunks(4).enumerate() {
+                let mut w = [0u8; 4];
+                w[..chunk.len()].copy_from_slice(chunk);
+                self.words
+                    .lock()
+                    .unwrap()
+                    .insert(addr + i * 4, u32::from_le_bytes(w));
+            }
+        }
+        fn put_word(&self, addr: usize, value: usize) {
+            self.put_bytes(addr, &value.to_le_bytes());
         }
         fn get(&self, addr: usize) -> f32 {
             f32::from_bits(self.words.lock().unwrap()[&addr])
@@ -507,6 +577,82 @@ mod tests {
         // Off for the rest of the run, and logged once.
         assert!(!zoom.apply(&call(), &fit));
         assert_eq!(journal.lock().unwrap().len(), 1);
+    }
+
+    /// Canary 2.0.101584's shape: the pan in an entity of its own, reached through the app's
+    /// entity map and taken only when its vtable's `type_id` is the layout's.
+    #[test]
+    fn a_pan_kept_in_its_own_entity_is_read_and_written_through_the_entity_map() {
+        const IMAGE: usize = 0x40_000;
+        const APP: usize = 0x50_000;
+        const SLOTS: usize = 0x60_000;
+        const PAN_STATE: usize = 0x70_000;
+        const CX: usize = 0x80_000;
+        const TYPE: [u8; 16] = *b"viewer-pan-typid";
+        let layout = ViewerLayout {
+            zoom: 0x548,
+            pan: PanAt::Entity {
+                id: 0x498,
+                type_id: TYPE,
+                offset: 0x28,
+            },
+            ..LAYOUT_2498
+        };
+        let mem: &'static Words = Box::leak(Box::default());
+        mem.put(STATE + 0x548, 2.0);
+        // The entity's id: version 7 (low half), slot 2 (high half).
+        mem.put_word(STATE + 0x498, (2 << 32) | 7);
+        mem.put_word(CX, APP);
+        mem.put_word(APP + 0x28 + 0x8, SLOTS);
+        mem.put_word(APP + 0x28 + 0x10, 3);
+        let slot = SLOTS + 2 * 24;
+        mem.put_bytes(slot, &[0, 0, 0, 0, 7, 0, 0, 0]);
+        mem.put_word(slot + 8, PAN_STATE);
+        let vtable = IMAGE + 0x100;
+        mem.put_word(slot + 0x10, vtable);
+        // `type_id`: mov rax,rcx; movups xmm0,[rip+0x16]; movups [rcx],xmm0; ret.
+        let f = IMAGE + 0x200;
+        mem.put_word(vtable + 0x18, f);
+        mem.put_bytes(
+            f,
+            &[
+                0x48, 0x89, 0xc8, 0x0f, 0x10, 0x05, 0x16, 0, 0, 0, 0x0f, 0x11, 0x01, 0xc3,
+            ],
+        );
+        mem.put_bytes(f + 0x20, &TYPE);
+        mem.put(PAN_STATE + 0x28, 30.0);
+        mem.put(PAN_STATE + 0x2c, 12.0);
+        let journal = Journal::default();
+        let c = RenderCall { cx: CX, ..call() };
+        let zoom = hook(mem, layout, &journal).with_image(IMAGE..IMAGE + 0x1000);
+        let seen = zoom.read(&c).unwrap();
+        assert_eq!((seen.zoom, seen.pan), (2.0, (30.0, 12.0)));
+        let fit = Decision {
+            zoom: Some(1.0),
+            pan: Some((0.0, 0.0)),
+            ..Decision::default()
+        };
+        assert!(zoom.apply(&c, &fit));
+        assert_eq!(
+            (mem.get(PAN_STATE + 0x28), mem.get(PAN_STATE + 0x2c)),
+            (0.0, 0.0)
+        );
+        // Another type in the slot: the pan is not read.
+        let other = ViewerLayout {
+            pan: PanAt::Entity {
+                id: 0x498,
+                type_id: *b"some-other-type!",
+                offset: 0x28,
+            },
+            ..layout
+        };
+        let zoom = hook(mem, other, &journal).with_image(IMAGE..IMAGE + 0x1000);
+        assert_eq!(zoom.read(&c), None);
+        // A dropped entity (the slot's version moved on): nothing either.
+        mem.put_bytes(slot + 4, &[8, 0, 0, 0]);
+        let zoom = hook(mem, layout, &journal).with_image(IMAGE..IMAGE + 0x1000);
+        assert_eq!(zoom.read(&c), None);
+        assert!(journal.lock().unwrap().is_empty());
     }
 
     #[test]
