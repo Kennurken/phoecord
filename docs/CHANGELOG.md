@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- Canary 2.0.101584: four more structural locators find their targets (110 → 114 of 118), plus the media viewer's layout: pane commands (the message menu names its items through a switch), staff flag (its readers moved into `ops/experiments/` modules), relationship counts (the Friends page builds the Pending label in a helper), and header name color (the name goes through builder methods before it is added). ImageZoom reads and writes the viewer's pan where this build keeps it, in an entity of its own (found by reads only; not run live yet). Still missed there: the message context menu (inlined push), the settings sidebar group, favorite media and poster.
+
 ## [1.0.5] - 2026-12-13
 
 PhoeCord 1.0.5: MessageLogger with Vencord's look (red deleted text drawn as Sunbird does, your own deletions kept in place, edit history under the name), the QuestMaster window, RadialStatus rings, ComposerSelect, BetterSettings, ColorSighted, RoleColorEverywhere, BetterRoleDot, a redone SpotifyControls player, PinDMs fixes (a "Pin DMs ›" submenu, collapsed categories without a gap, instant expand), CallTimer with several accounts, and High Contrast and Light themes that cover the whole window and update themselves.
