@@ -221,7 +221,8 @@ fn item_id(ix: &Index<'_>, builder: &Func<'_>, at: usize) -> Option<Vec<u8>> {
     }
     let ctor = path.iter().position(|step| step.at == steps[at].at)?;
     let regs = crate::locate::regs_of(ix, &path);
-    path.iter()
+    let named = path
+        .iter()
         .enumerate()
         .skip(ctor + 1)
         .find_map(|(index, step)| {
@@ -241,7 +242,62 @@ fn item_id(ix: &Index<'_>, builder: &Func<'_>, at: usize) -> Option<Vec<u8>> {
                 Val::Imm(number) => action_id(ix, callee, usize::try_from(number).ok()?),
                 _ => None,
             }
-        })
+        });
+    named.or_else(|| {
+        // Canary 2.0.101584 switches on the action's byte, builds each case's item, and names it
+        // in one shared tail that hands the id function the action itself: the case's number is
+        // the action's.
+        let number = case_of(ix, builder, steps[at].at)?;
+        let callee = path.iter().skip(ctor + 1).find_map(|step| match step.op {
+            Op::Call(callee) => Some(callee),
+            _ => None,
+        })?;
+        action_id(ix, callee, number)
+    })
+}
+
+/// The number of the case of `func`'s jump table whose code holds `site`: the case whose
+/// target is the last one at or before it, when exactly one number picks that target.
+fn case_of(ix: &Index<'_>, func: &Func<'_>, site: usize) -> Option<usize> {
+    const CASES: usize = 256;
+    if !matches!(ix.isa, Isa::X86_64 { .. }) {
+        return None;
+    }
+    let table = jump_table(&func.steps())?;
+    let mut targets = Vec::new();
+    for index in 0..CASES {
+        let Some(offset) = ix.image.read(table + 4 * index, 4) else {
+            break;
+        };
+        let offset = i32::from_le_bytes(offset.try_into().ok()?);
+        let Some(target) = table.checked_add_signed(isize::try_from(offset).ok()?) else {
+            break;
+        };
+        if !(func.start..func.end).contains(&target) {
+            break;
+        }
+        targets.push(target);
+    }
+    let case = targets.iter().copied().filter(|&t| t <= site).max()?;
+    let mut numbers = targets.iter().enumerate().filter(|&(_, &t)| t == case);
+    let (number, _) = numbers.next()?;
+    numbers.next().is_none().then_some(number)
+}
+
+/// The table an x86 switch indexes: an address loaded right before an indexed 4-byte load from it.
+fn jump_table(steps: &[Step]) -> Option<usize> {
+    steps.iter().enumerate().find_map(|(at, step)| {
+        let Op::Addr { reg, target } = step.op else {
+            return None;
+        };
+        steps[at + 1..]
+            .iter()
+            .take(3)
+            .any(|step| {
+                matches!(step.op, Op::LoadIndexed { base, scale: 4, size: 4, .. } if base == reg)
+            })
+            .then_some(target)
+    })
 }
 
 /// What `func`, an action's id function, returns for action `number`: the
@@ -253,20 +309,15 @@ fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
     if !matches!(ix.isa, Isa::X86_64 { .. }) {
         return None;
     }
-    let func = ix.function(func)?;
-    let steps = func.steps();
-    let table = steps.iter().enumerate().find_map(|(at, step)| {
-        let Op::Addr { reg, target } = step.op else {
-            return None;
-        };
-        steps[at + 1..]
-         .iter()
-         .take(3)
-         .any(|step| {
-            matches!(step.op, Op::LoadIndexed { base, scale: 4, size: 4, .. } if base == reg)
-         })
-         .then_some(target)
-    })?;
+    // A leaf id function may have no unwind entry (Canary 2.0.101584): its cases then lie
+    // within a short reach of its start.
+    const LEAF: usize = 0x200;
+    let (start, end) = match ix.function(func) {
+        Some(func) => (func.start, func.end),
+        None => (func, func.checked_add(LEAF)?),
+    };
+    let steps = crate::index::op::decode(ix.image, ix.isa, start, end);
+    let table = jump_table(&steps)?;
     if number >= CASES {
         return None;
     }
@@ -274,13 +325,37 @@ fn action_id(ix: &Index<'_>, func: usize, number: usize) -> Option<Vec<u8>> {
     for index in 0..=number {
         let offset = i32::from_le_bytes(ix.image.read(table + 4 * index, 4)?.try_into().ok()?);
         let target = table.checked_add_signed(isize::try_from(offset).ok()?)?;
-        if !(func.start..func.end).contains(&target) {
+        if !(start..end).contains(&target) {
             return None;
         }
         case = Some(target);
     }
-    let block = crate::index::op::decode(ix.image, ix.isa, case?, func.end);
-    let ret = block.iter().take(8).position(|step| step.op == Op::Ret)?;
+    // The case's own steps up to its `ret`, through jumps to a tail it shares with other cases
+    // (Canary 2.0.101584 sets the pointer, jumps, and sets the length there).
+    let mut block = Vec::new();
+    let mut from = case?;
+    while block.len() < 8 {
+        let steps = crate::index::op::decode(ix.image, ix.isa, from, end);
+        let mut jumped = false;
+        for step in steps.into_iter().take(8 - block.len()) {
+            match step.op {
+                Op::Jump(target) if (start..end).contains(&target) => {
+                    from = target;
+                    jumped = true;
+                    break;
+                }
+                Op::Ret => {
+                    block.push(step);
+                    break;
+                }
+                _ => block.push(step),
+            }
+        }
+        if !jumped {
+            break;
+        }
+    }
+    let ret = block.iter().position(|step| step.op == Op::Ret)?;
     let regs = crate::locate::regs_of(ix, &block[..=ret]);
     // A `&str` comes back in the first two return registers.
     let (Val::Addr(text), Val::Imm(size @ 1..=LONGEST)) = (regs[ret][0], regs[ret][2]) else {
