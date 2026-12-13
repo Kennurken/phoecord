@@ -53,12 +53,17 @@ pub fn message_row(ix: &Index<'_>) -> Found<MessageRow> {
         .ok_or("no message-content helper")?;
 
     let (mut row, mut message, mut inlined) = (None, None, None);
+    let mut unformatted = Vec::new();
     for helper in helpers.iter() {
         // Flattened: arm64 ELF builds form the field address inside outlined
         // stubs.
         let steps = helper.flat_steps();
-        let id = formatted(ix, &steps, &templates)
-            .ok_or_else(|| format!("message-content helper {helper:?} formats no field"))?;
+        // Canary 2.0.101584 adds a third helper that formats a copy of its
+        // row's id, not a field: it is not the chat's row.
+        let Some(id) = formatted(ix, &steps, &templates) else {
+            unformatted.push(helper.start);
+            continue;
+        };
         match (rc_deref(ix, &steps), row) {
             (Some(path), None) => {
                 row = Some((id, path));
@@ -70,6 +75,11 @@ pub fn message_row(ix: &Index<'_>) -> Found<MessageRow> {
             }
             (None, _) => message = Some(id),
         }
+    }
+    if helpers.len() - unformatted.len() < 2 {
+        return Err(format!(
+            "message-content helpers {unformatted:#x?} format no field"
+        ));
     }
     let (id, (rc, value)) = row.ok_or("no message-content helper takes the row")?;
     // The render alone loads the visit id template. Build 2383 reaches the
