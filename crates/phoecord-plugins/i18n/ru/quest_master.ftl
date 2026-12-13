@@ -145,7 +145,6 @@ qm-ui-progress-count = { $pct }% · { $cur }/{ $max }
 qm-ui-alert-enroll = Примите эти задания в Discord, затем нажмите ПОВТОРИТЬ: { $names }
 qm-ui-alert-captcha = Discord запросил капчу. Заберите эти награды на странице заданий Discord: { $names }
 qm-ui-alert-consent = Жду, пока вы авторизуете { $app } (60 с).
-qm-ui-empty-title = QuestMaster
 qm-ui-empty-none = Все доступные задания выполнены или награды получены. Загляните на страницу заданий Discord за новыми, затем нажмите ПОВТОРИТЬ.
 qm-ui-empty-failed = Задания не удались или недоступны. Проверьте журнал, затем нажмите ПОВТОРИТЬ.
 qm-ui-empty-finished = Цикл завершён. Если в Discord прогресс застыл на 0%, подождите или нажмите ПОВТОРИТЬ.

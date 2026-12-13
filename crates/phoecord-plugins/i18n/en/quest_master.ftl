@@ -145,7 +145,6 @@ qm-ui-progress-count = { $pct }% · { $cur }/{ $max }
 qm-ui-alert-enroll = Accept these quests in Discord, then click RETRY: { $names }
 qm-ui-alert-captcha = Discord asked for a captcha. Claim these in Discord's Quests page: { $names }
 qm-ui-alert-consent = Waiting for you to authorize { $app } (60 s).
-qm-ui-empty-title = QuestMaster
 qm-ui-empty-none = All available quests are completed or claimed. Check Discord's Quests page for new quests, then click RETRY.
 qm-ui-empty-failed = Quests failed or unavailable. Check the log, then click RETRY.
 qm-ui-empty-finished = Cycle finished. If progress stuck at 0% in Discord, wait or click RETRY.
