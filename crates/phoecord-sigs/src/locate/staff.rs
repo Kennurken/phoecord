@@ -1,5 +1,6 @@
 //! `flag_override: Option<bool>` in the store state, the field the staff hook
-//! flips, found from the readers in `ops/experiments.rs`.
+//! flips, found from the readers in `ops/experiments.rs` (on Canary 2.0.101584
+//! its `staff_gates` and `staff_list` modules).
 //!
 //! Those readers take the state's read lock into a guard on the stack, then
 //! read the flag's discriminant and payload through it. Of the field pairs
@@ -208,15 +209,25 @@ impl fmt::Display for Staff {
     }
 }
 
+/// The files the readers are in: `ops/experiments.rs`, which Canary 2.0.101584 split into
+/// modules under `ops/experiments/`.
+const SOURCES: [&str; 3] = [
+    "ops/experiments.rs",
+    "ops/experiments/staff_gates.rs",
+    "ops/experiments/staff_list.rs",
+];
+
 /// The pair the most experiments.rs readers take through a guard, one vote per
 /// reader.
 pub fn staff(ix: &Index<'_>) -> Found<Staff> {
     let mut headers = HashMap::new();
     let mut votes = BTreeMap::<isize, Vec<Func<'_>>>::new();
-    for func in ix.source("ops/experiments.rs") {
-        let steps = func.steps();
-        for tag in pairs(ix, &steps, &reads(ix, &steps), &mut headers) {
-            votes.entry(tag).or_default().push(func);
+    for file in SOURCES {
+        for func in ix.source(file) {
+            let steps = func.steps();
+            for tag in pairs(ix, &steps, &reads(ix, &steps), &mut headers) {
+                votes.entry(tag).or_default().push(func);
+            }
         }
     }
     let mut ranked = votes.into_iter().collect::<Vec<(isize, Vec<Func<'_>>)>>();
