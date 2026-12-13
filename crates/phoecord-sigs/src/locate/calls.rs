@@ -16,7 +16,7 @@ pub struct CallButtons {
 }
 
 /// The one function loading the `PrivateChannelCallButton` literal, called
-/// from the header alone. Its no-button path writes an all-ones first word at
+/// from the headers alone (one, or two since Canary 2.0.101584). Its no-button path writes an all-ones first word at
 /// each button through a copy of the return slot:
 ///
 /// ```text
@@ -26,7 +26,12 @@ pub fn call_buttons(ix: &Index<'_>) -> Found<CallButtons> {
     let func = ix
         .literal(b"PrivateChannelCallButton")
         .one("call buttons")?;
-    func.callers().one(&format!("caller of {func:?}"))?;
+    // Canary 2.0.101584 also draws the buttons in the DM header's own row,
+    // a second caller the hook on `func` covers too.
+    let callers = func.callers().len();
+    if !(1..=2).contains(&callers) {
+        return Err(format!("caller of {func:?} matched {callers} times"));
+    }
     let mut slot = 1_u32 << ix.isa.sret();
     let mut ones = 0_u32;
     let mut none = Vec::new();
