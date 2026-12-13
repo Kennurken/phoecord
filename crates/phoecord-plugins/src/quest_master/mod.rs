@@ -89,7 +89,9 @@
 
 use crate::commands::{Args, FnCmd, Subcommand};
 use crate::state::Shared;
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, TIMER_EVENT, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, TIMER_EVENT, Val, Verdict,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 mod bypass;
@@ -97,6 +99,7 @@ mod data;
 mod spoof;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 use data::*;
 use spoof::FakeGame;
@@ -230,6 +233,8 @@ enum Phase {
 enum Sel {
     All,
     One(String),
+    /// The picker window's START: the quests checked in it.
+    Many(BTreeSet<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -409,6 +414,8 @@ enum Cmd {
     Retry,
     Claim(String),
     Refresh,
+    /// `/phoecord quests open`: the window, as the title bar button shows it.
+    Open,
     /// The consent prompt's Authorize (`remember`: "don't ask again this session") or Cancel.
     Consent {
         app: Option<String>,
@@ -460,6 +467,8 @@ struct Engine {
     granted: HashSet<String>,
     /// The consent prompt waiting for an answer: `(quest, app)`.
     consent_wait: Option<(String, String)>,
+    /// The picker / dashboard and consent windows.
+    ui: ui::Ui,
 }
 
 impl Default for Engine {
@@ -495,6 +504,7 @@ impl Default for Engine {
             voice: None,
             granted: HashSet::new(),
             consent_wait: None,
+            ui: ui::Ui::default(),
         }
     }
 }
@@ -535,6 +545,7 @@ impl Engine {
         let msg = host.t(key, args);
         if lvl != Lvl::Debug {
             host.log(&msg);
+            self.ui.note(&msg);
         }
         self.file_log(host, lvl, &msg);
     }
@@ -567,6 +578,11 @@ impl Engine {
     fn on_timer(&mut self, host: &mut dyn Host, tag: &str) {
         if tag == CMD_TAG {
             self.run_cmds(host);
+            return;
+        }
+        if tag == ui::TIMER_TAG {
+            // The window is drawn after this event (`ui_sync`).
+            self.ui.timer = false;
             return;
         }
         self.tags.remove(tag);
@@ -647,6 +663,7 @@ impl Engine {
                     self.claim_wake_now(host, &id);
                 }
                 Cmd::Refresh => self.refresh(host),
+                Cmd::Open => self.ui_show(host),
                 Cmd::Consent { app, yes, remember } => self.consent_cmd(host, app, yes, remember),
             }
         }
@@ -816,6 +833,7 @@ impl Engine {
         self.selected = match sel {
             Sel::All => self.picker.iter().cloned().collect(),
             Sel::One(id) => self.picker.iter().filter(|p| **p == id).cloned().collect(),
+            Sel::Many(ids) => self.picker.iter().filter(|p| ids.contains(*p)).cloned().collect(),
         };
         if self.selected.is_empty() {
             self.say(host, Lvl::Info, "qm-no-selection", &[]);
@@ -2300,6 +2318,10 @@ impl QuestMaster {
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];
+                m.menu = vec![
+                    MenuEntry::new(ui::TITLE_BUTTON, "qm-ui-open").in_menu(MenuKind::TitleBar),
+                    MenuEntry::new(ui::PAGE, "qm-ui-open").in_menu(MenuKind::SettingsPage),
+                ];
                 m
             },
             state: Shared::default(),
@@ -2312,12 +2334,12 @@ impl QuestMaster {
         FnCmd::new(
             PLUGIN_ID,
             "quests",
-            "QuestMaster: list, start, stop, status, claim, retry, consent, deny",
+            "QuestMaster: open, list, start, stop, status, claim, retry, consent, deny",
             move |host, args: &Args| answer(&mut state.lock(), host, args),
         )
         .option(
             "action",
-            "list, start, stop, status, claim, retry, consent, consent-always or deny",
+            "open, list, start, stop, status, claim, retry, consent, consent-always or deny",
             true,
         )
         .option(
@@ -2334,6 +2356,10 @@ fn answer(st: &mut Engine, host: &mut dyn Host, args: &Args) -> String {
     let action = args.get("action").unwrap_or("").trim().to_ascii_lowercase();
     let quest = args.get("quest").map(str::trim).filter(|q| !q.is_empty());
     match action.as_str() {
+        "open" => {
+            st.pending.push(Cmd::Open);
+            host.t("quest_master-opening", &[])
+        }
         "list" => {
             st.pending.push(Cmd::Refresh);
             let items = st.picker_items();
@@ -2426,25 +2452,7 @@ fn status_text(st: &Engine, host: &mut dyn Host) -> String {
         "quest_master-status-header",
         &[("phase", &phase), ("loop", &loop_n)],
     )];
-    // The dashboard's order: running by progress, then queued, failed, done.
-    let mut cards: Vec<(&String, &Card)> = st.cards.iter().collect();
-    let rank = |c: &Card| match c.status {
-        Status::Completed | Status::Claimed => 3,
-        Status::Failed => 2,
-        Status::Queue | Status::Pending => 1,
-        Status::Running => 0,
-    };
-    cards.sort_by(|a, b| {
-        let pct = |c: &Card| if c.max > 0.0 { c.cur / c.max } else { 0.0 };
-        rank(a.1)
-            .cmp(&rank(b.1))
-            .then(
-                pct(b.1)
-                    .partial_cmp(&pct(a.1))
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
-            .then(a.1.order.cmp(&b.1.order))
-    });
+    let cards = ui::sorted_cards(&st.cards);
     if cards.is_empty() {
         out.push(host.t("quest_master-status-empty", &[]));
     }
@@ -2499,6 +2507,10 @@ impl Plugin for QuestMaster {
             EventKind::Send { op } => {
                 *op == spoof::PRESENCE_UPDATE || *op == spoof::VOICE_STATE_UPDATE
             }
+            EventKind::Ui { name } => matches!(
+                *name,
+                "title_bar_action" | "settings_page_action" | "modal_action" | "modal_closed"
+            ),
             _ => false,
         }
     }
@@ -2512,6 +2524,10 @@ impl Plugin for QuestMaster {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         let mut st = self.state.lock();
         match event {
+            Event::Ui(ui) => {
+                st.ui_event(host, ui);
+                return Verdict::Pass;
+            }
             Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
                 let tag = payload
                     .get("d")
@@ -2538,7 +2554,7 @@ impl Plugin for QuestMaster {
                 if name == "READY" && !st.autostarted && !st.active() {
                     st.autostarted = true;
                     if flag(host, "autoStart", true) {
-                        st.open(host, None);
+                        st.ui_show(host);
                     }
                 }
             }
@@ -2581,6 +2597,8 @@ impl Plugin for QuestMaster {
             }
             _ => {}
         }
+        // The open window follows what the event changed.
+        st.ui_sync(host, false);
         Verdict::Pass
     }
 }

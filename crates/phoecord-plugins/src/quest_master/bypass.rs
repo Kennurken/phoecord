@@ -6,7 +6,7 @@
 use super::*;
 
 /// Scopes the script authorizes (shown in the consent prompt too).
-const SCOPES: [&str; 3] = [
+pub(super) const SCOPES: [&str; 3] = [
     "identify",
     "applications.commands",
     "applications.entitlements",
@@ -35,7 +35,7 @@ pub(super) struct Bypass {
     pub(super) step: Step,
     /// Grants of this app before the run (`preGrantIds`); `None` until the snapshot worked.
     pub(super) pre: Option<Vec<String>>,
-    app_name: Option<String>,
+    pub(super) app_name: Option<String>,
     code: String,
     referrer: String,
     token: String,
