@@ -30,13 +30,6 @@ pub struct SvgBuilders {
 /// and `into_any` the last call writing the function's own return slot. A
 /// style setter on the way loads the style box from the `Svg` it takes.
 pub fn svg_builders(ix: &Index<'_>) -> Found<SvgBuilders> {
-    /// How many calls after `path` a style setter comes.
-    const SETTERS: usize = 6;
-    const HEAD: usize = 16;
-    let isa = ix.isa;
-    let (Some(first), Some(second), Some(size_arg)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
-        return Err("no argument registers".to_owned());
-    };
     let mut draws = ix
         .text(BUNDLED_SVG)
         .into_iter()
@@ -44,7 +37,35 @@ pub fn svg_builders(ix: &Index<'_>) -> Found<SvgBuilders> {
         .filter_map(|(site, _)| Some((ix.function(site)?, site)))
         .collect::<Vec<_>>();
     draws.dedup_by_key(|(func, _)| func.start);
-    let (func, load) = one("bundled SVG draw", &draws)?;
+    if draws.is_empty() {
+        return Err("bundled SVG draw matched 0 times".to_owned());
+    }
+    // Canary 2.0.101584 draws the icon in two places; each must read the
+    // same builders.
+    let mut found = Vec::new();
+    let mut last_err = String::new();
+    for (func, load) in draws {
+        match builders_in(ix, func, load) {
+            Ok(builders) => found.push(builders),
+            Err(err) => last_err = err,
+        }
+    }
+    found.dedup();
+    match found.as_slice() {
+        [] => Err(last_err),
+        _ => one("bundled SVG draw's builders", &found),
+    }
+}
+
+/// [`SvgBuilders`] read off one draw of `BUNDLED_SVG`, loaded at `load`.
+fn builders_in(ix: &Index<'_>, func: crate::index::Func<'_>, load: usize) -> Found<SvgBuilders> {
+    /// How many calls after `path` a style setter comes.
+    const SETTERS: usize = 6;
+    const HEAD: usize = 16;
+    let isa = ix.isa;
+    let (Some(first), Some(second), Some(size_arg)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
+        return Err("no argument registers".to_owned());
+    };
     let steps = func.steps();
     let at = steps
         .iter()
