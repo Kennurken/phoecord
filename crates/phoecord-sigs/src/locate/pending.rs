@@ -60,11 +60,22 @@ pub fn pending_delete(ix: &Index<'_>) -> Found<PendingDelete> {
     let [save] = save[..] else {
         return Err(format!("pending actions save matched {} times", save.len()));
     };
-    let load = keyed
+    let mut load = keyed
         .iter()
         .filter(|func| func.start != save.start)
         .copied()
         .collect::<Vec<_>>();
+    if load.len() > 1 {
+        // Canary 2.0.101584: a large body that names the key itself also
+        // calls the load, so the load is the one calling no other key user.
+        let starts = keyed.iter().map(|func| func.start).collect::<Vec<_>>();
+        load.retain(|func| {
+            !func
+                .calls()
+                .iter()
+                .any(|callee| *callee != func.start && starts.contains(callee))
+        });
+    }
     let [load] = load[..] else {
         return Err(format!("pending actions load matched {} times", load.len()));
     };
