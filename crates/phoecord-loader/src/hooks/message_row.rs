@@ -96,6 +96,21 @@ pub fn choose(
     }
 }
 
+/// Where the message's text starts in Sunbird's 2.0.x row, in pixels from its left edge: Discord's
+/// cozy layout, a 40 px avatar 16 px in and the text at 72 px, the same for a message under
+/// another of its author's (live screenshot on 2.0.101321, 2026-12-13: what PhoeCord drew under
+/// the message sat at the row's left edge).
+pub const SUNBIRD_TEXT_COLUMN: f32 = 72.0;
+
+/// Where the message's text starts in the row the hooks wrap on this build: `0.0` where it is
+/// not known or the row is `RowView`'s, whose lines were drawn as they are.
+pub fn text_column() -> f32 {
+    match ROW_ID.load(Ordering::Acquire) {
+        0 | ROW_MESSAGE_ID => 0.0,
+        _ => SUNBIRD_TEXT_COLUMN,
+    }
+}
+
 /// Whether the row hooks can tell which message a row draws on this build.
 pub fn rows_known() -> bool {
     ROW_ID.load(Ordering::Acquire) != 0

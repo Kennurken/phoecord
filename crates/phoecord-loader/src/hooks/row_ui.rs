@@ -1,8 +1,11 @@
 //! MessageLogger's and Translate's message row (task 2.4.9), on the view-render wrap of 2.3.10:
 //! after `RowView`'s render the row is composed as [`crate::ui::row_ui::plan`] says
-//! ([`Builders::compose`]): the client's element in red or on a red wash, or folded away; the
-//! history, the removed attachments and the translation under it, drawn with the UI kit
-//! ([`super::kit_draw`]); a "Translate" button over its top right while it is hovered.
+//! ([`Builders::compose`]): the client's element in red or under a red tint painted over the
+//! whole row (so the client's own row background, its hover grey, cannot hide it), or folded
+//! away; MessageLogger's earlier versions above the message's text where that text is found in
+//! the row (else first under it); what goes under the message (the translation, the other
+//! plugins' lines) in the message text's column ([`RowSettings::text_column`]), drawn with the
+//! UI kit ([`super::kit_draw`]); a "Translate" button over its top right while it is hovered.
 //!
 //! While something on the row is still moving, the hook asks the client for one more frame of
 //! that row ([`Frames::request`]). A click ([`RowClicks`]) reports a key from [`ROW_KEYS`] up; it
@@ -184,6 +187,10 @@ static HEADER_LOGGED: AtomicU8 = AtomicU8::new(0);
 /// What was logged about code blocks: bit 0 a placement, bit 1 a miss, bit 2 a refusal.
 static CODE_LOGGED: AtomicU8 = AtomicU8::new(0);
 
+/// What was logged about MessageLogger's earlier versions: bit 0 above the text, bit 1 the text
+/// not found, bit 2 a refusal.
+static EDITS_LOGGED: AtomicU8 = AtomicU8::new(0);
+
 /// Where the client's image is, so the header's elements can be told by their vtables.
 pub fn set_image(base: usize, len: usize) {
     let _ = IMAGE.set(Image { base, len });
@@ -193,6 +200,14 @@ pub fn set_image(base: usize, len: usize) {
 fn header_log(bit: u8, line: impl FnOnce() -> String) {
     // Tests do not write to the user's log.
     if !cfg!(test) && HEADER_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        crate::log::Logger::from_env().log(&line());
+    }
+}
+
+/// Logs `line` once for `bit`, about MessageLogger's earlier versions.
+fn edits_log(bit: u8, line: impl FnOnce() -> String) {
+    // Tests do not write to the user's log.
+    if !cfg!(test) && EDITS_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         crate::log::Logger::from_env().log(&line());
     }
 }
@@ -363,6 +378,54 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
         }
     }
 
+    /// MessageLogger's earlier versions above the message's text, `content`, in the element at
+    /// `out`, as Vencord puts them: whether they went in (else they go under the message).
+    fn place_edits(&self, out: usize, edits: &Node, content: Option<&str>) -> bool {
+        let (Some(content), Some(&image)) = (content, IMAGE.get()) else {
+            return false;
+        };
+        if self.builders.styling.is_none() {
+            return false;
+        }
+        let texts = [content, content.trim()];
+        let Some(found) =
+            header_name::find_text(&self.memory, image, out, &texts, content.len().max(1))
+        else {
+            edits_log(2, || {
+                "message rows: edits: the message's text was not found in its row; the earlier versions go under it"
+                    .into()
+            });
+            return false;
+        };
+        let kit = KitDraw {
+            builders: &self.builders,
+            key_base: ROW_KEYS,
+        };
+        // SAFETY: what `new` requires of the builders and of when this runs; `found` was found
+        // in the element this render just made, and the drawn child is used once.
+        let placed = unsafe {
+            kit.draw(edits).map(|child| {
+                header_name::place_above(&self.builders, &self.memory, found, &[child])
+            })
+        };
+        match placed {
+            Some(Ok(true)) => {
+                edits_log(1, || {
+                    format!(
+                        "message rows: edits: above the message's text (depth {}, parent vt+{:#x} @{:#x}, string +{:#x})",
+                        found.depth, found.parent_rva, found.offset, found.at
+                    )
+                });
+                true
+            }
+            Some(Ok(false)) | None => false,
+            Some(Err(e)) => {
+                edits_log(4, || format!("message rows: edits: not placed ({e:?})"));
+                false
+            }
+        }
+    }
+
     /// ShikiCodeblocks' colours in the client's own code blocks, in the element at `out` (P.9);
     /// the blocks left for the card under the message.
     fn place_code(
@@ -422,20 +485,20 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     }
 }
 
-/// The wrapper's style for [`row_ui::Around`].
-fn around_style(around: row_ui::Around) -> Style {
-    let wash = around
-        .wash
-        .and_then(|(tone, a)| tone.rgb().map(|rgb| Hsla::rgb(rgb, a)));
-    Style {
-        text_color: around
-            .text
-            .and_then(|t| t.rgb())
-            .map(|rgb| Hsla::rgb(rgb, 1.0)),
-        background: wash,
-        radius: wash.map(|_| 4.0),
+/// The wrapper's style for [`row_ui::Around`]'s text colour; `None` without one (the overlay
+/// style needs no wrapper: its tint is [`tint`]).
+fn around_style(around: row_ui::Around) -> Option<Style> {
+    let text = around.text.and_then(|t| t.rgb())?;
+    Some(Style {
+        text_color: Some(Hsla::rgb(text, 1.0)),
         ..Style::default()
-    }
+    })
+}
+
+/// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
+fn tint(around: row_ui::Around) -> Option<Hsla> {
+    let (tone, a) = around.wash?;
+    Some(Hsla::rgb(tone.rgb()?, a))
 }
 
 impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, S> {
@@ -465,7 +528,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             .channel(id)
             .or_else(|| mark.as_ref().map(|m| m.channel_id).filter(|&c| c != 0));
         let now = Instant::now();
-        let (plan, moving) = {
+        let (mut plan, moving) = {
             let mut inner = self.shared.lock();
             if let Some(entity) = frames::entity_of(&self.memory, call.cx) {
                 inner.note_entity(id, entity);
@@ -511,6 +574,11 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         if plan.is_empty() {
             return;
         }
+        if let Some(edits) = plan.edits.take()
+            && !self.place_edits(call.out, &edits, plan.content.as_deref())
+        {
+            plan.below.insert(0, edits);
+        }
         let kit = KitDraw {
             builders: &self.builders,
             key_base: ROW_KEYS,
@@ -527,7 +595,9 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             .filter_map(|node| unsafe { kit.draw(node) })
             .collect();
         let composed = Composed {
-            around: plan.around.map(around_style),
+            around: plan.around.and_then(around_style),
+            tint: plan.around.and_then(tint),
+            indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
             above: &[],
@@ -676,6 +746,10 @@ mod tests {
     }
 
     fn run(source: Fixed, shared: &Arc<Shared>) -> [u64; 4] {
+        run_with(source, shared, RowSettings::default())
+    }
+
+    fn run_with(source: Fixed, shared: &Arc<Shared>, settings: RowSettings) -> [u64; 4] {
         let mut out = ORIGINAL;
         let at = (&raw mut out) as usize;
         let mut words = Words::default();
@@ -692,7 +766,7 @@ mod tests {
                 stand_in::BUILDERS,
                 None,
                 Localizer::new("en"),
-                RowSettings::default(),
+                settings,
                 source,
                 shared.clone(),
             )
@@ -722,6 +796,79 @@ mod tests {
         let shared = Shared::new(false);
         assert_eq!(run(Fixed(None, None, None), &shared), ORIGINAL);
         assert!(stand_in::take().is_empty());
+    }
+
+    /// Vencord's look (the owner's ruling on 2.0.101321, 2026-12-13): a deleted message keeps
+    /// its place under a red tint painted over the row, with no "Deleted" line; the earlier
+    /// versions of an edited one, where its text is not found in the row, go first under it, in
+    /// the text column.
+    #[test]
+    fn a_deleted_row_is_tinted_over_and_edits_start_in_the_text_column() {
+        use phoecord_plugins::message_logger::{Change, Version};
+        let shared = Shared::new(false);
+        let deleted = Mark {
+            deleted: true,
+            deleted_at: Some(1_796_207_460_000),
+            channel_id: 9,
+            ..Mark::default()
+        };
+        stand_in::take_raw();
+        let out = run(Fixed(Some(deleted), None, None), &shared);
+        assert_ne!(out, ORIGINAL);
+        let text = written(&stand_in::take());
+        assert!(
+            text.iter().all(|t| !t.contains("Deleted")),
+            "no line under it: {text:?}"
+        );
+        let tinted = stand_in::take_raw()
+            .iter()
+            .filter_map(|(style, _)| crate::hooks::style::stand_in::background_alpha(style))
+            .any(|a| (a - row_ui::WASH).abs() < 1e-6);
+        assert!(
+            tinted,
+            "a layer at Vencord's 15% (nothing moves without frames)"
+        );
+        let edited = Mark {
+            channel_id: 9,
+            changes: vec![Change {
+                text: "helo".into(),
+                removed: false,
+                at: 1_796_205_600_000,
+            }],
+            current: Version {
+                content: "hello".into(),
+                at: None,
+            },
+            ..Mark::default()
+        };
+        let settings = RowSettings {
+            text_column: 72.0,
+            ..RowSettings::default()
+        };
+        run_with(Fixed(Some(edited), None, None), &shared, settings);
+        assert_eq!(written(&stand_in::take())[0], "helo (edited)");
+        assert!(
+            stand_in::take_raw()
+                .iter()
+                .any(|(style, _)| crate::hooks::style::stand_in::padding_left(style) == Some(72.0)),
+            "the lines start in the text column"
+        );
+    }
+
+    #[test]
+    fn the_overlay_is_a_tint_and_the_text_style_a_wrapper() {
+        let overlay = row_ui::Around {
+            text: None,
+            wash: Some((row_ui::DELETED_RED, row_ui::WASH)),
+        };
+        assert!(around_style(overlay).is_none(), "no wrapper behind the row");
+        assert_eq!(tint(overlay).map(|c| c.a), Some(row_ui::WASH));
+        let text = row_ui::Around {
+            text: Some(row_ui::DELETED_RED),
+            wash: None,
+        };
+        assert!(around_style(text).and_then(|s| s.text_color).is_some());
+        assert!(tint(text).is_none());
     }
 
     #[test]

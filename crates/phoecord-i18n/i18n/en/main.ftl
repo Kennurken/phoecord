@@ -1098,10 +1098,10 @@ phoenix-row-hidden = Deleted message
 phoenix-row-show = Show
 phoenix-row-hide = Hide
 phoenix-row-sent = sent { $time }
-# Phoenix: MessageLogger's lines under the message, as Sunbird draws them
+# Phoenix: MessageLogger on the message row, as Vencord draws it
 phoenix-row-deleted-at = Deleted · { $time }
-phoenix-row-edited-at = edited { $time }
-phoenix-row-removed-at = Removed { $files } · { $time }
+phoenix-row-edited-mark = (edited)
+phoenix-row-removed-files = Removed { $files }
 phoenix-row-empty = (empty)
 # Phoenix: the message-row plugins (task 2.4.13)
 phoenix-row-reply-time = replying to the message from { $time }

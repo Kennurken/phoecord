@@ -255,6 +255,10 @@ pub struct WireMark {
     pub posted_at: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<WireChange>,
+    /// The message's text now, sent with its history only: the row puts the earlier versions
+    /// above that text. An older proxy leaves it out (they then go under the message).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
 }
 
 /// One line of a mark's history.
@@ -279,6 +283,9 @@ pub fn logger_lines(reset: bool, marks: Vec<WireMark>, remove: &[u64]) -> Vec<Ms
     for mut mark in marks {
         while size(&mark) > LOGGER_BUDGET && !mark.changes.is_empty() {
             mark.changes.remove(0);
+        }
+        if size(&mark) > LOGGER_BUDGET || mark.changes.is_empty() {
+            mark.current = None;
         }
         let len = size(&mark);
         if len > LOGGER_BUDGET {
@@ -964,6 +971,27 @@ pub fn pipe_name(user_sid: &str) -> String {
     format!(r"\\.\pipe\phoecord-{user_sid}")
 }
 
+/// The pipe of a portable run (PhoeCord Portable): `\\.\pipe\phoecord-<SID>-p<12 hex of the root>`,
+/// so a portable PhoeCord and an installed one (or two portable folders) run side by side. The
+/// root is compared case-insensitively with `/` as `\\` and without a `\\?\` prefix, so the proxy
+/// (its executable's folder) and the loader (`PHOECORD_PORTABLE_ROOT`) name the same pipe.
+pub fn portable_pipe_name(user_sid: &str, root: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let text = canon
+        .display()
+        .to_string()
+        .replace('/', "\\")
+        .to_lowercase();
+    let text = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .trim_end_matches('\\');
+    let digest = Sha256::digest(text.as_bytes());
+    let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!(r"\\.\pipe\phoecord-{user_sid}-p{short}")
+}
+
 /// Waits (ms) before each connection attempt of the loader; after the last one it gives up. The
 /// proxy usually runs already (the client is started by `phoecord launch`), and when it starts a
 /// moment later the later attempts catch it.
@@ -1438,6 +1466,27 @@ mod tests {
             Ok(Read1::Line(b"two".to_vec()))
         );
         assert_eq!(read_line(&mut two).unwrap(), Ok(Read1::Eof));
+    }
+
+    #[test]
+    fn portable_pipe_names_differ_from_the_installed_one_and_follow_the_root() {
+        use std::path::Path;
+        let installed = pipe_name("S-1-5-21-1");
+        let a = portable_pipe_name("S-1-5-21-1", Path::new(r"C:\Nope\PhoeCord"));
+        assert!(a.starts_with(r"\\.\pipe\phoecord-S-1-5-21-1-p"));
+        assert_ne!(a, installed);
+        assert_eq!(a.len(), installed.len() + 2 + 12);
+        // Same root spelled differently: same pipe.
+        assert_eq!(
+            a,
+            portable_pipe_name("S-1-5-21-1", Path::new(r"c:\nope\phoecord\\"))
+        );
+        assert_eq!(
+            a,
+            portable_pipe_name("S-1-5-21-1", Path::new("C:/Nope/PhoeCord"))
+        );
+        // Another folder: another pipe.
+        assert_ne!(a, portable_pipe_name("S-1-5-21-1", Path::new(r"D:\Other")));
     }
 
     #[test]

@@ -1106,10 +1106,10 @@ phoenix-row-hidden = Удалённое сообщение
 phoenix-row-show = Показать
 phoenix-row-hide = Скрыть
 phoenix-row-sent = отправлено { $time }
-# Phoenix: строки MessageLogger под сообщением, как у Sunbird
+# Phoenix: MessageLogger в строке сообщения, как у Vencord
 phoenix-row-deleted-at = Удалено · { $time }
-phoenix-row-edited-at = изменено { $time }
-phoenix-row-removed-at = Убрано { $files } · { $time }
+phoenix-row-edited-mark = (изменено)
+phoenix-row-removed-files = Убрано { $files }
 phoenix-row-empty = (пусто)
 # Phoenix: плагины строки сообщения (задача 2.4.13)
 phoenix-row-reply-time = ответ на сообщение от { $time }

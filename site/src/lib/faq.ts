@@ -72,7 +72,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I know a download is genuine?",
-          a: "Every release has a `SHA256SUMS` file, and `SHA256SUMS` is signed with the owner's offline minisign key. Check the hash of your file against it, and check the signature with `minisign -Vm SHA256SUMS -p update-key.pub` (the public key is `crates/phoecord-installer/update-key.pub` in the repository). Only download from [phoecord.dev](/download) or the [GitHub releases](" + REPO + "/releases).",
+          a: "Every release has a `SHA256SUMS` file, and `SHA256SUMS` is signed with one of PhoeCord's minisign release keys (since 1.0.0 the second one). Check the hash of your file against it, and check the signature with `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` for 0.10.4 and older; both are in `crates/phoecord-installer/` in the repository). Only download from [phoecord.dev](/download) or the [GitHub releases](" + REPO + "/releases).",
         },
         {
           q: "I found a vulnerability or a leak. What do I do?",
@@ -106,7 +106,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Does it update itself?",
-          a: "Yes. At most once an hour an installed PhoeCord checks GitHub for a new published release (in the background of the PhoeCord window and of its proxy, and a few seconds after Discord has started through the shortcut), downloads the installer and checks it against `SHA256SUMS` and the owner's signature. It installs it the next time you start Discord through PhoeCord's shortcut while no Discord is open (Windows shows a small \"Updating PhoeCord\" window while the setup runs, then Discord opens on the new version), or when the PhoeCord window or its background proxy starts, or in the background once Discord is closed. It never updates in the middle of a session. Inside Discord a note says **PhoeCord <version> is ready** within seconds of the download and how to get it (restart Discord with Ctrl+R: the update installs before the client starts), and after an update another one links to what's new. Command-line archives and source builds are never updated automatically.",
+          a: "Yes. At most once an hour an installed PhoeCord checks GitHub for a new published release (in the background of the PhoeCord window and of its proxy, and a few seconds after Discord has started through the shortcut), downloads the installer and checks it against `SHA256SUMS` and the owner's signature. It installs it the next time you start Discord through PhoeCord's shortcut while no Discord is open (Windows shows a small \"Updating PhoeCord\" window while the setup runs, then Discord opens on the new version), or when the PhoeCord window or its background proxy starts, or in the background once Discord is closed. It never updates in the middle of a session. Inside Discord a note says **PhoeCord <version> is ready** within seconds of the download and how to get it (restart Discord with Ctrl+R: the update installs before the client starts), and after an update another one links to what's new. To check right away, press **Check for updates** in Settings → Updates (1.0.4 and newer). Command-line archives and source builds are never updated automatically.",
         },
         {
           q: "How do I stop automatic updates?",
@@ -270,7 +270,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "An update was refused.",
-          a: "Nothing was installed, and that is by design: the download did not match `SHA256SUMS`, or `SHA256SUMS` was not signed with the owner's key for that version. Run `phoecord upgrade` again; if it keeps failing, report it privately, with the release and file name.",
+          a: "Nothing was installed, and that is by design: the download did not match `SHA256SUMS`, or `SHA256SUMS` was not signed with one of PhoeCord's release keys. **PhoeCord 0.10.3 and older** know only the first key and cannot verify releases since 1.0.0 (\"SHA256SUMS.minisig does not verify with PhoeCord's key\"): install the latest version once by hand from [phoecord.dev](/download), after that updates install by themselves. Otherwise run `phoecord upgrade` again; if it keeps failing, report it privately, with the release and file name.",
         },
         {
           q: "Where do I find the logs?",
@@ -374,7 +374,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как убедиться, что файл настоящий?",
-          a: "У каждого релиза есть файл `SHA256SUMS`, и он подписан офлайн-ключом minisign владельца. Сверьте хэш файла с ним и проверьте подпись командой `minisign -Vm SHA256SUMS -p update-key.pub` (публичный ключ: `crates/phoecord-installer/update-key.pub` в репозитории). Скачивайте только с [phoecord.dev](/ru/download) или из [релизов GitHub](" + REPO + "/releases).",
+          a: "У каждого релиза есть файл `SHA256SUMS`, и он подписан одним из ключей релизов PhoeCord (minisign; начиная с 1.0.0 вторым). Сверьте хэш файла с ним и проверьте подпись командой `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` для 0.10.4 и старше; оба лежат в `crates/phoecord-installer/` в репозитории). Скачивайте только с [phoecord.dev](/ru/download) или из [релизов GitHub](" + REPO + "/releases).",
         },
         {
           q: "Нашёл уязвимость или утечку. Что делать?",
@@ -408,7 +408,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Он обновляется сам?",
-          a: "Да. Не чаще раза в час установленный PhoeCord проверяет на GitHub новый опубликованный релиз (в фоне окна PhoeCord и его прокси, и через несколько секунд после запуска Discord ярлыком), скачивает установщик и сверяет его с `SHA256SUMS` и подписью владельца. Ставит его при следующем запуске Discord через ярлык PhoeCord, если другой Discord не открыт (в Windows на время установки виден маленький экран «Updating PhoeCord», потом Discord открывается уже на новой версии), или при запуске окна PhoeCord или его фонового прокси, или в фоне, когда Discord закрыт. В середине сессии он никогда не обновляется. Внутри Discord уведомление **PhoeCord <версия> is ready** появляется через несколько секунд после загрузки и говорит, как получить обновление (перезапустите Discord через Ctrl+R: обновление ставится до старта клиента), а после обновления второе уведомление даёт ссылку на список изменений. Консольные архивы и сборки из исходников автоматически не обновляются.",
+          a: "Да. Не чаще раза в час установленный PhoeCord проверяет на GitHub новый опубликованный релиз (в фоне окна PhoeCord и его прокси, и через несколько секунд после запуска Discord ярлыком), скачивает установщик и сверяет его с `SHA256SUMS` и подписью владельца. Ставит его при следующем запуске Discord через ярлык PhoeCord, если другой Discord не открыт (в Windows на время установки виден маленький экран «Updating PhoeCord», потом Discord открывается уже на новой версии), или при запуске окна PhoeCord или его фонового прокси, или в фоне, когда Discord закрыт. В середине сессии он никогда не обновляется. Внутри Discord уведомление **PhoeCord <версия> is ready** появляется через несколько секунд после загрузки и говорит, как получить обновление (перезапустите Discord через Ctrl+R: обновление ставится до старта клиента), а после обновления второе уведомление даёт ссылку на список изменений. Проверить сразу можно кнопкой **Check for updates** в Settings → Updates (1.0.4 и новее). Консольные архивы и сборки из исходников автоматически не обновляются.",
         },
         {
           q: "Как отключить автообновление?",
@@ -572,7 +572,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Обновление отклонено.",
-          a: "Ничего не установлено, и так задумано: загрузка не совпала с `SHA256SUMS`, либо `SHA256SUMS` не подписан ключом владельца для этой версии. Выполните `phoecord upgrade` ещё раз; если снова отказ, сообщите приватно, указав релиз и имя файла.",
+          a: "Ничего не установлено, и так задумано: загрузка не совпала с `SHA256SUMS`, либо `SHA256SUMS` не подписан ни одним из ключей релизов PhoeCord. **PhoeCord 0.10.3 и старше** знают только первый ключ и не могут проверить релизы начиная с 1.0.0 (\"SHA256SUMS.minisig does not verify with PhoeCord's key\"): один раз поставьте последнюю версию вручную с [phoecord.dev](/ru/download), дальше обновления снова ставятся сами. Иначе выполните `phoecord upgrade` ещё раз; если снова отказ, сообщите приватно, указав релиз и имя файла.",
         },
         {
           q: "Где логи?",

@@ -803,17 +803,15 @@ async fn run(
     } else {
         (cfg.listen.clone(), false)
     };
-    // Portable mode: the proxy CA is trusted only for a session that uses the proxy. A crash leaves
-    // its marker behind; remove that certificate now, unless a proxy of this folder still runs.
+    // Portable mode: the proxy CA is trusted once and kept; only the 1.0.4 crash marker goes. The
+    // PC's own DiscordPhoenix folder is cleaned only when no proxy of this folder still runs.
+    if portable && launch.is_some() && portable_ca::drop_old_marker(portable, &paths.data) {
+        tracing::info!("portable: deleted the old certificate marker (the certificate stays)");
+    }
     if portable
         && launch.is_some()
         && phoecord_installer::launch::probe_proxy(&listen) == Occupant::Nobody
     {
-        match portable_ca::cleanup_leftover(portable, &portable_ca::RealStore, &paths.data) {
-            Ok(true) => tracing::info!("portable: removed the proxy certificate a crash left"),
-            Ok(false) => {}
-            Err(e) => tracing::warn!("portable: could not remove the leftover certificate: {e:#}"),
-        }
         // The same for `%LOCALAPPDATA%\DiscordPhoenix` of the PC, which the client made and a
         // crash kept (M9): only what the marker says PhoeCord saw not exist.
         if let Some(real) = portable_phoenix_dir::real_dir() {
@@ -826,8 +824,6 @@ async fn run(
             }
         }
     }
-    // Held until this launch ends: Discord closing (or a crash, then the marker) takes it back.
-    let mut _ca_session: Option<portable_ca::Session<'static>> = None;
     // The trust check is a store lookup of some 50 ms: one per launch (a start that passed it
     // needs no warning from it again below).
     let mut ca_known_trusted = false;
@@ -970,18 +966,18 @@ async fn run(
     }
 
     if let Some(ClientStart::Injected(s)) = &client_start {
-        // Portable: this launch owns the proxy, so the CA is trusted now and taken back when the
-        // client ends (the `?` paths below drop the session too).
+        // Portable: this launch owns the proxy, so the CA is trusted now (once per PC, kept; no
+        // prompt when it is trusted already).
         if portable {
-            _ca_session = portable_ca::Session::start(
+            let added = portable_ca::ensure_trusted(
                 portable,
                 &portable_ca::RealStore,
                 &proxy.paths.data,
                 &proxy.paths.data.join("ca.pem"),
             )
-            .context("trusting the proxy certificate for this session")?;
-            if _ca_session.is_some() {
-                tracing::info!("portable: the proxy certificate is trusted for this session");
+            .context("trusting the proxy certificate")?;
+            if added {
+                tracing::info!("portable: the proxy certificate is trusted now and stays trusted");
             }
         }
         let mut _dir_guard = begin_phoenix_dir(portable, &proxy.paths);

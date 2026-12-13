@@ -288,6 +288,48 @@ pub unsafe fn place(
     found: Found,
     after: &[Child],
 ) -> Result<bool, ElementError> {
+    // SAFETY: forwarded.
+    unsafe { wrap(builders, mem, found, &[], after, beside_style()) }
+}
+
+/// The column `div` [`place_above`] moves the element into.
+pub fn above_style() -> Style {
+    Style {
+        flex: Some(Direction::Column),
+        gap: Some(GAP),
+        ..Style::default()
+    }
+}
+
+/// Moves the element in `found`'s slot into a column `div` under `before`, and writes that `div`
+/// into the slot (MessageLogger's earlier versions above the message's text, as Vencord puts
+/// them): as [`place`] otherwise.
+///
+/// # Safety
+/// As [`place`]; each [`Child::Ready`] in `before` is used here and nowhere else.
+pub unsafe fn place_above(
+    builders: &Builders,
+    mem: &dyn Memory,
+    found: Found,
+    before: &[Child],
+) -> Result<bool, ElementError> {
+    // SAFETY: forwarded.
+    unsafe { wrap(builders, mem, found, before, &[], above_style()) }
+}
+
+/// [`place`] and [`place_above`]: the slot's element between `before` and `after` in a `div`
+/// styled `style`.
+///
+/// # Safety
+/// As [`place`].
+unsafe fn wrap(
+    builders: &Builders,
+    mem: &dyn Memory,
+    found: Found,
+    before: &[Child],
+    after: &[Child],
+    style: Style,
+) -> Result<bool, ElementError> {
     if builders.styling.is_none() {
         return Ok(false);
     }
@@ -301,11 +343,12 @@ pub unsafe fn place(
     if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
         return Err(ElementError::NotAnElement);
     }
-    let mut children = Vec::with_capacity(1 + after.len());
+    let mut children = Vec::with_capacity(before.len() + 1 + after.len());
+    children.extend_from_slice(before);
     children.push(Child::Ready(original));
     children.extend_from_slice(after);
     let block = Block {
-        style: beside_style(),
+        style,
         children: &children,
         ..Block::default()
     };

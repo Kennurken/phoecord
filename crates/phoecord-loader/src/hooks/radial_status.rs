@@ -1,7 +1,11 @@
 //! RadialStatus (task P.85) on the client's avatar component, beside ViewIcons' click
-//! (`hooks::avatar`): the same render closure of `mana_gpui::components::avatar::Avatar`
-//! ([`View::Avatar`]), which every avatar goes through (the member list, the DM list, messages,
-//! profiles).
+//! (`hooks::avatar`): the closures GPUI calls to render `mana_gpui::components::avatar::Avatar`,
+//! whose render draws the status dot (`components/avatar_status.rs`). The avatar's render has
+//! three callers on Stable 2.0.101321 (Windows), all such closures: the one that takes it from a
+//! `RefCell` ([`View::Avatar`], `avatar_render`) and two that take it from a plain `Option`
+//! ([`View::Avatar3`], [`View::Avatar4`]). The plain ones are the element's layout path, which the
+//! avatars of the member list, the DM list and messages go through; the `RefCell` one never ran
+//! there with avatars on screen (1.0.4's log, #723). The hook is on all of them, on every OS.
 //!
 //! * **Before the render** the avatar is read from its cell ([`avatar::avatar_of`]: its side from
 //!   the size byte) and its user from its picture's link ([`avatar::find_link`], as ViewIcons
@@ -16,11 +20,12 @@
 //! seen are left as the client draws them. Where the status byte was not decoded the ring is
 //! drawn and the client's dot stays.
 //!
-//! The log says once each what the hook saw (`radial status: …`): the first render of an avatar
-//! (none means the avatars on screen are not drawn by this closure, so the hook never runs), an
-//! avatar it could not read, one with no user's avatar link (its words, as ViewIcons logs them),
-//! a user with no status in the model yet, and the first ring. On 1.0.3 (Stable 2.0.101321, a
-//! proxy launch) the owner saw no ring in the member list, and the log had no line past `on`.
+//! The log says once each, per closure, what the hook saw (`radial status: …`): the first render
+//! of an avatar with the closure's name (none for a closure means the avatars on screen are not
+//! drawn by it), an avatar it could not read, one with no user's avatar link (its words, as
+//! ViewIcons logs them), a user with no status in the model yet, and the first ring. On 1.0.3 and
+//! 1.0.4 (Stable 2.0.101321) the hook was on the `RefCell` closure only, outside Linux: no ring
+//! in the member list, and no line past `on`.
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
@@ -148,7 +153,8 @@ where
         let read = avatar::avatar_of(&self.memory, call.state, self.cell);
         self.once(Said::Render, || {
             format!(
-                "radial status: first avatar render ({:?} cell: {})",
+                "radial status: first avatar render ({}, {:?} cell: {})",
+                call.view.signature(),
                 self.cell,
                 match &read {
                     Ok((_, side)) => format!("{side} px"),
@@ -240,9 +246,20 @@ where
     }
 }
 
-/// Registers the surface on the avatar closures ViewIcons hooks ([`avatar::add`]):
-/// [`View::Avatar`] and its twin ([`View::Avatar2`]), and on Linux the two that keep the avatar
-/// in a plain cell ([`View::Avatar3`], [`View::Avatar4`]).
+/// The avatar closures the ring is on, with how each keeps the avatar: [`View::Avatar`] and its
+/// twin ([`View::Avatar2`], Linux 2.0.101321) in a `RefCell`, and the two that keep it in a plain
+/// cell ([`View::Avatar3`], [`View::Avatar4`]), on every OS: on Windows Stable 2.0.101321 the
+/// member list's, the DM list's and the messages' avatars are drawn through those two. A closure
+/// a build does not have is turned off by the view wrap, which logs it (`view wrap:
+/// avatar_render_N off (…)`).
+pub const VIEWS: [(View, Cell); 4] = [
+    (View::Avatar, Cell::Ref),
+    (View::Avatar2, Cell::Ref),
+    (View::Avatar3, Cell::Plain),
+    (View::Avatar4, Cell::Plain),
+];
+
+/// Registers the surface on [`VIEWS`].
 ///
 /// # Safety
 /// As [`RingHook::new`].
@@ -257,17 +274,7 @@ pub unsafe fn add<M, S>(
     M: Memory + Clone + Send + Sync + 'static,
     S: Fn(u64) -> Option<Status> + Clone + Send + Sync + 'static,
 {
-    let views: &[(View, Cell)] = if cfg!(target_os = "linux") {
-        &[
-            (View::Avatar, Cell::Ref),
-            (View::Avatar2, Cell::Ref),
-            (View::Avatar3, Cell::Plain),
-            (View::Avatar4, Cell::Plain),
-        ]
-    } else {
-        &[(View::Avatar, Cell::Ref), (View::Avatar2, Cell::Ref)]
-    };
-    for &(view, cell) in views {
+    for (view, cell) in VIEWS {
         // SAFETY: forwarded from the caller's contract; `poke` writes this process.
         let mut hook = unsafe {
             RingHook::new(
@@ -343,6 +350,19 @@ mod tests {
         m
     }
 
+    /// The same avatar in a plain `Option` cell (`avatar_render_3`/`_4`): no borrow flag, the
+    /// avatar from the cell's start.
+    fn plain_avatar(link: &str) -> Bytes {
+        let mut m = Bytes::default();
+        m.put_word(STATE, CELL as u64);
+        m.put(CELL, &[0u8; AVATAR_LEN]);
+        m.put(CELL + SIZE_AT, &[4]);
+        m.put_word(CELL + 3 * 8, TEXT as u64);
+        m.put_word(CELL + 4 * 8, link.len() as u64);
+        m.put(TEXT, link.as_bytes());
+        m
+    }
+
     thread_local! {
         /// The bytes `record` was asked to write, per test thread (tests run in parallel).
         static POKED: std::cell::RefCell<Vec<(usize, u8)>> =
@@ -358,8 +378,12 @@ mod tests {
     }
 
     fn call(out: usize) -> RenderCall {
+        call_on(View::Avatar, out)
+    }
+
+    fn call_on(view: View, out: usize) -> RenderCall {
         RenderCall {
-            view: View::Avatar,
+            view,
             out,
             state: STATE,
             window: 0,
@@ -400,6 +424,65 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn an_avatar_in_a_plain_cell_loses_the_dot_and_gets_a_ring() {
+        let original = [0x44usize, 0x55, 0x66, 0];
+        let mut out = original;
+        let at = (&raw mut out) as usize;
+        let mut m = plain_avatar(LINK);
+        for (i, w) in original.iter().enumerate() {
+            m.put_word(at + 8 * i, *w as u64);
+        }
+        poked();
+        let mut h = hook(m, |u| (u == USER).then_some(Status::Online));
+        h.cell = Cell::Plain;
+        stand_in::take();
+        h.before(&call_on(View::Avatar3, at));
+        h.after(&call_on(View::Avatar3, at));
+        stand_in::take();
+        assert_eq!(poked(), [(CELL + STATUS_AT, NO_STATUS)]);
+        assert_ne!(out, original, "the avatar is covered");
+    }
+
+    #[test]
+    fn an_empty_plain_cell_is_left_alone() {
+        let mut m = plain_avatar(LINK);
+        m.put_word(CELL, u64::MAX - 1);
+        poked();
+        let mut h = hook(m, |_| Some(Status::Online));
+        h.cell = Cell::Plain;
+        stand_in::take();
+        h.before(&call_on(View::Avatar4, 0x7000));
+        h.after(&call_on(View::Avatar4, 0x7000));
+        assert!(poked().is_empty());
+        assert!(stand_in::take().is_empty());
+    }
+
+    #[test]
+    fn the_ring_is_on_every_avatar_closure_on_every_os() {
+        let mut hooks = ViewHooks::new();
+        let log: LogFn = Arc::new(|_| {});
+        // SAFETY: registered only, never run.
+        unsafe {
+            add(
+                &mut hooks,
+                Bytes::default(),
+                stand_in::BUILDERS,
+                |_| None,
+                Some(STATUS_AT),
+                log,
+            );
+        }
+        assert_eq!(
+            hooks.views(),
+            [View::Avatar, View::Avatar2, View::Avatar3, View::Avatar4]
+        );
+        assert!(
+            VIEWS.iter().all(|&(view, cell)| (cell == Cell::Plain)
+                == matches!(view, View::Avatar3 | View::Avatar4))
+        );
     }
 
     #[test]
@@ -450,7 +533,10 @@ mod tests {
         };
         let no_status = say(avatar(LINK), |_| None);
         assert_eq!(no_status.len(), 2, "{no_status:?}");
-        assert!(no_status[0].contains("first avatar render (Ref cell: 40 px)"));
+        assert!(
+            no_status[0].contains("first avatar render (avatar_render, Ref cell: 40 px)"),
+            "{no_status:?}"
+        );
         assert!(no_status[1].contains("no status known yet"));
         let no_link = say(
             avatar("https://cdn.discordapp.com/embed/avatars/1.png?size=40&xxxxxxxxxxxx"),

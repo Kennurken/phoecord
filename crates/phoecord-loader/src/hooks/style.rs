@@ -448,6 +448,25 @@ pub(crate) mod stand_in {
 
     use super::*;
 
+    fn word_at(style: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(style[at..at + 4].try_into().unwrap())
+    }
+
+    fn float_at(style: &[u8], at: usize) -> f32 {
+        f32::from_le_bytes(style[at..at + 4].try_into().unwrap())
+    }
+
+    /// The opacity of a style's solid background, if it has one.
+    pub fn background_alpha(style: &[u8]) -> Option<f32> {
+        (word_at(style, BACKGROUND_SPACE) != NO_BACKGROUND)
+            .then(|| float_at(style, BACKGROUND_COLOR + 12))
+    }
+
+    /// A style's left padding in pixels, if it is set.
+    pub fn padding_left(style: &[u8]) -> Option<f32> {
+        (word_at(style, PADDING[3]) != NO_DEFINITE).then(|| float_at(style, PADDING[3] + 4))
+    }
+
     /// # Safety
     /// `at` is `SIZE` zeroed, writable bytes.
     pub unsafe fn unset(at: *mut u8) {

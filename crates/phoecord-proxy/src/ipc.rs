@@ -345,13 +345,26 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     phoecord_transport::phoenix_store::set_data_dir(dir);
                 }
             }
-            Msg::LoggerSub { .. } => {
+            Msg::LoggerSub { id } => {
                 // This connection now only carries MessageLogger's marks, until the loader goes;
                 // meanwhile its rows draw them, so the plugin leaves the text alone.
                 let marks = phoecord_plugins::message_logger::shared_marks();
                 marks.show_in_rows();
+                tracing::info!(
+                    "message logger: loader subscribed (subscription {id}; {} now draw the rows, kept deletions are dropped for the client)",
+                    marks.rows()
+                );
                 let end = serve_logger(&mut writer, &|| marks.all(), GATE_TICK);
                 marks.rows_gone();
+                tracing::info!(
+                    "message logger: loader unsubscribed (subscription {id}: {end}; {} left{})",
+                    marks.rows(),
+                    if marks.rows() == 0 {
+                        ", kept deletions go to the client as updates with their lines"
+                    } else {
+                        ""
+                    }
+                );
                 break end;
             }
             Msg::ProfileGet { id, user } => {
@@ -479,6 +492,7 @@ fn wire_mark(id: u64, mark: &phoecord_plugins::message_logger::Mark) -> ipc::Wir
                 at: c.at,
             })
             .collect(),
+        current: (!mark.changes.is_empty()).then(|| mark.current.content.clone()),
     }
 }
 

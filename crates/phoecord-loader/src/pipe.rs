@@ -96,9 +96,22 @@ pub fn current_user_sid() -> io::Result<String> {
     }
 }
 
-/// The pipe path for the current user: `\\.\pipe\phoecord-<SID>`.
+/// The pipe path for the current user: `\\.\pipe\phoecord-<SID>`; in a portable run (the proxy
+/// of a portable folder, or the client it started: `PHOECORD_PORTABLE_ROOT`) its own
+/// `...-p<hash of the root>`, so it never meets an installed PhoeCord's pipe.
 pub fn current_pipe_name() -> io::Result<String> {
-    Ok(crate::ipc::pipe_name(&current_user_sid()?))
+    let sid = current_user_sid()?;
+    let root = phoecord_core::portable::current()
+        .map(|p| p.root().to_path_buf())
+        .or_else(|| {
+            std::env::var_os(phoecord_core::portable::ENV_ROOT)
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+        });
+    Ok(match root {
+        Some(r) => crate::ipc::portable_pipe_name(&sid, &r),
+        None => crate::ipc::pipe_name(&sid),
+    })
 }
 
 fn wide(s: &str) -> Vec<u16> {

@@ -4,9 +4,12 @@
 //! it, and a button pinned over it that shows while the row is hovered. `hooks::row_ui` draws it.
 //!
 //! What it shows follows Vencord's MessageLogger and Translate (GPL-3.0-or-later, by Vendicated
-//! and contributors): `deleteStyle` (red text, or a red overlay), `inlineEdits` (earlier versions
-//! always shown, with their times; otherwise behind a "History" button), `collapseDeleted` (a
-//! deleted message folded into one line until shown), attachments an edit removed, the
+//! and contributors): `deleteStyle` (a red overlay over the whole message, Vencord's
+//! `hsl(0 85% 61% / 15%)`, the default here; or red text), with no line of its own under a
+//! deleted message; `inlineEdits` (earlier versions above the message's text, muted, each with
+//! "(edited)" as Vencord's `messagelogger-edited`; otherwise behind a "History" button),
+//! `collapseDeleted` (a deleted message folded into one line until shown), attachments an edit
+//! removed, the
 //! translation under the message with "Dismiss", and a "Translate" button on hover. Motion: what
 //! appears fades in and slides up into place, a pill pops in, the overlay's tint eases in, and
 //! "Translating…" pulses until the answer is drawn.
@@ -44,8 +47,8 @@ pub const KEYS: &[&str] = &[
     "phoenix-row-history",
     "phoenix-row-hide-history",
     "phoenix-row-deleted-at",
-    "phoenix-row-edited-at",
-    "phoenix-row-removed-at",
+    "phoenix-row-edited-mark",
+    "phoenix-row-removed-files",
     "phoenix-row-empty",
     "phoenix-row-hidden",
     "phoenix-row-show",
@@ -57,42 +60,51 @@ pub const KEYS: &[&str] = &[
     "phoenix-row-rickroll-details",
 ];
 
-/// Vencord's `deleteStyle`.
+/// Vencord's `deleteStyle`. The overlay is the default here (the owner's ruling, 2026-12-13);
+/// Vencord's own default is `text`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeleteStyle {
     /// The message's text in red.
-    #[default]
     Text,
-    /// A red tint over the whole message.
+    /// A red tint over the whole message, its text in its own colour.
+    #[default]
     Overlay,
 }
 
 impl DeleteStyle {
     pub fn parse(value: &str) -> DeleteStyle {
         match value {
-            "overlay" => DeleteStyle::Overlay,
-            _ => DeleteStyle::Text,
+            "text" => DeleteStyle::Text,
+            _ => DeleteStyle::Overlay,
         }
     }
 }
 
+/// The overlay's opacity: Vencord's `deleteStyleOverlay.css` tints with 15%.
+pub const WASH: f32 = 0.15;
+
 /// The row's settings, read from `[plugins.message_logger]` and `[plugins.translate]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowSettings {
     pub delete_style: DeleteStyle,
     pub inline_edits: bool,
     pub collapse_deleted: bool,
     /// The "Translate" button on hover (Translate is on).
     pub translate_button: bool,
+    /// Where the message's text starts, in pixels from the row's left edge: what is drawn
+    /// under the message starts there too ([`RowPlan::indent`]). `0.0` on the builds whose row
+    /// element is the text column itself.
+    pub text_column: f32,
 }
 
 impl Default for RowSettings {
     fn default() -> Self {
         RowSettings {
-            delete_style: DeleteStyle::Text,
+            delete_style: DeleteStyle::Overlay,
             inline_edits: true,
             collapse_deleted: false,
             translate_button: true,
+            text_column: 0.0,
         }
     }
 }
@@ -182,7 +194,15 @@ pub struct RowPlan {
     pub around: Option<Around>,
     /// Leave the client's element out.
     pub hide: bool,
+    /// MessageLogger's earlier versions (or its "History" controls): above the message's text,
+    /// as Vencord puts them, where that text ([`RowPlan::content`]) is found in the row;
+    /// otherwise first under the message.
+    pub edits: Option<Node>,
+    /// The message's text as the client draws it, to put [`RowPlan::edits`] above.
+    pub content: Option<String>,
     pub below: Vec<Node>,
+    /// Pixels what is under the message is moved right: the message text's column.
+    pub indent: f32,
     /// Shown over the row's top right while it is hovered.
     pub pinned: Option<Node>,
     /// Something below is shown only while the row is hovered: the row is the hover group.
@@ -191,7 +211,11 @@ pub struct RowPlan {
 
 impl RowPlan {
     pub fn is_empty(&self) -> bool {
-        self.around.is_none() && !self.hide && self.below.is_empty() && self.pinned.is_none()
+        self.around.is_none()
+            && !self.hide
+            && self.edits.is_none()
+            && self.below.is_empty()
+            && self.pinned.is_none()
     }
 }
 
@@ -244,7 +268,10 @@ impl Ctx<'_> {
 
 /// The plan for `row`; empty when neither plugin has something to show.
 pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>) -> RowPlan {
-    let mut out = RowPlan::default();
+    let mut out = RowPlan {
+        indent: s.text_column,
+        ..RowPlan::default()
+    };
     if let Some(mark) = row.mark {
         logged(row.id, mark, s, state, ctx, &mut out);
     }
@@ -373,8 +400,10 @@ fn fake_line(id: u64, fake: &Transformed, ctx: &mut Ctx<'_>) -> Node {
 /// Sunbird's red (`#F23F43`) for a deleted message's text and lines.
 pub const DELETED_RED: Tone = Tone::Rgb(phoecord_plugins::message_logger::RED & 0x00FF_FFFF);
 
-/// MessageLogger's row as Sunbird draws it: a deleted message's text in red, its history under
-/// it ("old text · edited 12:34", red too once deleted), then "Deleted · 12:34" in red.
+/// MessageLogger's row as Vencord draws it: a deleted message keeps its avatar, name and text
+/// in place, under a red overlay (or with its text in red), and gets no line of its own; the
+/// earlier versions go above its text, muted (red once deleted in the text style), each with
+/// "(edited)". A collapsed deleted message is one line, "Deleted · 12:34", until shown.
 fn logged(
     id: u64,
     mark: &Mark,
@@ -398,15 +427,15 @@ fn logged(
                 },
                 DeleteStyle::Overlay => Around {
                     text: None,
-                    wash: Some((DELETED_RED, mix(0.0, 0.12, tint))),
+                    wash: Some((DELETED_RED, mix(0.0, WASH, tint))),
                 },
             });
         }
     }
     if !collapsed && !mark.changes.is_empty() {
         let open = s.inline_edits || state.open_history.contains(&id);
-        if open {
-            let tone = if mark.deleted {
+        let edits = if open {
+            let tone = if mark.deleted && s.delete_style == DeleteStyle::Text {
                 DELETED_RED
             } else {
                 Tone::Muted
@@ -422,7 +451,7 @@ fn logged(
                     press,
                 ));
             }
-            out.below.push(Node::column(4.0, parts));
+            Node::column(4.0, parts)
         } else {
             let pill = Node::pill(ctx.t("phoenix-message-edited"), Tone::Muted);
             let mut line = vec![ctx.pop(pill, Key::new("ml-edited", id, 0))];
@@ -432,10 +461,12 @@ fn logged(
                 let press = ctx.press("history", id, RowAction::History(id));
                 line.push(Node::link(label, Tone::Accent, press));
             }
-            out.below.push(Node::row(6.0, line));
-        }
+            Node::row(6.0, line)
+        };
+        out.edits = Some(edits);
+        out.content = Some(mark.current.content.clone()).filter(|c| !c.trim().is_empty());
     }
-    if mark.deleted {
+    if collapsed {
         let at = mark
             .deleted_at
             .and_then(|ms| (ctx.time)(&rfc3339(ms / 1000)));
@@ -444,38 +475,31 @@ fn logged(
             None => ctx.t("phoenix-message-deleted"),
         };
         let deleted = Node::text(text, DELETED_RED, Size::Small);
-        let mut line = vec![ctx.pop(deleted, Key::new("ml-deleted", id, 0))];
-        if collapsed {
-            line.push(Node::text(
-                ctx.t("phoenix-row-hidden"),
-                Tone::Muted,
-                Size::Small,
-            ));
-        }
-        if s.collapse_deleted && ctx.clickable {
-            let label = if collapsed {
-                "phoenix-row-show"
-            } else {
-                "phoenix-row-hide"
-            };
+        let mut line = vec![
+            ctx.pop(deleted, Key::new("ml-deleted", id, 0)),
+            Node::text(ctx.t("phoenix-row-hidden"), Tone::Muted, Size::Small),
+        ];
+        if ctx.clickable {
             let press = ctx.press("reveal", id, RowAction::Reveal(id));
-            line.push(Node::link(ctx.t(label), Tone::Accent, press));
+            line.push(Node::link(ctx.t("phoenix-row-show"), Tone::Accent, press));
         }
         out.below.push(Node::row(6.0, line));
+    } else if mark.deleted && s.collapse_deleted && ctx.clickable {
+        // Shown again: a link folds it back.
+        let press = ctx.press("reveal", id, RowAction::Reveal(id));
+        out.below
+            .push(Node::link(ctx.t("phoenix-row-hide"), Tone::Accent, press));
     }
 }
 
-/// The history, oldest first, one line per change with its local time (Sunbird's
-/// `history_text`): "old text · edited 12:34", "Removed a.png · 12:34", "(empty) · edited 12:34".
+/// The earlier versions, oldest first, one line each as Vencord's `messagelogger-edited`: the
+/// old text then "(edited)"; "Removed a.png" for attachments an edit removed; "(empty)" for an
+/// empty version.
 fn history_lines(mark: &Mark, tone: Tone, ctx: &mut Ctx<'_>) -> Node {
     let mut lines = Vec::new();
     for change in &mark.changes {
-        let time = (ctx.time)(&rfc3339(change.at / 1000)).unwrap_or_default();
         let text = if change.removed {
-            let mut args = Args::new();
-            args.set("files", change.text.clone());
-            args.set("time", time);
-            ctx.tr.t_args("phoenix-row-removed-at", &args)
+            ctx.t1("phoenix-row-removed-files", "files", &change.text)
         } else {
             let mut body: String = change.text.chars().take(VERSION_CHARS).collect();
             if change.text.chars().count() > VERSION_CHARS {
@@ -484,10 +508,7 @@ fn history_lines(mark: &Mark, tone: Tone, ctx: &mut Ctx<'_>) -> Node {
             if body.trim().is_empty() {
                 body = ctx.t("phoenix-row-empty");
             }
-            format!(
-                "{body} · {}",
-                ctx.t1("phoenix-row-edited-at", "time", &time)
-            )
+            format!("{body} {}", ctx.t("phoenix-row-edited-mark"))
         };
         for part in translation::wrapped(&text) {
             lines.push(Node::text(part, tone, Size::Small));
@@ -795,9 +816,11 @@ mod tests {
         }
     }
 
+    /// The earlier versions, then what is under the message.
     fn texts(plan: &RowPlan) -> Vec<String> {
-        plan.below
+        plan.edits
             .iter()
+            .chain(&plan.below)
             .flat_map(|n| n.texts())
             .map(str::to_string)
             .collect()
@@ -814,9 +837,10 @@ mod tests {
         assert!(plan.is_empty());
     }
 
-    /// Sunbird: the text in `#F23F43` and "Deleted · time" under it in the same red.
+    /// Vencord's overlay, the default: the message stays as it is under a red tint, with no
+    /// line of its own.
     #[test]
-    fn a_deleted_message_is_red_with_its_time() {
+    fn a_deleted_message_gets_the_red_overlay_and_no_line() {
         let mut f = Fixture::new(false);
         let mark = deleted();
         let plan = f.plan(
@@ -824,7 +848,29 @@ mod tests {
             &RowSettings::default(),
             &RowState::default(),
         );
+        assert_eq!(RowSettings::default().delete_style, DeleteStyle::Overlay);
         assert_eq!(DELETED_RED, Tone::Rgb(0xF2_3F43));
+        assert_eq!(
+            plan.around,
+            Some(Around {
+                text: None,
+                wash: Some((DELETED_RED, WASH)),
+            })
+        );
+        assert!(!plan.hide);
+        assert!(texts(&plan).is_empty(), "{:?}", texts(&plan));
+    }
+
+    /// The text style: the text in red, and no line either.
+    #[test]
+    fn the_text_style_reddens_the_text_without_a_line() {
+        let mut f = Fixture::new(false);
+        let mark = deleted();
+        let s = RowSettings {
+            delete_style: DeleteStyle::Text,
+            ..RowSettings::default()
+        };
+        let plan = f.plan(&row(Some(&mark), None), &s, &RowState::default());
         assert_eq!(
             plan.around,
             Some(Around {
@@ -832,12 +878,21 @@ mod tests {
                 wash: None
             })
         );
-        assert!(!plan.hide);
-        assert_eq!(texts(&plan), ["Deleted · 10:31"]);
+        assert!(texts(&plan).is_empty());
     }
 
+    /// Sunbird's keys and values still read; anything but `text` is the overlay.
     #[test]
-    fn the_overlay_style_eases_a_red_wash_in() {
+    fn delete_style_parses_vencords_values_with_the_overlay_as_default() {
+        assert_eq!(DeleteStyle::parse("text"), DeleteStyle::Text);
+        assert_eq!(DeleteStyle::parse("overlay"), DeleteStyle::Overlay);
+        assert_eq!(DeleteStyle::parse(""), DeleteStyle::Overlay);
+    }
+
+    /// The tint is clearly visible on Discord's dark theme (12% was not, live on 2.0.101321):
+    /// Vencord's 15%, eased in from nothing.
+    #[test]
+    fn the_overlay_style_eases_a_visible_red_wash_in() {
         let mut f = Fixture::new(true);
         let mark = deleted();
         let s = RowSettings {
@@ -855,8 +910,26 @@ mod tests {
             &RowState::default(),
             t0 + Duration::from_secs(1),
         );
-        assert!((wash(&later) - 0.12).abs() < 1e-6);
+        assert!((wash(&later) - WASH).abs() < 1e-6);
+        const { assert!(WASH >= 0.15, "Vencord's hsl(0 85% 61% / 15%)") };
         assert_eq!(later.around.unwrap().text, None);
+    }
+
+    /// What goes under the message starts in its text column, past the avatar's gutter.
+    #[test]
+    fn what_is_under_the_message_starts_in_the_text_column() {
+        let mut f = Fixture::new(false);
+        let mark = edited();
+        let s = RowSettings {
+            text_column: 72.0,
+            ..RowSettings::default()
+        };
+        let plan = f.plan(&row(Some(&mark), None), &s, &RowState::default());
+        assert_eq!(plan.indent, 72.0);
+        let plan = f.plan(&row(None, None), &s, &RowState::default());
+        assert_eq!(plan.indent, 72.0);
+        assert!(plan.is_empty(), "an indent alone is nothing to draw");
+        assert_eq!(RowSettings::default().text_column, 0.0);
     }
 
     #[test]
@@ -879,10 +952,10 @@ mod tests {
         assert_eq!(texts(&plan).last().map(String::as_str), Some("Hide"));
     }
 
-    /// Sunbird's history: each earlier text then "edited" and its time, muted while the message
-    /// lives, red once it is deleted, above "Deleted · time".
+    /// Vencord's `messagelogger-edited`: each earlier text then "(edited)", muted, above the
+    /// message's current text (`content`), red once deleted only in the text style.
     #[test]
-    fn edits_show_each_earlier_version_with_its_time() {
+    fn edits_show_each_earlier_version_above_the_text() {
         let mut f = Fixture::new(false);
         let mark = edited();
         let plan = f.plan(
@@ -891,7 +964,20 @@ mod tests {
             &RowState::default(),
         );
         assert_eq!(plan.around, None);
-        assert_eq!(texts(&plan), ["helo · edited 10:00"]);
+        assert!(plan.below.is_empty(), "nothing under the message");
+        assert_eq!(texts(&plan), ["helo (edited)"]);
+        assert_eq!(plan.content.as_deref(), Some("hello"));
+        let tone_of = |plan: &RowPlan| {
+            fn first(node: &Node) -> Option<Tone> {
+                match node {
+                    Node::Text { tone, .. } => Some(*tone),
+                    Node::Box(b) => b.children.iter().find_map(first),
+                    _ => None,
+                }
+            }
+            first(plan.edits.as_ref().unwrap()).unwrap()
+        };
+        assert_eq!(tone_of(&plan), Tone::Muted);
         let deleted = Mark {
             deleted: true,
             deleted_at: Some(DELETED_AT),
@@ -902,7 +988,14 @@ mod tests {
             &RowSettings::default(),
             &RowState::default(),
         );
-        assert_eq!(texts(&plan), ["helo · edited 10:00", "Deleted · 10:31"]);
+        assert_eq!(texts(&plan), ["helo (edited)"]);
+        assert_eq!(tone_of(&plan), Tone::Muted, "the overlay keeps the colours");
+        let s = RowSettings {
+            delete_style: DeleteStyle::Text,
+            ..RowSettings::default()
+        };
+        let plan = f.plan(&row(Some(&deleted), None), &s, &RowState::default());
+        assert_eq!(tone_of(&plan), DELETED_RED);
     }
 
     #[test]
@@ -918,7 +1011,7 @@ mod tests {
         assert_eq!(texts(&plan), ["Edited", "History (1)"]);
         state.toggle_history(ID);
         let plan = f.plan(&row(Some(&mark), None), &s, &state);
-        assert_eq!(texts(&plan), ["helo · edited 10:00", "Hide history"]);
+        assert_eq!(texts(&plan), ["helo (edited)", "Hide history"]);
     }
 
     #[test]
@@ -944,10 +1037,7 @@ mod tests {
             &RowSettings::default(),
             &RowState::default(),
         );
-        assert_eq!(
-            texts(&plan),
-            ["Removed cat.png · 10:00", "(empty) · edited 10:00"]
-        );
+        assert_eq!(texts(&plan), ["Removed cat.png", "(empty) (edited)"]);
     }
 
     #[test]

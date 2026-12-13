@@ -1016,6 +1016,9 @@ pub struct AvatarLayout {
     /// Closures that take the avatar out of a plain `Option` cell (no `RefCell` flag: the
     /// avatar's first word at the cell's start, `-2` for `None`) and call the same render
     /// (`avatar_render_3`, `avatar_render_4`; the popout's avatar on Linux 2.0.101321, 3.4.4).
+    /// On Windows Stable 2.0.101321 they are the avatar element's layout path (`0x149a1ae80`
+    /// makes both), which the member list's, the DM list's and the messages' avatars go
+    /// through, and with `render_closure` the render's only callers (P.85).
     /// 0 for none.
     #[serde(default)]
     pub plain: [usize; 2],

@@ -350,7 +350,12 @@ impl Marks {
     }
 
     fn in_rows(&self) -> bool {
-        self.in_rows.load(Ordering::Acquire) > 0
+        self.rows() > 0
+    }
+
+    /// How many UIs show the marks now (for the proxy's log).
+    pub fn rows(&self) -> usize {
+        self.in_rows.load(Ordering::Acquire)
     }
 
     /// Every mark with its id, the one set longest ago first: what the proxy pushes to the loader.
@@ -1247,6 +1252,7 @@ impl MessageLogger {
         st: &mut State,
         id: u64,
         channel: Option<u64>,
+        guild: Option<u64>,
     ) -> Option<Val> {
         self.marks.forget_live(id);
         if let Some(e) = st.logged.get(&id)
@@ -1296,6 +1302,15 @@ impl MessageLogger {
             && let Some(channel) = channel
         {
             e.msg.set("channel_id", Val::Str(channel.to_string()));
+        }
+        // A message known only from a history page (`GET /channels/{id}/messages`, whose items
+        // carry no `guild_id`) is a server message all the same: the deletion says whose, else
+        // the channel does. Without it, the update the client got in the deletion's place
+        // named no server, and a server message was not kept on screen (live on 1.0.4).
+        if e.msg.get("guild_id").is_none()
+            && let Some(guild) = guild.or_else(|| channel.and_then(|c| host.channel_guild(c)))
+        {
+            e.msg.set("guild_id", Val::Str(guild.to_string()));
         }
         e.deleted_at = Some(now_ms());
         self.write(host, s, "deleted", &e.msg, None);
@@ -1575,12 +1590,13 @@ impl MessageLogger {
             return Verdict::Pass;
         };
         let channel = payload.id_at(&["d", "channel_id"]);
+        let guild = payload.id_at(&["d", "guild_id"]);
         let dropped = {
             let before = st.dropped.len();
             st.dropped.retain(|&d| d != id);
             st.dropped.len() != before
         };
-        let Some(mut shown) = self.deleted(host, s, st, id, channel) else {
+        let Some(mut shown) = self.deleted(host, s, st, id, channel, guild) else {
             return Verdict::Pass;
         };
         if dropped {
@@ -1605,10 +1621,21 @@ impl MessageLogger {
                 "message_logger: message {id} is not the newest of channel {channel}: kept for its history, not added back live"
             ));
         }
+        let place = match (channel, shown.id_at(&["guild_id"])) {
+            (Some(c), Some(g)) => format!("channel {c} of server {g}"),
+            (Some(c), None) => format!("channel {c} (no server)"),
+            _ => "an unknown channel".to_string(),
+        };
         if self.marks.in_rows() {
             // The row draws it: the deletion never reaches the client (Sunbird drops it).
+            host.log(&format!(
+                "message_logger: kept deletion of {id} in {place}: dropped for the client (a row draws it)"
+            ));
             return Verdict::Drop;
         }
+        host.log(&format!(
+            "message_logger: kept deletion of {id} in {place}: sent to the client as an update with its lines (no row draws the marks)"
+        ));
         rewrite(payload, "MESSAGE_UPDATE", shown);
         Verdict::Changed
     }
@@ -1626,13 +1653,14 @@ impl MessageLogger {
             .map(|l| l.as_list().to_vec())
             .unwrap_or_default();
         let channel = payload.id_at(&["d", "channel_id"]);
+        let guild = payload.id_at(&["d", "guild_id"]);
         let template = payload.clone();
         let mut shown = Vec::new();
         let mut gone = Vec::new();
         for v in ids {
             match v
                 .snowflake()
-                .and_then(|id| self.deleted(host, s, st, id, channel))
+                .and_then(|id| self.deleted(host, s, st, id, channel, guild))
             {
                 Some(m) => shown.push(m),
                 None => gone.push(v),
@@ -1641,6 +1669,16 @@ impl MessageLogger {
         if shown.is_empty() {
             return Verdict::Pass;
         }
+        host.log(&format!(
+            "message_logger: kept {} of a bulk deletion in channel {}: {}",
+            shown.len(),
+            channel.unwrap_or(0),
+            if self.marks.in_rows() {
+                "dropped for the client (a row draws them)"
+            } else {
+                "sent to the client as updates with their lines"
+            }
+        ));
         if self.marks.in_rows() {
             // Sunbird: the kept ids leave the bulk deletion, the rest go through.
             if gone.is_empty() {

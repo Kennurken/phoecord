@@ -47,6 +47,10 @@ pub fn mark_of(wire: &WireMark) -> Mark {
             })
             .collect(),
         changes,
+        current: Version {
+            content: wire.current.clone().unwrap_or_default(),
+            at: None,
+        },
         ..Mark::default()
     }
 }
@@ -160,6 +164,7 @@ mod tests {
                 removed: false,
                 at: 1_796_205_600_000,
             }],
+            current: Some("hello".into()),
         }
     }
 
@@ -177,6 +182,10 @@ mod tests {
         assert!(one.deleted && marks.is_deleted(1));
         assert_eq!(one.deleted_at, Some(1_796_207_460_000));
         assert_eq!(one.changes[0].text, "helo");
+        assert_eq!(
+            one.current.content, "hello",
+            "the row puts the history above it"
+        );
         assert_eq!(one.history[0].at.as_deref(), Some("2026-12-02T10:00:00Z"));
         assert!(marks.get(2).is_none(), "removed by the second push");
         // A reset empties the copy first.

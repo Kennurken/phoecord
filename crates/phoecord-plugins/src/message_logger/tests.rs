@@ -894,3 +894,58 @@ fn a_message_phoenix_drew_from_its_cache_is_kept_too() {
     );
     assert_eq!(v, Verdict::Pass);
 }
+
+/// Live on 1.0.4 (proxy, 2026-12-13): a server message known only from a history page (whose
+/// items carry no `guild_id`) was deleted and not kept on screen. The message kept names its
+/// server, from the deletion or else from the channel, and the log says what became of it.
+#[test]
+fn a_server_message_known_from_history_keeps_its_server_when_deleted() {
+    let (p, _) = text_mode();
+    let mut h = host();
+    let page = r#"[{"id":"700","channel_id":"9","content":"from history","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"2"}}]"#;
+    history(&p, &mut h, 9, page);
+    let (v, d, _) = dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"700","channel_id":"9","guild_id":"55"}}"#,
+    );
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_UPDATE"));
+    assert_eq!(d.id_at(&["d", "guild_id"]), Some(55));
+    assert!(
+        d.str_at(&["d", "content"])
+            .unwrap()
+            .starts_with("from history")
+    );
+    assert!(
+        h.logs
+            .iter()
+            .any(|l| l.contains("kept deletion of 700") && l.contains("server 55")),
+        "{:?}",
+        h.logs
+    );
+
+    // No `guild_id` in the deletion: the channel's server.
+    h.guilds.insert(10, 66);
+    let page = r#"[{"id":"701","channel_id":"10","content":"older","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"2"}}]"#;
+    history(&p, &mut h, 10, page);
+    let (_, d) = delete(&p, &mut h, 701, 10);
+    assert_eq!(d.id_at(&["d", "guild_id"]), Some(66));
+
+    // Where a row draws it the deletion is dropped, and the log says so.
+    let (p, _) = in_rows();
+    let mut h = host();
+    history(
+        &p,
+        &mut h,
+        9,
+        r#"[{"id":"702","channel_id":"9","content":"x","author":{"id":"2"}}]"#,
+    );
+    let (v, _, _) = dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"702","channel_id":"9","guild_id":"55"}}"#,
+    );
+    assert_eq!(v, Verdict::Drop);
+    assert!(h.logs.iter().any(|l| l.contains("dropped for the client")));
+}

@@ -220,7 +220,7 @@ Source: `docs/phase-2/ai/ledger.md`, decisions: 148.
 
 ## Phase 2 plugins
 
-Source: `docs/phase-2-plugins/ai/ledger.md`, decisions: 31.
+Source: `docs/phase-2-plugins/ai/ledger.md`, decisions: 32.
 
 - Ruling: the plugins written from scratch get their own plan, `docs/phase-2-plugins/`, one task per plugin; the plugins of Phase 3's stage 3.2 (3.2.1–3.2.6, the ones not done or ported) move here; the rest of 2.4.16 and 2.4.24 moves here too (owner Nanda, 2026-12-07, "все плагины что остались -- удаляем из phase2 и делаем план Phase2-plugins и переносим туда ... если в phase3 есть плагины то перенеси их тоже в phase2-plugins" (translated: "all the plugins that are left: remove them from phase2, make a plan Phase2-plugins and move them there ... if phase3 has plugins, move them to phase2-plugins too")) — why: one place for the plugin work, apart from the ported plugins — risk: none
 - Ruling: the v1.0 tasks of this plan are assigned by surface: ken the profile and Friends (P.1–P.4), meeeooooowwwwwww the message rows, chat input and the rail and DM list (P.5–P.8, P.10, P.14), jinjer media (P.15–P.16), ctyzc menus, windows and settings pages (P.17–P.23), buslan voice (P.24–P.25); the `1.x` tasks are not assigned yet (owner Nanda, 2026-12-07, "все распределение подтверждаю" (translated: "I confirm the whole assignment")) — why: each developer takes the surface he already hooked — risk: meeeooooowwwwwww also has 2.4.15 and 2.4.25, buslan said his own project leaves him little time
@@ -253,6 +253,7 @@ Source: `docs/phase-2-plugins/ai/ledger.md`, decisions: 31.
 - Ruling: GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying and CustomIdle are removed (owner Nanda, 2026-12-13, "удалить" (translated: "delete")) — why: the owner does not want them — risk: none; a leftover `[plugins.<id>]` section in config.toml is ignored
 - Ruling: CustomRPC is archived, not deleted (owner Nanda, 2026-12-13, "архивировать" (translated: "archive")) — why: the owner wants it kept for later — risk: none; its settings stay in config.toml but cannot be switched on
 - Ruling: P.1 (PermissionsViewer / ViewIcons) is closed without the click on group DM icons (owner Nanda, 2026-12-13, "да" (translated: "yes"), answering whether to close it without that part) — why: it needs reverse engineering that is not planned — risk: none; the group DM icon click stays unported
+- Ruling: P.85's fix moves from Pinky to the Claude session (owner Nanda, 2026-12-13, "Да, забирай" (translated: "Yes, take it")) — why: the owner wants it fixed now — risk: none
 
 ## Phase 3. After v1.0
 
