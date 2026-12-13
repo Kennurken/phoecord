@@ -3846,8 +3846,8 @@ pub fn player_action_to_proxy(action: &str) -> Result<(), String> {
 pub static BACKGROUND_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The built-in plugins that put a button in the title bar (`MenuKind::TitleBar`, #541): the
-/// surface is registered only while one is on at start.
-const TITLE_BAR_PLUGINS: &[&str] = &["rmcord"];
+/// surface is registered only while one is on at start. QuestMaster's opens its window.
+const TITLE_BAR_PLUGINS: &[&str] = &["rmcord", "quest_master"];
 
 /// ShowTimeoutDuration on the proxy transport: the observer sees no REST responses, so the
 /// authors of the history's messages are known to the proxy's plugin only.
