@@ -11,7 +11,9 @@
 //! this and neither does the port. Use it at your own risk.
 //!
 //! Switching it on: `[plugins.quest_master] enabled = true` (off by default; it is one of the
-//! owner's userplugins, not a default plugin). Controls (the dashboard is UI, Phase 2):
+//! owner's userplugins, not a default plugin). Its window (`ui.rs`: the picker, the dashboard
+//! and the consent prompt) opens from a title bar button, its settings page and
+//! `/phoecord quests open`; the commands below do the same without it:
 //! - `/phoecord quests list`: the quest picker (incomplete quests, type and reward),
 //! - `/phoecord quests start` (picker's START with every quest checked) or
 //!   `/phoecord quests start <quest id>` (only that quest),
@@ -71,12 +73,13 @@
 //!   captcha detection, the claim command for the rest;
 //! - settings with the script's names and defaults: `fileLogging` (true), `concurrentGames` (1),
 //!   `concurrentVideos` (3), `autoEnroll` (true), `autoClaim` (false), `playSound` (false),
-//!   `randomDelay` (false), `hideActivity` (false), `autoStart` (true: open the picker, here a
-//!   logged quest list, once the client is connected; nothing runs until `start`).
+//!   `randomDelay` (false), `hideActivity` (false), `autoStart` (true: open the picker window,
+//!   and log the quest list, once the client is connected; nothing runs until START).
 //!
-//! Not ported: the completion sound (`playSound`), the dashboard, picker filters and the cosmetic
-//! 1 s video ticker (UI, Phase 2); the bypass's local relay (127.0.0.1:43210) and DiscordNative
-//! fallbacks (PhoeCord sends the native.ts request itself).
+//! Not ported: the completion sound (`playSound`: the Host API plays no sound), the Shift+.
+//! hide key (`MenuKind::Shortcut` keys are only arrows), GO TO QUESTS (no navigation API), the
+//! picker's reward filter and the cosmetic 1 s video ticker; the bypass's local relay
+//! (127.0.0.1:43210) and DiscordNative fallbacks (PhoeCord sends the native.ts request itself).
 //!
 //! Unverified against a live account (shapes taken from the script and the client's known
 //! formats, checked only with synthetic payloads): the desktop heartbeat body
