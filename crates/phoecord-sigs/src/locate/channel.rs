@@ -22,6 +22,8 @@ const SIDEBAR_RESIZE: &[u8] = b"sidebar_resize::SidebarResize";
 const SIDEBAR_HANDLE_ID: &[u8] = b"channel-sidebar-resize";
 /// The channel header toolbar's member list button id.
 const TOOLBAR_MEMBERS_ID: &[u8] = b"tb-members";
+/// The member list button's label when the list is hidden.
+const TOOLBAR_MEMBERS_LABEL: &[u8] = b"MEMBER_LIST_HIDDEN";
 /// The most bytes the width getter and the two small functions calling it
 /// take. The getter's third caller, which saves the width, takes 160 or more.
 const SMALL: usize = 0x60;
@@ -421,7 +423,22 @@ pub struct ChannelToolbar {
 /// takes the id, sets its click handler, and appends it to the toolbar it
 /// returns with the last call before its first return past the build.
 pub fn channel_toolbar(ix: &Index<'_>) -> Found<ChannelToolbar> {
-    let (load, members_id) = exact_load(ix, TOOLBAR_MEMBERS_ID)?;
+    // Canary 2.0.101584 loads the id in a few more places (the button's
+    // anchors); the toolbar is the one that also labels the member list.
+    let labels = ix.literal(TOOLBAR_MEMBERS_LABEL);
+    let loads = ix
+        .text(TOOLBAR_MEMBERS_ID)
+        .into_iter()
+        // Not `tb-members-host`, the wrapper around it.
+        .filter(|&at| ix.image.read(at + TOOLBAR_MEMBERS_ID.len(), 1) != Some(&b"-"[..]))
+        .flat_map(|at| ix.loads_of(at..at + 1))
+        .filter(|&(site, _)| {
+            labels
+                .iter()
+                .any(|func| (func.start..func.end).contains(&site))
+        })
+        .collect::<Vec<_>>();
+    let (load, members_id) = one("tb-members load", &loads)?;
     let toolbar = ix
         .function(load)
         .ok_or_else(|| format!("the members button id load at {load:#x} is in no function"))?;
