@@ -163,7 +163,24 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
     let style_box = match box_votes[..] {
         [(offset, _)] => offset,
         [(offset, count), (_, next), ..] if count > next => offset,
-        _ => return Err(format!("Img style box votes: {box_votes:x?}")),
+        // A tie (1 to 1 on Canary 2.0.101584): `Svg` opens with the same
+        // `Interactivity`, so its style box sits where `Img`'s does (0x410
+        // on both everywhere the vote was clear).
+        [(_, count), ..] => {
+            let svg = crate::locate::svg::svg_builders(ix)
+                .map_err(|err| format!("Img style box votes: {box_votes:x?}; {err}"))?;
+            box_votes
+                .iter()
+                .find(|&&(offset, votes)| votes == count && offset == svg.style_box)
+                .map(|&(offset, _)| offset)
+                .ok_or_else(|| {
+                    format!(
+                        "Img style box votes: {box_votes:x?}, none at Svg's {:#x}",
+                        svg.style_box
+                    )
+                })?
+        }
+        [] => return Err(format!("Img style box votes: {box_votes:x?}")),
     };
     Ok(ImgBuilders {
         new,
