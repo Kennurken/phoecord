@@ -335,11 +335,48 @@ pub const TALLIES: usize = 2;
 /// calls that compares a relationship type with 3 and 4 and fills its return
 /// slot. Tallies the entry hook can't take are left out.
 pub fn relationship_counts(ix: &Index<'_>) -> Found<Vec<usize>> {
-    let near = ix
-        .literal(PENDING_TAB)
-        .iter()
-        .flat_map(Func::calls)
-        .collect::<Vec<_>>();
+    /// How many callers up from the label's loaders the Friends page may be: Canary 2.0.101584
+    /// builds the tab's label in a helper three calls below the page.
+    const UP: usize = 3;
+    let labels = ix.literal(PENDING_TAB).iter().copied().collect::<Vec<_>>();
+    let mut tallies = tallies_reached(ix, &labels);
+    let mut roots = labels;
+    for _ in 0..UP {
+        if !tallies.is_empty() {
+            break;
+        }
+        let mut callers = roots
+            .iter()
+            .flat_map(|func| func.callers().iter().copied().collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        callers.sort_unstable_by_key(|func| func.start);
+        callers.dedup_by_key(|func| func.start);
+        roots.extend(callers);
+        roots.sort_unstable_by_key(|func| func.start);
+        roots.dedup_by_key(|func| func.start);
+        tallies = tallies_reached(ix, &roots);
+    }
+    if tallies.len() > TALLIES {
+        return Err(format!(
+            "relationship counts matched {} times",
+            tallies.len()
+        ));
+    }
+    let (hookable, refused) = tallies
+        .into_iter()
+        .partition::<Vec<_>, _>(|&tally| entry_hookable(ix, tally).is_ok());
+    if hookable.is_empty() {
+        return Err(format!(
+            "no tally can be hooked, {refused:x?} set x16 and x17 as they open"
+        ));
+    }
+    Ok(hookable)
+}
+
+/// The tallies `roots` reach in at most two calls: those that sort the relationship types, or
+/// else those that switch on them.
+fn tallies_reached(ix: &Index<'_>, roots: &[Func<'_>]) -> Vec<usize> {
+    let near = roots.iter().flat_map(Func::calls).collect::<Vec<_>>();
     let reached = near
         .iter()
         .filter_map(|&callee| ix.func(callee).ok())
@@ -368,25 +405,12 @@ pub fn relationship_counts(ix: &Index<'_>) -> Found<Vec<usize>> {
             .map(|(callee, _)| callee)
             .collect::<Vec<_>>()
     };
-    let mut tallies = tallies_by(sorts_relationships);
+    let tallies = tallies_by(sorts_relationships);
     if tallies.is_empty() {
-        tallies = tallies_by(switches_relationships);
+        tallies_by(switches_relationships)
+    } else {
+        tallies
     }
-    if tallies.len() > TALLIES {
-        return Err(format!(
-            "relationship counts matched {} times",
-            tallies.len()
-        ));
-    }
-    let (hookable, refused) = tallies
-        .into_iter()
-        .partition::<Vec<_>, _>(|&tally| entry_hookable(ix, tally).is_ok());
-    if hookable.is_empty() {
-        return Err(format!(
-            "no tally can be hooked, {refused:x?} set x16 and x17 as they open"
-        ));
-    }
-    Ok(hookable)
 }
 
 /// The relationship tallies `counter` calls and adds the incoming words of,
