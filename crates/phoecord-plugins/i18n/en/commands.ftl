@@ -47,6 +47,7 @@ rmcord-no-reply = The rmcord command did not run. Is the plugin on? Switch it on
 silent_delete-no-reply = The SilentDelete command did not run. Is the plugin on? Switch it on with `/phoecord toggle silent_delete`.
 voice_chat_utilities-no-reply = Nothing to show: run it as `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
+quest_master-opening = Opening the QuestMaster window.
 quest_master-starting = QuestMaster is starting; progress goes to the PhoeCord log.
 quest_master-already = QuestMaster is already running. `/phoecord quests status` shows it; `/phoecord quests retry` restarts it.
 quest_master-stopping = QuestMaster is stopping.
@@ -55,7 +56,7 @@ quest_master-retry = QuestMaster restarts in a moment; then pick quests with `/p
 quest_master-claiming = Claiming the reward of `{ $id }`; the result goes to the log.
 quest_master-claim-none = `{ $id }` has no reward to claim.
 quest_master-claim-missing = Name the quest: `/phoecord quests claim <quest id>`.
-quest_master-unknown-action = Unknown action `{ $action }`. Use list, start, stop, status, claim or retry.
+quest_master-unknown-action = Unknown action `{ $action }`. Use open, list, start, stop, status, claim or retry.
 quest_master-list-empty = No quests loaded yet; loading them now. Run the command again in a moment.
 quest_master-list-header = Quests: { $count }
 quest_master-list-line = `{ $id }` { $name }: { $type }, { $label }: { $reward }

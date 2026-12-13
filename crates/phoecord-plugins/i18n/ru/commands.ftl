@@ -47,6 +47,7 @@ rmcord-no-reply = Команда rmcord не сработала. Плагин в
 silent_delete-no-reply = Команда SilentDelete не сработала. Плагин включён? Включите: `/phoecord toggle silent_delete`.
 voice_chat_utilities-no-reply = Нечего показать: запустите как `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
+quest_master-opening = Открываю окно QuestMaster.
 quest_master-starting = QuestMaster запускается; прогресс пишется в журнал PhoeCord.
 quest_master-already = QuestMaster уже работает. Состояние: `/phoecord quests status`; перезапуск: `/phoecord quests retry`.
 quest_master-stopping = QuestMaster останавливается.
@@ -55,7 +56,7 @@ quest_master-retry = QuestMaster сейчас перезапустится; за
 quest_master-claiming = Забираю награду за `{ $id }`; результат будет в журнале.
 quest_master-claim-none = У `{ $id }` нет награды, которую можно забрать.
 quest_master-claim-missing = Укажите задание: `/phoecord quests claim <id задания>`.
-quest_master-unknown-action = Неизвестное действие `{ $action }`. Доступны: list, start, stop, status, claim, retry.
+quest_master-unknown-action = Неизвестное действие `{ $action }`. Доступны: open, list, start, stop, status, claim, retry.
 quest_master-list-empty = Задания ещё не загружены; загружаю. Повторите команду через пару секунд.
 quest_master-list-header = Заданий: { $count }
 quest_master-list-line = `{ $id }` { $name }: { $type }, { $label }: { $reward }
