@@ -833,7 +833,12 @@ impl Engine {
         self.selected = match sel {
             Sel::All => self.picker.iter().cloned().collect(),
             Sel::One(id) => self.picker.iter().filter(|p| **p == id).cloned().collect(),
-            Sel::Many(ids) => self.picker.iter().filter(|p| ids.contains(*p)).cloned().collect(),
+            Sel::Many(ids) => self
+                .picker
+                .iter()
+                .filter(|p| ids.contains(*p))
+                .cloned()
+                .collect(),
         };
         if self.selected.is_empty() {
             self.say(host, Lvl::Info, "qm-no-selection", &[]);

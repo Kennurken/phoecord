@@ -287,7 +287,11 @@ pub(super) fn progress(host: &dyn Host, kind: Kind, cur: f64, max: f64, done: bo
     };
     host.t(
         key,
-        &[("pct", &pct.to_string()), ("cur", &n(cur)), ("max", &n(max))],
+        &[
+            ("pct", &pct.to_string()),
+            ("cur", &n(cur)),
+            ("max", &n(max)),
+        ],
     )
 }
 
@@ -662,7 +666,10 @@ pub(super) fn consent(st: &Engine, host: &dyn Host, app: &str) -> Modal {
         .with(ModalItem::Alert(host.t("qm-ui-consent-warning", &[])))
         .with(ModalItem::Muted(host.t("qm-ui-consent-timeout", &[])))
         .button(ModalButton::new("yes", host.t("qm-ui-consent-yes", &[])).tone(ButtonTone::Primary))
-        .button(ModalButton::new("always", host.t("qm-ui-consent-always", &[])))
+        .button(ModalButton::new(
+            "always",
+            host.t("qm-ui-consent-always", &[]),
+        ))
         .button(ModalButton::new("no", host.t("qm-ui-consent-no", &[])))
 }
 
