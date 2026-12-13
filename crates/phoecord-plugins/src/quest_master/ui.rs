@@ -378,9 +378,11 @@ fn close_button(host: &dyn Host) -> ModalButton {
 
 /// The window for the engine's phase.
 pub(super) fn window(st: &Engine, host: &dyn Host) -> Modal {
+    // RETRY stops, then opens again 1.1 s later: loading in between, not "not running".
+    let reopening = st.tags.iter().any(|t| t.split('|').nth(1) == Some("open"));
     match st.phase {
-        Phase::Idle => empty_state(st, host, "qm-ui-empty-stopped"),
-        Phase::Loading => with_log(
+        Phase::Idle if !reopening => empty_state(st, host, "qm-ui-empty-stopped"),
+        Phase::Idle | Phase::Loading => with_log(
             Modal::new(WINDOW, title(host))
                 .with(ModalItem::Muted(host.t("qm-ui-phase-loading", &[])))
                 .button(close_button(host)),

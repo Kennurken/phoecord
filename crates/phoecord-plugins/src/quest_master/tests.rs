@@ -1663,3 +1663,27 @@ fn autostart_opens_the_picker_window_where_the_host_draws_windows() {
     assert_eq!(st.lock().phase, Phase::Idle);
     assert!(h.modals.is_empty());
 }
+
+#[test]
+fn retry_shows_loading_until_the_picker_is_back() {
+    let (p, st) = plugin();
+    let mut h = picker_host();
+    ui(
+        &p,
+        &mut h,
+        UiEvent::TitleBarAction {
+            entry: ui::TITLE_BUTTON,
+            channel_id: None,
+        },
+    );
+    press(&p, &mut h, "retry");
+    assert_eq!(st.lock().phase, Phase::Idle);
+    assert_eq!(
+        last_window(&h).body[0],
+        ModalItem::Muted("Loading quests…".into())
+    );
+    st.lock().clock = Some(NOW + 2000);
+    fire_last(&p, &mut h, "open");
+    assert_eq!(st.lock().phase, Phase::Picker);
+    assert_eq!(entries(last_window(&h)).len(), 2);
+}
