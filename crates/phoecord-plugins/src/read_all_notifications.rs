@@ -587,6 +587,13 @@ fn next(
 }
 
 /// A click or the command: starts a run, unless one is going on.
+///
+/// Claims `run` inside the same lock as the check, before the first request goes out: `round`'s
+/// own request is synchronous and can take over half a second, and a second click (a user
+/// double-clicking because the first looked like it did nothing) lands on another thread while
+/// it is in flight. Leaving `run` unset until `round` returns left that whole window open: both
+/// clicks saw no run, both started their own `ack-bulk`, and the two results raced each other
+/// (one notification stepping on the other looks like the button did nothing).
 fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
     {
         let mut st = reads.lock();
@@ -594,8 +601,7 @@ fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
             Some(run) if run.since.elapsed() < STALE => {
                 return "Already marking channels as read; one moment.".into();
             }
-            Some(_) => st.run = None,
-            None => {}
+            _ => st.run = Some(Run::new()),
         }
     }
     round(host, reads, true).unwrap_or_default()
@@ -1223,6 +1229,79 @@ mod tests {
         );
         assert_eq!(snowflake_of(Some("2015-01-01T00:00:00+00:00")), 0);
         assert_eq!(snowflake_of(Some("2015-01-01T00:00:01+00:00")), 1000 << 22);
+    }
+
+    /// A minimal [`Host`] whose `rest` blocks until told to answer, so a test can land a second
+    /// `mark_all` call while the first one's request is still in flight.
+    struct BlockingHost {
+        started: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Host for BlockingHost {
+        fn setting(&self, _key: &str) -> Option<Val> {
+            None
+        }
+        fn kv_get(&self, _key: &str) -> Option<Val> {
+            None
+        }
+        fn kv_set(&mut self, _key: &str, _value: Val) {}
+        fn self_id(&self) -> Option<u64> {
+            None
+        }
+        fn notify(&mut self, _title: &str, _body: &str) {}
+        fn log(&mut self, _message: &str) {}
+        fn emit_send(&mut self, _op: i64, _payload: Val) {}
+        fn guild_emojis(&self, _guild_id: u64) -> Vec<u64> {
+            Vec::new()
+        }
+        fn channel_guild(&self, _channel_id: u64) -> Option<u64> {
+            None
+        }
+        fn rest(
+            &mut self,
+            _method: &str,
+            _route: &str,
+            _body: Option<&Val>,
+        ) -> Result<phoecord_core::plugin::HostResponse, String> {
+            let _ = self.started.send(());
+            let _ = self.go.recv();
+            Ok(phoecord_core::plugin::HostResponse::new(204))
+        }
+    }
+
+    /// #845: a click while the previous one's `ack-bulk` is still in flight must not start a
+    /// second run. Before the fix, `run` was claimed only after `round`'s request returned, so a
+    /// click landing on another thread during that window (a user double-clicking because the
+    /// first click looked like it did nothing) slipped past the "already marking" guard and fired
+    /// its own concurrent request.
+    #[test]
+    fn a_click_while_the_first_requests_runs_is_turned_away() {
+        let p = ReadAllNotificationsButton::new();
+        let mut h = Rec::default();
+        feed(&p, &mut h, "READY", READY);
+        let reads = p.reads.clone();
+
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let first = std::thread::spawn(move || {
+            let mut host = BlockingHost {
+                started: started_tx,
+                go: go_rx,
+            };
+            mark_all(&mut host, &reads)
+        });
+
+        // Wait until the first click's request has actually started (it is parked in `rest`).
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // The second click, on this thread, while the first is still in flight.
+        let second = mark_all(&mut h, &p.reads);
+        assert_eq!(second, "Already marking channels as read; one moment.");
+        assert!(h.rest_calls.is_empty(), "turned away before any request");
+
+        go_tx.send(()).unwrap();
+        assert_eq!(first.join().unwrap(), "Marked 1 channels as read.");
     }
 
     #[test]
