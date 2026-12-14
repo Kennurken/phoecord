@@ -269,6 +269,33 @@ impl App {
             });
         }
 
+        // Desktop shortcut for "Discord Phoenix (PhoeCord)" (Windows; #845).
+        if phoecord_installer::system::Os::current() == phoecord_installer::system::Os::Windows {
+            let t = self.tr.t("gui-settings-desktop-shortcut");
+            let h = self.tr.t("gui-settings-desktop-shortcut-hint");
+            self.setting(ui, &t, &h, |app, ui| {
+                ui.horizontal(|ui| {
+                    let label = app.tr.t("gui-settings-desktop-shortcut-switch");
+                    let on = phoecord_installer::early_access::desktop_shortcut_enabled(
+                        &app.config.extra,
+                    );
+                    if widgets::switch(ui, on, &label).clicked()
+                        && let Err(e) = app.save_config(|c| {
+                            phoecord_installer::early_access::set_desktop_shortcut_enabled(
+                                &mut c.extra,
+                                !on,
+                            )
+                        })
+                    {
+                        let t = app.tr.f("gui-pkg-err-io", &[("why", &e)]);
+                        app.toast(ui.ctx(), t, Tone::Danger);
+                    }
+                    ui.add_space(theme::S2);
+                    widgets::body(ui, label);
+                });
+            });
+        }
+
         // Upstream proxy.
         let t = self.tr.t("gui-settings-upstream");
         let h = self.tr.t("gui-settings-upstream-hint");

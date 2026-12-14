@@ -130,12 +130,12 @@ fn shortcuts(env: &Env, cfg: &Config) {
         .iter()
         .find(|c| discover::is_phoecord_install(c))
         .map(|c| c.root.clone());
-    match early_access::ensure_shortcuts(
-        env,
-        &RealSystem,
-        dirs::desktop_dir().as_deref(),
-        own.as_deref(),
-    ) {
+    // #845: with the settings window's "Desktop shortcut" switched off, never put the desktop
+    // one back, so deleting it by hand actually sticks instead of the next start recreating it.
+    let desktop = early_access::desktop_shortcut_enabled(&cfg.extra)
+        .then(dirs::desktop_dir)
+        .flatten();
+    match early_access::ensure_shortcuts(env, &RealSystem, desktop.as_deref(), own.as_deref()) {
         Ok(files) if !files.is_empty() => {
             tracing::info!("Phoenix shortcuts for early access: {files:?}");
         }

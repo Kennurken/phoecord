@@ -120,6 +120,30 @@ pub fn remove_markers(data_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the "Discord Phoenix (PhoeCord)" shortcut is kept on the desktop too, not just the
+/// Start menu: `[shortcuts] desktop` in `config.toml`, default on. #845: deleting the desktop one
+/// by hand did not stick, because `ensure_shortcuts` treats a missing wanted file as "an earlier
+/// build removed it" and puts it back on the next `run`, `launch` or `setup`. This switch (the
+/// settings window's "Desktop shortcut") is how someone who does not want it turns that off for
+/// good, instead of only ever deleting a file that keeps coming back.
+pub fn desktop_shortcut_enabled(extra: &toml::Table) -> bool {
+    extra
+        .get("shortcuts")
+        .and_then(|s| s.get("desktop"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// Set `[shortcuts] desktop` in the config's extra keys.
+pub fn set_desktop_shortcut_enabled(extra: &mut toml::Table, on: bool) {
+    let t = extra
+        .entry("shortcuts")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(t) = t.as_table_mut() {
+        t.insert("desktop".into(), on.into());
+    }
+}
+
 /// Adds PhoeCord's own Phoenix (`%LOCALAPPDATA%\DiscordPhoenix\app`, discovered by default up to
 /// 0.10.x) to `clients` once, so a PC that used it keeps it after the update: launches, its
 /// kept builds and data, the shortcut. `true` when `clients` changed (the caller saves the
@@ -380,6 +404,20 @@ mod tests {
     use super::*;
     use crate::system::fake::{FakeSystem, env};
 
+    #[test]
+    fn desktop_shortcut_defaults_on_and_the_switch_sticks() {
+        let mut extra = toml::Table::new();
+        assert!(desktop_shortcut_enabled(&extra), "on by default");
+        set_desktop_shortcut_enabled(&mut extra, false);
+        assert!(!desktop_shortcut_enabled(&extra));
+        // A round trip through TOML (what `Config::save`/`load` does) keeps it.
+        let text = toml::to_string(&extra).unwrap();
+        let back: toml::Table = toml::from_str(&text).unwrap();
+        assert!(!desktop_shortcut_enabled(&back));
+        set_desktop_shortcut_enabled(&mut extra, true);
+        assert!(desktop_shortcut_enabled(&extra));
+    }
+
     fn early(discord: &Path, version: &str) -> PathBuf {
         let dir = discord.join(format!("phoenix-{version}"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -527,6 +565,31 @@ mod tests {
         // Uninstall's marker.
         let removed = remove_markers(&e.data_dir);
         assert_eq!(removed.len(), 1, "{removed:?}");
+    }
+
+    /// #845: the desktop shortcut switch off is what a `desktop: None` call means to the caller
+    /// (`phoecord-cli`'s `shortcuts`, gated on `desktop_shortcut_enabled`). Deleting the file by
+    /// hand was never enough on its own: the next `run`/`launch`/`setup` always called
+    /// `ensure_shortcuts` with the real desktop folder, which put it straight back.
+    #[test]
+    fn with_the_switch_off_a_deleted_desktop_shortcut_stays_gone() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        let desktop = t.path().join("Desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let on_desktop = desktop.join("Discord Phoenix (PhoeCord).lnk");
+        // First on, as the switch defaults: the desktop file is made like the Start menu one.
+        ensure_shortcuts(&e, &sys, Some(&desktop), None).unwrap();
+        assert!(on_desktop.exists());
+        // The user deletes it, then turns the switch off: the caller now passes no desktop path.
+        std::fs::remove_file(&on_desktop).unwrap();
+        let made = ensure_shortcuts(&e, &sys, None, None).unwrap();
+        assert!(!on_desktop.exists(), "not put back");
+        // The Start menu one is still kept up (the switch only drops the desktop folder).
+        let start = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
+        assert!(start.exists());
+        assert!(made.iter().all(|f| f != &on_desktop));
     }
 
     #[test]

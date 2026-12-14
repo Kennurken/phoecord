@@ -1487,6 +1487,9 @@ gui-err-discord-autostart = PhoeCord установлен и работает, �
 gui-settings-discord-autostart = Discord при входе
 gui-settings-discord-autostart-hint = При входе в систему Discord запускается через PhoeCord, так что плагины работают с первой секунды. Собственная запись автозапуска Discord убирается (и возвращается, когда вы выключаете это или удаляете PhoeCord). Относится к Discord, выбранному на вкладке установки.
 gui-settings-discord-autostart-switch = Открывать Discord с PhoeCord при входе
+gui-settings-desktop-shortcut = Ярлык на рабочем столе
+gui-settings-desktop-shortcut-hint = Держит ярлык "Discord Phoenix (PhoeCord)" на рабочем столе, не только в меню «Пуск». Выключите это перед тем, как удалить ярлык с рабочего стола, иначе PhoeCord вернёт его при следующем запуске.
+gui-settings-desktop-shortcut-switch = Держать ярлык на рабочем столе
 
 cli-autostart-portable = Автозапуск недоступен в портативном режиме: PhoeCord Portable ничего не пишет на этот компьютер, поэтому при входе в систему не запускается.
 cli-uninstall-portable = Портативный режим: на этот компьютер ничего не устанавливалось, удалять нечего. Чтобы убрать PhoeCord Portable, закройте Discord и удалите его папку.
