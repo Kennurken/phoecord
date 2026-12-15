@@ -77,15 +77,30 @@ const IDLE_HEAD: usize = 48;
 
 /// Whether `func` opens with `cmp qword ptr [third argument], 0`: the "shown and idle" test the
 /// loader's stub repeats before it forces a sync (with its `visible` byte, the fourth argument).
+/// The argument may be tested in a register it was moved to (2.0.101652 keeps it across an earlier
+/// call); a register written since no longer holds it.
 fn idle_tested(ix: &Index<'_>, func: &Func<'_>) -> bool {
     let Some(third) = ix.isa.arg(2) else {
         return false;
     };
+    let mut holds = 1_u32 << third;
     func.head(IDLE_HEAD).iter().any(|step| {
-        matches!(
-            step.op,
-            Op::CmpMem { base, offset: 0, size: 8, value: 0 } if base == third
-        )
+        if let Op::CmpMem {
+            base,
+            offset: 0,
+            size: 8,
+            value: 0,
+        } = step.op
+            && holds & 1 << base != 0
+        {
+            return true;
+        }
+        let moved = match step.op {
+            Op::Move { dst, src } if holds & 1 << src != 0 => 1 << dst,
+            _ => 0,
+        };
+        holds = holds & !step.writes | moved;
+        false
     })
 }
 
