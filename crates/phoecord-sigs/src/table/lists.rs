@@ -70,8 +70,10 @@ fn dm_list_sync(ix: &Index<'_>, ids: usize) -> Found<usize> {
     crate::only(wrappers, "dm list sync step")
 }
 
-/// How many steps open the sync step before its idle test.
-const IDLE_HEAD: usize = 24;
+/// How many steps open the sync step before its idle test (2.0.101652 makes an early call ahead
+/// of the test and caches the third argument across it first, pushing the test further out than
+/// a build that tests it right away).
+const IDLE_HEAD: usize = 48;
 
 /// Whether `func` opens with `cmp qword ptr [third argument], 0`: the "shown and idle" test the
 /// loader's stub repeats before it forces a sync (with its `visible` byte, the fourth argument).
