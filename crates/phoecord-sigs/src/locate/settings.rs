@@ -11,7 +11,7 @@ use crate::{
         Func, Funcs, Index, Native, Op, Reg, Step, Value,
         flow::{self, Val},
     },
-    locate::{stack_arity, x86_frame},
+    locate::{regs_of, stack_arity, x86_frame},
     one, only,
 };
 
@@ -398,27 +398,62 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
         .ok_or("sidebar category constructor not found")?;
 
     let entry_arg = ix.isa.arg(1).ok_or("sidebar push has no entry argument")?;
+    let size_arg = ix.isa.arg(2);
+    let regs = regs_of(ix, &steps[..at]);
     let mut stores = HashMap::new();
-    let mut separator = None;
-    flow::walk(ix.isa, &steps[..at], |_, step, regs| match step.op {
-        Op::Store {
+    for (idx, step) in steps[..at].iter().enumerate() {
+        if let Op::Store {
             value,
             base,
             offset,
             size: 4,
-        } => {
-            if let Val::Stack(base) = regs[usize::from(base)] {
-                stores.insert(base + offset, flow::imm_of(value, regs));
-            }
+        } = step.op
+            && let Val::Stack(base) = regs[idx][usize::from(base)]
+        {
+            stores.insert(base + offset, flow::imm_of(value, &regs[idx]));
         }
-        Op::Call(target) if sidebar.through_outlined(target) == Some(rows.push) => {
-            separator = match regs[usize::from(entry_arg)] {
-                Val::Stack(slot) => stores.get(&slot).copied().flatten(),
-                _ => None,
-            };
+    }
+    let mut separator = None;
+    for (idx, step) in steps[..at].iter().enumerate() {
+        let Op::Call(target) = step.op else { continue };
+        if sidebar.through_outlined(target) != Some(rows.push) {
+            continue;
         }
-        _ => {}
-    });
+        // Older builds hand the push the entry's own pointer as its second argument.
+        let direct = match regs[idx][usize::from(entry_arg)] {
+            Val::Stack(slot) => stores.get(&slot).copied().flatten(),
+            _ => None,
+        };
+        // 2.0.101652 splits the push into a plain grow call with no entry argument, then a
+        // separate, generic byte copy of the entry into the grown slot a few instructions
+        // later: the same size-named helper the row builder and the context clone copy
+        // fields through.
+        let inlined = direct
+            .is_none()
+            .then(|| {
+                steps[idx + 1..(idx + 12).min(at)]
+                    .iter()
+                    .enumerate()
+                    .find_map(|(off, step2)| {
+                        if !matches!(step2.op, Op::Call(_)) {
+                            return None;
+                        }
+                        let at2 = idx + 1 + off;
+                        let size = size_arg.map(|r| regs[at2][usize::from(r)]);
+                        let src = regs[at2][usize::from(entry_arg)];
+                        match (size, src) {
+                            (Some(Val::Imm(bytes)), Val::Stack(slot))
+                                if usize::try_from(bytes).ok() == Some(rows.entry_size) =>
+                            {
+                                stores.get(&slot).copied().flatten()
+                            }
+                            _ => None,
+                        }
+                    })
+            })
+            .flatten();
+        separator = direct.or(inlined);
+    }
     let separator = separator
         .filter(|value| *value < 32)
         .and_then(|value| u32::try_from(value).ok())
