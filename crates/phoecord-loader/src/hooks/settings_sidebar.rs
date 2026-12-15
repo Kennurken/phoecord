@@ -302,8 +302,12 @@ pub type RowFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, 
 #[derive(Clone, Copy)]
 pub struct Functions {
     pub row: RowFn,
-    /// `Vec<Item>::push(list, item)`; the item is moved.
+    /// `Vec<Item>::push(list, item)`; the item is moved. Where `push_grows`, only the growth of a
+    /// full list's buffer.
     pub push: Two,
+    /// Whether the client copies and counts a pushed item in its render's own code (2.0.101652):
+    /// [`Sidebar::push`] then does.
+    pub push_grows: bool,
     /// `(out, captures)`: a copy of the captures' context, with its own counts. `None` where the
     /// client's render makes that copy in its own code: [`clone_counted`] then does.
     pub clone_context: Option<Two>,
@@ -429,7 +433,7 @@ impl Sidebar {
                 )
             });
             // SAFETY: forwarded from the caller's contract; each item is moved once.
-            unsafe { (self.functions.push)(list, item.address()) };
+            unsafe { self.push(list, item.address()) };
             trace(|| format!("pushed: list {}", words(list, 3)));
         }
         for &page in pages {
@@ -464,11 +468,35 @@ impl Sidebar {
                         words(item.address() + ROW_VTABLE, 1)
                     )
                 });
-                (self.functions.push)(list, item.address());
+                self.push(list, item.address());
             }
         }
         trace(|| "section added".to_owned());
         Ok(())
+    }
+
+    /// Moves the item at `item` to the end of `list`.
+    ///
+    /// # Safety
+    /// `list` must be a live `Vec<Item>` header of the client's, on its UI thread, and `item` an
+    /// item's bytes, not used again.
+    unsafe fn push(&self, list: usize, item: usize) {
+        if !self.functions.push_grows {
+            // SAFETY: forwarded from the caller's contract.
+            return unsafe { (self.functions.push)(list, item) };
+        }
+        let header = list as *mut usize;
+        // SAFETY: the header is `{cap, ptr, len}`. The client grows it as its render does, only
+        // when it is full, so the buffer read after that has room for one more item.
+        unsafe {
+            let len = *header.add(2);
+            if len == *header {
+                (self.functions.push)(list, item);
+            }
+            let end = (*header.add(1) + len * ITEM_LEN) as *mut u8;
+            std::ptr::copy_nonoverlapping(item as *const u8, end, ITEM_LEN);
+            *header.add(2) = len + 1;
+        }
     }
 
     /// The client's page rows of `list`, in order.

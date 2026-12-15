@@ -740,8 +740,10 @@ pub struct SettingsSidebar {
     pub row_rva: u32,
     /// The vtable of a page row's click, in the read-only data.
     pub row_vtable_rva: u32,
-    /// `Vec<Item>::push`.
+    /// `Vec<Item>::push`, or only the growth of the list's buffer where `push_grows`.
     pub push_rva: u32,
+    /// Whether the build's render copies and counts a pushed item itself (2.0.101652).
+    pub push_grows: bool,
     /// The copies of a row's click: its context and its weak handle. No context clone where the
     /// render makes that copy itself (2.0.101652): PhoeCord then makes it too
     /// (`hooks::settings_sidebar::clone_counted`).
@@ -750,6 +752,16 @@ pub struct SettingsSidebar {
     /// What the `Found` RVA is: the list's function, or the render's own call of the list's
     /// method where the build inlines that function (2.0.x).
     pub list: SidebarList,
+}
+
+/// What a build's sidebar render does in its own code instead of calling a function, as the
+/// structural locators read it (`phoecord_sigs::table::settings::Captures`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SidebarInlined {
+    /// The clone of a row's context.
+    pub context: bool,
+    /// The copy and the count of a pushed item.
+    pub push: bool,
 }
 
 /// Where the settings sidebar's finished list is caught.
@@ -1179,22 +1191,25 @@ impl Scan<'_> {
     /// ([`crate::structural::layouts`]'s `sidebar_list_call`).
     pub fn settings_sidebar(&self) -> Result<Found<SettingsSidebar>, LocatorError> {
         let layouts = crate::structural::layouts();
-        self.settings_sidebar_with(
-            layouts.map(|l| l.sidebar_list_call.clone()),
-            layouts.is_some_and(|l| l.sidebar_captures.as_ref().is_ok_and(|c| c.inlined)),
-        )
+        let inlined = layouts
+            .and_then(|l| l.sidebar_captures.as_ref().ok())
+            .map_or_else(SidebarInlined::default, |c| SidebarInlined {
+                context: c.inlined,
+                push: c.push_grows,
+            });
+        self.settings_sidebar_with(layouts.map(|l| l.sidebar_list_call.clone()), inlined)
     }
 
     /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given,
-    /// and whether the render was read to clone a row's context itself.
+    /// and what the render was read to do itself.
     fn settings_sidebar_with(
         &self,
         list_call: Option<Result<usize, String>>,
-        context_inlined: bool,
+        inlined: SidebarInlined,
     ) -> Result<Found<SettingsSidebar>, LocatorError> {
         let clone_context_rva = match self.rva(SIDEBAR_CLONE_CONTEXT) {
             Ok(rva) => Some(rva),
-            Err(_) if context_inlined => None,
+            Err(_) if inlined.context => None,
             Err(missed) => return Err(missed),
         };
         let (rva, list) = match self.rva(SIDEBAR_LIST) {
@@ -1220,6 +1235,7 @@ impl Scan<'_> {
                 row_rva: self.rva(SIDEBAR_ROW)?,
                 row_vtable_rva: self.rva(SIDEBAR_ROW_VTABLE)?,
                 push_rva: self.rva(SIDEBAR_PUSH)?,
+                push_grows: inlined.push,
                 clone_context_rva,
                 clone_weak_rva: self.rva(SIDEBAR_CLONE_WEAK)?,
                 list,
@@ -2275,6 +2291,7 @@ mod sidebar_tests {
                     row_rva: 0x1020,
                     row_vtable_rva: 0x1800,
                     push_rva: 0x1090,
+                    push_grows: false,
                     clone_context_rva: Some(0x1050),
                     clone_weak_rva: 0x1060,
                     list: SidebarList::Function,
@@ -2319,24 +2336,28 @@ mod sidebar_tests {
             structural: None,
             build: "",
         };
-        let found = scan.settings_sidebar_with(Some(Ok(0x1070)), false).unwrap();
+        let found = scan
+            .settings_sidebar_with(Some(Ok(0x1070)), SidebarInlined::default())
+            .unwrap();
         assert_eq!(found.rva, 0x1070);
         assert_eq!(found.target.list, SidebarList::Call);
         assert_eq!(found.target.row_rva, 0x1020);
-        let dynamic = scan.settings_sidebar_with(Some(Ok(0x1080)), false).unwrap();
+        let dynamic = scan
+            .settings_sidebar_with(Some(Ok(0x1080)), SidebarInlined::default())
+            .unwrap();
         assert_eq!(dynamic.target.list, SidebarList::Register);
         // Not a `call [rip + slot]` there: refused, never patched.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Ok(0x1060)), false),
+            scan.settings_sidebar_with(Some(Ok(0x1060)), SidebarInlined::default()),
             Err(LocatorError::NotACall(SIDEBAR_LIST, 0x1060))
         );
         // No list call either: the list's own miss.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Err("inlined".into())), false),
+            scan.settings_sidebar_with(Some(Err("inlined".into())), SidebarInlined::default()),
             Err(LocatorError::Missing(SIDEBAR_LIST))
         );
         assert_eq!(
-            scan.settings_sidebar_with(None, false),
+            scan.settings_sidebar_with(None, SidebarInlined::default()),
             Err(LocatorError::Missing(SIDEBAR_LIST))
         );
         // The context's clone may be missing only where the render was read to inline it.
@@ -2350,10 +2371,19 @@ mod sidebar_tests {
             sigs: &fewer,
             ..scan
         };
-        let inlined = scan.settings_sidebar_with(Some(Ok(0x1070)), true).unwrap();
+        let inlined = scan
+            .settings_sidebar_with(
+                Some(Ok(0x1070)),
+                SidebarInlined {
+                    context: true,
+                    push: true,
+                },
+            )
+            .unwrap();
         assert_eq!(inlined.target.clone_context_rva, None);
+        assert!(inlined.target.push_grows && !found.target.push_grows);
         assert_eq!(
-            scan.settings_sidebar_with(Some(Ok(0x1070)), false),
+            scan.settings_sidebar_with(Some(Ok(0x1070)), SidebarInlined::default()),
             Err(LocatorError::Missing(SIDEBAR_CLONE_CONTEXT))
         );
     }

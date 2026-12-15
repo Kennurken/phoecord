@@ -243,6 +243,21 @@ unsafe extern "C-unwind" fn push(list: usize, item: usize) {
     }
 }
 
+/// 2.0.101652's push: a bigger buffer for a full list, its length as it was. The old buffer is
+/// left to the stand-in list that made it.
+pub unsafe extern "C-unwind" fn grow(list: usize, _item: usize) {
+    // SAFETY: `list` is a `List`'s header.
+    unsafe {
+        let header = list as *mut usize;
+        let (cap, ptr, len) = (*header, *header.add(1), *header.add(2));
+        assert_eq!(cap, len, "the client grows a full list only");
+        let items = Vec::leak(vec![Item([0xEE; ITEM_LEN]); (cap * 2).max(4)]);
+        std::ptr::copy_nonoverlapping(ptr as *const Item, items.as_mut_ptr(), len);
+        *header = items.len();
+        *header.add(1) = items.as_mut_ptr() as usize;
+    }
+}
+
 unsafe extern "C-unwind" fn clone_context(out: usize, from: usize) {
     // SAFETY: room for and a source of the context's bytes.
     unsafe {
@@ -266,6 +281,7 @@ unsafe extern "C-unwind" fn clone_weak(out: usize, from: usize) {
 pub const FUNCTIONS: Functions = Functions {
     row,
     push,
+    push_grows: false,
     clone_context: Some(clone_context),
     clone_weak,
 };

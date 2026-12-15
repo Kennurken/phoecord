@@ -1315,6 +1315,7 @@ fn install_settings_page(
                         .target
                         .row_rva)),
                     push: function(sidebar.target.push_rva),
+                    push_grows: sidebar.target.push_grows,
                     clone_context: sidebar.target.clone_context_rva.map(&function),
                     clone_weak: function(sidebar.target.clone_weak_rva),
                 },

@@ -451,3 +451,46 @@ fn an_inlined_context_clone_counts_each_arc_and_copies_only_the_context() {
     assert!(to[context..].iter().all(|&word| word == 0));
     assert!(counts.iter().all(|c| c.load(Ordering::Relaxed) == 2));
 }
+
+/// On 2.0.101652 the client's push only grows a full list; PhoeCord's rows still arrive whole and
+/// counted, whether the list has room or not.
+#[test]
+fn a_push_that_only_grows_the_list_still_adds_the_section() {
+    let functions = Functions {
+        push: stand_in::grow,
+        push_grows: true,
+        ..stand_in::FUNCTIONS
+    };
+    // SAFETY: the functions and the vtable are the stand-ins.
+    let sidebar =
+        unsafe { Sidebar::new(&ProcessMemory, functions, stand_in::vtable(), CAPTURES_2208) }
+            .expect("the stand-in vtable has the right shape");
+    for full in [true, false] {
+        let mut list = list();
+        let before = list.items();
+        if full {
+            // SAFETY: the stand-in header's capacity, lowered to its length.
+            unsafe { (list.address() as *mut usize).write(before.len()) };
+        }
+        // SAFETY: the list is a stand-in one, extended once.
+        let added = unsafe {
+            sidebar.extend(
+                &ProcessMemory,
+                list.address(),
+                &labels(),
+                &PhoeCordPage::ALL,
+                None,
+            )
+        };
+        assert_eq!(added, Ok(()));
+        let items = list.items();
+        let kinds: Vec<u32> = items.iter().map(|i| i.kind()).collect();
+        assert_eq!(
+            kinds,
+            [2, 0, 0, 7, 0, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+            "full: {full}"
+        );
+        assert_eq!(items[0].0, before[0].0, "full: {full}");
+        assert_eq!(items[6].text_at(8), "PhoeCord", "full: {full}");
+    }
+}

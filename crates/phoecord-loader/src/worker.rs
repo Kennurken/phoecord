@@ -1870,6 +1870,7 @@ pub fn prepare_linux_settings(
                     .target
                     .row_rva)),
                 push: function(sidebar.target.push_rva),
+                push_grows: sidebar.target.push_grows,
                 clone_context: sidebar.target.clone_context_rva.map(&function),
                 clone_weak: function(sidebar.target.clone_weak_rva),
             },
@@ -2127,6 +2128,7 @@ pub fn prepare_macos_settings(
             settings_sidebar::Functions {
                 row: std::mem::transmute::<usize, settings_sidebar::RowFn>(row),
                 push: function(abs(sidebar.target.push_rva)),
+                push_grows: sidebar.target.push_grows,
                 clone_context: clone_context.map(&function),
                 clone_weak: function(clone_weak),
             },
