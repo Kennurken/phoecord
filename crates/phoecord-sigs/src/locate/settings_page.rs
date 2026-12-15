@@ -16,9 +16,10 @@ pub struct SettingsPageFns {
     pub render: usize,
     /// `Switch::new(out, id_ptr, id_len, checked)`.
     pub switch_row: usize,
-    /// The setter that drops the row's old label and takes a new `SharedString`: the one callee of
-    /// `Switch::label` (which takes the row by value) that reads the label's tag byte from the
-    /// row in its second argument.
+    /// The setter that drops the row's old label and takes a new `SharedString`: the one function
+    /// that reads the label's tag byte from the row in its second argument, among the callees of
+    /// `Switch::label` (which takes the row by value). On Canary 2.0.101441 and Stable
+    /// 2.0.101652 there is no such wrapper, and the function the section calls is the setter.
     pub switch_label: usize,
     /// `<Switch as IntoElement>::into_any_element(out, row)`.
     pub switch_into_any: usize,
@@ -38,36 +39,40 @@ pub fn settings_page(ix: &Index<'_>) -> Found<SettingsPageFns> {
         .isa
         .slot_arg(0)
         .ok_or("ISA has no second argument register")?;
+    let sets_label = |setter: usize| {
+        ix.func(setter).is_ok_and(|func| {
+            let steps = func.flat_steps();
+            let head = &steps[..steps.len().min(HEAD)];
+            let mut reads = false;
+            // A copy of the row counts: macOS 2.0.101321 reads the tag with
+            // `ldrb w8, [x23, #0x98]!` after `mov x23, x0`.
+            crate::index::flow::follow(ix.isa, head, row, |step, holds| {
+                let read = match step.op {
+                    Op::Load {
+                        base,
+                        offset,
+                        size: 1,
+                        ..
+                    } => Some((base, offset)),
+                    Op::Other => byte_load_arm64(ix, step.at),
+                    _ => None,
+                };
+                reads |= read.is_some_and(|(base, offset)| {
+                    holds(base) && usize::try_from(offset).ok() == Some(label_at)
+                });
+            });
+            reads
+        })
+    };
     let mut setters = ix
         .func(builders.switch_label)?
         .calls()
         .into_iter()
-        .filter(|&callee| {
-            ix.func(callee).is_ok_and(|func| {
-                let steps = func.flat_steps();
-                let head = &steps[..steps.len().min(HEAD)];
-                let mut reads = false;
-                // A copy of the row counts: macOS 2.0.101321 reads the tag with
-                // `ldrb w8, [x23, #0x98]!` after `mov x23, x0`.
-                crate::index::flow::follow(ix.isa, head, row, |step, holds| {
-                    let read = match step.op {
-                        Op::Load {
-                            base,
-                            offset,
-                            size: 1,
-                            ..
-                        } => Some((base, offset)),
-                        Op::Other => byte_load_arm64(ix, step.at),
-                        _ => None,
-                    };
-                    reads |= read.is_some_and(|(base, offset)| {
-                        holds(base) && usize::try_from(offset).ok() == Some(label_at)
-                    });
-                });
-                reads
-            })
-        })
+        .filter(|&callee| sets_label(callee))
         .collect::<Vec<_>>();
+    if setters.is_empty() && sets_label(builders.switch_label) {
+        setters.push(builders.switch_label);
+    }
     setters.sort_unstable();
     setters.dedup();
     let switch_label = crate::one("switch row label setter", &setters)?;
