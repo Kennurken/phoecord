@@ -26,17 +26,20 @@ pub fn composer_buttons(ix: &Index<'_>) -> Found<usize> {
 ///
 /// After the `gift-button.wrap` id, the button's block stores `Some` (`1`) in
 /// an `Option` and jumps past the `None` store, a zero stored to the stack
-/// (build 2383 reloads a register between the store and the jump). The first
-/// branch to just before that store skips the button. On x86 it is a `jne
-/// rel32`, patched to `nop; jmp` with the same displacement, its two opcode
-/// bytes in one word so the rewrite is one atomic store.
+/// (build 2383 reloads a register between the store and the jump; Stable
+/// 2.0.101652 reloads two registers and zeroes an unrelated field there
+/// instead). The first branch to just before that store skips the button. On
+/// x86 it is a `jne rel32`, patched to `nop; jmp` with the same displacement,
+/// its two opcode bytes in one word so the rewrite is one atomic store.
 pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
     /// How many steps after the id the `Some` store comes.
     const BLOCK: usize = 128;
     /// How far before the `None` store the skipped button may end.
     const SKIP: usize = 0x20;
-    /// How many steps after the `Some` store its jump may come.
-    const GAP: usize = 3;
+    /// How many steps after the `Some` store its jump may come: Stable
+    /// 2.0.101652 reloads two registers and zeroes an unrelated field between
+    /// the store and the jump, one more step than build 2383's single reload.
+    const GAP: usize = 6;
     // Windows build gb71ec80 pools the id without a NUL, so `literal` misses it.
     let ids = ix
         .text(b"gift-button.wrap")
