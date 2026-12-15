@@ -29,6 +29,10 @@ pub struct Captures {
     /// no `settings_sidebar_clone_context` to call: the loader then copies the context itself.
     #[serde(default)]
     pub inlined: bool,
+    /// Whether `settings_sidebar_push` only grows the list's buffer (2.0.101652): the render then
+    /// calls it on a full list alone, and copies the item and counts it in its own code.
+    #[serde(default)]
+    pub push_grows: bool,
 }
 
 /// The largest closure a page row builder copies.
@@ -52,6 +56,7 @@ struct PageLoop {
     clone_weak: usize,
     weak: usize,
     page: usize,
+    push_grows: bool,
 }
 
 /// `settings_sidebar_row`, `settings_sidebar_row_vtable`, `settings_sidebar_clone_context` and
@@ -102,6 +107,7 @@ pub fn captures(ix: &Index<'_>) -> Found<Captures> {
         page: found.page,
         counted,
         inlined: found.clone_context.is_err(),
+        push_grows: found.push_grows,
     })
 }
 
@@ -341,7 +347,23 @@ fn page_loop(ix: &Index<'_>) -> Found<PageLoop> {
         clone_weak,
         weak: usize::try_from(weak).map_err(|_| "negative weak offset")?,
         page: usize::try_from(page).map_err(|_| "negative page offset")?,
+        push_grows: !counts_item(ix, rows.push)?,
     })
+}
+
+/// Whether the list's push at `push` writes the list's new length itself, the third word of the
+/// `Vec` header in its first argument; a function that only grows the buffer leaves it. Read on
+/// x86-64 only: no arm64 build was seen to inline the push.
+fn counts_item(ix: &Index<'_>, push: usize) -> Found<bool> {
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return Ok(true);
+    }
+    let list = ix.isa.arg(0).ok_or("no first argument register")?;
+    let mut counts = false;
+    crate::index::flow::follow(ix.isa, &ix.func(push)?.steps(), list, |step, holds| {
+        counts |= matches!(step.op, Op::Store { base, offset: 0x10, size: 8, .. } if holds(base));
+    });
+    Ok(counts)
 }
 
 /// `(vtable, closure size)` of a page row builder: it copies a closure of a constant size and
