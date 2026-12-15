@@ -67,7 +67,7 @@ fn dm_list_sync(ix: &Index<'_>, ids: usize) -> Found<usize> {
                 .then_some(wrapper.start)
         })
         .collect::<Vec<_>>();
-    crate::one("dm list sync step", &wrappers)
+    crate::only(wrappers, "dm list sync step")
 }
 
 /// How many steps open the sync step before its idle test.
