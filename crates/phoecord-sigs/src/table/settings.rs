@@ -25,6 +25,10 @@ pub struct Captures {
     pub page: usize,
     /// The context's counted pointers, the ones its clone increments.
     pub counted: Vec<usize>,
+    /// Whether the render clones the context in its own loop body (2.0.101652), so that there is
+    /// no `settings_sidebar_clone_context` to call: the loader then copies the context itself.
+    #[serde(default)]
+    pub inlined: bool,
 }
 
 /// The largest closure a page row builder copies.
@@ -41,7 +45,10 @@ struct PageLoop {
     row: usize,
     vtable: usize,
     closure_len: usize,
-    clone_context: usize,
+    /// The function that clones the context, or why there is none to call.
+    clone_context: Found<usize>,
+    /// What the clone writes, outlined or not ([`context_clone`], [`inlined_clone`]).
+    context: Found<(usize, Vec<usize>)>,
     clone_weak: usize,
     weak: usize,
     page: usize,
@@ -59,7 +66,11 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         ("settings_sidebar_row_vtable".to_owned(), pick(|l| l.vtable)),
         (
             "settings_sidebar_clone_context".to_owned(),
-            pick(|l| l.clone_context),
+            found
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|l| l.clone_context.clone())
+                .map(rva),
         ),
         (
             "settings_sidebar_clone_weak".to_owned(),
@@ -72,7 +83,7 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
 /// The layout of a page row's click closure.
 pub fn captures(ix: &Index<'_>) -> Found<Captures> {
     let found = page_loop(ix)?;
-    let (size, counted) = context_clone(ix, found.clone_context)?;
+    let (size, counted) = found.context?;
     if size != found.weak {
         return Err(format!(
             "the context clone writes {size:#x} bytes, the weak handle is at +{:#x}",
@@ -90,6 +101,7 @@ pub fn captures(ix: &Index<'_>) -> Found<Captures> {
         weak: found.weak,
         page: found.page,
         counted,
+        inlined: found.clone_context.is_err(),
     })
 }
 
@@ -291,8 +303,28 @@ fn page_loop(ix: &Index<'_>) -> Found<PageLoop> {
         .collect::<Vec<_>>();
     let site = crate::one("the page row builder call", &sites)?;
     let closure = closure_arg(ix, &steps, &regs, site)?;
-    let (clone_context, context_at) = clone_into(ix, &steps, &regs, site, closure)
-        .ok_or_else(|| format!("no call clones the context into the closure at {closure:#x}"))?;
+    // The closure's slot is reused: the last call that fills it is the context's clone only when
+    // it counts what it stores. 2.0.101652 clones the context in the loop body, and the call
+    // found there makes an element; the loader must never be given that one to call.
+    let outlined = clone_into(ix, &steps, &regs, site, closure)
+        .ok_or_else(|| format!("no call clones the context into the closure at {closure:#x}"))
+        .and_then(|(callee, at)| Ok((callee, at, context_clone(ix, callee)?)));
+    let (clone_context, context_at, context) = match outlined {
+        Ok((callee, at, context)) => (Ok(callee), at, Ok(context)),
+        Err(why) => {
+            let from = steps[..site]
+                .iter()
+                .rposition(|step| matches!(step.op, Op::Call(_)))
+                .ok_or("no call before the page row builder's")?;
+            let context = inlined_clone(&steps, &regs, from, site, closure)
+                .map_err(|inlined| format!("{why}; not inlined either: {inlined}"));
+            let why = match context {
+                Ok(_) => "the render clones the context itself: no function to call".to_owned(),
+                Err(ref why) => why.clone(),
+            };
+            (Err(why), from, context)
+        }
+    };
     let (weak, source) = weak_copy(ix, &steps, &regs, context_at, site, closure)
         .ok_or("no weak handle is copied into the closure")?;
     let clone_weak = clone_into(ix, &steps, &regs, context_at, source)
@@ -305,6 +337,7 @@ fn page_loop(ix: &Index<'_>) -> Found<PageLoop> {
         vtable,
         closure_len,
         clone_context,
+        context,
         clone_weak,
         weak: usize::try_from(weak).map_err(|_| "negative weak offset")?,
         page: usize::try_from(page).map_err(|_| "negative page offset")?,
@@ -666,6 +699,50 @@ fn page_store(
         [only] => Some(only),
         _ => None,
     }
+}
+
+/// [`context_clone`] for a render that clones the context in its own loop body, between the call
+/// at step `from` and the row builder's at `to` (2.0.101652).
+fn inlined_clone(
+    steps: &[Step],
+    regs: &[crate::index::flow::Regs],
+    from: usize,
+    to: usize,
+    closure: isize,
+) -> Found<(usize, Vec<usize>)> {
+    let mut counted_regs = 0_u32;
+    let mut size = 0;
+    let mut counted = Vec::new();
+    for at in from + 1..to {
+        match steps[at].op {
+            Op::Atomic { base, offset: 0 } => counted_regs |= 1 << base,
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 8,
+            } => {
+                if let Val::Stack(frame) = regs[at][usize::from(base)]
+                    && let Ok(into) = usize::try_from(frame + offset - closure)
+                    && into < MAX_CLOSURE
+                {
+                    size = size.max(into + 8);
+                    if counted_regs & 1 << value != 0 {
+                        counted.push(into);
+                    }
+                }
+            }
+            _ => {}
+        }
+        // A register loaded anew no longer holds the pointer that was counted.
+        counted_regs &= !steps[at].writes;
+    }
+    counted.sort_unstable();
+    counted.dedup();
+    if counted.is_empty() {
+        return Err("the loop body increments no pointer it stores into the closure".to_owned());
+    }
+    Ok((size, counted))
 }
 
 /// `(size, counted pointers)` the context clone writes: the size is the end of its last 8-byte
