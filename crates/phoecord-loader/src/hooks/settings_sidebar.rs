@@ -304,8 +304,9 @@ pub struct Functions {
     pub row: RowFn,
     /// `Vec<Item>::push(list, item)`; the item is moved.
     pub push: Two,
-    /// `(out, captures)`: a copy of the captures' first `0x30` bytes, with its own counts.
-    pub clone_context: Two,
+    /// `(out, captures)`: a copy of the captures' context, with its own counts. `None` where the
+    /// client's render makes that copy in its own code: [`clone_counted`] then does.
+    pub clone_context: Option<Two>,
     /// `(out, weak)`: a copy of the weak handle, with its own count.
     pub clone_weak: Two,
 }
@@ -535,10 +536,13 @@ impl Sidebar {
             trace(|| {
                 format!(
                     "clone_context {:#x} (to, {captures:#x})",
-                    self.functions.clone_context as usize
+                    self.functions.clone_context.map_or(0, |f| f as usize)
                 )
             });
-            (self.functions.clone_context)(to, captures);
+            match self.functions.clone_context {
+                Some(clone) => clone(to, captures),
+                None => clone_counted(to, captures, &layout),
+            }
             trace(|| {
                 format!(
                     "clone_weak {:#x}: weak {}",
@@ -568,6 +572,29 @@ impl Sidebar {
         trace(|| format!("row built: item {}", words(item.address(), 22)));
         item
     }
+}
+
+/// What the client's context clone does, for a build whose render does it in its own code
+/// (2.0.101652): counts each of the context's `Arc`s once more, then copies its words. Like
+/// `Arc::clone`, it aborts on a count that overflowed.
+///
+/// # Safety
+/// `from` must be a live context of `layout`, and `to` have room for `layout.weak` bytes; both
+/// aligned to 8. The counts pass to the copy.
+unsafe fn clone_counted(to: usize, from: usize, layout: &CaptureLayout) {
+    for offset in layout.counted {
+        // SAFETY: each counted pointer is a live `Arc`'s inner block, which starts with its
+        // strong count; the client's own code changes it atomically too.
+        let before = unsafe {
+            let strong = *((from + offset) as *const *const AtomicUsize);
+            (*strong).fetch_add(1, Ordering::Relaxed)
+        };
+        if before > isize::MAX as usize {
+            std::process::abort();
+        }
+    }
+    // SAFETY: from the caller's contract; the two do not overlap, `to` is PhoeCord's own buffer.
+    unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, layout.weak) };
 }
 
 /// A page row of the client's, as read from the list.

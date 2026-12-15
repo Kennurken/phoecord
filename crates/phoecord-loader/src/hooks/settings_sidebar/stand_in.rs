@@ -266,7 +266,7 @@ unsafe extern "C-unwind" fn clone_weak(out: usize, from: usize) {
 pub const FUNCTIONS: Functions = Functions {
     row,
     push,
-    clone_context,
+    clone_context: Some(clone_context),
     clone_weak,
 };
 

@@ -742,8 +742,10 @@ pub struct SettingsSidebar {
     pub row_vtable_rva: u32,
     /// `Vec<Item>::push`.
     pub push_rva: u32,
-    /// The copies of a row's click: its context and its weak handle.
-    pub clone_context_rva: u32,
+    /// The copies of a row's click: its context and its weak handle. No context clone where the
+    /// render makes that copy itself (2.0.101652): PhoeCord then makes it too
+    /// (`hooks::settings_sidebar::clone_counted`).
+    pub clone_context_rva: Option<u32>,
     pub clone_weak_rva: u32,
     /// What the `Found` RVA is: the list's function, or the render's own call of the list's
     /// method where the build inlines that function (2.0.x).
@@ -1176,15 +1178,25 @@ impl Scan<'_> {
     /// at the render's call of the list's method, found structurally
     /// ([`crate::structural::layouts`]'s `sidebar_list_call`).
     pub fn settings_sidebar(&self) -> Result<Found<SettingsSidebar>, LocatorError> {
-        let list_call = crate::structural::layouts().map(|l| l.sidebar_list_call.clone());
-        self.settings_sidebar_with(list_call)
+        let layouts = crate::structural::layouts();
+        self.settings_sidebar_with(
+            layouts.map(|l| l.sidebar_list_call.clone()),
+            layouts.is_some_and(|l| l.sidebar_captures.as_ref().is_ok_and(|c| c.inlined)),
+        )
     }
 
-    /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given.
+    /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given,
+    /// and whether the render was read to clone a row's context itself.
     fn settings_sidebar_with(
         &self,
         list_call: Option<Result<usize, String>>,
+        context_inlined: bool,
     ) -> Result<Found<SettingsSidebar>, LocatorError> {
+        let clone_context_rva = match self.rva(SIDEBAR_CLONE_CONTEXT) {
+            Ok(rva) => Some(rva),
+            Err(_) if context_inlined => None,
+            Err(missed) => return Err(missed),
+        };
         let (rva, list) = match self.rva(SIDEBAR_LIST) {
             Ok(rva) => (rva, SidebarList::Function),
             Err(missed) => match list_call {
@@ -1208,7 +1220,7 @@ impl Scan<'_> {
                 row_rva: self.rva(SIDEBAR_ROW)?,
                 row_vtable_rva: self.rva(SIDEBAR_ROW_VTABLE)?,
                 push_rva: self.rva(SIDEBAR_PUSH)?,
-                clone_context_rva: self.rva(SIDEBAR_CLONE_CONTEXT)?,
+                clone_context_rva,
                 clone_weak_rva: self.rva(SIDEBAR_CLONE_WEAK)?,
                 list,
             },
@@ -2263,7 +2275,7 @@ mod sidebar_tests {
                     row_rva: 0x1020,
                     row_vtable_rva: 0x1800,
                     push_rva: 0x1090,
-                    clone_context_rva: 0x1050,
+                    clone_context_rva: Some(0x1050),
                     clone_weak_rva: 0x1060,
                     list: SidebarList::Function,
                 },
@@ -2307,25 +2319,42 @@ mod sidebar_tests {
             structural: None,
             build: "",
         };
-        let found = scan.settings_sidebar_with(Some(Ok(0x1070))).unwrap();
+        let found = scan.settings_sidebar_with(Some(Ok(0x1070)), false).unwrap();
         assert_eq!(found.rva, 0x1070);
         assert_eq!(found.target.list, SidebarList::Call);
         assert_eq!(found.target.row_rva, 0x1020);
-        let dynamic = scan.settings_sidebar_with(Some(Ok(0x1080))).unwrap();
+        let dynamic = scan.settings_sidebar_with(Some(Ok(0x1080)), false).unwrap();
         assert_eq!(dynamic.target.list, SidebarList::Register);
         // Not a `call [rip + slot]` there: refused, never patched.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Ok(0x1060))),
+            scan.settings_sidebar_with(Some(Ok(0x1060)), false),
             Err(LocatorError::NotACall(SIDEBAR_LIST, 0x1060))
         );
         // No list call either: the list's own miss.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Err("inlined".into()))),
+            scan.settings_sidebar_with(Some(Err("inlined".into())), false),
             Err(LocatorError::Missing(SIDEBAR_LIST))
         );
         assert_eq!(
-            scan.settings_sidebar_with(None),
+            scan.settings_sidebar_with(None, false),
             Err(LocatorError::Missing(SIDEBAR_LIST))
+        );
+        // The context's clone may be missing only where the render was read to inline it.
+        assert_eq!(found.target.clone_context_rva, Some(0x1050));
+        let fewer: Vec<_> = sigs
+            .iter()
+            .filter(|s| s.name != SIDEBAR_CLONE_CONTEXT)
+            .cloned()
+            .collect();
+        let scan = Scan {
+            sigs: &fewer,
+            ..scan
+        };
+        let inlined = scan.settings_sidebar_with(Some(Ok(0x1070)), true).unwrap();
+        assert_eq!(inlined.target.clone_context_rva, None);
+        assert_eq!(
+            scan.settings_sidebar_with(Some(Ok(0x1070)), false),
+            Err(LocatorError::Missing(SIDEBAR_CLONE_CONTEXT))
         );
     }
 

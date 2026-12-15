@@ -1870,7 +1870,7 @@ pub fn prepare_linux_settings(
                     .target
                     .row_rva)),
                 push: function(sidebar.target.push_rva),
-                clone_context: function(sidebar.target.clone_context_rva),
+                clone_context: sidebar.target.clone_context_rva.map(&function),
                 clone_weak: function(sidebar.target.clone_weak_rva),
             },
             abs(sidebar.target.row_vtable_rva),
@@ -1979,7 +1979,7 @@ pub fn prepare_macos_settings(
     let thunk = |rva: u32| element::returns_through_slot(abs(rva));
     let (row, clone_context, clone_weak) = (
         thunk(sidebar.target.row_rva),
-        thunk(sidebar.target.clone_context_rva),
+        sidebar.target.clone_context_rva.map(thunk),
         thunk(sidebar.target.clone_weak_rva),
     );
     // SAFETY: each address is the unique match of that function's locator in this image.
@@ -2127,7 +2127,7 @@ pub fn prepare_macos_settings(
             settings_sidebar::Functions {
                 row: std::mem::transmute::<usize, settings_sidebar::RowFn>(row),
                 push: function(abs(sidebar.target.push_rva)),
-                clone_context: function(clone_context),
+                clone_context: clone_context.map(&function),
                 clone_weak: function(clone_weak),
             },
             abs(sidebar.target.row_vtable_rva),
