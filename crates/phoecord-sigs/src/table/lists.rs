@@ -49,8 +49,11 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
 /// first sync's selection): what tells it from the list's other readers (one or two calls).
 const SYNC_IDS_CALLS: usize = 3;
 
-/// The only caller of the one function that calls `ids` [`SYNC_IDS_CALLS`] times or more, when
-/// it hands that function its fifth argument, a byte, as the third ([`force_forwarded`]).
+/// Among the functions that call `ids` [`SYNC_IDS_CALLS`] times or more, the only one whose own
+/// only caller hands it its fifth argument, a byte, as the third ([`force_forwarded`]) and tests
+/// the idle word ([`idle_tested`]): more than one such caller of `ids` can exist (2.0.101652
+/// has two), but only the real sync's caller is shaped like the sync step, so that shape, not
+/// the raw call count, is what picks the one.
 fn dm_list_sync(ix: &Index<'_>, ids: usize) -> Found<usize> {
     let ids_func = ix.func(ids)?;
     let syncs = ids_func
