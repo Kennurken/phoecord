@@ -14,6 +14,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Discord Stable 2.0.101652 (Windows, #868): PhoeCord's section is back in Discord's settings, HideComposerButtons hides the gift button again, and the DM list's sync step, which PinDMs uses, is found. PhoeCord's entries in the message, user and channel menus and FavoriteAnything stay off on this build for now.
 - MessageLogger: a message you delete right after sending it is kept and drawn red like any other, and an edit whose update carries no text keeps the old text in its history.
 - MessageLogger: a deleted or edited message is drawn red within a frame instead of after a short delay, and a deleted message's pictures are covered by the red too.
 - Setup, themes tab: "Save to PhoeCord" now only saves the theme into PhoeCord's themes folder and says so in a message. It no longer opens a save dialog for the Electron CSS; "Export CSS" does that.
