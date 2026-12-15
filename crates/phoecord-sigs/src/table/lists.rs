@@ -59,19 +59,15 @@ fn dm_list_sync(ix: &Index<'_>, ids: usize) -> Found<usize> {
     let syncs = ids_func
         .callers()
         .filter(|f| f.calls().iter().filter(|&&c| c == ids).count() >= SYNC_IDS_CALLS);
-    let sync = syncs.one("dm list sync")?;
-    let wrapper = sync.callers().one("dm list sync step")?;
-    if !force_forwarded(ix, &wrapper, sync.start) {
-        return Err(format!(
-            "{wrapper:?} does not hand {sync:?} its fifth argument as the third"
-        ));
-    }
-    if !idle_tested(ix, &wrapper) {
-        return Err(format!(
-            "{wrapper:?} does not test the first word at its third argument against 0"
-        ));
-    }
-    Ok(wrapper.start)
+    let wrappers = syncs
+        .iter()
+        .filter_map(|sync| {
+            let wrapper = sync.callers().one("dm list sync step").ok()?;
+            (force_forwarded(ix, &wrapper, sync.start) && idle_tested(ix, &wrapper))
+                .then_some(wrapper.start)
+        })
+        .collect::<Vec<_>>();
+    crate::one("dm list sync step", &wrappers)
 }
 
 /// How many steps open the sync step before its idle test.
