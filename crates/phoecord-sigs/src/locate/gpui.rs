@@ -268,7 +268,7 @@ pub(crate) fn anchored<'ix>(
 ///
 /// Second route: since Canary 2.0.101441 the Developer page describes its rows as data (the
 /// label an i18n key, the row built elsewhere), so the same read runs on another switch row
-/// still built in place, `system-start-minimized`'s, whose id is still followed by its label.
+/// still built in place, `system-start-minimized`'s.
 pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
     // Just the id, not `"set-devmodeDeveloper Mode"`: Canary 2.0.101441 no longer packs an
     // English fallback right after the id (its own neighbour is `developer_mode`, the i18n key,
@@ -276,7 +276,11 @@ pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
     // starts at the exact same address either way (it is the same bytes, just not followed by the
     // same thing), so this is not a narrower anchor on the builds that still do pack them.
     gpui_from(ix, b"set-devmode").or_else(|first| {
-        gpui_from(ix, b"system-start-minimizedStart Discord minimized")
+        // Just the id here too, for the same reason: Canary 2.0.101722 no longer packs
+        // `"Start Discord minimized"` right after `"system-start-minimized"` either (its neighbour
+        // is `startup-blocked-notice`); `"Start Discord minimized"` itself now sits earlier in the
+        // blob, before the id, next to `USER_SETTINGS_START_MINIMIZED_TITLE`.
+        gpui_from(ix, b"system-start-minimized")
             .map_err(|second| format!("{first}; second route: {second}"))
     })
 }
@@ -360,6 +364,21 @@ fn gpui_from(ix: &Index<'_>, row: &[u8]) -> Found<Gpui> {
             inner.first() == Some(&div_new) && inner.iter().take(4).any(|&call| call == div_flex)
         })
     };
+    // Canary 2.0.101716/101722/101800 (task "ActionRow regression", issues #875/#876/#897/#898):
+    // `logs` itself is unchanged (`phoenix-upload-logs` resolves uniquely, same function, same
+    // size within 20 bytes of older builds; `button_new` and its 20 distinct candidate callees are
+    // all still found). None of those 20 candidates calls `div_new` any more, though — not
+    // directly, not one level deeper through their own direct callees, and not through a `call
+    // [reg + offset]` vtable slot resolved the way `locate::elements::expand` resolves one for
+    // `reaction_steps` (task 2.4.34): widening the walk that way adds zero new edges to `div_new`
+    // from any of the 20. A global scan (every caller of `div_new` whose own first call is
+    // `div_new` again) finds 600+ matches with no local anchor to narrow them by, so the ActionRow
+    // row's own builder is still out there, just no longer reachable from "after the Upload Debug
+    // Logs button" by any call this binary makes — the whole area likely moved to a shared,
+    // data-described row renderer the way the Developer page's own rows already did in Canary
+    // 2.0.101441 (see this function's own doc comment above). Left missing rather than guessed at;
+    // closing this needs a live memory read or a disassembler pass over the real `logs` function,
+    // not another anchor or call-graph tweak.
     let row_at = after_btn
         .iter()
         .skip(1)
