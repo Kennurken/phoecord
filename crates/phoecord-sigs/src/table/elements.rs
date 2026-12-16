@@ -1539,7 +1539,12 @@ pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
 /// The source of `BaseUserProfileBanner`, the banner of a profile and a popout.
 const BANNER_SOURCE: &str = "features_ui/profile_banner.rs";
 /// The names of the banner's render closures, in address order.
-pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "banner_render_3"];
+pub const BANNER_RENDERS: [&str; 4] = [
+    "banner_render",
+    "banner_render_2",
+    "banner_render_3",
+    "banner_render_4",
+];
 
 /// ViewIcons' click on a profile's banner (P.1): the closures GPUI's cached component path calls
 /// to render `BaseUserProfileBanner`, `(out, &&RefCell<Option<Banner>>, window, cx) -> out`.
@@ -1547,7 +1552,9 @@ pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "bann
 /// The banner's own render is the one function that can panic in [`BANNER_SOURCE`]. The closures
 /// are its small callers: each takes the banner out of its cell, calls the render and turns the
 /// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
-/// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner.
+/// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner. Linux 2.0.101652 and 2.0.101828
+/// compile four: two take the banner out of a `RefCell`, two out of a bare `Option`, both of which
+/// the loader reads.
 ///
 /// The render used to be each closure's first call; on Canary 2.0.101405 a cache-slot helper
 /// (`RefCell`'s take, or GPUI's own cached-element check) is called first instead, pushing the

@@ -4,13 +4,13 @@
 //! banner of a profile and of a popout with one component,
 //! `features_ui::profile_banner::BaseUserProfileBanner`; the hook sits on the closures GPUI's
 //! cached component path calls to render it ([`View::Banner`], [`View::Banner2`],
-//! [`View::Banner3`], signatures `banner_render*`: the client compiles three byte-identical
-//! copies).
+//! [`View::Banner3`], [`View::Banner4`], signatures `banner_render*`: 0.1.0.2498 compiles three
+//! byte-identical copies, Linux 2.0.101652 four).
 //!
 //! * **Before the render** the banner is still in its cell. The closure's second argument points
 //!   at a pointer to the cell (`&&RefCell<Option<Banner>>`): the borrow flag, then the banner at
 //!   [`BANNER_AT`], [`BANNER_LEN`] bytes whose first `u32` is [`NONE`] once taken (two closures
-//!   of 0.1.0.2208 take a bare `Option<Banner>`, see [`read`]). The picture's
+//!   of 0.1.0.2208 and of Linux 2.0.101652 take a bare `Option<Banner>`, see [`read`]). The picture's
 //!   link is found by looking through the banner for a string that is a link of Discord's CDN to
 //!   a user's (or a member's) banner ([`crate::hooks::avatar::find_link_in`]); a banner of only a
 //!   colour has none and stays as it is.
@@ -45,7 +45,7 @@ pub const BANNER_LEN: usize = 0x90;
 pub const NONE: u32 = 2;
 
 /// The views the surface hooks: every copy of the banner's closure.
-pub const VIEWS: [View; 3] = [View::Banner, View::Banner2, View::Banner3];
+pub const VIEWS: [View; 4] = [View::Banner, View::Banner2, View::Banner3, View::Banner4];
 
 /// The picture of the banner whose cell `state` points at through a pointer, when it links a
 /// user's (or a member's) banner.
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn every_copy_of_the_closure_is_hooked() {
-        assert_eq!(VIEWS.len(), 3);
+        assert_eq!(VIEWS.len(), 4);
         for view in VIEWS {
             assert!(View::ALL.contains(&view));
             assert!(view.signature().starts_with("banner_render"));
