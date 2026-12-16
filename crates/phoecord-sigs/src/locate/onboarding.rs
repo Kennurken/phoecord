@@ -1,12 +1,13 @@
 //! The two 3-second waits of a server's onboarding page, which NoOnboardingDelay
 //! cuts to nothing.
 //!
-//! Each is an async block in `nav/member/onboarding.rs` that awaits a
+//! Each is an async block in `nav/member/onboarding.rs` (from Canary 2.0.101722
+//! on in the view crate's `onboarding_flow.rs`) that awaits a
 //! `Duration::from_secs(3)` timer and then updates the page (Vencord's
 //! NoOnboardingDelay turns the web client's `3e3` delay into `0`). The timer
 //! helper answers ready at once for a zero duration. The patch changes just
-//! the low byte of the seconds argument, `push 3` on Win64 and `mov edx, 3`
-//! on Linux x86-64.
+//! the low byte of the seconds argument: `push 3` or, since Stable 2.0.101652,
+//! `mov r8d, 3` on Win64, and `mov edx, 3` on Linux x86-64.
 
 use crate::{
     Found,
@@ -15,12 +16,21 @@ use crate::{
     locate::CodePatch,
 };
 
-/// `Index::source` matches `/` against either path separator.
-const SOURCE: &str = "nav/member/onboarding.rs";
+/// The page's file, older and newer. `Index::source` matches `/` against either
+/// path separator.
+const SOURCES: [&str; 2] = [
+    "nav/member/onboarding.rs",
+    "discord-desktop-onboarding-view/src/onboarding_flow.rs",
+];
 
-/// `push 3; pop r8; xor r9d, r9d; call rel32`: a 3-second `Duration` handed to
-/// the timer helper. The `3` is the byte at offset 1.
-const WAIT: [u8; 8] = [0x6A, 0x03, 0x41, 0x58, 0x45, 0x31, 0xC9, 0xE8];
+/// A 3-second `Duration` handed to the timer helper on Win64, up to the call's
+/// `rel32`, and where the `3` is in it.
+const WAITS: [(&[u8], usize); 2] = [
+    // `push 3; pop r8; xor r9d, r9d; call rel32`.
+    (&[0x6A, 0x03, 0x41, 0x58, 0x45, 0x31, 0xC9, 0xE8], 1),
+    // `mov r8d, 3; xor r9d, r9d; call rel32`.
+    (&[0x41, 0xB8, 0x03, 0, 0, 0, 0x45, 0x31, 0xC9, 0xE8], 2),
+];
 
 /// `test r8, r8`.
 const TESTS_SECS: [u8; 3] = [0x4D, 0x85, 0xC0];
@@ -39,16 +49,19 @@ pub fn delay_patches(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
         _ => return Err("the onboarding delay needs Windows or Linux x86-64".into()),
     };
     let mut sites = Vec::new();
-    for func in ix.source(SOURCE).iter() {
-        if ix.isa == (Isa::X86_64 { win64: false }) {
-            sites.extend(sysv_waits(ix, &func.steps()));
-        } else if let Some(code) = ix.image.read(func.start, func.end - func.start) {
-            sites.extend(waits(code, func.start));
+    for source in SOURCES {
+        for func in ix.source(source).iter() {
+            if ix.isa == (Isa::X86_64 { win64: false }) {
+                sites.extend(sysv_waits(ix, &func.steps()));
+            } else if let Some(code) = ix.image.read(func.start, func.end - func.start) {
+                sites.extend(waits(code, func.start));
+            }
         }
     }
     patches(ix, sites, head_len, zero_test)
 }
 
+/// The patches of `sites`: where each wait's seconds byte is and the helper it calls.
 fn patches(
     ix: &Index<'_>,
     mut sites: Vec<(usize, usize)>,
@@ -78,14 +91,14 @@ fn patches(
         ));
     }
     Ok([
-        CodePatch::at(ix, first + 1, &[0])?,
-        CodePatch::at(ix, second + 1, &[0])?,
+        CodePatch::at(ix, first, &[0])?,
+        CodePatch::at(ix, second, &[0])?,
     ])
 }
 
 /// Linux Stable 2.0.101652: `mov edx, 3; xor ecx, ecx`, two spills, then the
 /// timer via the GOT. Only accept stack stores between the arguments and
-/// the resolved call. Check the encoding as the patch writes at `at + 1`.
+/// the resolved call. Check the encoding as the patch writes its second byte.
 fn sysv_waits(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, usize)> {
     steps
         .windows(5)
@@ -108,19 +121,23 @@ fn sysv_waits(ix: &Index<'_>, steps: &[Step]) -> Vec<(usize, usize)> {
                 && w[0].len == 5
                 && w[1].op == Op::Imm { reg: 1, value: 0 }
                 && w[2..4].iter().all(spill))
-            .then_some((w[0].at, timer))
+            .then_some((w[0].at + 1, timer))
         })
         .collect()
 }
 
-/// Each 3-second wait in `code`, which starts at `start`: its address and the helper it calls.
+/// Each 3-second wait in `code`, which starts at `start`: the address of its seconds byte and the
+/// helper it calls.
 fn waits(code: &[u8], start: usize) -> Vec<(usize, usize)> {
-    memchr::memmem::find_iter(code, &WAIT)
-        .filter_map(|at| {
-            let rel = code.get(at + WAIT.len()..at + WAIT.len() + 4)?;
-            let rel = i32::from_le_bytes(rel.try_into().ok()?);
-            let next = start + at + WAIT.len() + 4;
-            Some((start + at, next.wrapping_add_signed(rel as isize)))
+    WAITS
+        .iter()
+        .flat_map(|&(wait, secs)| {
+            memchr::memmem::find_iter(code, wait).filter_map(move |at| {
+                let rel = code.get(at + wait.len()..at + wait.len() + 4)?;
+                let rel = i32::from_le_bytes(rel.try_into().ok()?);
+                let next = start + at + wait.len() + 4;
+                Some((start + at + secs, next.wrapping_add_signed(rel as isize)))
+            })
         })
         .collect()
 }
@@ -130,7 +147,7 @@ mod tests {
     use super::*;
 
     fn wait(rel: i32) -> Vec<u8> {
-        let mut code = WAIT.to_vec();
+        let mut code = WAITS[0].0.to_vec();
         code.extend(rel.to_le_bytes());
         code
     }
@@ -146,7 +163,22 @@ mod tests {
         let second = first + 12 + 3;
         assert_eq!(
             waits(&code, start),
-            vec![(first, first + 12 + 0x100), (second, second + 12 - 0x20)]
+            vec![
+                (first + 1, first + 12 + 0x100),
+                (second + 1, second + 12 - 0x20)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wait_moved_into_r8d_is_found_at_its_seconds_byte() {
+        // Stable 2.0.101652's first wait, at 0x1425c4e42.
+        let code = [
+            0x41, 0xB8, 0x03, 0, 0, 0, 0x45, 0x31, 0xC9, 0xE8, 0x80, 0x74, 0x0C, 0x08,
+        ];
+        assert_eq!(
+            waits(&code, 0x1425_C4E42),
+            vec![(0x1425_C4E44, 0x14A6_8C2D0)]
         );
     }
 
