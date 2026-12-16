@@ -889,9 +889,12 @@ fn grow_one_size(grow: &Func<'_>) -> Option<u64> {
 }
 
 /// The item size the builder copies right after calling `grow`, where it
-/// inlines `Vec<MenuItem>::push` (Canary 2.0.101441): the call after
-/// `with_icon` is then the `RawVec::grow_one` it makes when the `Vec` is
-/// full, and there is no append helper for the menu hook to detour.
+/// inlines `Vec<MenuItem>::push` (Canary 2.0.101441, Stable 2.0.101652): the
+/// length register is set to the record size right after the call, whether
+/// a block-copy helper (Windows, macOS) then does the copy or the compiler
+/// inlined the whole 536-byte copy as straight-line stores with no call at
+/// all (Linux Stable 2.0.101652, issue #873) — the length set-up is the only
+/// part every build agrees on, so that is all this anchors on.
 #[cfg(desktop_locators)]
 fn inlined_push(ix: &Index<'_>, steps: &[Step], grow: usize) -> Option<u64> {
     const REACH: usize = 8;
@@ -902,15 +905,13 @@ fn inlined_push(ix: &Index<'_>, steps: &[Step], grow: usize) -> Option<u64> {
         .enumerate()
         .filter(|(_, step)| step.op == Op::Call(grow))
         .filter_map(|(at, _)| {
-            let after = &steps[at + 1..];
-            let copy = after
+            steps[at + 1..]
                 .iter()
                 .take(REACH)
-                .position(|next| matches!(next.op, Op::Call(callee) if ix.is_block_copy(callee)))?;
-            after[..copy].iter().rev().find_map(|next| match next.op {
-                Op::Imm { reg, value } if reg == len && ITEM.contains(&value) => Some(value),
-                _ => None,
-            })
+                .find_map(|next| match next.op {
+                    Op::Imm { reg, value } if reg == len && ITEM.contains(&value) => Some(value),
+                    _ => None,
+                })
         })
         .collect::<Vec<_>>();
     // Every push site must agree, and there must be a few.
