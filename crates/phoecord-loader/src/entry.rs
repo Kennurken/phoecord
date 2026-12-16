@@ -849,7 +849,7 @@ fn install_context_menus(
                 }),
                 // The 2.0.x server menu with no push helper (2.0.101441 inlines `Vec::push`): its
                 // PhoeCord record goes into its finished records, through the client's allocator.
-                Err(e) => match (ids, server_records(&scan, &found)) {
+                Err(e) => match (ids, crate::worker::server_records(&scan, base, &found)) {
                     (IdSource::Dispatcher { entry, submenu, .. }, Ok(records)) => {
                         log.log(&format!(
                             "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
@@ -999,38 +999,6 @@ fn grow_target(
             pass: Some(get("rows")?),
             anchor,
         }),
-    })
-}
-
-/// The 2.0.x server menu's record-to-item pass and the client's allocator, for a build whose server
-/// builder has no push helper (`hooks::context_menu::Records`); `found` reads a structural name
-/// as an absolute address.
-#[cfg(target_arch = "x86_64")]
-fn server_records(
-    scan: &crate::hooks::found::Scan<'_>,
-    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
-) -> Result<crate::hooks::context_menu::Records, String> {
-    use crate::hooks::context_menu::{Records, record_pass_size};
-    // SAFETY: a null module name returns the host exe's base, mapped for the life of the process.
-    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-    let entry = match found("server_menu_records") {
-        Some(Ok(entry)) => entry,
-        Some(Err(e)) => return Err(format!("no record pass: {e}")),
-        None => return Err("no record pass: not located".into()),
-    };
-    let size = record_pass_size(&crate::hooks::detour::ProcessMemory, entry)
-        .ok_or("the record pass multiplies by no record size")?;
-    if crate::ui::context_menu::RecordShape::server(size).is_none() {
-        return Err(format!(
-            "its records are {size:#x} bytes, a size no build was read with"
-        ));
-    }
-    let allocator = scan.allocator().map_err(|e| format!("no allocator: {e}"))?;
-    Ok(Records {
-        entry,
-        size,
-        alloc: base + allocator.rva as usize,
-        dealloc: base + allocator.target.dealloc_rva as usize,
     })
 }
 
@@ -2925,6 +2893,14 @@ fn install_picture_hook(
                 // data for a picture nobody swaps.
                 if swap {
                     cdn::mark_hooked(&model, &on);
+                    // On a proxy launch USRBG runs in the proxy: its banners come over the pipe
+                    // (#978).
+                    if on.contains(&cdn::Builder::UserBanner)
+                        && cfg.is_enabled("usrbg")
+                        && crate::worker::in_process().is_none()
+                    {
+                        crate::hooks::picture_feed::start(&|l: &str| log.log(l));
+                    }
                 }
                 true
             }
@@ -3130,10 +3106,24 @@ fn install_volume_booster(
                 }
                 Err(e) => Err(e.to_string()),
             };
+            // A stream's own volume (Go Live) has its own clamp and slider: said apart, once.
+            let stream = match name {
+                "stream" => Some("stream clamp"),
+                "stream slider" => Some("stream slider"),
+                _ => None,
+            };
             match lifted {
                 // The patch stays for the life of the process.
-                Ok(()) => on.push(name),
-                Err(e) => log.log(&format!("{}: {name} unchanged ({e})", voice::ID)),
+                Ok(()) => {
+                    if let Some(what) = stream {
+                        log.log(&format!("{}: {what} raised to {ceiling} %", voice::ID));
+                    }
+                    on.push(name)
+                }
+                Err(e) => match stream {
+                    Some(what) => log.log(&format!("{}: {what} stays at 200 % ({e})", voice::ID)),
+                    None => log.log(&format!("{}: {name} unchanged ({e})", voice::ID)),
+                },
             }
         }
         if on.is_empty() {
@@ -3144,6 +3134,9 @@ fn install_volume_booster(
             voice::ID,
             on.join(", ")
         ));
+        // On 2.0.x the audio engine is a DLL of its own that caps the gain at 200 % again, for
+        // users and streams alike.
+        crate::hooks::media_gain::watch(log, ceiling);
         true
     }
     #[cfg(not(target_arch = "x86_64"))]

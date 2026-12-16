@@ -14,8 +14,8 @@
 //! multiplier = 2   # 1 to 10: the ceiling is 200 % times this
 //! ```
 //!
-//! **Not checked live.** Whether the audio engine limits the volume again further down is not
-//! established.
+//! On 2.0.x the audio engine (`discord_media_core.dll`) caps the gain at 200 % once more; that
+//! cap is raised too (`hooks::media_gain`). **Not checked live.**
 
 use phoecord_transport::config::Config;
 

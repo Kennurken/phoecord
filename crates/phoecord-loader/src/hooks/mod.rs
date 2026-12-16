@@ -208,6 +208,9 @@ pub mod mana_theme;
 /// VoiceDownload's and PictureInPicture's buttons on the chat's own voice and video players
 /// (P.16, P.83; Discord 2.0.x).
 pub mod media_buttons;
+/// VolumeBooster's patch of the media engine's gain cap (2.0.x, `discord_media_core.dll`).
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod media_gain;
 /// MessageLogger's red over a deleted message's media (Vencord parity).
 pub mod media_tint;
 /// The member list's marks on Discord 2.0.x, whose rows are UI nodes.
@@ -239,6 +242,9 @@ pub mod patched_entry;
 /// MessageLogger keeps your own deleted message in place: Phoenix's pending delete.
 #[cfg(feature = "dll")]
 pub mod pending_delete;
+/// USRBG's banners pushed by the proxy for the picture URL hook (#978).
+#[cfg(feature = "dll")]
+pub mod picture_feed;
 pub mod plain_folder_icon;
 pub mod portable;
 pub mod profile;

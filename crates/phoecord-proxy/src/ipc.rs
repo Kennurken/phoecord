@@ -406,6 +406,14 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 break end;
             }
             Msg::AvatarsSub => break serve_avatars(&mut writer, GATE_TICK),
+            Msg::PicturesSub { banner } => {
+                break serve_pictures(
+                    &mut writer,
+                    &phoecord_plugins::picture_overrides::shared_pictures(),
+                    banner,
+                    GATE_TICK,
+                );
+            }
             Msg::ProfileGet { id, user } => {
                 let (url, body) = crate::profile_cache::get(user).unzip();
                 if let Err(e) = reply_to(&mut writer, &Msg::ProfileData { id, url, body }) {
@@ -423,6 +431,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::MenuGatePush { .. }
             | Msg::LoggerPush { .. }
             | Msg::AvatarsPush { .. }
+            | Msg::PicturesPush { .. }
             | Msg::ProfileData { .. }
             | Msg::MessageCommands { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
@@ -524,6 +533,88 @@ fn serve_avatars(writer: &mut impl Write, tick: Duration) -> String {
         if let Err(e) = reply_to(writer, &Msg::AvatarsPush { users }) {
             return format!("avatars push: write failed: {e}");
         }
+    }
+}
+
+/// What one loader holds of the proxy's banner overrides.
+#[derive(Default)]
+struct PicturePusher {
+    sent: Option<HashMap<u64, String>>,
+}
+
+impl PicturePusher {
+    /// The lines that bring the loader to `now`: everything with a reset the first time, the
+    /// difference after that.
+    fn next(&mut self, now: Vec<(u64, String)>) -> Vec<Msg> {
+        let now: HashMap<u64, String> = now.into_iter().collect();
+        let lines = match &self.sent {
+            None => {
+                let mut all: Vec<(u64, String)> =
+                    now.iter().map(|(u, url)| (*u, url.clone())).collect();
+                all.sort_unstable();
+                ipc::pictures_lines(true, &all, &[])
+            }
+            Some(sent) => {
+                let mut put: Vec<(u64, String)> = now
+                    .iter()
+                    .filter(|(u, url)| sent.get(u) != Some(url))
+                    .map(|(u, url)| (*u, url.clone()))
+                    .collect();
+                put.sort_unstable();
+                let mut gone: Vec<u64> = sent
+                    .keys()
+                    .filter(|u| !now.contains_key(u))
+                    .copied()
+                    .collect();
+                gone.sort_unstable();
+                ipc::pictures_lines(false, &put, &gone)
+            }
+        };
+        self.sent = Some(now);
+        lines
+    }
+}
+
+/// Pushes the banner overrides of `model` (USRBG's, #978) to a loader whose banner detour reads
+/// its own copy: all of them at once, then each change, until a write fails. While it runs the
+/// plugin may edit profiles (`hook_remotely`). Returns why it ended, for the log.
+fn serve_pictures<W: Write>(
+    writer: &mut W,
+    model: &Arc<phoecord_plugins::picture_overrides::PictureOverrides>,
+    banner: bool,
+    tick: Duration,
+) -> String {
+    use phoecord_plugins::picture_overrides::Picture;
+    if !banner {
+        return "pictures: the loader's banner detour is not in".to_string();
+    }
+    let _held = model.hook_remotely(Picture::Banner);
+    tracing::info!("pictures: the loader's banner detour is in; USRBG gives banners through it");
+    let mut pusher = PicturePusher::default();
+    let mut told = false;
+    loop {
+        // Read the counter first: a change while this round runs makes the wait return at once.
+        let seen = model.generation();
+        let mut lines = pusher.next(model.banners());
+        if !told
+            && lines
+                .iter()
+                .any(|l| matches!(l, Msg::PicturesPush { banners, .. } if !banners.is_empty()))
+        {
+            told = true;
+            tracing::info!("pictures: first banner pushed to the loader");
+        }
+        if lines.is_empty() {
+            lines.push(Msg::PicturesPush {
+                reset: false,
+                banners: Vec::new(),
+                remove: Vec::new(),
+            });
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("pictures push: write failed: {e}");
+        }
+        model.wait_changed(seen, tick);
     }
 }
 
@@ -945,6 +1036,87 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_banner_subscription_pushes_changes_and_lets_go_when_the_loader_leaves() {
+        use phoecord_plugins::picture_overrides::{Picture, PictureOverrides};
+        let model = Arc::new(PictureOverrides::default());
+        assert!(model.set_banner(5, "https://usrbg.example/5"));
+        // Not hooked: nothing is served and nothing is marked.
+        let mut w = Limited {
+            left: 9,
+            lines: Vec::new(),
+        };
+        assert!(serve_pictures(&mut w, &model, false, Duration::ZERO).contains("not in"));
+        assert!(w.lines.is_empty());
+        let mut w = Limited {
+            left: 3,
+            lines: Vec::new(),
+        };
+        let end = serve_pictures(&mut w, &model, true, Duration::ZERO);
+        assert!(end.contains("write failed"), "{end}");
+        assert!(!model.hooked(Picture::Banner), "let go with the connection");
+        let msgs: Vec<Msg> = w
+            .lines
+            .split_inclusive(|b| *b == b'\n')
+            .map(|l| ipc::decode_line(l).unwrap())
+            .collect();
+        assert_eq!(
+            msgs[0],
+            Msg::PicturesPush {
+                reset: true,
+                banners: vec![(5, "https://usrbg.example/5".into())],
+                remove: Vec::new(),
+            }
+        );
+        assert_eq!(
+            msgs[1],
+            Msg::PicturesPush {
+                reset: false,
+                banners: Vec::new(),
+                remove: Vec::new(),
+            },
+            "a keep-alive"
+        );
+    }
+
+    #[test]
+    fn the_picture_pusher_sends_only_the_difference() {
+        let mut p = PicturePusher::default();
+        let a = |u: u64, url: &str| (u, url.to_string());
+        assert_eq!(
+            p.next(Vec::new()),
+            vec![Msg::PicturesPush {
+                reset: true,
+                banners: Vec::new(),
+                remove: Vec::new(),
+            }]
+        );
+        assert!(p.next(Vec::new()).is_empty());
+        assert_eq!(
+            p.next(vec![a(5, "https://x/5"), a(6, "https://x/6")]),
+            vec![Msg::PicturesPush {
+                reset: false,
+                banners: vec![a(5, "https://x/5"), a(6, "https://x/6")],
+                remove: Vec::new(),
+            }]
+        );
+        assert_eq!(
+            p.next(vec![a(5, "https://x/5?new")]),
+            vec![
+                Msg::PicturesPush {
+                    reset: false,
+                    banners: vec![a(5, "https://x/5?new")],
+                    remove: Vec::new(),
+                },
+                Msg::PicturesPush {
+                    reset: false,
+                    banners: Vec::new(),
+                    remove: vec![6],
+                }
+            ]
+        );
     }
 
     #[test]

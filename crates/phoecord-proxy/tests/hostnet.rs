@@ -424,7 +424,11 @@ fn fetch_with_sends_the_callers_headers_to_pattern_hosts_and_refuses_sensitive_o
 fn fetch_text_size_cap_and_redirects() {
     let (addr, _) = fake(Box::new(|line| {
         if line.contains("/big") {
-            (200, vec![], vec![b'a'; 5 * 1024 * 1024 + 1])
+            (
+                200,
+                vec![],
+                vec![b'a'; phoecord_transport::net_rules::MAX_BODY + 1],
+            )
         } else if line.contains("/redirect") {
             (
                 302,

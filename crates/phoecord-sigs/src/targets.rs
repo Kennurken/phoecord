@@ -948,6 +948,7 @@ impl Targets {
             pane_commands: crate::locate::chat::pane_commands(ix).map(|p| PaneCommands {
                 reply: rva(p.reply),
                 edit: rva(p.edit),
+                selection_down: p.selection_down.map(rva),
                 ..p
             }),
             user_menu: crate::locate::menu::user_menu_builder(ix).map(rva),

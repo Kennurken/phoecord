@@ -128,19 +128,26 @@ pub struct Records {
 }
 
 /// The record size the 2.0.x server menu's record-to-item pass at `entry` multiplies its Vec's
-/// length by: the immediate of its `imul reg, [rdx + 0x10], size` among its first bytes (what
-/// `phoecord-sigs` checked against the builder).
+/// length by: the immediate of its `imul reg, [records + 0x10], size` among its first bytes (what
+/// `phoecord-sigs` checked against the builder). The records are the second argument: `rdx` on
+/// Windows, `rsi` on Linux.
 pub fn record_pass_size(mem: &dyn Memory, entry: usize) -> Option<usize> {
     const PROLOGUE: usize = 0x60;
+    /// The ModRM bits of `[records + disp8]`.
+    const RECORDS_DISP8: u8 = if cfg!(target_os = "linux") {
+        0x46
+    } else {
+        0x42
+    };
     let mut code = [0u8; PROLOGUE];
     if !mem.read(entry, &mut code) {
         return None;
     }
-    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=010 (rdx + disp8), disp8 0x10, imm32.
+    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=records (disp8), disp8 0x10, imm32.
     code.windows(8).find_map(|w| {
         let rex_w = w[0] & 0xf8 == 0x48;
-        let rdx_disp8 = w[2] & 0xc7 == 0x42;
-        (rex_w && w[1] == 0x69 && rdx_disp8 && w[3] == 0x10)
+        let records = w[2] & 0xc7 == RECORDS_DISP8;
+        (rex_w && w[1] == 0x69 && records && w[3] == 0x10)
             .then(|| u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize)
     })
 }
@@ -1443,7 +1450,7 @@ fn client_vec(state: &State, vec: usize, size: usize, records: &[Vec<u8>]) -> bo
 /// The detour on the 2.0.x server menu's record-to-item pass (2.0.101441, [`Records`]): hands
 /// the records' `Vec` (`rdx`) to [`on_records`], then jumps to the pass with every register and
 /// the stack as they came. Alignment: four pushes and `0x28`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[unsafe(naked)]
 unsafe extern "C" fn records_entry() {
     std::arch::naked_asm!(
@@ -1459,6 +1466,18 @@ unsafe extern "C" fn records_entry() {
         "pop r8",
         "pop rdx",
         "pop rcx",
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_records,
+        original = sym RECORDS_ORIGINAL,
+    );
+}
+
+/// Linux: the pass takes the records' `Vec` in `rsi` (2.0.101652).
+#[cfg(target_os = "linux")]
+#[unsafe(naked)]
+unsafe extern "C" fn records_entry() {
+    std::arch::naked_asm!(
+        sysv_saved!("mov rdi, rsi"; "{hook}"),
         "jmp qword ptr [rip + {original}]",
         hook = sym on_records,
         original = sym RECORDS_ORIGINAL,
@@ -2792,11 +2811,15 @@ mod tests {
             0x98, 0x04, 0x00, 0x00, 0x4d, 0x01, 0xca,
         ];
         code.resize(0x60, 0xcc);
+        if cfg!(target_os = "linux") {
+            // Linux 2.0.101652: `imul r8, [rsi + 0x10], 0x498`.
+            code[12] = 0x46;
+        }
         assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x498));
         // 2.0.101321's: 0x488.
         code[14..16].copy_from_slice(&[0x88, 0x04]);
         assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x488));
-        // No `imul` of `[rdx + 0x10]`, or nothing readable: no size.
+        // No `imul` of `[records + 0x10]`, or nothing readable: no size.
         code[12] = 0x51;
         assert_eq!(record_pass_size(&Code(code), 0x1000), None);
         assert_eq!(record_pass_size(&Code(vec![0; 8]), 0x1000), None);

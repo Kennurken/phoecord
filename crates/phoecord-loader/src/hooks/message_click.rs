@@ -38,6 +38,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod selection;
+
 /// The click keys of the message rows: past the avatars'.
 pub const ROW_CLICK_KEYS: usize = click::ROUTED_KEYS + (5 << 20);
 
@@ -166,6 +169,10 @@ impl RowClicks {
         };
         // Nothing is done for a single click without Backspace: do not wake the plugin.
         if !backspace && count < 2 {
+            #[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+            if detail.is_some() {
+                selection::first_click(message, now);
+            }
             return;
         }
         (self.send)(Press {

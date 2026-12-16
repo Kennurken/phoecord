@@ -572,10 +572,12 @@ pub enum View {
     Avatar4,
     /// `features_ui::profile_banner::BaseUserProfileBanner`, a profile's or a popout's banner
     /// (P.1): a component like [`View::Avatar`], whose cell the closure gets through a pointer.
-    /// The client compiles three copies of the closure; each is a view of its own.
+    /// The client compiles up to four copies of the closure (four on Linux 2.0.101652); each is a
+    /// view of its own.
     Banner,
     Banner2,
     Banner3,
+    Banner4,
     /// The builder of a profile's roles section, the one function loading "Collapse Roles"
     /// (P.1): no view render, but its first arguments are a render's (`out`, then the
     /// `ProfileView`), and it writes the section's element to `out`. Stable 2.0.101321's takes 13
@@ -624,7 +626,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 40] = [
+    pub const ALL: [View; 41] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -651,6 +653,7 @@ impl View {
         View::Banner,
         View::Banner2,
         View::Banner3,
+        View::Banner4,
         View::ProfileRoles,
         View::Typing,
         View::ComposerButtons,
@@ -696,6 +699,7 @@ impl View {
             View::Banner => "banner_render",
             View::Banner2 => "banner_render_2",
             View::Banner3 => "banner_render_3",
+            View::Banner4 => "banner_render_4",
             View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
             View::ComposerButtons => "composer_buttons_render",
@@ -2607,7 +2611,8 @@ mod view_tests {
         // The chat input's button row, the server tooltip and the chat's voice and video players are
         // found structurally only (2.0.x);
         // on 0.1.0.x the chat bar keeps its place over the whole composer. The avatar closure's twin exists only
-        // where the client compiles a second copy (Linux 2.0.101321).
+        // where the client compiles a second copy (Linux 2.0.101321), the banner's fourth only where
+        // it compiles four (Linux 2.0.101652).
         for view in View::ALL.into_iter().filter(|v| {
             !matches!(
                 v,
@@ -2621,6 +2626,7 @@ mod view_tests {
                     | View::Avatar2
                     | View::Avatar3
                     | View::Avatar4
+                    | View::Banner4
                     | View::GifPicker
                     | View::VoiceMessage
                     | View::VideoPlayer

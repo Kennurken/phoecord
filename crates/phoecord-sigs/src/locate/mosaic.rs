@@ -14,6 +14,15 @@
 //! child:   the callee `mosaic` calls most, `fn(parent: *Div, child: *Div) -> *Div`, which adds
 //!          each tile and row to the mosaic's own column
 //! ```
+//!
+//! The stride is checked against the item: it must be larger than the farthest field `mosaic`
+//! reads through the item pointer it loads from the model ([`item_reach`]). On Stable 2.0.101652
+//! the one callee with a stride walks another list of the model (`+0x80`, items of 0x238 bytes),
+//! while the items are 0x2d8 bytes (the one-item path reads `+0x2d2`): the detour then handed
+//! the client a pointer into the middle of an item, and Discord aborted on the garbage there
+//! (crash 0xC0000409 when a message with several pictures was drawn, 2026-12-16). The items'
+//! own stride is the one in their slice's end, `ptr + len * STRIDE`, two calls down from
+//! `mosaic` ([`slice_stride`]).
 
 use crate::{
     Found,
@@ -44,11 +53,22 @@ pub fn mosaic(ix: &Index<'_>) -> Found<Mosaic> {
         Ok(found) => found,
         Err(why) => by_tile(ix, model).map_err(|tile| format!("{why}; {tile}"))?,
     };
+    let items_ptr = items_len - 8;
+    let reach = item_reach(ix, &func, items_ptr)?;
+    let stride = if stride > reach {
+        stride
+    } else {
+        slice_stride(ix, &func, reach).map_err(|why| {
+            format!(
+                "the stride {stride:#x} does not cover the item's fields (up to {reach:#x}); {why}"
+            )
+        })?
+    };
     let child = child(ix, &func)?;
     Ok(Mosaic {
         func: func.start,
         child,
-        items_ptr: items_len - 8,
+        items_ptr,
         items_len,
         stride,
     })
@@ -134,6 +154,91 @@ fn stride(ix: &Index<'_>, rows: &Func<'_>) -> Found<usize> {
     match found[..] {
         [stride] => Ok(stride),
         _ => Err(format!("mosaic item strides in {rows:?}: {found:x?}")),
+    }
+}
+
+/// How far into an item `func` reads: the end of the farthest memory operand based on a register
+/// loaded from `[model + items_ptr]` (the item pointer), while that register holds it. A straight
+/// pass over the body, which is enough for the one-item path's field reads.
+fn item_reach(ix: &Index<'_>, func: &Func<'_>, items_ptr: usize) -> Found<usize> {
+    let code = ix
+        .image
+        .read(func.start, func.size())
+        .ok_or_else(|| format!("mosaic {func:?} is not readable"))?;
+    let mut decoder = Decoder::with_ip(64, code, func.start as u64, DecoderOptions::NONE);
+    let mut items: Vec<iced_x86::Register> = Vec::new();
+    let mut reach = 0usize;
+    while decoder.can_decode() {
+        let insn = decoder.decode();
+        let has_memory = (0..insn.op_count()).any(|i| insn.op_kind(i) == OpKind::Memory);
+        let loads_items = insn.mnemonic() == Mnemonic::Mov
+            && insn.op0_kind() == OpKind::Register
+            && insn.op1_kind() == OpKind::Memory
+            && insn.memory_size().size() == 8
+            && insn.memory_base() != iced_x86::Register::None
+            && insn.memory_index() == iced_x86::Register::None
+            && insn.memory_displacement64() == items_ptr as u64;
+        if has_memory && items.contains(&insn.memory_base().full_register()) {
+            let end = insn.memory_displacement64() as usize + insn.memory_size().size();
+            if end < 0x10_000 {
+                reach = reach.max(end);
+            }
+        }
+        if insn.op0_kind() == OpKind::Register
+            && !matches!(
+                insn.mnemonic(),
+                Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push
+            )
+        {
+            let written = insn.op0_register().full_register();
+            items.retain(|&r| r != written);
+            if loads_items {
+                items.push(written);
+            }
+        }
+    }
+    if reach == 0 {
+        return Err(format!("mosaic {func:?} reads no field of its items"));
+    }
+    Ok(reach)
+}
+
+/// The items' stride from their slice's end, `imul r, len, STRIDE; add r, ptr`, at the head of a
+/// function `func`'s callees call (or of a callee itself): the one stride larger than `reach`.
+fn slice_stride(ix: &Index<'_>, func: &Func<'_>, reach: usize) -> Found<usize> {
+    let mut targets: Vec<usize> = Vec::new();
+    for callee in func.calls() {
+        targets.push(callee);
+        if let Ok(f) = ix.func(callee) {
+            targets.extend(f.calls());
+        }
+    }
+    let mut found: Vec<usize> = targets
+        .into_iter()
+        .filter_map(|target| {
+            let code = ix.image.read(target, 16)?;
+            let mut decoder = Decoder::with_ip(64, code, target as u64, DecoderOptions::NONE);
+            let imul = decoder.decode();
+            let add = decoder.decode();
+            let len = imul.op0_register();
+            (imul.mnemonic() == Mnemonic::Imul
+                && imul.op_count() == 3
+                && imul.op0_kind() == OpKind::Register
+                && imul.op1_kind() == OpKind::Register
+                && imul.op1_register() == len
+                && add.mnemonic() == Mnemonic::Add
+                && add.op0_kind() == OpKind::Register
+                && add.op0_register() == len
+                && add.op1_kind() == OpKind::Register)
+                .then(|| imul.immediate(2) as usize)
+        })
+        .filter(|&stride| stride > reach && stride < 0x10_000)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    match found[..] {
+        [stride] => Ok(stride),
+        _ => Err(format!("item slice strides past {reach:#x}: {found:x?}")),
     }
 }
 

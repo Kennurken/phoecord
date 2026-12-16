@@ -3,15 +3,22 @@
 //! from `[plugins.picture_hook]`, and the USRBG and Decor plugins (task 3.2.7) from their
 //! databases.
 //!
-//! The hook runs only in an in-process launch on Phoenix, and each of its two detours can miss on
-//! a build. For each detour that is on in this process the loader calls
-//! [`PictureOverrides::mark_hooked`] with its [`Picture`]; a plugin whose kind is not hooked
-//! fetches nothing and leaves the client's data alone, since a banner or decoration it adds there
-//! would point at a picture the Discord CDN does not have.
+//! The hook runs inside Phoenix, and each of its two detours can miss on a build. For each detour
+//! that is on in this process the loader calls [`PictureOverrides::mark_hooked`] with its
+//! [`Picture`]; a plugin whose kind is not hooked fetches nothing and leaves the client's data
+//! alone, since a banner or decoration it adds there would point at a picture the Discord CDN
+//! does not have.
+//!
+//! On a proxy launch (every launch of Discord 2.0.x, whose REST answers the loader cannot read)
+//! the plugins run in the proxy, not next to the hook. The loader then says over its pipe that its
+//! banner detour is in (`pictures.sub`); the proxy holds [`PictureOverrides::hook_remotely`] for
+//! as long as that connection lasts and pushes every change of its banners
+//! ([`PictureOverrides::generation`]) to the loader's copy, which the detour reads (#978).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::Duration;
 
 /// The longest URL accepted.
 pub const MAX_URL: usize = 2048;
@@ -30,6 +37,26 @@ pub struct PictureOverrides {
     decorations: RwLock<HashMap<String, String>>,
     banner_hooked: AtomicBool,
     decoration_hooked: AtomicBool,
+    /// Loaders whose detour of that kind reads a copy of these overrides (a proxy launch).
+    banner_remote: AtomicUsize,
+    decoration_remote: AtomicUsize,
+    /// Counts every change, so a copy elsewhere can follow them.
+    generation: Mutex<u64>,
+    changed: Condvar,
+}
+
+/// A loader's detour reads a copy of the overrides while this is held
+/// ([`PictureOverrides::hook_remotely`]).
+#[derive(Debug)]
+pub struct RemoteHook {
+    model: Arc<PictureOverrides>,
+    kind: Picture,
+}
+
+impl Drop for RemoteHook {
+    fn drop(&mut self) {
+        self.model.remote(self.kind).fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// An `https` URL with a host part, no spaces or control characters, at most [`MAX_URL`] bytes.
@@ -48,16 +75,22 @@ impl PictureOverrides {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(user, url.to_string());
+            self.bump();
         }
         ok
     }
 
     /// Lets the client's own banner of `user` show again.
     pub fn remove_banner(&self, user: u64) {
-        self.banners
+        let removed = self
+            .banners
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&user);
+            .remove(&user)
+            .is_some();
+        if removed {
+            self.bump();
+        }
     }
 
     pub fn banner(&self, user: u64) -> Option<String> {
@@ -76,16 +109,61 @@ impl PictureOverrides {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(asset.to_string(), url.to_string());
+            self.bump();
         }
         ok
     }
 
     /// Lets the client's own picture of the decoration `asset` show again.
     pub fn remove_decoration(&self, asset: &str) {
-        self.decorations
+        let removed = self
+            .decorations
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(asset);
+            .remove(asset)
+            .is_some();
+        if removed {
+            self.bump();
+        }
+    }
+
+    /// Every banner override, by user id.
+    pub fn banners(&self) -> Vec<(u64, String)> {
+        self.banners
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(user, url)| (*user, url.clone()))
+            .collect()
+    }
+
+    fn bump(&self) {
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        self.changed.notify_all();
+    }
+
+    /// How many changes there were so far.
+    pub fn generation(&self) -> u64 {
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits up to `limit` for a change after generation `seen`; returns the generation then.
+    pub fn wait_changed(&self, seen: u64, limit: Duration) -> u64 {
+        let guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(guard, limit, |g| *g == seen)
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard
     }
 
     pub fn decoration(&self, asset: &str) -> Option<String> {
@@ -109,9 +187,27 @@ impl PictureOverrides {
         self.flag(kind).store(true, Ordering::Release);
     }
 
-    /// Whether the picture URL hook's detour for `kind` reads these overrides.
+    fn remote(&self, kind: Picture) -> &AtomicUsize {
+        match kind {
+            Picture::Banner => &self.banner_remote,
+            Picture::Decoration => &self.decoration_remote,
+        }
+    }
+
+    /// Says that a loader's detour for `kind` reads a copy of these overrides, pushed to it, until
+    /// the guard is dropped (the proxy, while a loader is subscribed).
+    pub fn hook_remotely(self: &Arc<Self>, kind: Picture) -> RemoteHook {
+        self.remote(kind).fetch_add(1, Ordering::AcqRel);
+        RemoteHook {
+            model: self.clone(),
+            kind,
+        }
+    }
+
+    /// Whether the picture URL hook's detour for `kind` reads these overrides, here or as a copy
+    /// a loader is pushed.
     pub fn hooked(&self, kind: Picture) -> bool {
-        self.flag(kind).load(Ordering::Acquire)
+        self.flag(kind).load(Ordering::Acquire) || self.remote(kind).load(Ordering::Acquire) > 0
     }
 
     pub fn is_empty(&self) -> bool {
@@ -166,6 +262,47 @@ mod tests {
         assert!(!p.hooked(Picture::Decoration));
         p.mark_hooked(Picture::Decoration);
         assert!(p.hooked(Picture::Decoration));
+    }
+
+    #[test]
+    fn a_remote_hook_counts_while_it_is_held() {
+        let p = Arc::new(PictureOverrides::default());
+        let first = p.hook_remotely(Picture::Banner);
+        let second = p.hook_remotely(Picture::Banner);
+        assert!(p.hooked(Picture::Banner));
+        assert!(!p.hooked(Picture::Decoration));
+        drop(first);
+        assert!(p.hooked(Picture::Banner), "another loader still reads it");
+        drop(second);
+        assert!(!p.hooked(Picture::Banner));
+    }
+
+    #[test]
+    fn each_change_moves_the_generation_and_wakes_a_waiter() {
+        let p = Arc::new(PictureOverrides::default());
+        let g = p.generation();
+        p.remove_banner(7);
+        assert_eq!(p.generation(), g, "nothing was removed");
+        assert!(!p.set_banner(7, "http://example.org/b.png"));
+        assert_eq!(p.generation(), g, "a refused URL changes nothing");
+        let seen = p.generation();
+        let waiter = {
+            let p = p.clone();
+            std::thread::spawn(move || p.wait_changed(seen, Duration::from_secs(10)))
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(p.set_banner(7, "https://example.org/b.png"));
+        assert_ne!(waiter.join().unwrap(), seen);
+        assert_eq!(
+            p.banners(),
+            vec![(7, "https://example.org/b.png".to_string())]
+        );
+        let g = p.generation();
+        p.remove_banner(7);
+        assert!(p.set_decoration("a", "https://example.org/d.png"));
+        p.remove_decoration("a");
+        assert_eq!(p.generation(), g + 3);
+        assert_eq!(p.wait_changed(g + 3, Duration::ZERO), g + 3);
     }
 
     #[test]

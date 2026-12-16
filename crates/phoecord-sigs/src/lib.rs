@@ -21,6 +21,8 @@ pub mod ios;
 #[cfg(desktop_locators)]
 pub mod layout;
 pub mod locate;
+#[cfg(desktop_locators)]
+pub mod media_gain;
 pub mod pattern;
 pub mod registry;
 pub mod sorted;

@@ -469,8 +469,9 @@ pub struct ServerParts {
 ///   `guild-notify-` (the prefix of the notification submenu's own ids, 2.0.101441, where the
 ///   dispatcher matches whole ids by their bytes);
 /// - records: the call right after the builder's in the builder's one caller that takes the
-///   dispatch closure's vtable in `r9` and the submenu closure's at `[rsp + 0x28]`; the record size
-///   it multiplies the length by (`imul reg, [rdx + 0x10], size`) is a constant of the builder too;
+///   dispatch closure's vtable as its fourth argument and the submenu closure's as its sixth
+///   ([`VtableArgs`]); the record size it multiplies the length by (`imul reg, [records + 0x10],
+///   size`) is a constant of the builder too;
 /// - submenu: the other loader of `guild-notifications` (2.0.101321), else what the submenu
 ///   closure's call slot (vtable `+0x20`) calls last.
 pub fn server_parts(ix: &Index<'_>) -> Found<ServerParts> {
@@ -504,10 +505,37 @@ const SERVER_DISPATCH_PREFIX: &[u8] = b"guild-notify-";
 /// Where a closure vtable keeps its call slot (`drop`, size, alignment, then the `Fn` slots; the
 /// server menu's submenu closure is called through `+0x20` on 2.0.101321 and 2.0.101441).
 const CLOSURE_CALL_SLOT: usize = 0x20;
-/// The x86-64 registers [`server_handoff`] reads.
-const R9: u8 = 9;
-/// The fifth argument's slot in the caller's frame.
-const FIFTH_ARG: isize = 0x28;
+
+/// Where the record pass `fn(out, records, dispatch closure, its vtable, submenu closure, its
+/// vtable)` takes the two vtables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VtableArgs {
+    dispatch: u8,
+    submenu: SubmenuArg,
+}
+
+/// The sixth argument: a register on System V, a slot of the caller's frame on Win64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmenuArg {
+    Reg(u8),
+    Stack(isize),
+}
+
+impl VtableArgs {
+    const fn of(isa: crate::index::Isa) -> Option<VtableArgs> {
+        match isa {
+            crate::index::Isa::X86_64 { win64: true } => Some(VtableArgs {
+                dispatch: 9,
+                submenu: SubmenuArg::Stack(0x28),
+            }),
+            crate::index::Isa::X86_64 { win64: false } => Some(VtableArgs {
+                dispatch: 1,
+                submenu: SubmenuArg::Reg(9),
+            }),
+            _ => None,
+        }
+    }
+}
 
 /// The functions other than `but` that load one of the copies of `text`.
 fn loaders_of(ix: &Index<'_>, text: &[u8], but: &[usize]) -> Vec<usize> {
@@ -544,22 +572,28 @@ fn server_handoff(ix: &Index<'_>, builder: usize) -> Found<Handoff> {
         .position(|step| step.op == Op::Call(builder))
         .ok_or("the server builder's caller does not call it directly")?;
     let sp = ix.isa.sp();
+    let args = VtableArgs::of(ix.isa).ok_or("the record pass is read on x86-64 only")?;
     let mut addr: [Option<usize>; 16] = [None; 16];
     let (mut dispatch_vt, mut submenu_vt) = (None, None);
     for step in steps[at + 1..].iter().take(REACH) {
         match step.op {
             Op::Addr { reg, target } if usize::from(reg) < addr.len() => {
                 addr[usize::from(reg)] = Some(target);
-                if reg == R9 {
+                if reg == args.dispatch {
                     dispatch_vt = Some(target);
+                }
+                if SubmenuArg::Reg(reg) == args.submenu {
+                    submenu_vt = Some(target);
                 }
             }
             Op::Store {
                 value: Value::Reg(reg),
                 base,
-                offset: FIFTH_ARG,
+                offset,
                 size: 8,
-            } if base == sp => submenu_vt = addr.get(usize::from(reg)).copied().flatten(),
+            } if base == sp && SubmenuArg::Stack(offset) == args.submenu => {
+                submenu_vt = addr.get(usize::from(reg)).copied().flatten()
+            }
             Op::Call(records) => {
                 if let (Some(_), Some(submenu_vtable)) = (dispatch_vt, submenu_vt) {
                     record_pass_size(ix, records, builder)?;
@@ -617,8 +651,14 @@ fn closure_callee(ix: &Index<'_>, vtable: usize) -> Found<usize> {
         .image
         .read_usize(vtable + CLOSURE_CALL_SLOT)
         .ok_or("the closure vtable is not readable")?;
-    ix.func(slot)?
-        .calls()
+    let func = ix.func(slot)?;
+    // Linux 2.0.101652 leaves the slot with a tail jump to the function.
+    if let Some(Op::Jump(target)) = func.steps().last().map(|step| step.op)
+        && !(func.start..func.end).contains(&target)
+    {
+        return Ok(target);
+    }
+    func.calls()
         .last()
         .copied()
         .ok_or_else(|| format!("the closure's call slot {slot:#x} calls nothing"))

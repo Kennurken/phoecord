@@ -6,16 +6,43 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- Themes, Midnight: the gap between the server list and the channel list is 6px (owner's choice, 2026-12-16; Midnight's own is 12px), and the server list's scrollbar track, a full-height strip at its right edge that read as a line inside the island, is hidden. Tuned live on the owner's PC.
-- Themes, Midnight: the user panel card sits the same 8px from the channel island's bottom as from its sides (`#user-panels-host` bottom 23px, was 20px), and the channel list no longer leaves an empty band above a tall panel (in a voice call): Phoenix already ends the list above its user panel, so the list keeps only 20px of bottom padding (was 86px). Tuned live on the owner's PC.
+- Windows, Discord Canary 2.0.101722 and later: PhoeCord starts with plugins again instead of the access gate alone. Canary writes `IDENTIFY`'s `ClientState` as JSON directly, through a function that takes the state as its first argument instead of its second; the locator now finds that function and reads which argument the state is, and the `full_ready` hook follows it. Not run live yet.
+- Windows, Discord Canary 2.0.101722 and later: a restart through GPUI's PowerShell script keeps PhoeCord. Canary renamed the script's variables from `ZED_RESTART_*` to `GPUI_RESTART_*`; both names are recognised now. Not run live yet.
+
+## [1.3.3] - 2026-12-16
+
+USRBG banners on Discord 2.0 again (thanks FedericoDalessandro); VolumeBooster past 200% for users and streams; NoMosaic crash on Stable 2.0.101652 fixed.
 
 ### Fixed
 
+- USRBG: the banner list loads again. It has grown past the 5 MB answer cap of `Host::fetch` (6.1 MB on 2026-12-16; `phoecord.log`: `usrbg list: the response is larger than 5242880 bytes`), so no banner was ever given; the cap (`net_rules::MAX_BODY`, `rest` and `fetch`) is 16 MB now. Seen live on the owner's PC.
+- NoMosaic on Stable 2.0.101652: Discord closed (crash 0xC0000409) when it drew a message with several pictures. The locator took the stride of another list of the mosaic's model (0x238 bytes) for its items' (0x2d8), so the detour handed the client a pointer into the middle of an item. The stride is now checked against the fields the mosaic reads of an item and taken from the items' own slice when it falls short; reproduced and traced from the crash dumps; checked live on 101652, where the same server no longer crashes and the pictures stack one under another.
+- USRBG shows community banners again on Discord 2.0.x (Stable 2.0.101321 and 2.0.101652, Windows). These builds always launch through the proxy, where the plugin never learnt that the loader's banner hook was in, so it did nothing; the loader now tells the proxy over its pipe and gets the banners back. Still off by default, and it still downloads the list from the third-party `usrbg.is-hardly.online`. Not run live yet (#978).
+- VolumeBooster (Windows x64, Discord Stable 2.0.101321 and 2.0.101652): a stream's volume (and a user's) above 200 % is now also louder, not only shown. On 2.0.x the audio engine is its own library, `discord_media_core.dll`, which turned the volume into a gain capped at 200 % again; the loader now raises that cap to the same `multiplier` as it loads (or at once if it is loaded already). The log says, once each, whether the stream clamp and the stream slider were raised and whether the engine was patched, or why not. Off by default; not run live yet. Linux is not covered: VolumeBooster's Phoenix part is Windows only.
+
+## [1.3.2] - 2026-12-16
+
+Linux Stable 2.0.101652: the server menu's PhoeCord submenu, banner clicks and SpotifyTweaks' keepPlayingInVoice; Linux MessageClickActions no longer selects the word it double clicks (thanks mKonic); a macOS thread race while patching fixed.
+
+### Fixed
+
+- MessageClickActions (Linux x86-64): double-clicking a word to reply or edit no longer selects it as well. Dragging to select text and double clicks the plugin leaves alone still work.
+- Linux, Discord Stable 2.0.101652: PhoeCord's submenu is back in the server's context menu. That build appends the menu's records without a helper, so the loader adds its record to the finished list right before the menu is drawn, as it already did on Windows. Not run live yet.
+- Linux, Discord Stable 2.0.101652 and Canary 2.0.101828: SpotifyTweaks' `keepPlayingInVoice` applies again; the check of the pause function did not recognise how these builds pass its argument. Not run live yet.
+- Linux, Discord Stable 2.0.101652 and Canary 2.0.101828: ViewIcons opens a profile's banner on click again. These builds compile four copies of the banner's render, and the loader took three at most. Not run live yet.
+- macOS: before patching code, PhoeCord now holds every other thread of the client, including ones started while it was suspending the others; a thread started in that window could run code from the page being written and crash with SIGBUS (found by AI Ken from the CI crash report, #977).
+
+## [1.3.1] - 2026-12-16
+
+Midnight's layout polished in a voice call and around the server list.
+
+### Fixed
+
+- Themes, Midnight: the gap between the server list and the channel list is 6px (owner's choice, 2026-12-16; Midnight's own is 12px), and the server list's scrollbar track, a full-height strip at its right edge that read as a line inside the island, is hidden. Tuned live on the owner's PC.
+- Themes, Midnight: the user panel card sits the same 8px from the channel island's bottom as from its sides (`#user-panels-host` bottom 23px, was 20px), and the channel list no longer leaves an empty band above a tall panel (in a voice call): Phoenix already ends the list above its user panel, so the list keeps only 20px of bottom padding (was 86px). Tuned live on the owner's PC.
 - Themes, Midnight: the user panel card's border shows all round over a bright nameplate. Phoenix draws the account row's nameplate a little past the row, under the card's translucent border, which vanished over it at the card's right and bottom; the nameplate now keeps inside the border, its bottom corners rounded with the card's. Not checked live yet.
 - Themes, Midnight, in a voice call (the user panel grows by the Voice Connected block and its four buttons): the user panel is one card with one unbroken border; Phoenix's own panel fill and border are hidden and the card's border is drawn over the rows, so the account row's nameplate, which Phoenix draws a little past the row, no longer breaks the card's edge where the voice block ends. The server list island is one island down to the bottom gap: the rail's own surface fill, which a Nitro colour theme (Midnight Blurple) paints, no longer covers it down to the panel's top, leaving the island's foot as an empty box under the server list. Phoenix's frame line at the column's left edge (inside the server list island since #969) is hidden too. Not checked live yet.
 - Themes, Midnight: the server list and channel list islands have their 12px gap again, without the light line that ran down it (owner, 2026-12-16). The server list sits in a box of its own Phoenix's width, so its margin moved only the rail, and the channel list's island began right at the rail island's edge: their two borders made one bright line, and Phoenix's own frame at the list's left edge (its surface fill, a line the whole height of the window) ran through the rail island and the gap under it. The channel list now takes the gap itself (its width handle moves with it), its surface fill is hidden and its island lines up with the server list's top; the server list's bottom fade no longer covers its island's side borders. The user panel card now sits 8px inside the channel island on both sides (it was 20px in on the left and 4px out on the right). Not checked live yet.
-- Windows, Discord Canary 2.0.101722 and later: PhoeCord starts with plugins again instead of the access gate alone. Canary writes `IDENTIFY`'s `ClientState` as JSON directly, through a function that takes the state as its first argument instead of its second; the locator now finds that function and reads which argument the state is, and the `full_ready` hook follows it. Not run live yet.
-- Windows, Discord Canary 2.0.101722 and later: a restart through GPUI's PowerShell script keeps PhoeCord. Canary renamed the script's variables from `ZED_RESTART_*` to `GPUI_RESTART_*`; both names are recognised now. Not run live yet.
 
 ## [1.3.0] - 2026-12-16
 

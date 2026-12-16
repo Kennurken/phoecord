@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 /// How long the session headers stay after the client's last authenticated API request.
 pub const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
-/// Largest response body a plugin gets (`rest` and `fetch`).
-pub const MAX_BODY: usize = 5 * 1024 * 1024;
+/// Largest response body a plugin gets (`rest` and `fetch`). USRBG's list alone is over 6 MB (2026-12-16).
+pub const MAX_BODY: usize = 16 * 1024 * 1024;
 /// Largest request body a plugin may send.
 pub const MAX_REQUEST: usize = 1024 * 1024;
 /// Largest multipart upload `Host::rest_files` sends (Discord's own limit for most accounts).

@@ -267,6 +267,10 @@ mod install {
     static GUILD_ICON: AtomicUsize = AtomicUsize::new(0);
     static GUILD_BANNER: AtomicUsize = AtomicUsize::new(0);
     static REFUSED: AtomicBool = AtomicBool::new(false);
+    /// The first banner URL the client built, and the first override served, were logged (one
+    /// line each for a live check, #978).
+    static BANNER_BUILT: AtomicBool = AtomicBool::new(false);
+    static BANNER_SERVED: AtomicBool = AtomicBool::new(false);
     /// Whether AlwaysAnimate is on (set once, before the hooks are installed).
     static ANIMATE: AtomicBool = AtomicBool::new(false);
     /// Whether the banner detour swaps pictures (USRBG, Decor, the table).
@@ -404,9 +408,29 @@ mod install {
             original(out, config, user, hash, hash_len, options)
         };
         if SWAP.load(Ordering::Acquire) {
-            replace(out as usize, |model| model.banner(user));
+            if !BANNER_BUILT.swap(true, Ordering::Relaxed) {
+                say(&format!(
+                    "{}: the client built a user banner URL (first: user {user}, hash of {hash_len} bytes)",
+                    super::ID
+                ));
+            }
+            if replace(out as usize, |model| model.banner(user))
+                && !BANNER_SERVED.swap(true, Ordering::Relaxed)
+            {
+                say(&format!(
+                    "{}: picture URL served: user {user}'s banner override",
+                    super::ID
+                ));
+            }
         }
         returned
+    }
+
+    /// One line in the hook's log, if the hook is attached; a logger that panics stays inside.
+    fn say(line: &str) {
+        if let Some(state) = STATE.get() {
+            state.breaker.guard(&state.log, || (), || (state.log)(line));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -511,17 +535,20 @@ mod install {
     }
 
     /// Puts the override `find` knows, if any, into the `String` the original just built at `out`.
-    fn replace(out: usize, find: impl FnOnce(&PictureOverrides) -> Option<String>) {
-        let Some(state) = STATE.get() else { return };
+    /// Returns whether it did.
+    fn replace(out: usize, find: impl FnOnce(&PictureOverrides) -> Option<String>) -> bool {
+        let Some(state) = STATE.get() else {
+            return false;
+        };
         state.breaker.guard(
             &state.log,
-            || (),
+            || false,
             || {
                 let Some(url) = find(&state.model) else {
-                    return;
+                    return false;
                 };
                 let Some((cap, ptr, _)) = read_frame(&ProcessMemory, out) else {
-                    return;
+                    return false;
                 };
                 let (alloc, dealloc) = state.allocator;
                 // SAFETY: the client's allocator shims (`attach`); `out` is the `String` the
@@ -533,8 +560,9 @@ mod install {
                         super::ID
                     ));
                 }
+                put
             },
-        );
+        )
     }
 
     #[cfg(test)]
@@ -771,7 +799,14 @@ mod install {
                 decoration_of(b"a_asset", usize::MAX),
                 format!("cdn/decoration/{}/5", usize::MAX)
             );
-            assert!(lines.lock().unwrap().is_empty());
+            // One line each, once: the first banner built and the first override served.
+            {
+                let mut said = lines.lock().unwrap();
+                assert_eq!(said.len(), 2, "{said:?}");
+                assert!(said[0].contains("built a user banner URL (first: user 7"));
+                assert!(said[1].contains("picture URL served: user 7's banner override"));
+                said.clear();
+            }
 
             // The allocator refuses the override's size only (the original's is another): the
             // client keeps its own URL, and it is logged once.

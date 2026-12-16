@@ -27,10 +27,13 @@
 //! its user store and would otherwise ask the Discord CDN for it (what the client does there is on
 //! 2.5.1's list).
 //!
-//! Nothing is downloaded and nothing is edited unless the hook's banner detour runs in this
-//! process ([`PictureOverrides::hooked`] for [`Picture::Banner`], an in-process launch on
-//! Phoenix whose build has the banner builder): anywhere else the plugin could show nothing, and
-//! the client would load the stand-in from the Discord CDN as a broken picture.
+//! Nothing is downloaded and nothing is edited unless the hook's banner detour reads these
+//! overrides ([`PictureOverrides::hooked`] for [`Picture::Banner`]): in this process on an
+//! in-process launch, or, on a proxy launch (every launch of Discord 2.0.x), in the loader the
+//! proxy pushes them to while it is subscribed (#978). Anywhere else the plugin could show
+//! nothing, and the client would load the stand-in from the Discord CDN as a broken picture. The
+//! loader subscribes a moment after the client starts, often after `READY`: until it does, the
+//! plugin looks again every [`HOOK_WAIT_MS`], at most [`HOOK_WAITS`] times, without the network.
 //!
 //! Settings (`[plugins.usrbg]`): `nitroFirst` (`true`): the Nitro banner when a user has both.
 //! Not ported: `voiceBackground` (USRBG banners behind voice chat tiles) needs a hook on Phoenix's
@@ -54,6 +57,10 @@ pub const API_URL: &str = "https://usrbg.is-hardly.online/users";
 pub const REFRESH_MS: u64 = 6 * 60 * 60 * 1000;
 /// How long after a failed download it is tried again.
 pub const RETRY_MS: u64 = 60 * 1000;
+/// How long after `READY` the plugin looks again whether a loader's banner detour reads it.
+pub const HOOK_WAIT_MS: u64 = 15 * 1000;
+/// How many times it looks before it waits for an opened profile instead.
+pub const HOOK_WAITS: u32 = 8;
 const TAG: &str = "refresh";
 /// The banner hash given to a user who has none, so the client builds a banner URL for them.
 pub const STAND_IN: &str = "phoecord_usrbg";
@@ -105,6 +112,10 @@ struct State {
     ours: HashSet<u64>,
     /// The users given the stand-in hash, which the client keeps until their next profile.
     stand_in: HashSet<u64>,
+    /// How many times the plugin looked for the banner detour since `READY`.
+    waits: u32,
+    /// The first banner given was logged (one line for a live check).
+    told_first: bool,
 }
 
 impl State {
@@ -199,8 +210,16 @@ impl Usrbg {
 
     fn refresh(&self, host: &mut dyn Host) {
         if !self.pictures.hooked(Picture::Banner) {
-            // Nothing could show it; no request to a third party for nothing.
-            self.state.lock().pending = false;
+            // Nothing could show it (yet); no request to a third party for nothing.
+            let again = {
+                let mut st = self.state.lock();
+                st.pending = false;
+                st.waits += 1;
+                st.waits < HOOK_WAITS
+            };
+            if again {
+                self.schedule(host, HOOK_WAIT_MS);
+            }
             return;
         }
         let body = match host.fetch_with("GET", API_URL, &[("Accept", "application/json")], None) {
@@ -235,6 +254,10 @@ impl Usrbg {
                 None => st.remove(&self.pictures, user),
             }
         }
+        host.log(&format!(
+            "usrbg: list loaded ({} users); banners go to the picture URL hook",
+            list.users.len()
+        ));
         st.list = Some(list);
         drop(st);
         self.finish(host, REFRESH_MS);
@@ -284,6 +307,7 @@ impl Usrbg {
             return false;
         }
         st.stand_in.insert(user);
+        let first = !std::mem::replace(&mut st.told_first, true);
         drop(st);
         let mut changed = false;
         for part in ["user", "user_profile"] {
@@ -291,6 +315,11 @@ impl Usrbg {
                 obj.set("banner", Val::Str(STAND_IN.into()));
                 changed = true;
             }
+        }
+        if first && changed {
+            host.log(&format!(
+                "usrbg: first banner given: user {user} (stand-in hash in the profile, picture {url})"
+            ));
         }
         changed
     }
@@ -324,8 +353,14 @@ impl Plugin for Usrbg {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
             Event::Dispatch { name: "READY", .. } => {
-                if self.pictures.hooked(Picture::Banner) && self.state.lock().list.is_none() {
-                    self.schedule(host, 0);
+                if self.state.lock().list.is_none() {
+                    if self.pictures.hooked(Picture::Banner) {
+                        self.schedule(host, 0);
+                    } else {
+                        // A proxy launch: the loader may subscribe a little later.
+                        self.state.lock().waits = 0;
+                        self.schedule(host, HOOK_WAIT_MS);
+                    }
                 }
                 Verdict::Pass
             }
@@ -530,12 +565,52 @@ mod tests {
         let mut h = Rec::default().answer_fetch("GET", API_URL, 200, LIST);
         ev(&p, &mut h, "READY", r#"{"op":0,"t":"READY","d":{}}"#);
         let (v, b) = profile(&p, &mut h, "/users/5/profile", NO_BANNER);
-        timer(&p, &mut h);
         assert_eq!(v, Verdict::Pass);
         assert!(b.str_at(&["user", "banner"]).is_none());
-        assert!(h.scheduled.is_empty());
+        // It looks again a few times, then stops; never with the network.
+        for _ in 0..HOOK_WAITS + 2 {
+            timer(&p, &mut h);
+        }
+        assert_eq!(h.scheduled.len(), HOOK_WAITS as usize);
+        assert!(h.scheduled.iter().all(|s| s.0 == HOOK_WAIT_MS));
         assert!(h.fetch_calls.is_empty());
         assert!(pictures.is_empty());
+    }
+
+    /// A proxy launch: the loader subscribes after `READY`, and the list comes then.
+    #[test]
+    fn a_loader_that_subscribes_after_ready_gets_the_list() {
+        let pictures = Arc::new(PictureOverrides::default());
+        let p = Usrbg::with_pictures(pictures.clone());
+        let mut h = Rec::default().answer_fetch("GET", API_URL, 200, LIST);
+        ev(&p, &mut h, "READY", r#"{"op":0,"t":"READY","d":{}}"#);
+        assert_eq!(h.scheduled, vec![(HOOK_WAIT_MS, TAG.to_string())]);
+        timer(&p, &mut h);
+        assert!(h.fetch_calls.is_empty());
+        let held = pictures.hook_remotely(Picture::Banner);
+        timer(&p, &mut h);
+        assert_eq!(h.fetch_calls.len(), 1);
+        assert!(h.logs.iter().any(|l| l.contains("list loaded (3 users)")));
+        let (v, _) = profile(&p, &mut h, "/users/5/profile", NO_BANNER);
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(pictures.banner(5).as_deref(), Some(URL5));
+        assert!(
+            h.logs
+                .iter()
+                .any(|l| l.contains("first banner given: user 5"))
+        );
+        profile(
+            &p,
+            &mut h,
+            "/users/8/profile",
+            r#"{"user":{"id":"8","banner":null}}"#,
+        );
+        let firsts = h.logs.iter().filter(|l| l.contains("first banner")).count();
+        assert_eq!(firsts, 1, "said once");
+        // The loader went: nothing more is edited.
+        drop(held);
+        let (v, _) = profile(&p, &mut h, "/users/6/profile", r#"{"user":{"id":"6"}}"#);
+        assert_eq!(v, Verdict::Pass);
     }
 
     #[test]

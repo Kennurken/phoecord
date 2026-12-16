@@ -36,6 +36,8 @@
 //! | `members.get` | loader → proxy | `id`, `guild` |
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
+//! | `pictures.sub` | loader → proxy | `banner` (the picture URL hook's banner detour is in); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
+//! | `pictures.push` | proxy → loader | `reset?`, `banners` (pairs of user id and URL, put), `remove` (user ids that no longer have one); see [`pictures_lines`] |
 //!
 //! A line longer than [`MAX_LINE`] bytes, invalid JSON, an unknown `type` or another `v` is an
 //! error, and the receiver drops the connection.
@@ -287,6 +289,24 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// Subscribe to the banners USRBG gives (#978): on a proxy launch the plugin runs in the
+    /// proxy, and the picture URL hook's banner detour reads the loader's own overrides. `banner`:
+    /// that detour is in, so the proxy's plugin may edit profiles while this connection stays
+    /// open. An older proxy drops the connection (an unknown `type`), and nothing is given.
+    #[serde(rename = "pictures.sub")]
+    PicturesSub { banner: bool },
+    /// A change to the proxy's banner overrides (pushed on a `pictures.sub` connection): `reset`
+    /// first empties what the loader holds from the proxy; `banners` are put, `remove` go. A line
+    /// with nothing in it is a keep-alive.
+    #[serde(rename = "pictures.push")]
+    PicturesPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        banners: Vec<(u64, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
 }
 
 /// One of the client's own message commands on the pipe (`message.commands`): `command` is
@@ -440,6 +460,54 @@ pub fn gate_lines(kind: u8, reset: bool, add: &[u64], remove: &[u64]) -> Vec<Msg
             kind,
             reset: true,
             add: Vec::new(),
+            remove: Vec::new(),
+        });
+    }
+    out
+}
+
+/// The bytes of banners one `pictures.push` line carries at most, well under [`MAX_LINE`].
+pub const PICTURES_BUDGET: usize = 48 * 1024;
+
+/// The `pictures.push` lines that take the loader's copy to the proxy's banners: `reset` empties
+/// it first (in the first line), `banners` are put and `remove` go, each line within
+/// [`PICTURES_BUDGET`]. Nothing to say and no reset: no line.
+pub fn pictures_lines(reset: bool, banners: &[(u64, String)], remove: &[u64]) -> Vec<Msg> {
+    let mut out = Vec::new();
+    let mut line: Vec<(u64, String)> = Vec::new();
+    let mut used = 0;
+    for (user, url) in banners {
+        // An id, a URL, quotes, brackets and commas.
+        let size = url.len() + 32;
+        if !line.is_empty() && used + size > PICTURES_BUDGET {
+            out.push(Msg::PicturesPush {
+                reset: reset && out.is_empty(),
+                banners: std::mem::take(&mut line),
+                remove: Vec::new(),
+            });
+            used = 0;
+        }
+        line.push((*user, url.clone()));
+        used += size;
+    }
+    if !line.is_empty() {
+        out.push(Msg::PicturesPush {
+            reset: reset && out.is_empty(),
+            banners: line,
+            remove: Vec::new(),
+        });
+    }
+    for chunk in remove.chunks(GATE_CHUNK) {
+        out.push(Msg::PicturesPush {
+            reset: reset && out.is_empty(),
+            banners: Vec::new(),
+            remove: chunk.to_vec(),
+        });
+    }
+    if reset && out.is_empty() {
+        out.push(Msg::PicturesPush {
+            reset: true,
+            banners: Vec::new(),
             remove: Vec::new(),
         });
     }
@@ -1466,7 +1534,62 @@ mod tests {
                     when: Some("own_message".into()),
                 }],
             },
+            Msg::PicturesSub { banner: true },
+            Msg::PicturesPush {
+                reset: true,
+                banners: vec![(5, "https://usrbg.example/5?e".into())],
+                remove: vec![6],
+            },
+            Msg::PicturesPush {
+                reset: false,
+                banners: Vec::new(),
+                remove: Vec::new(),
+            },
         ]
+    }
+
+    #[test]
+    fn banners_cross_the_pipe_in_lines_that_fit() {
+        assert!(pictures_lines(false, &[], &[]).is_empty());
+        assert_eq!(
+            pictures_lines(true, &[], &[]),
+            vec![Msg::PicturesPush {
+                reset: true,
+                banners: Vec::new(),
+                remove: Vec::new(),
+            }]
+        );
+        let url = format!("https://usrbg.example/{}", "a".repeat(2000));
+        let many: Vec<(u64, String)> = (0..100u64).map(|u| (u, url.clone())).collect();
+        let lines = pictures_lines(true, &many, &[7, 8]);
+        assert!(lines.len() > 2);
+        let mut put = 0;
+        for (i, line) in lines.iter().enumerate() {
+            assert!(encode_line(line).is_ok(), "line {i} fits");
+            let Msg::PicturesPush {
+                reset,
+                banners,
+                remove,
+            } = line
+            else {
+                panic!("not a push")
+            };
+            assert_eq!(*reset, i == 0, "only the first line resets");
+            put += banners.len();
+            if !remove.is_empty() {
+                assert_eq!(remove, &vec![7, 8]);
+            }
+        }
+        assert_eq!(put, 100);
+        let only_remove = pictures_lines(true, &[], &[9]);
+        assert_eq!(
+            only_remove,
+            vec![Msg::PicturesPush {
+                reset: true,
+                banners: Vec::new(),
+                remove: vec![9],
+            }]
+        );
     }
 
     fn message_click(channel: u64, message: u64) -> Click {

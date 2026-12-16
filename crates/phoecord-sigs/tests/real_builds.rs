@@ -173,6 +173,28 @@ fn the_system_badge_hooks_are_found_on_the_given_builds() {
     }
 }
 
+/// NoMosaic (2.4.15): the mosaic's item stride covers every field it reads of an item. On Stable
+/// 2.0.101652 the stride of another list (0x238) was taken for the items' (0x2d8), and Discord
+/// aborted when a message with several pictures was drawn. The values are printed
+/// (`--nocapture`).
+#[test]
+fn the_mosaic_item_stride_covers_the_item_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_EXE") else {
+        eprintln!("PHOECORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let found = phoecord_sigs::locate::mosaic::mosaic(&ix);
+        eprintln!("{name}: mosaic {found:x?}");
+        let mosaic = found.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(mosaic.stride >= 0x100, "{name}: {mosaic:x?}");
+    }
+}
+
 /// VoiceChatDoubleClick (P.74): one join function with the channel id at argument 1 on Phoenix
 /// 2.0.x. The RVAs are printed (`--nocapture`) for the live check.
 #[test]

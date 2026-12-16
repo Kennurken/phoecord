@@ -21,6 +21,9 @@ pub struct PaneCommands {
     pub edit: usize,
     /// `TypeId::of::<ChatPaneView>()`, which every pane handle carries.
     pub pane_type: [u8; 16],
+    /// Optional selectable text mouse-down listener. A miss must not disable the commands.
+    #[serde(default)]
+    pub selection_down: Option<usize>,
 }
 
 /// `MessageCommand` numbers, as `chat/message_command.rs` matches them.
@@ -119,7 +122,108 @@ pub fn pane_commands(ix: &Index<'_>) -> Found<PaneCommands> {
         reply,
         edit,
         pane_type,
+        selection_down: selection_down(ix),
     })
+}
+
+/// Linux GPUI's selectable text listener, not the editor or the window's event dispatch.
+/// The mouse-up listener also checks the left button, but passes a constant click count.
+fn selection_down(ix: &Index<'_>) -> Option<usize> {
+    if ix.isa != (Isa::X86_64 { win64: false }) || ix.image.format != crate::image::Format::Elf {
+        return None;
+    }
+    ix.source("gpui/src/components/selectable.rs")
+        .filter(|f| selection_listener(&f.steps()))
+        .one("selectable text mouse down")
+        .ok()
+        .map(|f| f.start)
+}
+
+fn selection_listener(steps: &[Step]) -> bool {
+    // System V: (closure, event, phase, window, app). Check the event's left button,
+    // saved arguments and phase dispatch before the first call. The same saved event
+    // supplies both the word-sized count and Shift in the multi-click branch.
+    let mut prologue = steps
+        .iter()
+        .take(24)
+        .take_while(|s| !matches!(s.op, Op::Call(_)));
+    let button = Op::CmpMem {
+        base: 6,
+        offset: 16,
+        size: 1,
+        value: 2,
+    };
+    let Some(event) = prologue.clone().find_map(|s| match s.op {
+        Op::Move { src: 6, dst } => Some(dst),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if !prologue.clone().any(|s| s.op == button)
+        || ![1, 8].iter().all(|arg| {
+            prologue
+                .clone()
+                .any(|s| matches!(s.op, Op::Move { src, .. } if src == *arg))
+        })
+        || !prologue.any(|s| matches!(s.native, Native::X86(iced_x86::Mnemonic::Test)))
+    {
+        return false;
+    }
+    steps.windows(5).any(|w| {
+        let Op::Load {
+            reg,
+            base,
+            offset: 8,
+            size: 8,
+        } = w[0].op
+        else {
+            return false;
+        };
+        base == event
+            && w[1].op == (Op::Cmp { reg, value: 1 })
+            && w[2..].iter().any(
+                |s| matches!(s.op, Op::Load { base, offset: 19, size: 1, .. } if base == event),
+            )
+    })
+}
+
+#[test]
+fn only_the_selector_reading_count_and_shift_from_the_saved_down_event_matches() {
+    use crate::{
+        image::Format,
+        index::{
+            op,
+            test_image::{BASE, image},
+        },
+    };
+    // Synthetic System V listener with a left-button check, saved arguments, phase
+    // branch and the two event reads. A constant count (as on mouse-up) is not enough.
+    let code = [
+        0x80, 0x7e, 0x10, 0x02, // cmp byte [rsi+16], 2
+        0x49, 0x89, 0xcd, // mov r13, rcx
+        0x4d, 0x89, 0xc4, // mov r12, r8
+        0x48, 0x89, 0xf3, // mov rbx, rsi
+        0x84, 0xd2, 0x74, 0x01, 0x90, // test dl, dl; jz past nop
+        0x48, 0x8b, 0x43, 0x08, // mov rax, [rbx+8]
+        0x48, 0x83, 0xf8, 0x01, // cmp rax, 1
+        0x0f, 0x95, 0xc0, 0xf6, 0xd0, // setne al; not al
+        0x0f, 0xb6, 0x53, 0x13, // movzx edx, byte [rbx+19]
+    ];
+    let matches = |bytes: &[u8]| {
+        let img = image(Format::Elf, bytes.to_vec());
+        selection_listener(&op::decode(
+            &img,
+            Isa::X86_64 { win64: false },
+            BASE,
+            BASE + bytes.len(),
+        ))
+    };
+    assert!(matches(&code));
+    for index in [2, 21, 25, code.len() - 1] {
+        let mut other = code;
+        other[index] += 1;
+        assert!(!matches(&other));
+    }
 }
 
 /// Whether some menu builds its item with id `id` around a click handler that
