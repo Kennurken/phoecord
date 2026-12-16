@@ -17,7 +17,9 @@ use crate::{
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FavoriteMedia {
     pub build: usize,
-    pub string_from_slice: usize,
+    /// `None` where the client inlines the constructor into the favorite
+    /// builder (Stable 2.0.101652): no function to call.
+    pub string_from_slice: Option<usize>,
     pub accessory: usize,
     pub gif_format: u8,
     pub animated_call: usize,
@@ -25,6 +27,9 @@ pub struct FavoriteMedia {
     /// decides for linked images.
     pub embed_animated_call: usize,
     pub render: usize,
+    /// The media click wrapper `(ctx, !playing, captures)`; on Stable
+    /// 2.0.101652, which inlines it, the wrapper's body `(ctx, &captures)`,
+    /// whose captures start with a pointer to the `!playing` byte.
     pub clickable: usize,
     pub animation: usize,
     pub item_size: usize,
@@ -105,9 +110,8 @@ pub fn favorite_media(ix: &Index<'_>) -> Found<FavoriteMedia> {
     };
 
     let (build, attachment, test) = media_builder(ix, &gif)?;
-    let string_from_slice = string_constructor(ix, attachment)?;
-    let animated_call = animated_check(build, test)?;
-    let embed_animated_call = embed_animated_check(ix, build, test)?;
+    let string_from_slice = string_constructor(ix, abi, attachment)?;
+    let (animated_call, embed_animated_call) = animated_checks(ix, build, test)?;
     let selector = accessory_selector(ix, abi)?;
     let (accessory, gif_format) = (selector.target, selector.format);
     let video = video_star(ix, abi, &selector)?;
@@ -806,8 +810,68 @@ fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<usize> {
                 flow::callee(ix, &rest[call])
             })
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if found.is_empty() {
+        return inlined_clickable(ix, render);
+    }
     only(found, "attachment media click wrappers")
+}
+
+/// Stable 2.0.101652 (task 2.4.34) inlines the small wrapper into the closure:
+/// the closure inverts the playback flag's byte in a scratch register, stores
+/// it into the captures it hands on (`mov byte [mem], reg`) and calls the
+/// wrapper's body itself, which reads `!playing` through its second argument
+/// rather than as a byte argument. The body is what this returns there.
+fn inlined_clickable(ix: &Index<'_>, render: Func<'_>) -> Found<usize> {
+    let found = render
+        .calls()
+        .into_iter()
+        .filter_map(|callee| {
+            let code = ix
+                .function(callee)
+                .filter(|func| func.size() <= 1024)
+                .and_then(|func| decode(ix, func))?;
+            code.iter().enumerate().find_map(|(at, load)| {
+                let loads_byte = load.op0_kind() == OpKind::Register
+                    && load.op1_kind() == OpKind::Memory
+                    && load.memory_size().size() == 1
+                    && matches!(load.mnemonic(), Mnemonic::Mov | Mnemonic::Movzx);
+                if !loads_byte {
+                    return None;
+                }
+                let reg = load.op0_register().full_register();
+                let writes = |insn: &Instruction| {
+                    insn.op0_kind() == OpKind::Register
+                        && insn.op0_register().full_register() == reg
+                };
+                let rest = &code[at + 1..];
+                let invert = rest.iter().position(|i| writes(i) || flow::is_call(i))?;
+                let inverts = rest[invert].mnemonic() == Mnemonic::Xor
+                    && writes(&rest[invert])
+                    && rest[invert].try_immediate(1).is_ok_and(|imm| imm == 1);
+                if !inverts {
+                    return None;
+                }
+                let rest = &rest[invert + 1..];
+                let store = rest.iter().position(|i| {
+                    writes(i)
+                        || flow::is_call(i)
+                        || (i.mnemonic() == Mnemonic::Mov
+                            && i.op0_kind() == OpKind::Memory
+                            && i.memory_size().size() == 1
+                            && i.op1_kind() == OpKind::Register
+                            && i.op1_register().full_register() == reg)
+                })?;
+                if rest[store].op0_kind() != OpKind::Memory {
+                    return None;
+                }
+                let rest = &rest[store + 1..];
+                let call = rest.iter().position(flow::is_call)?;
+                flow::callee(ix, &rest[call])
+            })
+        })
+        .collect();
+    only(found, "attachment media click bodies")
 }
 
 /// The renderer takes seventeen arguments, three of them floats: it reads the
@@ -1005,47 +1069,88 @@ fn fills_favorite(ix: &Index<'_>, func: &Func<'_>, gif: &GifLayout) -> bool {
 
 /// The builder's one call to its animated format test for an attachment
 /// (both URLs and the attachment's animated flag), which decides whether it
-/// builds an animation. Embed paths call the test elsewhere.
+/// builds an animation, and the embed path's call to the same test (see
+/// [`embed_animated_check`]).
 ///
-/// Open on Canary 2.0.101441: the builder makes no such direct call any
-/// more. In the whole image `test` has exactly four callers; `build` calls
-/// two of them directly (`0x14dcbe7be`, 2819 bytes, nine times; `0x14dccf835`,
-/// 518 bytes, three times), all before its one direct call to `attachment`.
-/// Both candidates store into `MediaItem.url` and `MediaItem.animation`
-/// (confirmed statically) and take a similar number of stack arguments (10
-/// and 11), so both are genuinely shaped like "set this item's URL and
-/// animated flag", not a coincidental generic helper. Proximity to the
-/// `attachment` call (nearest is 31 calls away), a backward BFS from `test`
-/// over its callers, and `attachment`'s own argument values (none trace back
-/// to either candidate's `Val::Ret`, and no `compares` branches on one
-/// either) do not single either out as *the* attachment path's call over the
-/// other, or over any one of their repeated call sites being for a different
-/// item in the same batch; resolving that needs either a live memory read
-/// (which specific call's result actually gates the attachment built at
-/// runtime) or tracking memory-level, not just register-level, data flow
-/// through `MediaItem`'s fields across the whole function, which this
-/// locator's `Flow` does not do. See the ledger entry dated 2026-12-12.
-fn animated_check(build: Func<'_>, test: usize) -> Found<usize> {
-    let sites = build
-        .steps()
-        .iter()
-        .filter(|s| s.op == Op::Call(test))
-        .map(|s| s.at)
+/// Stable 2.0.101652 (task 2.4.34, issue #868) and Canary 2.0.101441 make no
+/// direct call from the builder any more: the test only checks a URL's
+/// extension now, and the builder reaches it through two callees, each with
+/// one call to it. One is the per-item helper that picks an item's format
+/// (2.0.101652 `0x14dd97132`, 518 bytes, called three times; Canary
+/// `0x14dccf835`): it takes the attachment's animated flags, falls back to
+/// the test when the URL is not one of the fixed formats and passes its
+/// answer on with the item. The other is the media proxy's URL builder
+/// (`0x14dd85fd3`, 2819 bytes, nine calls; Canary `0x14dcbe7be`): it writes
+/// the proxy query and calls the test only to add `animated=true`, so it is
+/// the one of the two that loads the `animated` parameter name. That one
+/// serves linked images and other proxied media, the embed path; the item
+/// helper's call is the attachment's. Read statically; a hook on either site
+/// should be checked live first.
+fn animated_checks(ix: &Index<'_>, build: Func<'_>, test: usize) -> Found<(usize, usize)> {
+    if !calls_to(&build, test).is_empty() {
+        return Ok((
+            animated_check(build, test)?,
+            embed_animated_check(ix, build, test)?,
+        ));
+    }
+    let mut helpers = build
+        .calls()
+        .into_iter()
+        .filter(|&callee| callee != test && callee != build.start)
         .collect::<Vec<_>>();
-    crate::one("builder call to the animated format check", &sites)
+    helpers.sort_unstable();
+    helpers.dedup();
+    let (mut item, mut proxy) = (Vec::new(), Vec::new());
+    for func in helpers.into_iter().filter_map(|callee| ix.function(callee)) {
+        let [site] = calls_to(&func, test)[..] else {
+            continue;
+        };
+        if loads_prefix(ix, &func, b"animated") {
+            proxy.push(site);
+        } else {
+            item.push(site);
+        }
+    }
+    Ok((
+        crate::one(
+            "item format helper's call to the animated format check",
+            &item,
+        )?,
+        crate::one(
+            "media proxy helper's call to the animated format check",
+            &proxy,
+        )?,
+    ))
+}
+
+/// Where `func` calls `target`.
+fn calls_to(func: &Func<'_>, target: usize) -> Vec<usize> {
+    func.steps()
+        .iter()
+        .filter(|s| s.op == Op::Call(target))
+        .map(|s| s.at)
+        .collect()
+}
+
+/// The builder's one direct call to its animated format test for an
+/// attachment, up to Stable 2.0.101321.
+fn animated_check(build: Func<'_>, test: usize) -> Found<usize> {
+    crate::one(
+        "builder call to the animated format check",
+        &calls_to(&build, test),
+    )
 }
 
 /// The one helper of the builder that runs the animated format test, for
-/// embed media such as linked images, and its call to it.
+/// embed media such as linked images, and its call to it (builds whose
+/// builder calls the test directly).
 fn embed_animated_check(ix: &Index<'_>, build: Func<'_>, test: usize) -> Found<usize> {
     let sites = build
         .calls()
         .into_iter()
         .filter(|&callee| callee != test && callee != build.start)
         .filter_map(|callee| ix.function(callee))
-        .flat_map(|func| func.steps())
-        .filter(|s| s.op == Op::Call(test))
-        .map(|s| s.at)
+        .flat_map(|func| calls_to(&func, test))
         .collect();
     only(sites, "embed calls to the animated format check")
 }
@@ -1543,7 +1648,14 @@ fn element_size(ix: &Index<'_>, push: usize) -> Found<usize> {
 /// 2383, the source through a media proxy helper that falls back to the
 /// constructor on 2498. Linux and macOS builds put unwind cleanup after the
 /// return, so only calls before it count.
-fn string_constructor(ix: &Index<'_>, attachment: Func<'_>) -> Found<usize> {
+///
+/// The constructor takes `(out, ptr, len)` in registers. Stable 2.0.101652
+/// (task 2.4.34) inlines it into the favorite builder, whose one remaining
+/// twice-called callee is the allocation it starts with
+/// (`RawVec::try_allocate_in`, five arguments): a callee reading a fourth
+/// argument is not the constructor, and with none left the build has no
+/// constructor to call (`None`).
+fn string_constructor(ix: &Index<'_>, abi: Abi, attachment: Func<'_>) -> Found<Option<usize>> {
     let direct = returning_calls(attachment);
     let calls = direct
         .iter()
@@ -1560,13 +1672,69 @@ fn string_constructor(ix: &Index<'_>, attachment: Func<'_>) -> Found<usize> {
         // so that bigger function ties the constructor's count of two; a
         // thin String constructor is never as large as that proxy logic.
         .filter(|&callee| ix.function(callee).is_some_and(|f| f.size() <= 512))
-        .collect();
-    only(twice, "twice-called String constructor")
+        .filter(|&callee| {
+            ix.function(callee)
+                .and_then(|f| decode(ix, f))
+                .is_some_and(|code| !reads_arg(&code, abi.reg(3)))
+        })
+        .collect::<Vec<_>>();
+    if twice.is_empty() {
+        return Ok(None);
+    }
+    only(twice, "twice-called String constructor").map(Some)
+}
+
+/// Whether `code` reads the argument register `arg` before it writes it, in
+/// its order in the image.
+fn reads_arg(code: &[Instruction], arg: Register) -> bool {
+    for insn in code {
+        let uses = |reg: Register| reg != Register::None && reg.full_register() == arg;
+        let read = (0..insn.op_count()).any(|op| match insn.op_kind(op) {
+            OpKind::Register => uses(insn.op_register(op)) && (op > 0 || !writes_only(insn)),
+            OpKind::Memory => uses(insn.memory_base()) || uses(insn.memory_index()),
+            _ => false,
+        });
+        if read {
+            return true;
+        }
+        if insn.op0_kind() == OpKind::Register && uses(insn.op0_register()) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether `insn` only writes its first operand (`xor reg, reg` included).
+fn writes_only(insn: &Instruction) -> bool {
+    match insn.mnemonic() {
+        Mnemonic::Mov | Mnemonic::Movzx | Mnemonic::Movsx | Mnemonic::Movsxd | Mnemonic::Lea => {
+            true
+        }
+        Mnemonic::Xor | Mnemonic::Sub => {
+            insn.op1_kind() == OpKind::Register && insn.op1_register() == insn.op0_register()
+        }
+        _ => false,
+    }
 }
 
 /// The media `Vec`'s stride: an `imul reg, reg, size` in a small callee of the
-/// builder that also loads `size` as an argument.
+/// builder that also loads `size` as an argument (its `Vec::push`).
+///
+/// Stable 2.0.101652 (task 2.4.34) inlines that push into a larger callee
+/// (`0x14abaacbb`, 2423 bytes: grow when full, `imul rcx, len, 0x2d8`, then a
+/// `memcpy` of `0x2d8` bytes): when no small callee has the shape, any callee
+/// of the builder with it is taken.
 fn item_stride(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<usize> {
+    let small = strides(ix, abi, build, Some(160));
+    if !small.is_empty() {
+        return only(small, "media vector strides");
+    }
+    only(strides(ix, abi, build, None), "media vector strides")
+}
+
+/// The strides [`item_stride`] reads in the builder's callees of up to `max`
+/// bytes (any size for `None`).
+fn strides(ix: &Index<'_>, abi: Abi, build: Func<'_>, max: Option<usize>) -> Vec<usize> {
     let args = abi
         .regs()
         .iter()
@@ -1578,7 +1746,7 @@ fn item_stride(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<usize> {
         .into_iter()
         .filter_map(|callee| ix.function(callee))
     {
-        if func.size() > 160 {
+        if max.is_some_and(|max| func.size() > max) {
             continue;
         }
         let steps = func.steps();
@@ -1593,15 +1761,15 @@ fn item_stride(ix: &Index<'_>, abi: Abi, build: Func<'_>) -> Found<usize> {
             }
             let size = insn.immediate32();
             if size > 128
-            && steps.iter().any(|s| {
-               matches!(s.op, Op::Imm { reg, value } if value == u64::from(size) && args.contains(&reg))
-            })
-         {
-            sizes.push(size as usize);
-         }
+                && steps.iter().any(|s| {
+                    matches!(s.op, Op::Imm { reg, value } if value == u64::from(size) && args.contains(&reg))
+                })
+            {
+                sizes.push(size as usize);
+            }
         }
     }
-    only(sizes, "media vector strides")
+    sizes
 }
 
 #[cfg(test)]

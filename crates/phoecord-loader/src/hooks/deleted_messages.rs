@@ -45,6 +45,11 @@
 //! messages. With none known the call goes out unchanged. A click on a deleted message's reaction
 //! is left as it is.
 //!
+//! On 2.0.x (Stable 2.0.101321 and 2.0.101652, task 2.4.34) the step is the poll of the future the
+//! chat pane's submit spawns for the reaction (`chat/pane_submit.rs`); one copy, no twin. Its
+//! first run and the first reaction call inside it each write one `loader.log` line, for a live
+//! check.
+//!
 //! The marks are those of the built-in plugin in this process ([`deleted`]): an in-process
 //! launch. Through the proxy nothing is marked here and the patch changes nothing. On with
 //! `[plugins.message_logger] enabled = true`. **Not run on Phoenix** (2.5.1).
@@ -120,7 +125,7 @@ mod install {
     use super::{as_command, deleted, in_command, newest_live, retarget, skip};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::ProcessMemory;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Windows x64: the scan's predicate, `pick(env, item) -> message or null`.
     type PickFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
@@ -142,8 +147,10 @@ mod install {
         Ok(())
     }
 
-    /// Windows x64: the command's step, a future's poll `(out, state) -> out`.
-    type StepFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
+    /// Windows x64: the command's step, a future's poll `(out, state) -> out`. The detour passes
+    /// all four register arguments on, so a poll that also takes its `Context` in the third (2.0.x
+    /// builds, task 2.4.34) gets it unchanged.
+    type StepFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize) -> usize;
     /// Windows x64: the reaction call, `(out, channel, message, emoji, emoji_len, a5, a6)`
     /// (live probe: the channel and the message are the 2nd and 3rd arguments).
     type ReactFn = unsafe extern "C-unwind" fn(usize, u64, u64, usize, usize, usize, usize);
@@ -151,6 +158,17 @@ mod install {
     static STEP: AtomicUsize = AtomicUsize::new(0);
     static STEP_TWIN: AtomicUsize = AtomicUsize::new(0);
     static REACT: AtomicUsize = AtomicUsize::new(0);
+    /// Whether the one-shot `loader.log` lines of a live check were written: the step's first
+    /// run, the first reaction call inside it.
+    static STEP_SEEN: AtomicBool = AtomicBool::new(false);
+    static REACT_SEEN: AtomicBool = AtomicBool::new(false);
+
+    /// Writes `line` to `loader.log` the first time `seen` is set.
+    fn once(seen: &AtomicBool, line: &str) {
+        if !seen.swap(true, Ordering::AcqRel) {
+            crate::log::Logger::from_env().log(line);
+        }
+    }
 
     /// Prepares the `+:emoji:` detours over the command's step at `step` (and its identical twin
     /// `twin`, when the build has two copies) and the reaction call at `react`.
@@ -179,22 +197,32 @@ mod install {
         Ok(())
     }
 
-    unsafe extern "C-unwind" fn on_step(out: usize, state: usize) -> usize {
+    unsafe extern "C-unwind" fn on_step(out: usize, state: usize, a3: usize, a4: usize) -> usize {
+        once(&STEP_SEEN, "message_logger: +:emoji: command step ran");
         as_command(|| {
             // SAFETY: the trampoline stored before install; arguments passed on as received.
             unsafe {
                 let original: StepFn = std::mem::transmute(STEP.load(Ordering::Acquire));
-                original(out, state)
+                original(out, state, a3, a4)
             }
         })
     }
 
-    unsafe extern "C-unwind" fn on_step_twin(out: usize, state: usize) -> usize {
+    unsafe extern "C-unwind" fn on_step_twin(
+        out: usize,
+        state: usize,
+        a3: usize,
+        a4: usize,
+    ) -> usize {
+        once(
+            &STEP_SEEN,
+            "message_logger: +:emoji: command step ran (twin)",
+        );
         as_command(|| {
             // SAFETY: as in `on_step`, with the twin's trampoline.
             unsafe {
                 let original: StepFn = std::mem::transmute(STEP_TWIN.load(Ordering::Acquire));
-                original(out, state)
+                original(out, state, a3, a4)
             }
         })
     }
@@ -209,6 +237,10 @@ mod install {
         a6: usize,
     ) {
         let chosen = if in_command() {
+            once(
+                &REACT_SEEN,
+                "message_logger: +:emoji: reaction call reached from the command step",
+            );
             std::panic::catch_unwind(|| retarget(channel, message, deleted, newest_live))
                 .unwrap_or(message)
         } else {

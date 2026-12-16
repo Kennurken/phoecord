@@ -30,7 +30,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Does it work with the Discord I use now (Electron)?",
-          a: "Partly. The network layer works with the ordinary Discord (Stable, PTB, Canary) and covers 60+ plugins. Everything PhoeCord draws on screen (its settings pages, themes, menu entries, buttons, windows) needs Discord Phoenix on Windows or Linux (and, since 1.2.0, on macOS with Apple Silicon); on the Electron client PhoeCord stays network-only.",
+          a: "Partly. The network layer works with the ordinary Discord (Stable, PTB, Canary) and covers 60+ plugins (140+ plugins work in all, counting the on-screen ones). Everything PhoeCord draws on screen (its settings pages, themes, menu entries, buttons, windows) needs Discord Phoenix on Windows or Linux (and, since 1.2.0, on macOS with Apple Silicon); on the Electron client PhoeCord stays network-only.",
         },
         {
           q: "Is it free?",
@@ -132,7 +132,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Which Discord Phoenix builds are supported?",
-          a: "**Stable 2.0.101321** (the default), also when it is Discord's early-access Phoenix opened with the **Discord Phoenix (PhoeCord)** shortcut, and **Canary 2.0.101441** (most hooks). A newer Canary may start gate-only (Discord opens, without plugins) until a PhoeCord update supports it. Development builds are not supported.",
+          a: "**Stable 2.0.101652** (the default; it is also Discord's early-access Phoenix, opened with the **Discord Phoenix (PhoeCord)** shortcut), and 2.0.101321 still works. Canary **2.0.101828** is not fully supported yet: it starts gate-only for now, and a newer Canary may start gate-only (Discord opens, without plugins) until a PhoeCord update supports it. Development builds are not supported.",
         },
         {
           q: "How do I start Discord with PhoeCord?",
@@ -144,11 +144,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "What does not work yet?",
-          a: "In a server's menu, on Stable and on Canary, PhoeCord's entries sit in one \"PhoeCord\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without PhoeCord's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported. Phoenix on Linux is supported since 1.0.0.",
+          a: "In a server's menu, on Stable (2.0.101652 too), PhoeCord's entries sit in one \"PhoeCord\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without PhoeCord's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported. Phoenix on Linux is supported since 1.0.0.",
         },
         {
           q: "Does PhoeCord run in Discord Phoenix on Linux?",
-          a: "Yes, since 1.0.0, on Discord Phoenix **Stable 2.0.101321** (x86_64). Install the `.deb` or `.rpm`, open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and the plugins' parts in the chat work there; it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux yet: the in-process transport, the owner crown, streamer mode's automatic switch and CharacterCounter. Phoenix itself needs `libxkbcommon-x11`.",
+          a: "Yes, since 1.0.0, on Discord Phoenix **Stable** (x86_64): 2.0.101652, and 2.0.101321 too. Install the `.deb` or `.rpm`, open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord with the **Discord Phoenix (PhoeCord)** entry. PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and most of the plugins' parts in the chat work there (on 2.0.101652 menus, settings and most on-screen plugins; some locators are still missing, issue #873, and thanks to mKonic and VitzS7 for the port work); it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux yet: the in-process transport, the owner crown, streamer mode's automatic switch and CharacterCounter. Phoenix itself needs `libxkbcommon-x11`.",
         },
         {
           q: "How do I turn plugins on and off?",
@@ -224,7 +224,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Does PhoeCord work in Discord Phoenix on macOS?",
-          a: "Yes, on Apple Silicon. With 1.1.1 and earlier you get only the network plugins on a Mac (through the proxy). Since 1.2.0 the on-screen part runs on Apple Silicon too (Discord Phoenix Stable 2.0.101321): `phoecord launch --channel phoenix`, or the `Discord <channel> (PhoeCord)` app in `~/Applications` that the setup makes, starts a re-signed copy of Phoenix with PhoeCord's settings page, themes and the plugins that were found on arm64; the plugins' entries in the context menus come in the next release, and plugins that still need x86-64-only locators stay off there. Phoenix on Windows and on Linux (Stable) is supported.",
+          a: "Yes, on Apple Silicon. With 1.1.1 and earlier you get only the network plugins on a Mac (through the proxy). Since 1.2.0 the on-screen part runs on Apple Silicon too (Discord Phoenix Stable 2.0.101321): `phoecord launch --channel phoenix`, or the `Discord <channel> (PhoeCord)` app in `~/Applications` that the setup makes, starts a re-signed copy of Phoenix with PhoeCord's settings page, themes (with a background picture), plugin entries in the right-click menus since 1.3.0 and the plugins that were found on arm64; plugins that still need x86-64-only locators stay off there. Phoenix on Windows and on Linux (Stable) is supported.",
         },
         {
           q: "Why does a plugin's entry show only on some messages?",
@@ -244,7 +244,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Is there a character counter?",
-          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable 2.0.101321; it is not on Linux. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
+          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable (2.0.101652 and 2.0.101321); it is not on Linux. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
+        },
+        {
+          q: "USRBG banners are missing, or a banner does not move.",
+          a: "Since 1.3.3 USRBG's community banners show again on Discord Phoenix 2.0.x (Windows). An animated GIF banner still shows only one frame for now (issue #987, being fixed). VolumeBooster also works past 200% for users and streams since 1.3.3.",
         },
         {
           q: "Is there a portable version?",
@@ -352,7 +356,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Работает ли он с моим нынешним Discord (Electron)?",
-          a: "Частично. Сетевой слой работает с обычным Discord (Stable, PTB, Canary) и покрывает 60+ плагинов. Всё, что PhoeCord рисует на экране (свои страницы настроек, темы, пункты меню, кнопки, окна), требует Discord Phoenix на Windows или Linux (и с 1.2.0 на macOS с Apple Silicon); в Electron-клиенте PhoeCord остаётся только сетевым.",
+          a: "Частично. Сетевой слой работает с обычным Discord (Stable, PTB, Canary) и покрывает 60+ плагинов (всего работает больше 140 плагинов, с экранными). Всё, что PhoeCord рисует на экране (свои страницы настроек, темы, пункты меню, кнопки, окна), требует Discord Phoenix на Windows или Linux (и с 1.2.0 на macOS с Apple Silicon); в Electron-клиенте PhoeCord остаётся только сетевым.",
         },
         {
           q: "Это бесплатно?",
@@ -454,7 +458,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Какие сборки Discord Phoenix поддерживаются?",
-          a: "**Stable 2.0.101321** (по умолчанию), в том числе Phoenix раннего доступа от Discord, если открывать его ярлыком **Discord Phoenix (PhoeCord)**, и **Canary 2.0.101441** (большинство хуков). Более новый Canary может запускаться только с обходом (gate-only): Discord открывается, но без плагинов, пока его не поддержит обновление PhoeCord. Сборки Development не поддерживаются.",
+          a: "**Stable 2.0.101652** (по умолчанию; это и Phoenix раннего доступа от Discord, его открывают ярлыком **Discord Phoenix (PhoeCord)**), 2.0.101321 тоже работает. Canary **2.0.101828** пока поддерживается не полностью: сейчас он запускается только с обходом, и более новый Canary может запускаться только с обходом (gate-only): Discord открывается, но без плагинов, пока его не поддержит обновление PhoeCord. Сборки Development не поддерживаются.",
         },
         {
           q: "Как запустить Discord с PhoeCord?",
@@ -466,11 +470,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Что пока не работает?",
-          a: "В меню сервера, на Stable и на Canary, пункты PhoeCord собраны в одно подменю «PhoeCord». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов PhoeCord), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат. Phoenix на Linux поддерживается с 1.0.0.",
+          a: "В меню сервера, на Stable (и на 2.0.101652), пункты PhoeCord собраны в одно подменю «PhoeCord». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов PhoeCord), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат. Phoenix на Linux поддерживается с 1.0.0.",
         },
         {
           q: "Работает ли PhoeCord в Discord Phoenix на Linux?",
-          a: "Да, с 1.0.0, в Discord Phoenix **Stable 2.0.101321** (x86_64). Поставьте `.deb` или `.rpm`, откройте **PhoeCord** из меню приложений, нажмите **Install PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и части плагинов в чате там работают; всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux пока нет: работы внутри процесса, короны владельца, автоматического переключения режима стримера и CharacterCounter. Самому Phoenix нужна `libxkbcommon-x11`.",
+          a: "Да, с 1.0.0, в Discord Phoenix **Stable** (x86_64): 2.0.101652, а также 2.0.101321. Поставьте `.deb` или `.rpm`, откройте **PhoeCord** из меню приложений, нажмите **Install PhoeCord** и запускайте Discord через пункт **Discord Phoenix (PhoeCord)**. Страницы настроек PhoeCord, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и большая часть плагинов в чате там работают (в 2.0.101652 есть меню, настройки и большинство экранных плагинов; часть локаторов ещё не найдена, задача #873; спасибо mKonic и VitzS7 за порт); всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux пока нет: работы внутри процесса, короны владельца, автоматического переключения режима стримера и CharacterCounter. Самому Phoenix нужна `libxkbcommon-x11`.",
         },
         {
           q: "Как включать и выключать плагины?",
@@ -546,7 +550,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Работает ли PhoeCord в Discord Phoenix на macOS?",
-          a: "Да, на Apple Silicon. В 1.1.1 и раньше на Mac работают только сетевые плагины (через прокси). С 1.2.0 экранная часть работает и на Apple Silicon (Discord Phoenix Stable 2.0.101321): `phoecord launch --channel phoenix` или приложение `Discord <канал> (PhoeCord)` в `~/Applications`, которое создаёт установщик, запускает переподписанную копию Phoenix со страницей настроек PhoeCord, темами и плагинами, найденными на arm64; пункты плагинов в контекстных меню появятся в следующем релизе, а плагины, которым ещё нужны локаторы только для x86-64, там остаются выключены. Phoenix на Windows и на Linux (Stable) поддерживается.",
+          a: "Да, на Apple Silicon. В 1.1.1 и раньше на Mac работают только сетевые плагины (через прокси). С 1.2.0 экранная часть работает и на Apple Silicon (Discord Phoenix Stable 2.0.101321): `phoecord launch --channel phoenix` или приложение `Discord <канал> (PhoeCord)` в `~/Applications`, которое создаёт установщик, запускает переподписанную копию Phoenix со страницей настроек PhoeCord, темами (с фоновой картинкой), пунктами плагинов в контекстных меню (с 1.3.0) и плагинами, найденными на arm64; плагины, которым ещё нужны локаторы только для x86-64, там остаются выключены. Phoenix на Windows и на Linux (Stable) поддерживается.",
         },
         {
           q: "Почему пункт плагина есть не у каждого сообщения?",
@@ -562,7 +566,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Есть ли счётчик символов?",
-          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable 2.0.101321, в Linux его нет. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
+          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable (2.0.101652 и 2.0.101321), в Linux его нет. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
+        },
+        {
+          q: "Баннеры USRBG не видны, или баннер не двигается.",
+          a: "С 1.3.3 баннеры сообщества USRBG снова показываются в Discord Phoenix 2.0.x (Windows). Анимированный GIF-баннер пока показывает один кадр (задача #987, её чинят). VolumeBooster с 1.3.3 тоже работает выше 200% у пользователей и стримов.",
         },
         {
           q: "Есть ли портативная версия?",

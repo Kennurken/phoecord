@@ -2648,7 +2648,15 @@ fn install_emoji_command_patch(
         };
         match installed {
             Ok(()) => {
-                log.log(&format!("{id}: +:emoji: patched"));
+                log.log(&format!(
+                    "{id}: +:emoji: patched (step rva {:#x}, twin {}, reaction rva {:#x})",
+                    found.target.command_step_rva,
+                    found
+                        .target
+                        .twin_step_rva
+                        .map_or_else(|| "none".to_owned(), |rva| format!("rva {rva:#x}")),
+                    found.rva
+                ));
                 true
             }
             Err(e) => {

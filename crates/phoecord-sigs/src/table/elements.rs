@@ -161,7 +161,12 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
     put("reaction_add", add.clone());
     let steps = add.and_then(|add| reaction_steps(ix, add));
     put("reaction_command_step", steps.clone().map(|(step, _)| step));
-    put("reaction_command_step_twin", steps.map(|(_, twin)| twin));
+    put(
+        "reaction_command_step_twin",
+        steps.and_then(|(_, twin)| {
+            twin.ok_or_else(|| "one reaction command step on this build (no twin)".to_owned())
+        }),
+    );
     put(
         "element_image",
         layout
@@ -1617,37 +1622,25 @@ const REACTION_PATH: &[u8] = b"\x0a/channels/\xc0\x0a/messages/\xc0\x0b/reaction
 /// `reaction_add`'s own suffix template, `{}/@me`, in the same form.
 const AT_ME: &[u8] = b"\xc0\x04/@me\x00";
 
-/// The two copies of the composer command's step that adds a `+:emoji:` reaction
-/// (`reaction_command_step`, `reaction_command_step_twin`; two monomorphs of one generic): the
-/// futures that read the command's `"command"` option and reach `reaction_add` through the
-/// command's toggle, three calls down. The first in the image is the step, the second its twin
-/// (as in 0.1.0.2498's table). 2.0.101321 and 2.0.101329 have no such future: no loader of
-/// `"command"` reaches `reaction_add` within four calls there.
+/// The composer command's step that adds a `+:emoji:` reaction (`reaction_command_step`) and,
+/// where the build has two copies of it, its twin (`reaction_command_step_twin`; two monomorphs
+/// of one generic).
 ///
-/// Windows Stable 2.0.101652 (task 2.4.34, issue #868) also misses both: unlike 2.0.101321 and
-/// 2.0.101329, this is not just a depth-limited search giving up early. Walking `reaction_add`'s
-/// callers backward to a fixed point (no new caller past depth 5) finds only the ordinary
-/// click-driven reaction futures (`locate::reactions::reaction_polls`'s and `burst_entry`'s own
-/// chain); no function anywhere in that closure loads `"command"` or anything resembling it. So
-/// on this build the composer step either does not reach `reaction_add` through any call this
-/// walk can see (dynamic dispatch, a vtable `poll`), or the feature's shape changed enough that
-/// `"command"` is the wrong anchor. Left missing rather than guessed at; the next pass needs the
-/// real binary in a disassembler, not another tweak to this search.
+/// Up to 0.1.0.2498: the futures that read the command's `"command"` option and reach
+/// `reaction_add` through the command's toggle, three calls down; the first in the image is the
+/// step, the second its twin (as in 0.1.0.2498's table).
 ///
-/// [`expand`] tried exactly the dynamic-dispatch half of that guess: a `call [reg + offset]`
-/// through a register [`flow::walk`] resolves to [`flow::Val::Addr`] (a `lea` of a static vtable
-/// loaded earlier in the function, the shape a boxed `dyn Future::poll` call stores) is an edge
-/// [`Func::calls`] drops — the decoder leaves it as [`Op::Other`] since it never resolves the
-/// target itself. Confirmed on 2.0.101652: of the 445 functions that load `"command"`, several
-/// hundred pass the size and direct-call filters, and with this edge added none of them, at the
-/// walk's own depth limit, reach `reaction_add` either directly or through a resolvable vtable
-/// call. That rules out "a vtable call this walk couldn't see" as the cause here — it agrees with
-/// the backward closure above that nothing in `"command"`'s reachable set touches `reaction_add`
-/// at all, static or dynamic. So the remaining half of the guess stands: `"command"` is the wrong
-/// anchor on this build, or the feature route no longer passes through any call this binary's
-/// code makes. Kept as a real improvement regardless (it is the correct edge for *some* future
-/// vtable-shaped miss), but it does not close this one; the next pass still needs a live run or a
-/// disassembler pass on the actual composer code, not another static anchor swap.
+/// 2.0.x has no such future: no loader of `"command"` reaches `reaction_add` there, statically or
+/// through a vtable call ([`expand`]; 445 loaders checked on Stable 2.0.101652). The `+:emoji:`
+/// route moved into the chat pane's submit: its parser (`+`, `-`, `:name:` or `<:name:id>`) runs
+/// from the composer, and the reaction itself runs in a future the pane's submit spawns
+/// ([`pane_submit_step`], task 2.4.34). Read statically on Stable 2.0.101321 and 2.0.101652 from
+/// the source locations each candidate future can panic at.
+///
+/// [`expand`] adds the edge [`Func::calls`] drops: a `call [reg + offset]` through a register
+/// [`flow::walk`] resolves to [`flow::Val::Addr`] (a `lea` of a static vtable loaded earlier in
+/// the function, the shape a boxed `dyn Future::poll` call stores); the decoder leaves it as
+/// [`Op::Other`] since it never resolves the target itself.
 fn expand(ix: &Index<'_>, start: usize) -> Vec<usize> {
     let Ok(func) = ix.func(start) else {
         return Vec::new();
@@ -1676,40 +1669,65 @@ fn expand(ix: &Index<'_>, start: usize) -> Vec<usize> {
     callees
 }
 
-pub fn reaction_steps(ix: &Index<'_>, add: usize) -> Found<(usize, usize)> {
+/// `reaction_command_step` and its twin, if any (the notes above [`expand`]).
+pub fn reaction_steps(ix: &Index<'_>, add: usize) -> Found<(usize, Option<usize>)> {
     const STEP: usize = 0x1000;
-    const DEPTH: usize = 3;
-    let reaches = |from: usize| {
-        let mut frontier = vec![from];
-        let mut seen = vec![from];
-        for _ in 0..DEPTH {
-            let mut next = Vec::new();
-            for start in frontier {
-                for callee in expand(ix, start) {
-                    if callee == add {
-                        return true;
-                    }
-                    if !seen.contains(&callee) {
-                        seen.push(callee);
-                        next.push(callee);
-                    }
-                }
-            }
-            frontier = next;
-        }
-        false
-    };
     let mut steps = ix
         .literal(b"command")
         .iter()
         .filter(|func| func.size() <= STEP && !func.calls().contains(&add))
         .map(|func| func.start)
-        .filter(|&start| reaches(start))
+        .filter(|&start| reaches(ix, start, add))
         .collect::<Vec<_>>();
     steps.sort_unstable();
     steps.dedup();
     match steps[..] {
-        [step, twin] => Ok((step, twin)),
-        _ => Err(format!("reaction command steps: {steps:x?}")),
+        [step, twin] => Ok((step, Some(twin))),
+        _ => pane_submit_step(ix, add)
+            .map(|step| (step, None))
+            .map_err(|e| format!("reaction command steps: {steps:x?}; {e}")),
     }
+}
+
+/// Whether `from` reaches `add` within three calls, vtable calls included ([`expand`]).
+fn reaches(ix: &Index<'_>, from: usize, add: usize) -> bool {
+    const DEPTH: usize = 3;
+    let mut frontier = vec![from];
+    let mut seen = vec![from];
+    for _ in 0..DEPTH {
+        let mut next = Vec::new();
+        for start in frontier {
+            for callee in expand(ix, start) {
+                if callee == add {
+                    return true;
+                }
+                if !seen.contains(&callee) {
+                    seen.push(callee);
+                    next.push(callee);
+                }
+            }
+        }
+        frontier = next;
+    }
+    false
+}
+
+/// The `+:emoji:` step of 2.0.x (Stable 2.0.101321 and 2.0.101652, task 2.4.34): the poll of the
+/// future the chat pane's submit spawns for a reaction command, the one function that panics at a
+/// location in `chat/pane_submit.rs` and reaches `reaction_add`. 2.0.101321's poll calls the
+/// reaction future's own poll, which calls `reaction_add`; 2.0.101652 inlines that one and calls
+/// `reaction_add` itself. Both take `(out, future)` and read the state byte at `+0x850`. The
+/// reaction pills, the chat pane's picker and notifications reach `reaction_add` through futures
+/// of their own files (`view_reactions.rs`, `pane_reactions.rs`, `notifications.rs`), never this
+/// one. Each build has one copy: no twin.
+fn pane_submit_step(ix: &Index<'_>, add: usize) -> Found<usize> {
+    let mut steps = ix
+        .source("chat/pane_submit.rs")
+        .iter()
+        .map(|func| func.start)
+        .filter(|&start| reaches(ix, start, add))
+        .collect::<Vec<_>>();
+    steps.sort_unstable();
+    steps.dedup();
+    one("pane submit's reaction step", &steps)
 }

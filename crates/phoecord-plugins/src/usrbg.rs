@@ -18,7 +18,9 @@
 //! the banner. With Vencord's `nitroFirst` (`true`, the default) a user's own Nitro banner wins and
 //! the override is removed; otherwise the USRBG picture is set for that user id. A user with no
 //! banner of their own gets a stand-in hash ([`STAND_IN`]) in `user.banner` and
-//! `user_profile.banner`, so the client asks for a banner at all.
+//! `user_profile.banner`, so the client asks for a banner at all; it is an animated one (`a_`), so
+//! an animated USRBG banner (a GIF) plays (#987). A user with a Nitro banner of their own keeps
+//! its hash (with `nitroFirst` off), so a still Nitro hash still gives a still USRBG picture.
 //!
 //! Only the banners this plugin set itself are ever changed or removed: one named by hand in
 //! `[plugins.picture_hook]` is left alone, and its user gets no stand-in. A user who was given the
@@ -63,7 +65,14 @@ pub const HOOK_WAIT_MS: u64 = 15 * 1000;
 pub const HOOK_WAITS: u32 = 8;
 const TAG: &str = "refresh";
 /// The banner hash given to a user who has none, so the client builds a banner URL for them.
-pub const STAND_IN: &str = "phoecord_usrbg";
+///
+/// It starts with `a_`, Discord's mark of an animated picture (#987): the client builds the
+/// animated URL of a banner, and hands its picture element an animated source, only for such a
+/// hash (`starts_with("a_")` before the second, animated call of the banner builder; read
+/// statically on Stable 2.0.101652). With any other hash it asks for the still alone, and a GIF
+/// from USRBG shows its first frame. The hook swaps both URLs for the USRBG one; a picture that
+/// is not animated shows as before.
+pub const STAND_IN: &str = "a_phoecord_usrbg";
 
 /// The downloaded list: Vencord's `UsrbgApiReturn`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -669,6 +678,8 @@ mod tests {
         assert_eq!(profile_user("PATCH", "/users/5/profile", None), None);
         assert_eq!(profile_user("GET", "/users/5/notes", None), None);
         assert!(!own_banner(Some(&Val::Str(STAND_IN.into()))));
+        // The client builds an animated banner only for an `a_` hash (#987).
+        assert!(STAND_IN.starts_with("a_"));
         assert!(!own_banner(Some(&Val::Null)));
         assert!(own_banner(Some(&Val::Str("abc".into()))));
     }

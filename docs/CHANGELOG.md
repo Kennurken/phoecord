@@ -6,8 +6,19 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- Windows, Discord Canary 2.0.101722 and later: PhoeCord starts with plugins again instead of the access gate alone. Canary writes `IDENTIFY`'s `ClientState` as JSON directly, through a function that takes the state as its first argument instead of its second; the locator now finds that function and reads which argument the state is, and the `full_ready` hook follows it. Not run live yet.
+- Windows, Discord Canary 2.0.101722 and later: PhoeCord starts with plugins again instead of the access gate alone. Canary writes `IDENTIFY`'s `ClientState` as JSON directly, through a function that takes the state as its first argument instead of its second; the locator now finds that function and reads which argument the state is, and the `full_ready` hook follows it. Checked live on Canary 2.0.101828 (Windows, 2026-12-16).
 - Windows, Discord Canary 2.0.101722 and later: a restart through GPUI's PowerShell script keeps PhoeCord. Canary renamed the script's variables from `ZED_RESTART_*` to `GPUI_RESTART_*`; both names are recognised now. Not run live yet.
+
+## [1.3.4] - 2026-12-16
+
+Animated USRBG banners play (thanks FedericoDalessandro); FakeNitro links animated emoji of your own server and unlocks the picker on macOS; MessageLogger's `+:emoji:` skips deleted messages on Discord 2.0.x.
+
+### Fixed
+
+- FakeNitro: an animated emoji of the server you write in is linked too; without Nitro Discord sent it as `:name:`.
+- USRBG: animated banners (GIFs) play again instead of showing their first frame (thanks FedericoDalessandro, #987). Checked live on Stable 2.0.101652.
+- FakeNitro: the emoji picker unlocks on clients that check the account's `perks` (macOS 2.0.101321), not only the Nitro tier.
+- MessageLogger's `+:emoji:` patch on Discord 2.0.x (Windows, Stable 2.0.101321 and 2.0.101652, task 2.4.34): a `+:emoji:` reaction typed in the chat bar skips a message MessageLogger keeps after its deletion again, as on 0.1.0.2498. The step it hooks is now the future the chat pane's submit spawns for the reaction (`reaction_command_step`, one copy, no twin); the detour passes all four register arguments on, and `loader.log` says once when the step first runs and when a reaction first goes through it. Read statically, not run live yet. `phoecord-sigs`: `favorite media` and `favorite poster` find their targets on Stable 2.0.101652 (the builder's animated test, the click wrapper, the item stride and the String constructor are inlined or one call deeper there). `phoecord sigs` on 2.0.101652: 126 of 126 structural (124 before), table names 79 of 90 (78); on 2.0.101321: 126 of 126 (unchanged), names 85 of 90 (84). Checked live on Stable 2.0.101652.
 
 ## [1.3.3] - 2026-12-16
 
