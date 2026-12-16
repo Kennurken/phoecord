@@ -819,6 +819,14 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "streamer mode",
+        families: DESKTOP,
+        run: |ix| {
+            streamer_mode::set_streamer_mode(ix).map(|at| format!("set_streamer_mode {at:#x}"))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "animation settings",
         families: DESKTOP,
         run: |ix| {
