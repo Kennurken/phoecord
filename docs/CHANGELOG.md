@@ -10,6 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Windows, Discord 2.0.x: StreamerModeOnStream switches streamer mode again. Its switch was not found on any 2.0.x build (the event name it starts from moved into a small getter), so the plugin did nothing there; `phoecord sigs` now lists it, so a miss shows. Not checked live yet.
 - MentionAvatars (Linux x86-64): user mentions now show a round, text-sized picture with a small gap before the name. Custom emoji keep their normal shape.
 - AlwaysAnimate: an animated banner in a DM's user profile panel ("Show User Profile") plays without the mouse on it, as in popouts and the full profile (#1010). `loader.log` says `always_animate: enabled (DM profile panel banner)`. Found and checked live on Stable 2.0.101652.
 
