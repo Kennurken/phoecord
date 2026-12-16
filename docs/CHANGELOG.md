@@ -10,6 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Linux, Discord Canary 2.0.101828: the `client_state` locator finds its function (#937), so every target a full start rests on is located on that build. No hook uses it on Linux yet (task 3.4.4).
 - A launch that chose the in-process transport but could not start it (a build whose REST answers are streamed) now takes the read-only gateway observer, so the names model fills and RoleColorEverywhere finds role colours there; before, such a launch saw no gateway at all.
 ### Fixed
 
