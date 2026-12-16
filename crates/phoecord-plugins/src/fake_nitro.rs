@@ -86,6 +86,11 @@ fn matches_dispatch(name: &str) -> bool {
     matches!(name, "READY" | "USER_UPDATE")
 }
 
+/// Your own user object over REST: what the client reads, and the answer to a profile edit.
+fn matches_self(method: &str, route: &str) -> bool {
+    matches!(method, "GET" | "PATCH") && route == "/users/@me"
+}
+
 /// `GET /channels/{id}/messages`: history the client loaded, which a UI shows too.
 fn matches_history(method: &str, route: &str) -> bool {
     method == "GET"
@@ -184,7 +189,9 @@ impl Plugin for FakeNitro {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::RestRequest { method, route } => matches_request(method, route),
-            EventKind::RestResponse { method, route } => matches_history(method, route),
+            EventKind::RestResponse { method, route } => {
+                matches_history(method, route) || matches_self(method, route)
+            }
             EventKind::Dispatch { name } => fake_nitro_view::EVENTS.contains(name),
             _ => false,
         }
@@ -220,6 +227,15 @@ impl Plugin for FakeNitro {
                 } else {
                     Verdict::Pass
                 }
+            }
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                body,
+            } if matches_self(method, route) => {
+                let unlock = unlocks(host);
+                unlock_user(&mut self.state.lock().unwrap(), unlock, body)
             }
             Event::Dispatch { name, payload, .. } if fake_nitro_view::EVENTS.contains(&name) => {
                 // Before `unlock_pickers` rewrites the tier.
@@ -281,25 +297,35 @@ fn rewrite_message(p: &FakeNitro, host: &dyn Host, route: &str, body: &mut Val) 
     Verdict::Changed
 }
 
-fn unlock_pickers(p: &FakeNitro, host: &dyn Host, name: &str, frame: &mut Val) -> Verdict {
-    let unlock = host
-        .setting("unlock_pickers")
+/// The `unlock_pickers` setting: whether the client is told you have Nitro.
+fn unlocks(host: &dyn Host) -> bool {
+    host.setting("unlock_pickers")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(true)
+}
+
+fn unlock_pickers(p: &FakeNitro, host: &dyn Host, name: &str, frame: &mut Val) -> Verdict {
+    let unlock = unlocks(host);
     let mut st = p.state.lock().unwrap();
     let Some(user) = user_of(name, frame) else {
         return Verdict::Pass;
     };
     if name == "READY" {
         st.user_id = user.id_at(&["id"]);
+        st.premium_type = Some(0); // until the user object says more
     } else if user.id_at(&["id"]).is_none() || user.id_at(&["id"]) != st.user_id {
         return Verdict::Pass; // somebody else's USER_UPDATE
     }
+    unlock_user(&mut st, unlock, user)
+}
+
+/// Remembers your real tier from your user object, and gives an account without Nitro the faked
+/// one. Phoenix decides every premium feature (the pickers, the client themes, the app icons) by
+/// these fields, so each copy of the object it reads has to say the same.
+fn unlock_user(st: &mut State, unlock: bool, user: &mut Val) -> Verdict {
     // Remember the real tier before anything is edited; never send it anywhere.
     if let Some(t) = user.at(&["premium_type"]).and_then(Val::as_i64) {
         st.premium_type = Some(t);
-    } else if name == "READY" {
-        st.premium_type = Some(0);
     }
     if unlock && st.premium_type == Some(0) {
         user.set("premium_type", Val::Int(FAKE_PREMIUM));
@@ -389,6 +415,36 @@ mod tests {
         assert_eq!(r.at(&["d", "user", "perks"]), None);
         assert_eq!(r.at(&["d", "user", "premium"]), Some(&Val::Bool(true)));
         assert_eq!(r.at(&["d", "user", "premium_type"]), Some(&Val::Int(2)));
+    }
+
+    #[test]
+    fn your_user_over_rest_is_unlocked_too() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        for method in ["GET", "PATCH"] {
+            let mut me = json(r#"{"id":"1","premium_type":0,"perks":{}}"#);
+            chain.rest_response(&mut host, method, "/users/@me", 200, &mut me);
+            assert_eq!(me.at(&["premium_type"]), Some(&Val::Int(2)), "{method}");
+            assert_eq!(me.at(&["perks"]), None, "{method}");
+        }
+        let mut other = json(r#"{"id":"7","premium_type":0}"#);
+        chain.rest_response(&mut host, "GET", "/users/7", 200, &mut other);
+        assert_eq!(other.at(&["premium_type"]), Some(&Val::Int(0)));
+        let mut failed = json(r#"{"message":"401: Unauthorized"}"#);
+        chain.rest_response(&mut host, "GET", "/users/@me", 401, &mut failed);
+        assert_eq!(failed.at(&["premium_type"]), None);
+    }
+
+    #[test]
+    fn a_real_tier_over_rest_is_left_alone() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        // Nitro bought since.
+        let mut me = json(r#"{"id":"1","premium_type":2,"perks":{"1":true}}"#);
+        chain.rest_response(&mut host, "GET", "/users/@me", 200, &mut me);
+        assert!(me.at(&["perks"]).is_some());
     }
 
     fn send(chain: &Chain, host: &mut TestHost, route: &str, content: &str) -> (Outcome, Val) {
