@@ -1035,6 +1035,12 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
     };
     let stores =
         |step: &Step| matches!(step.op, Op::Store { offset: at, size: 1, .. } if at == offset);
+    // Since Canary 2.0.101722 most setters store the page through a function of its own.
+    let sets = |step: &Step| {
+        stores(step)
+            || matches!(step.op, Op::Call(callee)
+               if ix.func(callee).is_ok_and(|func| func.steps().iter().any(stores)))
+    };
     let found = ix
         .source("settings/user/host/load.rs")
         .into_iter()
@@ -1048,7 +1054,7 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
                     .filter(|&(_, callee)| callee == handler.start)
                     .any(|(site, _)| {
                         let call = steps.partition_point(|step| step.at < site);
-                        steps[call.saturating_sub(REACH)..call].iter().any(stores)
+                        steps[call.saturating_sub(REACH)..call].iter().any(sets)
                     })
             });
             setters.count() >= SETTERS
