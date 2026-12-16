@@ -10,6 +10,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Linux, Discord Canary 2.0.101828: client themes and the title of PhoeCord's settings page are located again (#937): the theme sync no longer loads the shadow tokens it was told by, and the linker ran the page name `Phoenix` into another string. The user menu still gets no PhoeCord entries on 2.0.101828. Not run live yet.
 - Linux, Discord Canary 2.0.101828: the `client_state` locator finds its function (#937), so every target a full start rests on is located on that build. No hook uses it on Linux yet (task 3.4.4).
 - A launch that chose the in-process transport but could not start it (a build whose REST answers are streamed) now takes the read-only gateway observer, so the names model fills and RoleColorEverywhere finds role colours there; before, such a launch saw no gateway at all.
 ### Fixed
