@@ -264,7 +264,8 @@ impl Styling {
                 style: std::mem::transmute::<usize, Accessor>(style),
                 interactivity: std::mem::transmute::<usize, Accessor>(interactivity),
                 default_style: std::mem::transmute::<usize, unsafe extern "C-unwind" fn(usize)>(
-                    default_style,
+                    // Its value is large: on arm64 the slot goes in `x8`.
+                    returns_through_slot(default_style),
                 ),
                 alloc: std::mem::transmute::<
                     usize,

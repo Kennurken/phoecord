@@ -11,10 +11,19 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [1.3.4] - 2026-12-16
 
-Animated USRBG banners play (thanks FedericoDalessandro); FakeNitro links animated emoji of your own server and unlocks the picker on macOS; MessageLogger's `+:emoji:` skips deleted messages on Discord 2.0.x.
+Animated USRBG banners play (thanks FedericoDalessandro); FakeNitro links animated emoji of your own server and unlocks the picker on macOS; MessageLogger's `+:emoji:` skips deleted messages on Discord 2.0.x; macOS: MemberCount and no crash on picking Midnight.
+
+### Added
+
+- macOS (Apple Silicon): MemberCount's counts in the server list's tooltip. Checked live on 2.0.101321.
+
+### Changed
+
+- The "Preparing PhoeCord for its first start…" screen closes after 30 seconds at most (it could stay up to 3 minutes).
 
 ### Fixed
 
+- macOS: Discord no longer crashes when a theme with layout rules (Midnight) is picked: the client's default style was called without the thunk arm64 needs.
 - FakeNitro: an animated emoji of the server you write in is linked too; without Nitro Discord sent it as `:name:`.
 - USRBG: animated banners (GIFs) play again instead of showing their first frame (thanks FedericoDalessandro, #987). Checked live on Stable 2.0.101652.
 - FakeNitro: the emoji picker unlocks on clients that check the account's `perks` (macOS 2.0.101321), not only the Nitro tier.

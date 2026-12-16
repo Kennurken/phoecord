@@ -115,7 +115,7 @@ impl Splash {
         }
         self.last_poll = Some(Instant::now());
         let end = proto::read_end(&self.data);
-        match proto::next(end.as_ref(), self.born.elapsed().as_secs()) {
+        match proto::next(&self.version, end.as_ref(), self.born.elapsed().as_secs()) {
             Next::Wait => {}
             Next::Close => self.closing = Some((Instant::now(), false)),
             Next::Failed => self.closing = Some((Instant::now(), true)),
@@ -210,9 +210,13 @@ pub fn overlay(ctx: &egui::Context, data: &std::path::Path, tr: &Tr) {
             };
         }
         if st.up && st.closing.is_none() {
-            let over = proto::read_end(data).is_some() || !on;
+            // The window's own clock, so the limit holds even if the file is written again.
+            let over = proto::read_end(data).is_some()
+                || !on
+                || st.since.elapsed().as_secs() >= proto::PREPARING_MAX_SECS;
             if over {
                 st.closing = Some(now);
+                // Also so that the same start does not bring it back.
                 proto::clear(data);
             }
         }

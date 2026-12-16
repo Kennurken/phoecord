@@ -35,6 +35,18 @@ pub const END_FILE: &str = "splash-end.json";
 /// A splash nobody ended (the setup died, the new build never started a client) closes itself
 /// after this long.
 pub const MAX_SECS: u64 = 180;
+/// The same for the [`PREPARING`] splash: finding the loader's targets takes seconds, so one that
+/// is still up after this long is waiting on something that will not come.
+pub const PREPARING_MAX_SECS: u64 = 30;
+
+/// How long the splash of `version` stays at most.
+pub fn max_secs(version: &str) -> u64 {
+    if version == PREPARING {
+        PREPARING_MAX_SECS
+    } else {
+        MAX_SECS
+    }
+}
 /// A [`START_FILE`] older than this is stale: [`finish`] ignores it.
 pub const FRESH_SECS: u64 = MAX_SECS;
 
@@ -68,12 +80,12 @@ pub enum Next {
 }
 
 /// The decision of one poll: `end` is the parsed [`END_FILE`] (if there is one), `elapsed_secs`
-/// the time since the splash opened.
-pub fn next(end: Option<&Outcome>, elapsed_secs: u64) -> Next {
+/// the time since the splash of `version` opened.
+pub fn next(version: &str, end: Option<&Outcome>, elapsed_secs: u64) -> Next {
     match end {
         Some(Outcome::Started) => Next::Close,
         Some(Outcome::Failed { .. }) => Next::Failed,
-        None if elapsed_secs >= MAX_SECS => Next::Close,
+        None if elapsed_secs >= max_secs(version) => Next::Close,
         None => Next::Wait,
     }
 }
@@ -228,12 +240,18 @@ mod tests {
 
     #[test]
     fn the_splash_waits_until_it_is_told_or_times_out() {
-        assert_eq!(next(None, 0), Next::Wait);
-        assert_eq!(next(None, MAX_SECS - 1), Next::Wait);
-        assert_eq!(next(None, MAX_SECS), Next::Close);
-        assert_eq!(next(Some(&Outcome::Started), 3), Next::Close);
+        assert_eq!(next("1.2.3", None, 0), Next::Wait);
+        assert_eq!(next("1.2.3", None, MAX_SECS - 1), Next::Wait);
+        assert_eq!(next("1.2.3", None, MAX_SECS), Next::Close);
+        assert_eq!(next("1.2.3", Some(&Outcome::Started), 3), Next::Close);
         let failed = Outcome::Failed { why: "x".into() };
-        assert_eq!(next(Some(&failed), 3), Next::Failed);
+        assert_eq!(next("1.2.3", Some(&failed), 3), Next::Failed);
+    }
+
+    #[test]
+    fn the_preparing_splash_closes_after_half_a_minute() {
+        assert_eq!(next(PREPARING, None, 29), Next::Wait);
+        assert_eq!(next(PREPARING, None, 30), Next::Close);
     }
 
     #[test]
