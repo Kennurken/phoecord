@@ -269,24 +269,62 @@ pub(crate) fn anchored<'ix>(
 /// Second route: since Canary 2.0.101441 the Developer page describes its rows as data (the
 /// label an i18n key, the row built elsewhere), so the same read runs on another switch row
 /// still built in place, `system-start-minimized`'s.
+///
+/// Third route: Canary 2.0.101722 describes that page as data too, and neither page calls
+/// `div_new` any more. The Desaturate row still builds its `Switch` in place, and the Upload
+/// Debug Logs page its flex columns ([`flex_column`]).
 pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
     // Just the id, not `"set-devmodeDeveloper Mode"`: Canary 2.0.101441 no longer packs an
     // English fallback right after the id (its own neighbour is `developer_mode`, the i18n key,
     // not `"Developer Mode"`), so the two are no longer one literal to search for. The id alone
     // starts at the exact same address either way (it is the same bytes, just not followed by the
     // same thing), so this is not a narrower anchor on the builds that still do pack them.
-    gpui_from(ix, b"set-devmode").or_else(|first| {
+    gpui_from(ix, b"set-devmode", None).or_else(|first| {
         // Just the id here too, for the same reason: Canary 2.0.101722 no longer packs
         // `"Start Discord minimized"` right after `"system-start-minimized"` either (its neighbour
         // is `startup-blocked-notice`); `"Start Discord minimized"` itself now sits earlier in the
         // blob, before the id, next to `USER_SETTINGS_START_MINIMIZED_TITLE`.
-        gpui_from(ix, b"system-start-minimized")
-            .map_err(|second| format!("{first}; second route: {second}"))
+        gpui_from(ix, b"system-start-minimized", None).or_else(|second| {
+            flex_column(ix)
+                .and_then(|column| gpui_from(ix, b"a11y-desaturate", Some(column)))
+                .map_err(|third| format!("{first}; second route: {second}; third route: {third}"))
+        })
     })
 }
 
+/// `div_new`, `flex` and `flex_col` off the Upload Debug Logs page: the one run of three calls
+/// it makes more than once where the first loads a `Location`. Returned with such a `Location`.
+fn flex_column(ix: &Index<'_>) -> Found<(usize, [usize; 3])> {
+    let (logs, ..) = anchored(ix, b"phoenix-upload-logs")?;
+    let steps = logs.steps();
+    let calls = logs.calls_at();
+    let mut runs = HashMap::<[usize; 3], Vec<usize>>::new();
+    for (at, run) in calls.windows(3).enumerate() {
+        let from = at.checked_sub(1).map_or(logs.start, |prev| calls[prev].0);
+        let caller = steps
+            .iter()
+            .filter(|step| (from..run[0].0).contains(&step.at))
+            .filter_map(|step| pick_addr(step.op))
+            .find(|&target| ix.location_at(target).is_some());
+        if let Some(caller) = caller {
+            runs.entry([run[0].1, run[1].1, run[2].1])
+                .or_default()
+                .push(caller);
+        }
+    }
+    let repeated = runs
+        .into_iter()
+        .filter(|(_, callers)| callers.len() > 1)
+        .map(|(run, callers)| (callers[0], run))
+        .collect::<Vec<(usize, [usize; 3])>>();
+    match repeated[..] {
+        [column] => Ok(column),
+        _ => Err(format!("{} flex columns on the logs page", repeated.len())),
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "one block per builder")]
-fn gpui_from(ix: &Index<'_>, row: &[u8]) -> Found<Gpui> {
+fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) -> Found<Gpui> {
     let (page, anchor, hit) = anchored(ix, row)?;
     let steps = page.steps();
     let calls = page.calls_at();
@@ -305,18 +343,23 @@ fn gpui_from(ix: &Index<'_>, row: &[u8]) -> Found<Gpui> {
     let split = calls.partition_point(|&(site, _)| site < anchor);
     let (before, after) = calls.split_at(split);
 
-    let (new_at, caller_loc) = before
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(at, &(site, _))| {
-            gap_loads(site)
-                .find(|&target| ix.location_at(target).is_some())
-                .map(|loc| (at, loc))
-        })
-        .ok_or("div_new Location not found")?;
-    let [(_, div_new), (_, div_flex), (_, div_flex_col), ..] = before[new_at..] else {
-        return Err("the switch row has no flex column before it".to_owned());
+    let (caller_loc, [div_new, div_flex, div_flex_col]) = if let Some(column) = column {
+        column
+    } else {
+        let (new_at, caller_loc) = before
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, &(site, _))| {
+                gap_loads(site)
+                    .find(|&target| ix.location_at(target).is_some())
+                    .map(|loc| (at, loc))
+            })
+            .ok_or("div_new Location not found")?;
+        let [(_, div_new), (_, div_flex), (_, div_flex_col), ..] = before[new_at..] else {
+            return Err("the switch row has no flex column before it".to_owned());
+        };
+        (caller_loc, [div_new, div_flex, div_flex_col])
     };
 
     let &[(_, switch_new), ref rest @ ..] = after else {
@@ -364,21 +407,6 @@ fn gpui_from(ix: &Index<'_>, row: &[u8]) -> Found<Gpui> {
             inner.first() == Some(&div_new) && inner.iter().take(4).any(|&call| call == div_flex)
         })
     };
-    // Canary 2.0.101716/101722/101800 (task "ActionRow regression", issues #875/#876/#897/#898):
-    // `logs` itself is unchanged (`phoenix-upload-logs` resolves uniquely, same function, same
-    // size within 20 bytes of older builds; `button_new` and its 20 distinct candidate callees are
-    // all still found). None of those 20 candidates calls `div_new` any more, though — not
-    // directly, not one level deeper through their own direct callees, and not through a `call
-    // [reg + offset]` vtable slot resolved the way `locate::elements::expand` resolves one for
-    // `reaction_steps` (task 2.4.34): widening the walk that way adds zero new edges to `div_new`
-    // from any of the 20. A global scan (every caller of `div_new` whose own first call is
-    // `div_new` again) finds 600+ matches with no local anchor to narrow them by, so the ActionRow
-    // row's own builder is still out there, just no longer reachable from "after the Upload Debug
-    // Logs button" by any call this binary makes — the whole area likely moved to a shared,
-    // data-described row renderer the way the Developer page's own rows already did in Canary
-    // 2.0.101441 (see this function's own doc comment above). Left missing rather than guessed at;
-    // closing this needs a live memory read or a disassembler pass over the real `logs` function,
-    // not another anchor or call-graph tweak.
     let row_at = after_btn
         .iter()
         .skip(1)
