@@ -293,15 +293,16 @@ pub struct RenderCaptures {
 pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     const HEAD: usize = 96;
 
-    // Canary 2.0.101584 dropped `notifications-loading`; Accessibility's id
-    // is loaded by the same function on every build that has both.
-    let privacy = ix.literal(b"privacy-loading");
-    let paired = privacy.and(&ix.literal(b"notifications-loading"));
-    let func = if paired.is_empty() {
-        ix.literal(b"privacy-loading")
-            .and(&ix.literal(b"accessibility-loading"))
-    } else {
+    // Canary 2.0.101584 dropped `notifications-loading`, and 2.0.101828 `privacy-loading`;
+    // Accessibility's id is loaded by the same function on every build that has either.
+    let load = |id: &[u8]| ix.literal(id);
+    let paired = load(b"privacy-loading").and(&load(b"notifications-loading"));
+    let func = if !paired.is_empty() {
         paired
+    } else if load(b"privacy-loading").is_empty() {
+        load(b"accessibility-loading")
+    } else {
+        load(b"privacy-loading").and(&load(b"accessibility-loading"))
     }
     .one("settings page loading ids load")?;
     // The hidden return pointer takes the first argument register on x86-64
