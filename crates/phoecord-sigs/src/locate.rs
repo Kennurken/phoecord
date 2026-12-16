@@ -819,6 +819,15 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "onboarding delay",
+        families: DESKTOP,
+        run: |ix| {
+            onboarding::delay_patches(ix)
+                .map(|[first, second]| format!("{:#x}, {:#x}", first.site, second.site))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "animation settings",
         families: DESKTOP,
         run: |ix| {
