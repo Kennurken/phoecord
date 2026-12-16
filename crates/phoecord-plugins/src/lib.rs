@@ -46,6 +46,7 @@ pub mod experiments;
 pub mod expression_manager;
 pub mod fake_deafen;
 pub mod fake_nitro;
+mod fake_nitro_theme;
 pub mod fake_nitro_view;
 pub mod fake_profile_themes;
 pub mod favorite_emoji_first;
