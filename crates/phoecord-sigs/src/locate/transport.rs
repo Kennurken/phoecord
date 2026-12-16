@@ -552,6 +552,8 @@ const CLIENT_STATE_PARTS: [&[u8]; 2] = [b"ClientState", b"guild_versions"];
 const CLIENT_STATE_FIELDS: &[u8] = b"guild_versionshighest_last_message_id";
 /// The first field's name.
 const GUILD_VERSIONS: &[u8] = b"guild_versions";
+/// [`CLIENT_STATE_FIELDS`]'s two names, apart in the Linux build (2.0.101828).
+const CLIENT_STATE_FIELD_PARTS: [&[u8]; 2] = [GUILD_VERSIONS, b"highest_last_message_id"];
 
 /// The `ClientState` serializer `IDENTIFY`'s builder calls, and how it takes the state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -570,11 +572,11 @@ const STATE_WORDS: usize = 4;
 
 /// Locates [`ClientStateSerializer`]: the only function loading the literal that starts with the
 /// struct's name and its first field, or both halves where they are apart, or its first two
-/// fields where the struct is not named.
+/// fields, together or apart, where the struct is not named.
 pub fn client_state(ix: &Index<'_>) -> Found<ClientStateSerializer> {
     const WHAT: &str = "ClientState serializer";
     let func = loader_of_any(ix, CLIENT_STATE, &CLIENT_STATE_PARTS, WHAT).or_else(|named| {
-        loader_of(ix, CLIENT_STATE_FIELDS, WHAT)
+        loader_of_any(ix, CLIENT_STATE_FIELDS, &CLIENT_STATE_FIELD_PARTS, WHAT)
             .map_err(|fields| format!("{named}; by its fields: {fields}"))
     })?;
     let steps = func.steps();
@@ -1046,6 +1048,52 @@ mod tests {
         );
         let image = m.image();
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(
+            client_state(&ix),
+            Ok(ClientStateSerializer {
+                func: TEXT + 0x400,
+                state_arg: 0,
+                guild_versions: 0x88,
+            })
+        );
+    }
+
+    /// Linux Canary 2.0.101828: the same serializer with System V's registers, its field names
+    /// apart from each other. Another function loads the second name alone.
+    #[test]
+    fn the_linux_client_state_serializer_that_writes_json() {
+        let mut m = Mock::new();
+        let brace = m.string(0x280, b"{");
+        let first = m.string(0x300, b"guild_versionschannel_stubs");
+        let second = m.string(0x340, b"highest_last_message_idread_state_version");
+        // mov r14, rsi; mov rbx, rdi; mov r12, [rdi + 0x40]; mov rbp, [rdi]; mov r13, [rdi + 0x10];
+        // mov rax, [rdi + 0x20]; mov rdi, [rsi]
+        const READS: &[u8] = &[
+            0x49, 0x89, 0xF6, 0x48, 0x89, 0xFB, 0x4C, 0x8B, 0x67, 0x40, 0x48, 0x8B, 0x2F, 0x4C,
+            0x8B, 0x6F, 0x10, 0x48, 0x8B, 0x47, 0x20, 0x48, 0x8B, 0x3E,
+        ];
+        // lea rsi, [r14 + 8]
+        const FORMATTER: &[u8] = &[0x49, 0x8D, 0x76, 0x08];
+        // lea r15, [rbx + 0x88]
+        const FIELD: &[u8] = &[0x4C, 0x8D, 0xBB, 0x88, 0x00, 0x00, 0x00];
+        // lea rcx, [rbx + 0x40]
+        const NEXT_FIELD: &[u8] = &[0x48, 0x8D, 0x4B, 0x40];
+        m.func(
+            TEXT + 0x400,
+            0x60,
+            &[
+                Insn::Raw(READS),
+                Insn::LeaRdx(brace),
+                Insn::Raw(FORMATTER),
+                Insn::LeaRdx(first),
+                Insn::Raw(FIELD),
+                Insn::Raw(NEXT_FIELD),
+                Insn::LeaRdx(second),
+            ],
+        );
+        m.func(TEXT + 0x500, 0x40, &[Insn::LeaRdx(second)]);
+        let image = m.elf_image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: false });
         assert_eq!(
             client_state(&ix),
             Ok(ClientStateSerializer {
