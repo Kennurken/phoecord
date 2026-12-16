@@ -131,3 +131,7 @@ pub mod hook;
 pub mod microphone;
 #[cfg(all(windows, feature = "dll"))]
 pub mod proxy_dll;
+/// Where the client's UI is: this process's windows, the other Discord processes, and whether
+/// the menu hooks are entered (2.4.34's live checks).
+#[cfg(all(windows, feature = "dll"))]
+pub mod ui_check;

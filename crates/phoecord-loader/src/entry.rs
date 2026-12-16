@@ -225,6 +225,7 @@ fn run() {
     // was live-verified on, module doc).
     #[cfg(target_arch = "x86_64")]
     report_access_gate(&log);
+    crate::ui_check::start();
     if crate::choice::gate_only_from_env() {
         // Gate-only (2.4.30): the access gate and Phoenix's own restart through `phoecord
         // launch` (so the next start is gate-only too); no other hook, no plugins, no transport.
@@ -940,6 +941,11 @@ fn install_context_menus(
             Ok(()) => {
                 log.log(&format!(
                     "context menu: hooked ({names}); plugin entries show there"
+                ));
+                // Read back from the code: whether each place really carries its hook.
+                log.log(&format!(
+                    "context menu: hook sites as the code is now: {}",
+                    context_menu::site_report()
                 ));
                 true
             }

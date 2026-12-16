@@ -333,6 +333,7 @@ static ROWS_SAID: AtomicUsize = AtomicUsize::new(0);
 
 /// The rows pass `index` was entered with the finished `Vec<MenuItem>` at `vec`.
 extern "C" fn on_rows(index: usize, vec: usize) {
+    super::count_call(super::CALL_ROWS);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -421,6 +422,7 @@ static GROWN_FROM: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
 /// really run on a right click; each is logged once, with where it is. Windows only.
 #[cfg_attr(not(windows), allow(dead_code))]
 extern "C" fn on_grow(ret: usize) {
+    super::count_call(super::CALL_GROW);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,

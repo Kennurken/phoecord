@@ -315,12 +315,12 @@ white = "hsla(220, 15%, 10%, 1)"
 # | --list-item-transition | 0.2s ease | no: element rules have no transitions |
 # | --dms-icon-svg-transition | 0.4s ease | no: no transitions or transforms (the moon's spin) |
 # | --border-hover-transition | 0.2s ease | no: no transitions; the hover colour itself is set (--border-hover) |
-# | --top-bar-height | var(--gap) | yes: the title bar is 12px high, its drag strip too |
+# | --top-bar-height | var(--gap) | no: 32px, Phoenix's own title bar height, where its window controls are (their click areas stay at Phoenix's place, so the dots stay there too) |
 # | --top-bar-button-position | titlebar | yes, as far as Phoenix allows: the title bar's buttons sit at the right end of the channel header's panel (the title bar is placed there, joined to the header without a seam); back/forward, the title and Phoenix's tab strip are hidden, as Midnight hides them |
 # | --top-bar-title-position | off | n/a: the titlebar position hides the title |
 # | --subtle-top-bar-title | off | n/a (off) |
 # | --custom-window-controls | on | yes: 14px dots, idle/online/dnd colours, dimmed on hover (opacity 0.7 for brightness(0.7)); no press shrink (transform) |
-# | --window-control-size | 14px | yes: 14px dots in Phoenix's own 32px buttons (their click areas stay under the dots) |
+# | --window-control-size | 14px | yes: 14px dots in Phoenix's own 32px buttons, which stay where Phoenix puts them |
 # | --custom-dms-icon | custom | yes: Discord's logo hidden, a moon drawn in its place |
 # | --dms-icon-svg-url | Font Awesome 5 solid moon | yes: the same Font Awesome moon, as a glyph (fonts/MidnightMoon.ttf): element rules draw no SVG masks |
 # | --dms-icon-svg-size | 90% | yes: 23px, 90% of 65% of the 40px button |
@@ -394,18 +394,18 @@ css = '''
 #app-body > div:not([id]),
 #app-body > div:not([id]) > div:not([id]) { border-width: 0; }
 
-/* Top bar: --top-bar-height = --gap. Its buttons move to the channel header
+/* Top bar: 32px, Phoenix's own title bar height, not Midnight's 12px (--top-bar-height:
+   var(--gap)): Phoenix's window controls must stay where Phoenix puts them, in the window's top
+   right corner, 32px high (below). The inbox and help buttons move to the channel header
    (--top-bar-button-position: titlebar): the title bar becomes the right end of the header's
-   panel, 240px wide (Midnight's --top-bar-right-margin: the room for the inbox, the help button
-   and the window controls); back/forward and the title are hidden. */
-#workspace > #app-title { height: 12px; min-height: 12px; max-height: 12px; padding: 0; background: var(--app-frame-background); }
+   panel, 84px wide; back/forward and the title are hidden. */
+#workspace > #app-title { height: 32px; min-height: 32px; max-height: 32px; padding: 0; background: var(--app-frame-background); }
 #app-title > #title-bar-strip { display: none; }
-#frame-drag { height: 12px; max-height: 12px; }
 #title-bar {
     position: absolute;
-    top: 12px;
+    top: 32px;
     right: 12px;
-    width: 240px;
+    width: 84px;
     height: 50px;
     padding: 0 0 0 5px;
     gap: 8px;
@@ -419,26 +419,22 @@ css = '''
 }
 #title-bar #app-title, #nav-back, #nav-forward { display: none; }
 /* The inbox and help buttons: Phoenix pins their row 103px (logical) from the title bar's right
-   end, room for its own window controls, which in a 146px bar put the inbox outside the bar's
-   left edge and cut the help button in half. They sit left of the window controls instead,
-   centred in the 50px band (their row is 32px high): the controls' block ends 177px from the
-   window's right edge (59 + 118, below), so the row ends 181px from it (169px from the bar's
-   right end) and is 60px wide, which leaves the bar 8px at its left (240 = 181 + 60 + 8 - 12
-   + 3). The title bar's two other pinned rows (the hidden title, back and forward) take the same
+   end, room for its own window controls, which would put it outside this bar. The row (60px
+   wide, 32px high) sits 12px from the bar's right end, centred in the 50px band, 12px left of
+   it. The title bar's two other pinned rows (the hidden title, back and forward) take the same
    place with nothing in them shown. */
-#title-bar > div:not([id]) { top: 9px; right: 169px; }
+#title-bar > div:not([id]) { top: 9px; right: 12px; }
 
 /* Window controls (--custom-window-controls: on, --window-control-size: 14px): a dot in each of
-   Phoenix's own buttons, in the header's right end. Where a click on them lands is not where the
-   rules lay the buttons out: Windows asks Phoenix's caption hit test, and its close, maximize and
-   minimize areas stay where Phoenix's own layout put them, whatever an element rule moves (checked
-   live on Stable 2.0.101321, maximized: at right 19px the green dot gave "Close", the yellow one
-   Snap layouts, the red one nothing; hiding the divider changed nothing). So the dots are moved
-   onto those areas instead: the block, untouched inside (Phoenix's 94px (logical) row, 118px
-   here: the divider and three 32px buttons), sits 59px from the window's right edge, which put
-   red on Close and green on maximize live. The dots are 32px apart; the 32px row is 21px down,
-   centred in the 50px band. The divider keeps its room, unseen. */
-#window-controls { position: absolute; top: 21px; right: 59px; }
+   Phoenix's own buttons, which stay exactly where Phoenix puts them: absolute in the window's
+   top right corner, a 32px row of the divider and three 32px buttons (close at the right edge).
+   Nothing here moves or sizes them. Windows asks Phoenix's caption hit test where a click lands,
+   and those close, maximize and minimize areas did not follow the buttons when a rule moved them
+   (checked live on Stable 2.0.101321: at right 19px the green dot gave "Close"; a fixed offset
+   that fit a maximized window, 59px, missed in a restored one). Left in place, each dot is
+   centred in its own button and so on its own area, maximized or not: red 16px from the right
+   edge, green 48px, yellow 80px, in the middle of the 32px top bar. The divider keeps its room,
+   unseen. */
 #window-controls > div > div:not([id]) { opacity: 0; }
 #win-minimize, #win-maximize, #win-close { align-items: center; justify-content: center; background-tint: #00000000; }
 #win-minimize svg, #win-maximize svg, #win-close svg { display: none; }
@@ -538,7 +534,7 @@ css = '''
 #channel-header, #friends-header {
     height: 50px;
     min-height: 50px;
-    margin: 0 252px 12px 0;
+    margin: 0 96px 12px 0;
     background: var(--panel);
     border: var(--border-thickness) solid var(--border-subtle);
     border-right-width: 0;
@@ -586,11 +582,8 @@ css = '''
 #layers-tips ScaleFade > div > div > div > div:nth-child(2) svg { color: var(--background-base-lowest); }
 
 /* PhoeCord's own buttons over the title bar (the plugins' title bar buttons, e.g. rmcord and
-   QuestMaster, and the toolbox) do not fit a 12px top bar and would be cut in half: they are
-   hidden. Their features stay in PhoeCord's settings (QuestMaster's page, the Plugins page's
-   switches) and commands (`/phoecord rmcord`). To keep them, delete these two rules and give the
-   top bar room: `#workspace > #app-title { height: 32px; min-height: 32px; max-height: 32px; }`. */
-#phoecord-title-buttons, #phoecord-toolbox { display: none; }
+   QuestMaster, and the toolbox) stay shown: the 32px top bar that holds Phoenix's window
+   controls has room for them (owner, 2026-12-16). */
 
 /* Messages, embeds and pictures rounded 12px; a message 4px in. */
 #msg { border-radius: 12px; margin-left: 4px; }

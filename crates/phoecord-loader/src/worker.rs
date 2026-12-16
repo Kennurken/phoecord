@@ -5172,31 +5172,37 @@ fn header_nodes_hook(
     };
     let decorate: header_nodes::Decorate =
         Box::new(move |message| row_ui::header_decor(&plugins, message));
-    // Which message the header is built for, its author read off it: told by the body builder's
-    // hook ([`body_tint_hook`]), which builds the header too.
-    let authors = match (&layouts.message_author, &layouts.body_colors) {
-        (Ok(author), Ok(body)) => match body.message_id.checked_sub(author.message_id) {
-            Some(message) if message <= 0x40 => {
-                header_nodes::set_message_layout(header_nodes::MessageLayout {
-                    message,
-                    message_id: author.message_id,
-                    guild_id: author.guild_id,
-                    author: author.author,
-                    user: author.user,
-                    user_id: author.user_id,
-                });
-                format!(
-                    "authors read off the message (author +{:#x}, user id +{:#x})",
-                    author.author,
-                    author.user + author.user_id
-                )
-            }
-            _ => format!(
-                "authors from the gateway only (the body builder's message id +{:#x} is not the message's +{:#x} past its counts)",
-                body.message_id, author.message_id
-            ),
-        },
-        (Err(e), _) | (_, Err(e)) => format!("authors from the gateway only ({e})"),
+    // Which message the header is built for: told by the body builder's hook
+    // ([`body_tint_hook`]), which builds the header too, by id. Its author is read off the row's
+    // `Rc<Message>` when the row renders (the builder is not handed a `Message`) and kept by id.
+    let authors = match (
+        &layouts.message_author,
+        &layouts.body_colors,
+        &layouts.message_row,
+    ) {
+        (Ok(author), Ok(body), Ok(row)) if row.rc != 0 && row.message_id == author.message_id => {
+            header_nodes::set_message_layout(header_nodes::MessageLayout {
+                build_id: body.message_id,
+                row_rc: row.rc,
+                row_value: row.value,
+                message_id: author.message_id,
+                guild_id: author.guild_id,
+                author: author.author,
+                user: author.user,
+                user_id: author.user_id,
+            });
+            format!(
+                "authors read off the row's message (row +{:#x} -> +{:#x}, author +{:#x} -> +{:#x} +{:#x}; builder id +{:#x})",
+                row.rc, row.value, author.author, author.user, author.user_id, body.message_id
+            )
+        }
+        (Ok(author), Ok(_), Ok(row)) => format!(
+            "authors from the gateway only (the row's message id +{:#x} is not the serializer's +{:#x})",
+            row.message_id, author.message_id
+        ),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+            format!("authors from the gateway only ({e})")
+        }
     };
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));

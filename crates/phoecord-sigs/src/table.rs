@@ -420,6 +420,15 @@ pub struct MessageRowLayout {
     pub id: usize,
     pub window: usize,
     pub app: usize,
+    /// The row's message `Rc` pointer (offset in the row), the `Message` inside that allocation
+    /// and its id in it: Sunbird's path to the message its JSON is written from. `0`: not
+    /// decoded (a layout cached before these were added).
+    #[serde(default)]
+    pub rc: usize,
+    #[serde(default)]
+    pub value: usize,
+    #[serde(default)]
+    pub message_id: usize,
 }
 
 /// [`MessageRowLayout`] from Sunbird's locator: only a render that hands back an `AnyElement`
@@ -436,6 +445,9 @@ fn message_row(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<MessageRow
         id: row.id,
         window: args.window,
         app,
+        rc: row.rc,
+        value: row.value,
+        message_id: row.message_id,
     })
 }
 

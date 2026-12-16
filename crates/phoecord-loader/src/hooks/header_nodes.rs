@@ -26,7 +26,8 @@
 //!
 //! Which message: the function that builds a message's header and body (sigs' `body_colors`,
 //! `hooks::body_tint`'s target) says which one it builds ([`building`], [`message_at`]), with
-//! the author read off the message itself ([`read_message`], sigs' `message_author`). The row hook
+//! the author its row's message was read with ([`note_row`], [`read_row`], sigs'
+//! `message_author`; Stable 2.0.101321's builder is not handed a `Message`). The row hook
 //! ([`super::row_ui`]) still says which one it renders ([`enter`] before the client's render,
 //! [`leave`] after), as Sunbird's row detour does, on that thread; the innermost frame is used.
 //!
@@ -34,8 +35,8 @@
 //! nothing: the colour was asked of the loader's names model by message id, which knows only the
 //! authors of gateway messages (`MESSAGE_CREATE`), as the REST histories are streamed past the
 //! loader there (`http_poll: not read in-process`). Every message loaded from a channel's history
-//! had no known author, so no colour. The author is now read off the message being built, and
-//! the model is only a fallback. A header built with no frame on its thread gets nothing, and is
+//! had no known author, so no colour. The author is now read off the row's message, and the model
+//! is only a fallback. A header built with no frame on its thread gets nothing, and is
 //! logged once; so are the first colour applied and the first message left without one.
 
 use super::abi::Memory;
@@ -106,62 +107,188 @@ pub struct Decor {
 pub struct Message {
     /// Its id (`0`: not known, which gets nothing).
     pub id: u64,
-    /// Its author's user id, read off the message ([`read_message`]).
+    /// Its author's user id, read off the row's message ([`read_row`]).
     pub author: Option<u64>,
-    /// Its server (`Some(None)`: a DM), read off the message.
+    /// Its server (`Some(None)`: a DM), read off the row's message.
     pub guild: Option<Option<u64>>,
+    /// What was read on the way to the author, for the log; `None`: its row was not read.
+    pub trace: Option<Trace>,
 }
 
-/// Where the message the header builder is given keeps what [`read_message`] reads, from sigs'
-/// `body_colors` and `message_author`: all offsets.
+/// The words [`read_row`] read, for the log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trace {
+    /// The row (`MessageRow::render`'s state).
+    pub row: usize,
+    /// The row's message `Rc` pointer.
+    pub rc: usize,
+    /// The `Message` in that allocation.
+    pub message: usize,
+    /// The author's `Rc<User>` pointer read off the message.
+    pub author_rc: usize,
+    /// The word read as the user's id (`0`: nothing read).
+    pub user_word: u64,
+    /// The server's `Option` tag.
+    pub guild_tag: u64,
+}
+
+impl std::fmt::Display for Trace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "row {:#x} rc {:#x} message {:#x} author rc {:#x} user word {:#x} guild tag {:#x}",
+            self.row, self.rc, self.message, self.author_rc, self.user_word, self.guild_tag
+        )
+    }
+}
+
+/// Where messages are read, all offsets: from sigs' `body_colors` (the header builder's
+/// argument), `message_row` (the row) and `message_author` (the `Message`).
+///
+/// The header builder's first argument is not a `Message` (Stable 2.0.101321): only its id sits
+/// where a `Message` past an `Rc`'s counts would keep it (`+0x1f8`); at `+0x1e0` it holds the
+/// author's name, an `Arc<str>`. The author is read off the row's `Rc<Message>` instead, the path
+/// Sunbird serializes a message from, and kept by message id for the builder ([`message_at`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MessageLayout {
-    /// The `Message` in the builder's first argument (its `Rc` allocation: past the counts).
-    pub message: usize,
+    /// The message id in the header builder's first argument.
+    pub build_id: usize,
+    /// The row's message `Rc` pointer, in the row.
+    pub row_rc: usize,
+    /// The `Message` in the `Rc` allocation.
+    pub row_value: usize,
+    /// In `Message`: its id.
     pub message_id: usize,
-    /// An `Option<u64>`: a word tag (`1` for `Some`), then the id.
+    /// In `Message`: an `Option<u64>`, a word tag (`1` for `Some`), then the id.
     pub guild_id: usize,
-    /// The author's `Rc<User>` pointer.
+    /// In `Message`: the author's `Rc<User>` pointer.
     pub author: usize,
     /// The `User` in the author's allocation.
     pub user: usize,
+    /// In `User`: its id.
     pub user_id: usize,
 }
 
-/// Reads the message at `arg` (the header builder's first argument) as `layout` says; `None`
-/// when its id is not a snowflake. An author or server that does not read as one is left
-/// unknown.
-pub fn read_message(memory: &impl Memory, arg: usize, layout: &MessageLayout) -> Option<Message> {
-    let message = arg.checked_add(layout.message)?;
+/// Reads the message of the row at `row` as `layout` says; `None` when the row holds no message
+/// whose id is a snowflake. An author or server that does not read as one is left unknown (the
+/// words read are in [`Message::trace`]).
+pub fn read_row(memory: &impl Memory, row: usize, layout: &MessageLayout) -> Option<Message> {
+    let rc = memory
+        .word(row.checked_add(layout.row_rc)?)
+        .filter(|&rc| rc != 0)?;
+    let message = rc.checked_add(layout.row_value)?;
     let id = memory.word(message.checked_add(layout.message_id)?)? as u64;
     if !plausible_snowflake(id) {
         return None;
     }
-    let author = memory
+    let author_rc = memory
         .word(message.checked_add(layout.author)?)
-        .filter(|&rc| rc != 0)
-        .and_then(|rc| memory.word(rc.checked_add(layout.user)?.checked_add(layout.user_id)?))
-        .map(|user| user as u64)
-        .filter(|&user| plausible_snowflake(user));
+        .unwrap_or(0);
+    let user_word = (author_rc != 0)
+        .then(|| {
+            memory.word(
+                author_rc
+                    .checked_add(layout.user)?
+                    .checked_add(layout.user_id)?,
+            )
+        })
+        .flatten()
+        .unwrap_or(0) as u64;
+    let author = Some(user_word).filter(|&user| plausible_snowflake(user));
     let guild_at = message.checked_add(layout.guild_id)?;
-    let guild = match memory.word(guild_at) {
-        Some(0) => Some(None),
-        Some(1) => memory
+    let guild_tag = memory.word(guild_at).map_or(u64::MAX, |t| t as u64);
+    let guild = match guild_tag {
+        0 => Some(None),
+        1 => memory
             .word(guild_at.checked_add(8)?)
             .map(|g| g as u64)
             .filter(|&g| plausible_snowflake(g))
             .map(Some),
         _ => None,
     };
-    Some(Message { id, author, guild })
+    Some(Message {
+        id,
+        author,
+        guild,
+        trace: Some(Trace {
+            row,
+            rc,
+            message,
+            author_rc,
+            user_word,
+            guild_tag,
+        }),
+    })
 }
 
-/// Where messages are read for [`building`]; unset where sigs missed either layout.
+/// Where messages are read; unset where sigs missed a layout.
 static LAYOUT: OnceLock<MessageLayout> = OnceLock::new();
 
-/// Lets [`message_at`] read the messages the header builder is given.
+/// Lets [`note_row`] and [`message_at`] read messages.
 pub fn set_message_layout(layout: MessageLayout) {
     let _ = LAYOUT.set(layout);
+}
+
+/// The most rows' messages kept for the header builder.
+const KEPT: usize = 4096;
+
+/// The messages rows last rendered, by id.
+static ROWS: std::sync::Mutex<Option<std::collections::HashMap<u64, Message>>> =
+    std::sync::Mutex::new(None);
+
+fn keep(message: Message) {
+    let mut rows = ROWS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rows = rows.get_or_insert_with(std::collections::HashMap::new);
+    if rows.len() >= KEPT && !rows.contains_key(&message.id) {
+        rows.clear();
+    }
+    rows.insert(message.id, message);
+}
+
+fn kept(id: u64) -> Option<Message> {
+    ROWS.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()?
+        .get(&id)
+        .copied()
+}
+
+/// The message of the row at `row` (a `MessageRow::render` about to run), read and kept for
+/// the header builder, where the header hooks are in and the layout was found.
+pub fn note_row(memory: &impl Memory, row: usize) -> Option<Message> {
+    if !on() {
+        return None;
+    }
+    note_with(memory, row, LAYOUT.get()?)
+}
+
+fn note_with(memory: &impl Memory, row: usize, layout: &MessageLayout) -> Option<Message> {
+    let message = read_row(memory, row, layout)?;
+    keep(message);
+    Some(message)
+}
+
+/// The message the header builder's first argument `arg` builds, read with `memory`, where the
+/// header hooks are in and the layout was found: its id, with the author its row was read with
+/// ([`note_row`]) when its row rendered before. What [`building`] is given.
+pub fn message_at(memory: &impl Memory, arg: usize) -> Option<Message> {
+    if !on() {
+        return None;
+    }
+    built_with(memory, arg, LAYOUT.get()?)
+}
+
+fn built_with(memory: &impl Memory, arg: usize, layout: &MessageLayout) -> Option<Message> {
+    let id = memory.word(arg.checked_add(layout.build_id)?)? as u64;
+    if !plausible_snowflake(id) {
+        return None;
+    }
+    Some(kept(id).unwrap_or(Message {
+        id,
+        ..Message::default()
+    }))
 }
 
 /// Pieces with the pronouns went after a name in this run (by any frame).
@@ -310,15 +437,6 @@ pub fn building<R>(message: Message, build: impl FnOnce() -> R) -> R {
     build()
 }
 
-/// The message at the header builder's first argument `arg`, read with `memory`, where the
-/// header hooks are in and the message layout was found: what [`building`] is given.
-pub fn message_at(memory: &impl Memory, arg: usize) -> Option<Message> {
-    if !on() {
-        return None;
-    }
-    read_message(memory, arg, LAYOUT.get()?)
-}
-
 /// The message the innermost row on this thread renders, if known.
 pub fn rendering() -> Option<u64> {
     current().map(|message| message.id)
@@ -365,12 +483,17 @@ pub enum Named {
     /// No message frame on this thread.
     NoFrame,
     /// The client's colour kept: `author` (if known) gets none.
-    Kept { message: u64, author: Option<u64> },
+    Kept {
+        message: u64,
+        author: Option<u64>,
+        trace: Option<Trace>,
+    },
     /// IrcColors' colour given.
     Tinted {
         message: u64,
         author: Option<u64>,
         rgb: u32,
+        trace: Option<Trace>,
     },
 }
 
@@ -383,6 +506,7 @@ pub fn name_color(
     client_colored: bool,
     slot: &mut NameColor,
 ) -> (*const NameColor, Named) {
+    let trace = current().and_then(|message| message.trace);
     let named = with_decor(decorate, |done, decor| {
         let tint = decor
             .tint
@@ -394,11 +518,13 @@ pub fn name_color(
                     message: done.id,
                     author: decor.author,
                     rgb,
+                    trace,
                 }
             }
             None => Named::Kept {
                 message: done.id,
                 author: decor.author,
+                trace,
             },
         }
     })
@@ -711,26 +837,39 @@ mod install {
             || name_color(&*state.decorate, color, client_colored, &mut slot),
         );
         let who = |author: Option<u64>| author.map_or("not known".to_owned(), |a| a.to_string());
+        let read = |trace: Option<super::Trace>| {
+            trace.map_or(
+                "its row was not read before the header was built".to_owned(),
+                |t| t.to_string(),
+            )
+        };
         match named {
             Named::Tinted {
                 message,
                 author,
                 rgb,
+                trace,
             } => once(state, LOG_TINTED, || {
                 format!(
-                    "message header: IrcColors: first name coloured (message {message}, user {}, #{rgb:06x}{})",
+                    "message header: IrcColors: first name coloured (message {message}, user {}, #{rgb:06x}{}; read: {})",
                     who(author),
                     if client_colored {
                         ", over the client's colour"
                     } else {
                         ""
-                    }
+                    },
+                    read(trace)
                 )
             }),
-            Named::Kept { message, author } => once(state, LOG_KEPT, || {
+            Named::Kept {
+                message,
+                author,
+                trace,
+            } => once(state, LOG_KEPT, || {
                 format!(
-                    "message header: IrcColors: first name left in the client's colour (message {message}, user {}, client colour {client_colored}; send this line if names stay plain)",
-                    who(author)
+                    "message header: IrcColors: first name left in the client's colour (message {message}, user {}, client colour {client_colored}; read: {}; producer args {a0:#x} {a1:#x} {a2:#x}; send this line if names stay plain)",
+                    who(author),
+                    read(trace)
                 )
             }),
             Named::NoFrame => once(state, LOG_PRODUCER_NO_FRAME, || {
@@ -840,7 +979,8 @@ mod tests {
             Named::Tinted {
                 message: 7,
                 author: None,
-                rgb: 0x00FF00
+                rgb: 0x00FF00,
+                trace: None
             }
         );
         assert_eq!(slot, NameColor::rgb(0x00FF00));
@@ -896,6 +1036,7 @@ mod tests {
             id: 9,
             author: Some(USER),
             guild: Some(None),
+            trace: None,
         };
         // No row around it: the build's own frame is enough.
         let named = building(message, || {
@@ -907,7 +1048,8 @@ mod tests {
             Named::Tinted {
                 message: 9,
                 author: Some(USER),
-                rgb: USER as u32 & 0xFF_FFFF
+                rgb: USER as u32 & 0xFF_FFFF,
+                trace: None
             }
         );
         assert_eq!(current(), None);
@@ -918,7 +1060,8 @@ mod tests {
             named,
             Named::Kept {
                 message: 9,
-                author: Some(USER)
+                author: Some(USER),
+                trace: None
             }
         );
         // Inside the same message's row render, the row learns the colour.
@@ -947,10 +1090,12 @@ mod tests {
         }
     }
 
-    /// Stable 2.0.101321's layout: the builder's first argument is the message's `Rc`
-    /// allocation, the message 0x10 into it.
+    /// Stable 2.0.101321's layouts: the builder's argument keeps the id at `+0x1f8`, the row
+    /// its `Rc<Message>` at `+0x7b8`, the message 0x10 into it.
     const LAYOUT_101321: MessageLayout = MessageLayout {
-        message: 0x10,
+        build_id: 0x1f8,
+        row_rc: 0x7b8,
+        row_value: 0x10,
         message_id: 0x1e8,
         guild_id: 0,
         author: 0x1d0,
@@ -959,48 +1104,92 @@ mod tests {
     };
 
     #[test]
-    fn the_message_is_read_with_its_author_and_server() {
-        let arg = 0x1000;
-        let msg = arg + 0x10;
-        let rc = 0x9000;
+    fn the_rows_message_is_read_with_its_author_and_server() {
+        let row = 0x1000;
+        let rc = 0x5000;
+        let msg = rc + 0x10;
+        let user = 0x9000;
         let dm = Words(vec![
+            (row + 0x7b8, rc as u64),
             (msg + 0x1e8, ID),
             (msg, 0),
-            (msg + 0x1d0, rc as u64),
-            (rc + 0x38, USER),
+            (msg + 0x1d0, user as u64),
+            (user + 0x38, USER),
         ]);
+        let read = read_row(&dm, row, &LAYOUT_101321).unwrap();
         assert_eq!(
-            read_message(&dm, arg, &LAYOUT_101321),
-            Some(Message {
-                id: ID,
-                author: Some(USER),
-                guild: Some(None)
+            (read.id, read.author, read.guild),
+            (ID, Some(USER), Some(None))
+        );
+        assert_eq!(
+            read.trace,
+            Some(Trace {
+                row,
+                rc,
+                message: msg,
+                author_rc: user,
+                user_word: USER,
+                guild_tag: 0
             })
         );
         let server = Words(vec![
+            (row + 0x7b8, rc as u64),
             (msg + 0x1e8, ID),
             (msg, 1),
             (msg + 8, GUILD),
-            (msg + 0x1d0, rc as u64),
-            (rc + 0x38, USER),
+            (msg + 0x1d0, user as u64),
+            (user + 0x38, USER),
         ]);
         assert_eq!(
-            read_message(&server, arg, &LAYOUT_101321).map(|m| m.guild),
+            read_row(&server, row, &LAYOUT_101321).map(|m| m.guild),
             Some(Some(Some(GUILD)))
         );
-        // No author pointer, an odd tag: those are left unknown, the id is enough for a frame.
-        let bare = Words(vec![(msg + 0x1e8, ID), (msg, 7), (msg + 0x1d0, 0)]);
+        // No author pointer, an odd tag: those are left unknown, with what was read.
+        let bare = Words(vec![
+            (row + 0x7b8, rc as u64),
+            (msg + 0x1e8, ID),
+            (msg, 7),
+            (msg + 0x1d0, 0),
+        ]);
+        let read = read_row(&bare, row, &LAYOUT_101321).unwrap();
+        assert_eq!((read.author, read.guild), (None, None));
+        assert_eq!(read.trace.map(|t| (t.author_rc, t.guild_tag)), Some((0, 7)));
+        // Not a message: nothing.
+        let other = Words(vec![(row + 0x7b8, rc as u64), (msg + 0x1e8, 42)]);
+        assert_eq!(read_row(&other, row, &LAYOUT_101321), None);
+        assert_eq!(read_row(&Words(vec![]), row, &LAYOUT_101321), None);
+    }
+
+    /// The builder's argument gives only the id: the author comes from the row read for it.
+    #[test]
+    fn the_builder_gets_the_author_its_row_was_read_with() {
+        let row = 0x1000;
+        let rc = 0x5000;
+        let user = 0x9000;
+        let arg = 0x3000;
+        let id = ID + 1;
+        let memory = Words(vec![
+            (row + 0x7b8, rc as u64),
+            (rc + 0x10 + 0x1e8, id),
+            (rc + 0x10, 0),
+            (rc + 0x10 + 0x1d0, user as u64),
+            (user + 0x38, USER),
+            (arg + 0x1f8, id),
+        ]);
+        let layout = &LAYOUT_101321;
         assert_eq!(
-            read_message(&bare, arg, &LAYOUT_101321),
-            Some(Message {
-                id: ID,
-                author: None,
-                guild: None
-            })
+            built_with(&memory, arg, layout).map(|m| m.author),
+            Some(None)
         );
-        // Not a message: no frame.
         assert_eq!(
-            read_message(&Words(vec![(msg + 0x1e8, 42)]), arg, &LAYOUT_101321),
+            note_with(&memory, row, layout).map(|m| m.author),
+            Some(Some(USER))
+        );
+        let built = built_with(&memory, arg, layout).unwrap();
+        assert_eq!((built.id, built.author), (id, Some(USER)));
+        assert!(built.trace.is_some());
+        assert_eq!(
+            built_with(&Words(vec![(arg + 0x1f8, 3)]), arg, layout),
             None
         );
     }

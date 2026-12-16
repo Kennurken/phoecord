@@ -504,6 +504,9 @@ mod tests {
             id: 0x7d0,
             window: 9,
             app: 10,
+            rc: 0x7b8,
+            value: 0x10,
+            message_id: 0x1e8,
         };
         assert_eq!(
             choose(Some("0.1.0.2208"), Some(Ok(stable))),

@@ -797,7 +797,12 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
     fn before(&self, call: &RenderCall) {
         // On 2.0.x the header is built of nodes during this render: its hooks ask which message
         // the row is ([`header_nodes`]).
-        header_nodes::enter(row_message(&self.memory, call.state).unwrap_or(0));
+        // The row's message is read here too (its author for IrcColors), and kept for the
+        // header builder, which may run after this render ([`header_nodes::message_at`]).
+        match header_nodes::note_row(&self.memory, call.state) {
+            Some(message) => header_nodes::enter_message(message),
+            None => header_nodes::enter(row_message(&self.memory, call.state).unwrap_or(0)),
+        }
     }
 
     fn after(&self, call: &RenderCall) {

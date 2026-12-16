@@ -315,6 +315,67 @@ static SUBMENU_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's record-to-item pass's original (Discord 2.0.101441, [`Records`]).
 static RECORDS_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
+/// How often each hook of the menus was entered since the start: message build, user builder,
+/// rows passes, `RawVec<MenuItem>::grow_one`, push helpers, record pass ([`call_counts`]).
+pub(crate) static CALLS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+pub(crate) const CALL_BUILD: usize = 0;
+pub(crate) const CALL_USER: usize = 1;
+pub(crate) const CALL_ROWS: usize = 2;
+pub(crate) const CALL_GROW: usize = 3;
+pub(crate) const CALL_PUSH: usize = 4;
+pub(crate) const CALL_RECORDS: usize = 5;
+
+/// The places the menus' hooks were put on (what, address), for [`site_report`].
+static SITES: Mutex<Vec<(&'static str, usize)>> = Mutex::new(Vec::new());
+
+fn note_site(what: &'static str, at: usize) {
+    if let Ok(mut s) = SITES.lock() {
+        s.push((what, at));
+    }
+}
+
+/// Each place a menu hook was put on, as an RVA of the client, with its first five bytes as they
+/// are now: a detour starts with a jump (`e9`, or `ff 25`), a redirected call is `e8` to a stub.
+/// Read after the hooks went in, so a line says whether the code really carries them.
+pub fn site_report() -> String {
+    let sites = SITES.lock().map(|s| s.clone()).unwrap_or_default();
+    sites
+        .iter()
+        .map(|(what, at)| {
+            let mut b = [0u8; 5];
+            let bytes = if ProcessMemory.read(*at, &mut b) {
+                format!("{b:02x?}")
+            } else {
+                "unreadable".to_owned()
+            };
+            format!("{what} at {} {bytes}", grow::place(*at))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Counts one entry of hook `which` ([`CALLS`]).
+pub(crate) fn count_call(which: usize) {
+    if let Some(c) = CALLS.get(which) {
+        c.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The menu hooks' call counts, for the loader's UI check lines; `None` before the menus were
+/// hooked.
+pub fn call_counts() -> Option<String> {
+    STATE.get()?;
+    let n = |i: usize| CALLS[i].load(Ordering::Relaxed);
+    Some(format!(
+        "message build {}, user builder {}, rows passes {}, MenuItem grow {}, push helpers {}, server record pass {}",
+        n(CALL_BUILD),
+        n(CALL_USER),
+        n(CALL_ROWS),
+        n(CALL_GROW),
+        n(CALL_PUSH),
+        n(CALL_RECORDS)
+    ))
+}
 /// Menus (by [`kind_index`]) whose first append was logged.
 static APPENDED: AtomicU32 = AtomicU32::new(0);
 
@@ -692,12 +753,14 @@ pub unsafe fn prepare(
         // SAFETY: forwarded from the caller's contract; the detour passes `rcx`/`rdx` to the
         // original and the helper returns nothing that matters.
         let hook = unsafe { set.add(*push as *const (), entry as *const ()) }?;
+        note_site("push helper", *push);
         original.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = user_builder {
         // SAFETY: forwarded from the caller's contract: the entry of the user menu's builder, whole
         // relocatable instructions first; the detour passes every argument register on.
         let hook = unsafe { set.add(entry as *const (), user_entry as *const ()) }?;
+        note_site("user builder", entry);
         USER_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = dispatcher {
@@ -705,6 +768,7 @@ pub unsafe fn prepare(
         // dispatcher, whole relocatable instructions first; the detour passes every argument
         // register and the stack on, or returns "nothing to do" for PhoeCord's own ids.
         let hook = unsafe { set.add(entry as *const (), dispatch_entry as *const ()) }?;
+        note_site("server dispatcher", entry);
         DISPATCH_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = submenu {
@@ -712,6 +776,7 @@ pub unsafe fn prepare(
         // builder, whole relocatable instructions first; the detour passes every argument register
         // and the stack on, or fills the return slot itself for PhoeCord's own submenu.
         let hook = unsafe { set.add(entry as *const (), submenu_entry as *const ()) }?;
+        note_site("server submenu builder", entry);
         SUBMENU_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if cfg!(target_os = "macos") && records.is_some() {
@@ -724,6 +789,7 @@ pub unsafe fn prepare(
         // record-to-item pass, whole relocatable instructions first; the detour passes every
         // argument register and the stack on after it has put PhoeCord's record into the Vec.
         let hook = unsafe { set.add(r.entry as *const (), records_entry as *const ()) }?;
+        note_site("server record pass", r.entry);
         RECORDS_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     for (i, entry) in passes.iter().enumerate() {
@@ -734,6 +800,7 @@ pub unsafe fn prepare(
         // `fn(out, &Vec<MenuItem>)`, whole relocatable instructions first; the detour passes every
         // argument register and the stack on after it has put PhoeCord's records into the Vec.
         let hook = unsafe { set.add(*entry as *const (), detour as *const ()) }?;
+        note_site("rows pass", *entry);
         original.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(site) = build_call {
@@ -770,6 +837,7 @@ pub unsafe fn prepare(
         let log = STATE.get().map(|s| &s.log);
         match traced {
             Ok(hook) => {
+                note_site("MenuItem grow (trace)", grow_fn);
                 grow::GROW_TRACE_ORIGINAL.store(hook.original() as usize, Ordering::Release);
                 grow::GROW.store(hook.original() as usize, Ordering::Release);
             }
@@ -1403,6 +1471,7 @@ unsafe extern "C" fn records_entry() {
 unsafe extern "C" fn records_entry() {}
 
 extern "C" fn on_records(vec: usize) {
+    count_call(CALL_RECORDS);
     let Some(state) = STATE.get() else { return };
     state
         .breaker
@@ -1525,6 +1594,7 @@ fn insert_record(state: &State, vec: usize) {
 }
 
 extern "C" fn on_user(user: u64, guild: u64) {
+    count_call(CALL_USER);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -1573,6 +1643,7 @@ fn remember_user(user: u64, guild: u64) {
 }
 
 extern "C" fn on_build(ctx: usize, pair: usize) {
+    count_call(CALL_BUILD);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -1609,6 +1680,7 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
 /// `site` must be the call of the message menu's build function in the client's code.
 #[cfg(not(target_os = "macos"))]
 unsafe fn hook_build(_set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
+    note_site("message menu build call", site);
     // SAFETY: forwarded from the caller's contract.
     unsafe { redirect_call(site, entry) }
 }
@@ -1649,6 +1721,7 @@ unsafe fn hook_builder(set: &mut HookSet, site: usize, entry: usize) -> Result<u
     // SAFETY: forwarded from the caller's contract; `entry` ([`grow::build_entry_after`]) passes
     // every argument register and eight stack words on to the original.
     let hook = unsafe { set.add(builder as *const (), entry as *const ()) }?;
+    note_site("message menu builder", builder);
     Ok(hook.original() as usize)
 }
 
@@ -1693,6 +1766,7 @@ fn called_before(mem: &dyn Memory, ret: usize) -> Option<usize> {
 
 /// After helper copy `helper` appended a record to `vec`, called from `ret`.
 extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
+    count_call(CALL_PUSH);
     let Some(state) = STATE.get() else { return };
     let hidden = state.breaker.guard(
         &state.log,
