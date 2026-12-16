@@ -41,8 +41,10 @@ pub fn auto_pause(ix: &Index<'_>) -> Found<CodePatch> {
             .iter()
             .position(|step| step.at == site)
             .ok_or_else(|| format!("spotify auto pause call {site:#x} does not decode"))?;
-        let Some(Op::Offset { reg, base, offset }) = at.checked_sub(1).map(|lend| steps[lend].op)
-        else {
+        let lent = at
+            .checked_sub(1)
+            .and_then(|lend| lent_slot(steps[lend].op, ix.isa.sp()));
+        let Some((reg, base, offset)) = lent else {
             return Err(format!(
                 "spotify auto pause call {site:#x} passes no local's address"
             ));
@@ -61,6 +63,16 @@ pub fn auto_pause(ix: &Index<'_>) -> Found<CodePatch> {
         Isa::X86_64 { .. } => CodePatch::at(ix, func.start, &[0xC3]),
         Isa::Aarch64 => CodePatch::at(ix, func.start, &ARM64_RET),
         Isa::Thumb2 => Err(NO_THUMB.into()),
+    }
+}
+
+/// The register an instruction puts a local's address in, and the slot's base and offset. A slot
+/// at the very bottom of the frame is lent with a plain `mov rdi, rsp` (Linux 2.0.101652).
+fn lent_slot(op: Op, sp: Reg) -> Option<(Reg, Reg, isize)> {
+    match op {
+        Op::Offset { reg, base, offset } => Some((reg, base, offset)),
+        Op::Move { dst, src } if src == sp => Some((dst, src, 0)),
+        _ => None,
     }
 }
 
@@ -355,5 +367,31 @@ mod x86 {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SP: Reg = 4;
+    const ARG: Reg = 7;
+
+    #[test]
+    fn a_slot_is_lent_by_its_offset_or_by_the_stack_pointer_itself() {
+        let lea = Op::Offset {
+            reg: ARG,
+            base: SP,
+            offset: 0x20,
+        };
+        assert_eq!(lent_slot(lea, SP), Some((ARG, SP, 0x20)));
+        let bottom = Op::Move { dst: ARG, src: SP };
+        assert_eq!(lent_slot(bottom, SP), Some((ARG, SP, 0)));
+    }
+
+    #[test]
+    fn a_plain_register_lends_no_slot() {
+        assert_eq!(lent_slot(Op::Move { dst: ARG, src: 3 }, SP), None);
+        assert_eq!(lent_slot(Op::Ret, SP), None);
     }
 }
