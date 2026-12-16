@@ -3,8 +3,8 @@
 //! Phoenix 0.1.0.2498 restarts by starting its own exe as `--phoenix-relaunch <pid> <args>`, which
 //! waits for the old process and starts Phoenix again (seen live, 2026-12-08); the detour below
 //! replaces that spawn. GPUI's own restart is caught too: it starts `powershell.exe` with a small script
-//! and the variables `ZED_RESTART_PID`, `ZED_RESTART_EXECUTABLE` and `ZED_RESTART_ARGUMENTS`, then
-//! quits; the script waits for that process to be gone and `Start-Process`es the exe again (the
+//! and the variables `ZED_RESTART_PID`, `ZED_RESTART_EXECUTABLE` and `ZED_RESTART_ARGUMENTS`
+//! (`GPUI_RESTART_…` from Canary 2.0.101828 on), then quits; the script waits for that process to be gone and `Start-Process`es the exe again (the
 //! script's text is in the exe, next to "failed to restart: PowerShell is unavailable"). The new
 //! process is started by PowerShell, not by `phoecord launch`, so it came back without the loader:
 //! without the access gate's bypass (2.4.26), the UI layer and, on the proxy transport, the proxy
@@ -25,26 +25,35 @@ use crate::choice::{ENV_CACHE, ENV_LAUNCHER, ENV_MODE, ENV_SIGNATURES_HASH};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The variables GPUI's restart script reads.
+/// The variables GPUI's restart script reads. Each is also read under its newer name, see
+/// [`restart_var`].
 pub const RESTART_PID: &str = "ZED_RESTART_PID";
 pub const RESTART_EXECUTABLE: &str = "ZED_RESTART_EXECUTABLE";
 pub const RESTART_ARGUMENTS: &str = "ZED_RESTART_ARGUMENTS";
+
+/// What the names above start with, and what GPUI calls them from Canary 2.0.101828 on.
+const OLD_PREFIX: &str = "ZED_";
+const NEW_PREFIX: &str = "GPUI_";
+
+/// Whether the variable `name` is the restart variable `var`, under either prefix.
+fn restart_var(name: &str, var: &str) -> bool {
+    let rest = var.strip_prefix(OLD_PREFIX).unwrap_or(var);
+    [OLD_PREFIX, NEW_PREFIX].iter().any(|prefix| {
+        name.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            && name[prefix.len()..].eq_ignore_ascii_case(rest)
+    })
+}
 
 /// The variables a relaunch does not pass on: the restart script's own, the ones the first launch
 /// set for the loader (the new launch sets its own), and on the proxy transport the proxy ones
 /// (the same list as `ui::system::relaunch`).
 fn dropped(name: &str, proxy: bool) -> bool {
-    let always = [
-        RESTART_PID,
-        RESTART_EXECUTABLE,
-        RESTART_ARGUMENTS,
-        ENV_MODE,
-        ENV_CACHE,
-        ENV_SIGNATURES_HASH,
-        ENV_LAUNCHER,
-    ];
+    let restart = [RESTART_PID, RESTART_EXECUTABLE, RESTART_ARGUMENTS];
+    let always = [ENV_MODE, ENV_CACHE, ENV_SIGNATURES_HASH, ENV_LAUNCHER];
     let proxy_vars = ["HTTPS_PROXY", "NO_PROXY"];
-    always.iter().any(|v| v.eq_ignore_ascii_case(name))
+    restart.iter().any(|v| restart_var(name, v))
+        || always.iter().any(|v| v.eq_ignore_ascii_case(name))
         || (proxy && proxy_vars.iter().any(|v| v.eq_ignore_ascii_case(name)))
 }
 
@@ -89,9 +98,10 @@ pub fn encode_block(vars: &[(OsString, OsString)]) -> Vec<u16> {
     block
 }
 
+/// The restart variable `name` of `vars`, under either prefix.
 fn get<'a>(vars: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsString> {
     vars.iter()
-        .find(|(n, _)| n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .find(|(n, _)| n.to_str().is_some_and(|n| restart_var(n, name)))
         .map(|(_, v)| v)
 }
 
@@ -108,7 +118,7 @@ pub struct Plan {
 }
 
 /// The relaunch for a spawn with `vars`, or `None` when the spawn is not this process's GPUI
-/// restart (no `ZED_RESTART_EXECUTABLE`, or a `ZED_RESTART_PID` that is another process).
+/// restart (no `ZED_RESTART_EXECUTABLE` under either prefix, or a `ZED_RESTART_PID` that is another process).
 pub fn plan(vars: &[(OsString, OsString)], launcher: &Path, pid: u32, proxy: bool) -> Option<Plan> {
     get(vars, RESTART_EXECUTABLE)?;
     if let Some(p) = get(vars, RESTART_PID)
@@ -530,6 +540,27 @@ mod tests {
         assert_eq!(parse_block(&block), v);
         assert!(parse_block(&[0, 0]).is_empty());
         assert_eq!(encode_block(&[]), vec![0, 0]);
+    }
+
+    /// Canary 2.0.101828 names the variables `GPUI_RESTART_…`: the restart is still recognised,
+    /// and none of them reaches the new launch.
+    #[test]
+    fn a_restart_under_the_newer_names_is_replaced_too() {
+        let l = Path::new("C:\\phoecord.exe");
+        let renamed = |pid| {
+            vars(&[
+                ("PATH", "x"),
+                ("GPUI_RESTART_EXECUTABLE", "C:\\Discord.exe"),
+                ("GPUI_RESTART_PID", pid),
+                ("GPUI_RESTART_ARGUMENTS", "--foo"),
+            ])
+        };
+        let p = plan(&renamed("42"), l, 42, false).unwrap();
+        assert_eq!(p.env, vars(&[("PATH", "x")]));
+        assert_eq!(p.dropped_arguments.as_deref(), Some("--foo"));
+        assert_eq!(plan(&renamed("7"), l, 42, false), None);
+        let near = vars(&[("XGPUI_RESTART_EXECUTABLE", "D.exe")]);
+        assert_eq!(plan(&near, l, 42, false), None);
     }
 
     #[test]

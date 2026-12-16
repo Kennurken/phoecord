@@ -1744,7 +1744,8 @@ pub fn resolve_font<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         .one("resolve_font")
 }
 
-/// GPUI's Windows restart script.
+/// GPUI's Windows restart script, as it names its variables up to 2.0.101722. From Canary
+/// 2.0.101828 they start with `GPUI_` ([`RESTART_PREFIXES`]); the rest is unchanged.
 #[cfg(desktop_locators)]
 pub const WINDOWS_RESTART_SCRIPT: &str = r#"
             $pidToWaitFor = $env:ZED_RESTART_PID
@@ -1769,13 +1770,21 @@ pub const WINDOWS_RESTART_SCRIPT: &str = r#"
             }
             "#;
 
-/// Where [`WINDOWS_RESTART_SCRIPT`] sits, read from the image alone.
+/// What the restart script's variables start with: the old name, then the new one.
+#[cfg(desktop_locators)]
+pub const RESTART_PREFIXES: [&str; 2] = ["ZED_RESTART_", "GPUI_RESTART_"];
+
+/// Where [`WINDOWS_RESTART_SCRIPT`] sits under either prefix, read from the image alone.
 #[cfg(desktop_locators)]
 pub fn windows_restart_script(image: &Image<'_>) -> Found<usize> {
-    crate::one(
-        "Windows restart script",
-        &image.find_data(WINDOWS_RESTART_SCRIPT.as_bytes()),
-    )
+    let found = RESTART_PREFIXES
+        .iter()
+        .flat_map(|prefix| {
+            let script = WINDOWS_RESTART_SCRIPT.replace(RESTART_PREFIXES[0], prefix);
+            image.find_data(script.as_bytes())
+        })
+        .collect::<Vec<_>>();
+    crate::one("Windows restart script", &found)
 }
 
 /// The `ClientAccessGate` read the runtime makes answer "no gate". The
