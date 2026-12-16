@@ -4,7 +4,7 @@
 //! waits for the old process and starts Phoenix again (seen live, 2026-12-08); the detour below
 //! replaces that spawn. GPUI's own restart is caught too: it starts `powershell.exe` with a small script
 //! and the variables `ZED_RESTART_PID`, `ZED_RESTART_EXECUTABLE` and `ZED_RESTART_ARGUMENTS`
-//! (`GPUI_RESTART_…` from Canary 2.0.101828 on), then quits; the script waits for that process to be gone and `Start-Process`es the exe again (the
+//! (`GPUI_RESTART_…` from Canary 2.0.101722 on), then quits; the script waits for that process to be gone and `Start-Process`es the exe again (the
 //! script's text is in the exe, next to "failed to restart: PowerShell is unavailable"). The new
 //! process is started by PowerShell, not by `phoecord launch`, so it came back without the loader:
 //! without the access gate's bypass (2.4.26), the UI layer and, on the proxy transport, the proxy
@@ -31,7 +31,7 @@ pub const RESTART_PID: &str = "ZED_RESTART_PID";
 pub const RESTART_EXECUTABLE: &str = "ZED_RESTART_EXECUTABLE";
 pub const RESTART_ARGUMENTS: &str = "ZED_RESTART_ARGUMENTS";
 
-/// What the names above start with, and what GPUI calls them from Canary 2.0.101828 on.
+/// What the names above start with, and what GPUI calls them from Canary 2.0.101722 on.
 const OLD_PREFIX: &str = "ZED_";
 const NEW_PREFIX: &str = "GPUI_";
 
@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(encode_block(&[]), vec![0, 0]);
     }
 
-    /// Canary 2.0.101828 names the variables `GPUI_RESTART_…`: the restart is still recognised,
+    /// Canary 2.0.101722 names the variables `GPUI_RESTART_…`: the restart is still recognised,
     /// and none of them reaches the new launch.
     #[test]
     fn a_restart_under_the_newer_names_is_replaced_too() {

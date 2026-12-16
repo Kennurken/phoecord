@@ -287,9 +287,17 @@ pub struct GatewaySendText;
 /// The client's per-frame gateway handler (2.2.3): delivers queued payloads.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GatewayFrame;
+/// Offset of `guild_versions` (a `BTreeMap`: root pointer, height, length) in `ClientState` on the
+/// builds a signature table covers; elsewhere the locator reads it.
+pub const GUILD_VERSIONS: usize = 0x88;
 /// The serializer of the gateway session's `ClientState`, which `IDENTIFY` carries (2.2.7).
 #[derive(Debug, PartialEq, Eq)]
-pub struct ClientState;
+pub struct ClientState {
+    /// Which argument the state is, counting from 0.
+    pub state_arg: u8,
+    /// Byte offset in the state of `guild_versions`.
+    pub guild_versions: usize,
+}
 /// The link classifier's check that a website is trusted (2.3.20).
 #[derive(Debug, PartialEq, Eq)]
 pub struct LinkWebsiteTrusted;
@@ -1517,9 +1525,23 @@ impl Scan<'_> {
     }
 
     pub fn client_state(&self) -> Result<Found<ClientState>, LocatorError> {
+        // A signature table knows only the address: its builds return through a slot.
+        let target = self
+            .structural
+            .and_then(|s| s.targets.client_state.as_ref().ok())
+            .map_or(
+                ClientState {
+                    state_arg: 1,
+                    guild_versions: GUILD_VERSIONS,
+                },
+                |c| ClientState {
+                    state_arg: c.state_arg,
+                    guild_versions: c.guild_versions,
+                },
+            );
         Ok(Found {
             rva: self.rva(CLIENT_STATE)?,
-            target: ClientState,
+            target,
         })
     }
 }

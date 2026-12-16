@@ -1744,8 +1744,8 @@ pub fn resolve_font<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         .one("resolve_font")
 }
 
-/// GPUI's Windows restart script, as it names its variables up to 2.0.101722. From Canary
-/// 2.0.101828 they start with `GPUI_` ([`RESTART_PREFIXES`]); the rest is unchanged.
+/// GPUI's Windows restart script, as it names its variables up to 2.0.101584. From Canary
+/// 2.0.101722 they start with `GPUI_` ([`RESTART_PREFIXES`]); the rest is unchanged.
 #[cfg(desktop_locators)]
 pub const WINDOWS_RESTART_SCRIPT: &str = r#"
             $pidToWaitFor = $env:ZED_RESTART_PID

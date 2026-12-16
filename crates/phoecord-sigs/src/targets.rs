@@ -99,7 +99,7 @@ pub struct Targets {
     /// `bytes`'s static `Bytes` vtable, for replacing a request body.
     pub bytes_static: Found<usize>,
     /// The `ClientState` serializer `IDENTIFY` carries (the `full_ready` hook).
-    pub client_state: Found<usize>,
+    pub client_state: Found<transport::ClientStateSerializer>,
     /// The client's theme global: every function is an RVA, `size`, `colors_size` and `layout`
     /// are sizes and offsets read from its code.
     pub mana_theme: Found<ManaTheme>,
@@ -906,7 +906,10 @@ impl Targets {
             gateway_send_text: transport::gateway_send_text(ix).map(rva),
             frames,
             bytes_static: transport::bytes_static(ix).map(rva),
-            client_state: transport::client_state(ix).map(rva),
+            client_state: transport::client_state(ix).map(|c| transport::ClientStateSerializer {
+                func: rva(c.func),
+                ..c
+            }),
             mana_theme: crate::locate::mana_theme::mana_theme(ix).map(|t| ManaTheme {
                 set_global: rva(t.set_global),
                 global: rva(t.global),
@@ -1379,7 +1382,14 @@ impl Targets {
                 "client_state",
                 self.client_state
                     .as_ref()
-                    .map(|v| hex(*v))
+                    .map(|c| {
+                        format!(
+                            "{} (state arg {}, guild_versions +{:#x})",
+                            hex(c.func),
+                            c.state_arg,
+                            c.guild_versions
+                        )
+                    })
                     .map_err(Clone::clone),
             ),
             (

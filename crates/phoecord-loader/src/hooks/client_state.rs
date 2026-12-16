@@ -5,9 +5,13 @@
 //! never passes the encoder hook (2.2.4): `IDENTIFY` has its own builder, which serialises the
 //! session's `ClientState` through one function (the `client_state` locator; private recon notes,
 //! live probes of 2026-11-27). `guild_versions` is a `BTreeMap` (`root`, `height`, `len`) at
-//! [`GUILD_VERSIONS`]; with `len` set to `0` for the call it iterates nothing and serialises as
+//! [`GUILD_VERSIONS`](crate::found::GUILD_VERSIONS); with `len` set to `0` for the call it iterates nothing and serialises as
 //! `{}`. So the detour on that function zeroes `len` on entry, calls the original and puts `len`
 //! back: the client's own state is unchanged afterwards.
+//!
+//! The function has had two shapes: `fn(out, &state)`, and from Canary 2.0.101722 on, where JSON is
+//! written straight into the buffer, `fn(&state, &mut serializer) -> error`. The locator reads from
+//! its code which argument the state is and where `guild_versions` lies in it.
 //!
 //! **Timing.** `IDENTIFY` leaves about 0.35 s after the process starts; the worker thread has the
 //! other hooks in after about 1.1 s. So this one hook is installed from `DllMain`
@@ -18,12 +22,15 @@
 //! at the same address ([`confirm`]), and switches the hook to a plain pass-through otherwise.
 //! `[phoenix] full_ready = false` does the same ([`configure`]).
 
-/// Offset of `guild_versions` (a `BTreeMap`: root pointer, height, length) in `ClientState`.
-pub const GUILD_VERSIONS: usize = 0x88;
 /// The most guild versions believed; anything larger is a wrong reading, left alone.
 pub const MAX_GUILDS: usize = 100_000;
 
-/// Whether the three words at [`GUILD_VERSIONS`] look like a non-empty map worth emptying: a
+/// The state among the function's first two arguments, `None` for an argument it cannot be.
+pub fn state_of(args: [usize; 2], state_arg: usize) -> Option<usize> {
+    args.get(state_arg).copied().filter(|&state| state != 0)
+}
+
+/// Whether the three words of `guild_versions` look like a non-empty map worth emptying: a
 /// length in range, a root node behind it and a sane height. An empty map is left alone.
 pub fn should_empty(root: usize, height: usize, len: usize) -> bool {
     len > 0 && len <= MAX_GUILDS && root != 0 && height < 32
@@ -34,8 +41,8 @@ pub use imp::*;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod imp {
-    use super::{GUILD_VERSIONS, should_empty};
-    use crate::found::CLIENT_STATE;
+    use super::{should_empty, state_of};
+    use crate::found::{CLIENT_STATE, GUILD_VERSIONS};
     use crate::hooks::ProcessMemory;
     use crate::hooks::abi::Memory;
     use crate::hooks::early;
@@ -48,6 +55,9 @@ mod imp {
     static ENABLED: AtomicBool = AtomicBool::new(true);
     /// Entry of the relocated original.
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+    /// Which argument the state is and where `guild_versions` lies in it, set before the hook.
+    static STATE_ARG: AtomicUsize = AtomicUsize::new(1);
+    static MAP: AtomicUsize = AtomicUsize::new(GUILD_VERSIONS);
     /// RVA the early hook went in at; `0` when it did not.
     static INSTALLED_RVA: AtomicU32 = AtomicU32::new(0);
     /// What `early_install` did, for the worker to log (`DllMain` does not log).
@@ -82,6 +92,8 @@ mod imp {
             if let Some(p) = early::placed_by(scan, CLIENT_STATE) {
                 let _ = PLACED_BY.set(p);
             }
+            STATE_ARG.store(usize::from(found.target.state_arg), Ordering::Release);
+            MAP.store(found.target.guild_versions, Ordering::Release);
             let target = base + found.rva as usize;
             let mut set = crate::hook::global()
                 .lock()
@@ -143,7 +155,8 @@ mod imp {
         )
     }
 
-    /// The detour: `rcx` is the output (sret), `rdx` the `ClientState`. On entry `rsp` is 8 mod
+    /// The detour: the `ClientState` is `rcx` or `rdx` ([`STATE_ARG`]); both go to [`before`] and
+    /// [`after`], which pick it, and both reach the original unchanged. On entry `rsp` is 8 mod
     /// 16; two pushes and `0x48` realign it and leave the shadow space plus four saved words
     /// (`r8`, `r9`, the saved length, `rax`). `rbx` / `rsi` (callee-saved) keep `rcx` / `rdx`.
     #[unsafe(naked)]
@@ -156,7 +169,8 @@ mod imp {
             "mov rsi, rdx",
             "mov [rsp + 0x20], r8",
             "mov [rsp + 0x28], r9",
-            "mov rcx, rsi",
+            "mov rcx, rbx",
+            "mov rdx, rsi",
             "call {before}",
             "mov [rsp + 0x30], rax",
             "mov rcx, rbx",
@@ -165,8 +179,9 @@ mod imp {
             "mov r9, [rsp + 0x28]",
             "call qword ptr [rip + {original}]",
             "mov [rsp + 0x38], rax",
-            "mov rcx, rsi",
-            "mov rdx, [rsp + 0x30]",
+            "mov rcx, rbx",
+            "mov rdx, rsi",
+            "mov r8, [rsp + 0x30]",
             "call {after}",
             "mov rax, [rsp + 0x38]",
             "add rsp, 0x48",
@@ -184,12 +199,15 @@ mod imp {
 
     /// Before the original: empties `guild_versions` when on and it looks right; returns the
     /// length to put back, or [`UNTOUCHED`]. No allocation, no panic.
-    extern "C" fn before(state: usize) -> usize {
-        if !ENABLED.load(Ordering::Acquire) || state == 0 {
+    extern "C" fn before(first: usize, second: usize) -> usize {
+        if !ENABLED.load(Ordering::Acquire) {
             return UNTOUCHED;
         }
+        let Some(state) = state_of([first, second], STATE_ARG.load(Ordering::Acquire)) else {
+            return UNTOUCHED;
+        };
         let mem = ProcessMemory;
-        let at = state + GUILD_VERSIONS;
+        let at = state + MAP.load(Ordering::Acquire);
         let (Some(root), Some(height), Some(len)) =
             (mem.word(at), mem.word(at + 8), mem.word(at + 16))
         else {
@@ -208,10 +226,14 @@ mod imp {
     }
 
     /// After the original: puts the length back.
-    extern "C" fn after(state: usize, saved: usize) {
-        if saved != UNTOUCHED {
+    extern "C" fn after(first: usize, second: usize, saved: usize) {
+        if saved == UNTOUCHED {
+            return;
+        }
+        if let Some(state) = state_of([first, second], STATE_ARG.load(Ordering::Acquire)) {
+            let at = state + MAP.load(Ordering::Acquire) + 16;
             // SAFETY: the same word `before` zeroed, in the same `ClientState`.
-            unsafe { ((state + GUILD_VERSIONS + 16) as *mut usize).write_volatile(saved) };
+            unsafe { (at as *mut usize).write_volatile(saved) };
         }
     }
 }
@@ -219,6 +241,14 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_state_is_the_argument_the_locator_names() {
+        assert_eq!(state_of([0x10, 0x20], 1), Some(0x20), "through a slot");
+        assert_eq!(state_of([0x10, 0x20], 0), Some(0x10), "JSON directly");
+        assert_eq!(state_of([0x10, 0], 1), None);
+        assert_eq!(state_of([0x10, 0x20], 2), None);
+    }
 
     #[test]
     fn only_a_plausible_non_empty_map_is_emptied() {

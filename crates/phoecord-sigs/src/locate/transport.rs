@@ -546,16 +546,81 @@ const CLIENT_STATE: &[u8] = b"ClientStateguild_versions";
 /// [`CLIENT_STATE`]'s two halves, apart in the Linux build (task 3.4.2).
 const CLIENT_STATE_PARTS: [&[u8]; 2] = [b"ClientState", b"guild_versions"];
 
-/// The `ClientState` serializer `IDENTIFY`'s builder calls: the only function loading the literal
-/// that starts with the struct's name and its first field, or both halves where they are apart.
-pub fn client_state(ix: &Index<'_>) -> Found<usize> {
-    loader_of_any(
-        ix,
-        CLIENT_STATE,
-        &CLIENT_STATE_PARTS,
-        "ClientState serializer",
-    )
-    .map(|func| func.start)
+/// The first two field names of `ClientState`, side by side in the strings of a build whose
+/// serializer writes JSON straight into its buffer. That one never names the struct, so
+/// [`CLIENT_STATE`] is gone there (Canary 2.0.101722).
+const CLIENT_STATE_FIELDS: &[u8] = b"guild_versionshighest_last_message_id";
+/// The first field's name.
+const GUILD_VERSIONS: &[u8] = b"guild_versions";
+
+/// The `ClientState` serializer `IDENTIFY`'s builder calls, and how it takes the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClientStateSerializer {
+    pub func: usize,
+    /// Which argument the state is, counting from 0: 1 where the result goes through a return
+    /// slot (`fn(out, &self)`), 0 where JSON is written straight into the serializer
+    /// (`fn(&self, &mut serializer) -> error`).
+    pub state_arg: u8,
+    /// Byte offset in the state of `guild_versions`, a `BTreeMap`.
+    pub guild_versions: usize,
+}
+
+/// How many different words of the state the serializer reads: it checks each optional field.
+const STATE_WORDS: usize = 4;
+
+/// Locates [`ClientStateSerializer`]: the only function loading the literal that starts with the
+/// struct's name and its first field, or both halves where they are apart, or its first two
+/// fields where the struct is not named.
+pub fn client_state(ix: &Index<'_>) -> Found<ClientStateSerializer> {
+    const WHAT: &str = "ClientState serializer";
+    let func = loader_of_any(ix, CLIENT_STATE, &CLIENT_STATE_PARTS, WHAT).or_else(|named| {
+        loader_of(ix, CLIENT_STATE_FIELDS, WHAT)
+            .map_err(|fields| format!("{named}; by its fields: {fields}"))
+    })?;
+    let steps = func.steps();
+    let taken = [0_u8, 1]
+        .into_iter()
+        .filter_map(|arg| {
+            let entry = ix.isa.arg(usize::from(arg))?;
+            let guild_versions = guild_versions_of(ix, &steps, entry)?;
+            Some(ClientStateSerializer {
+                func: func.start,
+                state_arg: arg,
+                guild_versions,
+            })
+        })
+        .collect::<Vec<_>>();
+    one("ClientState serializer's state argument", &taken)
+}
+
+/// The offset of `guild_versions` in the state, if `entry` is the argument that holds it: the
+/// serializer reads [`STATE_WORDS`] or more words of the state, and the first address it takes in
+/// the state after loading the field's name is the field's.
+fn guild_versions_of(
+    ix: &Index<'_>,
+    steps: &[crate::index::Step],
+    entry: crate::index::Reg,
+) -> Option<usize> {
+    let mut words = Vec::<isize>::new();
+    let mut named = false;
+    let mut field = None::<isize>;
+    crate::index::flow::follow(ix.isa, steps, entry, |step, holds| match step.op {
+        Op::Load {
+            base,
+            offset,
+            size: 8,
+            ..
+        } if holds(base) && !words.contains(&offset) => words.push(offset),
+        Op::Addr { target, .. } => {
+            named |= ix.image.read(target, GUILD_VERSIONS.len()) == Some(GUILD_VERSIONS);
+        }
+        Op::Offset { base, offset, .. } if named && field.is_none() && holds(base) => {
+            field = Some(offset);
+        }
+        _ => {}
+    });
+    (words.len() >= STATE_WORDS).then_some(())?;
+    usize::try_from(field?).ok()
 }
 
 /// `bytes`'s static `Bytes` vtable, `[clone, to_vec, to_mut, is_unique, drop]`: the one whose
@@ -921,12 +986,85 @@ mod tests {
             }
         }
         let literal = m.string(0x300, b"ClientStateguild_versionshighest_last_message_id");
-        m.func(TEXT + 0x400, 0x40, &[Insn::LeaRdx(literal)]);
+        m.func(
+            TEXT + 0x400,
+            0x40,
+            &[
+                // mov rdi, rdx; mov r14, [rdx + 0x40]; mov rbx, [rdx]; mov r13, [rdx + 0x10];
+                // mov r12, [rdx + 0x20]
+                Insn::Raw(&[
+                    0x48, 0x89, 0xD7, 0x4C, 0x8B, 0x72, 0x40, 0x48, 0x8B, 0x1A, 0x4C, 0x8B, 0x6A,
+                    0x10, 0x4C, 0x8B, 0x62, 0x20,
+                ]),
+                Insn::LeaRdx(literal),
+                Insn::LeaRdx(literal + b"ClientState".len()),
+                // lea rdx, [rdi + 0x88]
+                Insn::Raw(&[0x48, 0x8D, 0x97, 0x88, 0x00, 0x00, 0x00]),
+            ],
+        );
         let image = m.image();
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         assert_eq!(bytes_static(&ix), Ok(vtable));
         assert_ne!(bytes_static(&ix), Ok(shared));
-        assert_eq!(client_state(&ix), Ok(TEXT + 0x400));
+        assert_eq!(
+            client_state(&ix),
+            Ok(ClientStateSerializer {
+                func: TEXT + 0x400,
+                state_arg: 1,
+                guild_versions: 0x88,
+            })
+        );
+    }
+
+    /// Canary 2.0.101722: the serializer writes JSON straight into its buffer, so it names no
+    /// struct and takes the state first, the serializer second.
+    #[test]
+    fn the_client_state_serializer_that_writes_json() {
+        let mut m = Mock::new();
+        let brace = m.string(0x280, b"{");
+        let fields = m.string(0x300, b"guild_versionshighest_last_message_idread_state");
+        // mov rdi, rdx; mov rsi, rcx; mov r15, [rcx + 0x40]; mov r14, [rcx]; mov rbp, [rcx + 0x10];
+        // mov r13, [rcx + 0x20]; mov rcx, [rdx]
+        const READS: &[u8] = &[
+            0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE, 0x4C, 0x8B, 0x79, 0x40, 0x4C, 0x8B, 0x31, 0x48,
+            0x8B, 0x69, 0x10, 0x4C, 0x8B, 0x69, 0x20, 0x48, 0x8B, 0x0A,
+        ];
+        // lea rdx, [rdi + 8]
+        const FORMATTER: &[u8] = &[0x48, 0x8D, 0x57, 0x08];
+        // lea rbx, [rsi + 0x88]
+        const FIELD: &[u8] = &[0x48, 0x8D, 0x9E, 0x88, 0x00, 0x00, 0x00];
+        m.func(
+            TEXT + 0x400,
+            0x60,
+            &[
+                Insn::Raw(READS),
+                Insn::LeaRdx(brace),
+                Insn::Raw(FORMATTER),
+                Insn::LeaRdx(fields),
+                Insn::Raw(FIELD),
+            ],
+        );
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert_eq!(
+            client_state(&ix),
+            Ok(ClientStateSerializer {
+                func: TEXT + 0x400,
+                state_arg: 0,
+                guild_versions: 0x88,
+            })
+        );
+    }
+
+    /// A function that names the fields but reads no state is not taken for the serializer.
+    #[test]
+    fn a_client_state_serializer_without_a_state_is_refused() {
+        let mut m = Mock::new();
+        let fields = m.string(0x300, b"guild_versionshighest_last_message_id");
+        m.func(TEXT + 0x400, 0x40, &[Insn::LeaRdx(fields)]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(client_state(&ix).is_err());
     }
 
     /// The Linux build's shapes (task 3.4.2): the redacted URL and `ClientState`'s name split from
@@ -965,7 +1103,18 @@ mod tests {
         m.func(
             serializer,
             0x40,
-            &[Insn::LeaRdx(client), Insn::LeaRdx(field)],
+            &[
+                // mov rbx, rsi; mov r14, [rsi + 0x40]; mov r15, [rsi]; mov r13, [rsi + 0x10];
+                // mov r12, [rsi + 0x20]
+                Insn::Raw(&[
+                    0x48, 0x89, 0xF3, 0x4C, 0x8B, 0x76, 0x40, 0x4C, 0x8B, 0x3E, 0x4C, 0x8B, 0x6E,
+                    0x10, 0x4C, 0x8B, 0x66, 0x20,
+                ]),
+                Insn::LeaRdx(client),
+                Insn::LeaRdx(field),
+                // lea rsi, [rbx + 0x88]
+                Insn::Raw(&[0x48, 0x8D, 0xB3, 0x88, 0x00, 0x00, 0x00]),
+            ],
         );
 
         let alloc = TEXT + 0x100;
@@ -1008,7 +1157,14 @@ mod tests {
         let image = m.elf_image();
         let ix = Index::new(&image, Isa::X86_64 { win64: false });
         assert_eq!(gateway_send_text(&ix), Ok(send_text));
-        assert_eq!(client_state(&ix), Ok(serializer));
+        assert_eq!(
+            client_state(&ix),
+            Ok(ClientStateSerializer {
+                func: serializer,
+                state_arg: 1,
+                guild_versions: 0x88,
+            })
+        );
         assert_eq!(
             frame_requests(&ix, alloc),
             Ok(FrameRequests {

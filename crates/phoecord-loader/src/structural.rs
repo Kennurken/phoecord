@@ -176,7 +176,11 @@ impl Structural {
             f::FRAME_SCHEDULE => t.frames.as_ref().map(|f| f.schedule).map_err(Clone::clone),
             f::APP_NOTIFY => t.frames.as_ref().map(|f| f.notify).map_err(Clone::clone),
             f::BYTES_STATIC => t.bytes_static.clone(),
-            f::CLIENT_STATE => t.client_state.clone(),
+            f::CLIENT_STATE => t
+                .client_state
+                .as_ref()
+                .map(|c| c.func)
+                .map_err(Clone::clone),
             f::USER_BUILDER => t.user_menu.clone(),
             // 2.4.30: a view render found from its type name; a miss falls back to the table.
             // A render that is no view of `VIEW_TYPES` (`avatar_render`) is a table name.
