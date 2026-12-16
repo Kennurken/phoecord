@@ -76,12 +76,19 @@ fn lent_slot(op: Op, sp: Reg) -> Option<(Reg, Reg, isize)> {
     }
 }
 
+/// Whether `op` reads the slot or takes its address again; a slot at its base's own address is
+/// taken with a plain register move.
 const fn takes_slot(op: Op, base: Reg, offset: isize) -> bool {
-    matches!(
-       op,
-       Op::Offset { base: b, offset: o, .. } | Op::Load { base: b, offset: o, .. }
-          if b == base && o == offset
-    )
+    match op {
+        Op::Offset {
+            base: b, offset: o, ..
+        }
+        | Op::Load {
+            base: b, offset: o, ..
+        } => b == base && o == offset,
+        Op::Move { src, .. } => src == base && offset == 0,
+        _ => false,
+    }
 }
 
 /// Whether `op` calls an arm64 outlined stub (a few frameless instructions
@@ -387,6 +394,14 @@ mod tests {
         assert_eq!(lent_slot(lea, SP), Some((ARG, SP, 0x20)));
         let bottom = Op::Move { dst: ARG, src: SP };
         assert_eq!(lent_slot(bottom, SP), Some((ARG, SP, 0)));
+    }
+
+    #[test]
+    fn a_slot_taken_again_after_the_call_is_only_lent() {
+        let again = Op::Move { dst: ARG, src: SP };
+        assert!(takes_slot(again, SP, 0));
+        assert!(!takes_slot(again, SP, 8));
+        assert!(!takes_slot(Op::Move { dst: ARG, src: 3 }, SP, 0));
     }
 
     #[test]
