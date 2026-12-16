@@ -2484,6 +2484,37 @@ fn grow_target(
     })
 }
 
+/// The 2.0.x server menu's record-to-item pass and the client's allocator, for a build whose server
+/// builder has no push helper (`hooks::context_menu::Records`); `found` reads a structural name
+/// as an absolute address.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub fn server_records(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) -> Result<crate::hooks::context_menu::Records, String> {
+    use crate::hooks::context_menu::{Records, record_pass_size};
+    let entry = match found("server_menu_records") {
+        Some(Ok(entry)) => entry,
+        Some(Err(e)) => return Err(format!("no record pass: {e}")),
+        None => return Err("no record pass: not located".into()),
+    };
+    let size = record_pass_size(&crate::hooks::ProcessMemory, entry)
+        .ok_or("the record pass multiplies by no record size")?;
+    if crate::ui::context_menu::RecordShape::server(size).is_none() {
+        return Err(format!(
+            "its records are {size:#x} bytes, a size no build was read with"
+        ));
+    }
+    let allocator = scan.allocator().map_err(|e| format!("no allocator: {e}"))?;
+    Ok(Records {
+        entry,
+        size,
+        alloc: base + allocator.rva as usize,
+        dealloc: base + allocator.target.dealloc_rva as usize,
+    })
+}
+
 /// The context menus on Linux (3.4.4) and macOS arm64 (P.89): plugin entries in the client's
 /// message, user, channel and server menus, prepared into `set` with the other UI hooks (on Linux
 /// the message menu's build call is redirected at once, as on Windows; on macOS its build
@@ -2577,7 +2608,7 @@ pub fn prepare_unix_menus(
                     (Some(Ok(entry)), Some(Ok(submenu))) => IdSource::Dispatcher {
                         entry,
                         submenu,
-                        // The record pass (Canary 2.0.101441, no push helper) is located on Windows only.
+                        // Filled in below on a build with no push helper.
                         records: None,
                     },
                     (Some(Ok(_)), miss) => {
@@ -2623,6 +2654,38 @@ pub fn prepare_unix_menus(
                 hide: None,
                 grows: None,
             }),
+            // The server menu with no push helper (Linux 2.0.101652): its PhoeCord record goes into
+            // its finished records, as on Windows.
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            Err(e) if matches!(ids, IdSource::Dispatcher { .. }) => {
+                let IdSource::Dispatcher { entry, submenu, .. } = ids else {
+                    continue;
+                };
+                match server_records(scan, base, &found) {
+                    Ok(records) => {
+                        log.log(&format!(
+                            "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
+                            records.size
+                        ));
+                        targets.push(MenuTarget {
+                            kind,
+                            push: 0,
+                            after_anchor: 0,
+                            anchor_id,
+                            ids: IdSource::Dispatcher {
+                                entry,
+                                submenu,
+                                records: Some(records),
+                            },
+                            hide: None,
+                            grows: None,
+                        });
+                    }
+                    Err(why) => {
+                        log.log(&format!("context menu: server menu off ({e}; and {why})"));
+                    }
+                }
+            }
             Err(e) => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
         }
     }
