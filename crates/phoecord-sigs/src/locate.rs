@@ -819,6 +819,20 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "settings fade",
+        families: DESKTOP,
+        run: |ix| {
+            settings_fade::fade_patches(ix).map(|patches| {
+                let sites: Vec<String> = patches
+                    .iter()
+                    .map(|p| format!("{:#x} {:02x?}", p.site, &p.patched[..p.len]))
+                    .collect();
+                sites.join(", ")
+            })
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "animation settings",
         families: DESKTOP,
         run: |ix| {
