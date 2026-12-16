@@ -393,6 +393,10 @@ css = '''
    corner; between Midnight's islands that line ran down the gap (left of the channel list). */
 #app-body > div:not([id]),
 #app-body > div:not([id]) > div:not([id]) { border-width: 0; }
+/* That line is not those containers' border: it is drawn by the frame's surface fill (a
+   component's div, from 0.8px above the column to the window's bottom, at 80px: inside the
+   server list island once the channel list took its own gap, and through the gap under it). */
+#app-body > div:not([id]) > div:nth-child(1) > SurfaceFill > div { display: none; }
 
 /* Top bar: 32px, Phoenix's own title bar height, not Midnight's 12px (--top-bar-height:
    var(--gap)): Phoenix's window controls must stay where Phoenix puts them, in the window's top
@@ -448,7 +452,7 @@ css = '''
    window's left and bottom edges. Phoenix's rail is 64px (logical) wide, 80px in theme pixels,
    and lays its 40px icons out in rows of that width: a narrower rail (Midnight's 66px) left the
    icons and the moon off centre and cut by the channel list's island. So the rail keeps Phoenix's
-   width; only the 12px gap moves it, and the channel list with it. Phoenix also ends the rail
+   width; only the 12px gap moves it (the channel list takes its own gap, below). Phoenix also ends the rail
    above its user panel, at the panel's height, which a rule cannot follow, so the island is drawn
    by #app-body::before, from the top bar to a gap above the window's bottom, and the rail is
    see-through on it. */
@@ -458,6 +462,15 @@ css = '''
 /* The rail's own decorations: the line at its right edge (Phoenix's separator from the channel
    list, which ran down the gap) and the backing of its bottom fade. */
 #rail-nav > div:not([id]) { background-tint: #00000000; border-width: 0; }
+/* The bottom fade's backing is painted by its own surface fill (a component's div, which the rule
+   above does not reach): a band 12.8px (logical) high at the rail's foot, as wide as the island,
+   that covered both of the island's side borders there. */
+#rail-nav > div:not([id]) > SurfaceFill > div { display: none; }
+/* The rail's own surface fill: Phoenix ends the rail above its user panel, and where a Discord
+   theme colours its surfaces (a Nitro theme such as Midnight Blurple) this fill painted the rail
+   over the island down to the panel's top, so the island's foot under it, as tall as the panel
+   (a voice call's panel makes it tall), looked like an empty box of its own. */
+#rail-nav > SurfaceFill > div { display: none; }
 #app-body::before {
     content: "";
     position: absolute;
@@ -496,12 +509,27 @@ css = '''
    quest card, a voice call's panel) and a rule cannot read its height, so an island that ended
    above it (the old 82px) let a taller panel cover the island's foot and a list row peek out
    between them. The list ends 8px above a one-row panel; a taller one covers the list's last
-   rows, inside the island. Phoenix's own line at the column's left edge is gone too. */
-#sidebar-nav { padding: 0 12px 86px 12px; background-tint: #00000000; border-width: 0; }
+   rows, inside the island.
+   The rail sits in a box of its own, Phoenix's 64px (logical) wide: its 12px margin moves the
+   rail inside that box, not the channel list after it, which stayed at 80px (theme), so the two
+   islands touched (12 to 92, 92 on) and their borders made one bright line. The list takes the
+   12px gap itself (margin-left), and the chat moves with it.
+   Phoenix's own frame at the list's left edge (a line with a rounded top-left corner, the whole
+   height of the window, through the gap under the islands) is the list's surface fill, a
+   component's div: hidden. The list starts 0.8px (logical) under the rail's top, below its
+   column's top border, so its island reaches 1px up to line up with the server list's. */
+#sidebar-nav { margin: 0 0 0 6px; padding: 0 12px 20px 12px; background-tint: #00000000; border-width: 0; }
+#sidebar-nav > SurfaceFill > div { display: none; }
+/* The rail's scrollbar track: a 6.4px full-height strip at the rail's right edge, seen as a line in the island. */
+#rail-nav > div:nth-child(2) { display: none; }
+/* Phoenix's drag handle for the list's width sits at the list's right edge less 2.4px (logical),
+   placed from the column's start, so the list's margin does not move it: it takes the same 12px,
+   back onto the gap between the list's island and the chat's. */
+#channel-sidebar-resize { margin-left: 6px; }
 #sidebar-nav::before {
     content: "";
     position: absolute;
-    inset: 0 12px 12px 12px;
+    inset: -1px 12px 12px 12px;
     background: var(--panel);
     border: var(--border-thickness) solid var(--border-subtle);
     border-radius: 16px;
@@ -513,21 +541,44 @@ css = '''
    (logical) from the window's left and the bottom, as wide as the server list and the channel
    list less 19px (theme pixels), following the channel list's width when that is dragged. Left
    11px and 101px of padding put the card's left edge at 112px (12 + 80 + 12 + 8), and the same
-   width ends it 8px inside the island's right edge; bottom 20px is the window gap and the 8px. */
+   width ends it 8px inside the island's right edge; bottom 20px is the window gap and the 8px.
+   (Until the list took its own gap the island began at 92px: the card sat 20px in on the left
+   and 4px out past the island's right border.) */
 #user-panels-host {
     left: 11px;
-    bottom: 20px;
+    bottom: 23px;
     margin: 0;
-    padding: 0 0 0 101px;
+    padding: 0 0 0 95px;
     background-tint: #00000000;
     border-width: 0;
 }
 #user-panels {
     margin: 0;
     background: var(--panel);
+    border-radius: 12px;
+}
+/* One card, one border, also in a voice call (the voice block, its four buttons and the account
+   row): Phoenix's own fill and border for the panel (its surface fill, 1px outside the panel,
+   with Phoenix's corners) is hidden, and the account row's nameplate, which Phoenix draws 0.8px
+   (logical) past the row on every side, covered the card's border along the account row only,
+   so the card's edge stepped where the voice block ended. The border is drawn last, over the
+   rows (::after), so it runs unbroken round the whole card. */
+#user-panels > SurfaceFill > div { display: none; }
+#user-panels::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     border: var(--border-thickness) solid var(--border-subtle);
     border-radius: 12px;
 }
+/* The account row's nameplate (its colour across the row, its picture at the right end) is drawn
+   0.8px (logical) past the row on every side, under the whole border: the border is Midnight's
+   translucent --border-subtle, so over a bright nameplate it vanished at the card's right and
+   bottom. The nameplate keeps to the row, inside the border, and its bottom corners follow the
+   card's (12px less the border); its top corners stay as Phoenix draws them (square under the
+   voice block in a call, rounded when the row is the whole card). */
+#account-row > #el { inset: 0; border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+#account-row > #el > #el { border-bottom-right-radius: 11px; }
 
 /* Chat title bar: a panel 50px high (--custom-channel-header-height: the 40px server icon, 8px
    and two borders), a gap above the chat; its right end is the title bar, above. */
@@ -556,7 +607,6 @@ css = '''
 #chat-messages-document, #chat-messages-section, #chat-messages, #member-list, #friends-main { background-tint: #00000000; }
 
 /* Panel borders on hover (--border-hover). */
-#user-panels:hover,
 #chat-pane:hover,
 #member-list-aside:hover,
 #dm-profile-aside:hover,

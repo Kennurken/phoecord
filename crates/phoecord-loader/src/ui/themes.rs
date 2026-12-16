@@ -374,6 +374,8 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     (
         "midnight",
         &[
+            "3bee10e2a86595d3ab33d70253b27224c425dc9b97b24e8213f8d513086abea1",
+            "97007b0a90c0e45874ed1114a6f77345465afb2011e4d11bb636fcdc104d6957",
             "9e405180039bdc873d591626aea61dfa4c685f9672c592e921c2926d8c0b32f8",
             "0ca0784d605607b276c27c9cf946e656322230b98711ce4463210f7999582658",
             "5768c5cd68a237a2f6268b7a4d70b2677187fc1c7f13e76665a3afba4c9519e0",
@@ -385,6 +387,9 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "1be2d9edc4aee69450fd3d16576a615d589b36033f3e05454a195ba7ade009c9",
             "5b08eb626b8b4a0ede1f743180437d8b98713ae423c595694428d0dba0cf5d16",
             "79619bb5c128d47beea3982e6c527cc25fb7e5579830969127988e0bc5e5fe4d",
+            "fe4b8167794176dbf49c3c74013e84b48872266c3a31139821abb31518486f57",
+            "82ac4269b76ed4f47a7014aef8e97d768117c2815d3598bcf7f71ae24ed1eb86",
+            "99d1ea1c2b237f9f5c002e5763814d03adbdbbaebe1aefbdd9b9dd6b9fb16d68",
         ],
     ),
 ];

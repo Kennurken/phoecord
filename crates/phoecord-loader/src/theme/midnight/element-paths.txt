@@ -51,6 +51,7 @@ page-language > root > phoecord-toolbox
 # Added by hand for the layout fix (2026-12-16), from the same recording (element-ids.json,
 # serial 14), with their `div:nth-child(n)` levels as recorded.
 page-language > root > workspace > app-body > div > rail-nav > div
+page-language > root > workspace > app-body > div > rail-nav > div:nth-child(2)
 page-language > root > workspace > app-title > div > title-bar > div:nth-child(5)
 page-language > root > workspace > app-body > div > chat-pane > div:nth-child(3) > composer-area > div
 page-language > root > mana_foundation::leaf::Leaf > layers-tips > div > div:nth-child(2) > mana_gpui::components::motion::effects::ScaleFade > div > mana-tooltip-of:{} > div > div:nth-child(1)
@@ -59,3 +60,13 @@ page-language > root > mana_foundation::leaf::Leaf > layers-tips > div > div:nth
 page-language > root > workspace > app-body > rail-nav > rail > rail-list > div > div:nth-child(1) > div:nth-child(1) > home > leyline::half_pill::NativeHalfPill > div
 page-language > root > workspace > app-body > rail-nav > rail > rail-list > div > div:nth-child(1) > div:nth-child(1) > home > mana-tooltip-hover
 page-language > root > workspace > app-body > rail-nav > rail > rail-list > div > div:nth-child(1) > div:nth-child(1) > home > mana_gpui::components::blob_mask::rail::HoverRegion > hover
+# Added by hand for the islands' gap fix (2026-12-16), from the same recording (serial 14).
+page-language > root > workspace > app-body > div > sidebar-nav > mana_gpui::gradient_theme::SurfaceFill > div
+page-language > root > workspace > app-body > div > rail-nav > div > mana_gpui::gradient_theme::SurfaceFill > div
+page-language > root > div > div:nth-child(2) > div > div:nth-child(1) > div:nth-child(1) > workspace > app-body > mana_gpui::components::resize_handle::ResizeHandle > channel-sidebar-resize
+# Added by hand for the voice panel fix (2026-12-16), from the recording of 16:20 (voice call).
+page-language > root > workspace > app-body > div > div:nth-child(1) > mana_gpui::gradient_theme::SurfaceFill > div
+page-language > root > workspace > app-body > div > rail-nav > mana_gpui::gradient_theme::SurfaceFill > div
+page-language > root > workspace > app-body > div > user-panels-host > user-panels > mana_gpui::gradient_theme::SurfaceFill > div
+# Added by hand for the nameplate fix (2026-12-16), from the recording of 16:20.
+page-language > root > workspace > app-body > div > user-panels-host > user-panels > account-row > el > el
