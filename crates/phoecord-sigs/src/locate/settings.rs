@@ -83,8 +83,17 @@ pub fn settings_label(ix: &Index<'_>) -> Found<SettingsLabel> {
             .copied()
             .filter(|&(name, id, ..)| name + NAME.len() == id)
             .collect::<Vec<_>>();
+        // Linux Canary 2.0.101828 runs `Phoenix` into another string, so only the development
+        // pair, `Phoenix DevDESKTOP_PHOENIX_DEV`, is left to tell by.
+        let dev = found
+            .iter()
+            .copied()
+            .filter(|&(name, id, ..)| name + NAME.len() + DEV.len() == id)
+            .collect::<Vec<_>>();
         if !packed.is_empty() {
             found = packed;
+        } else if !dev.is_empty() {
+            found = dev;
         }
     }
     let (name, id, suffix, func) = only(found, "settings label loader")?;

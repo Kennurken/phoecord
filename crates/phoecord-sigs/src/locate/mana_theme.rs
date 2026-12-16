@@ -641,6 +641,9 @@ fn decode_drop_layout(
     Ok((theme_ref, colors_ref, colors_ref + pre_filter_rel))
 }
 
+/// The type name of GPUI's component theme, which replacing that global loads.
+const GPUI_THEME: &[u8] = b"gpui_base::theme::Theme";
+
 /// Locates the `fn(&mut gpui::App)` sync helper that every caller of
 /// `App::set_global::<ManaTheme>` invokes immediately afterwards to rebuild
 /// Discord's GPUI component `Theme` global (colors, fonts, shadows) from the
@@ -658,18 +661,42 @@ fn locate_sync_theme(ix: &Index<'_>, set_global: usize) -> Found<usize> {
                     .any(|call| shadow_loaders.binary_search(call).is_ok())
             })
     };
-    let mut next_callees = Vec::new();
-    for caller in func.callers() {
-        let calls = caller.calls();
-        for pair in calls.windows(2) {
-            if pair[0] == set_global && builds_shadows(pair[1]) {
-                next_callees.push(pair[1]);
-            }
-        }
+    let mut next = func
+        .callers()
+        .into_iter()
+        .flat_map(|caller| {
+            caller
+                .calls()
+                .windows(2)
+                .filter(|pair| pair[0] == set_global)
+                .map(|pair| pair[1])
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<usize>>();
+    next.sort_unstable();
+    next.dedup();
+    let by_shadows = next
+        .iter()
+        .copied()
+        .filter(|&callee| builds_shadows(callee))
+        .collect::<Vec<_>>();
+    if !by_shadows.is_empty() {
+        return one("ManaTheme sync_theme", &by_shadows);
     }
-    next_callees.sort_unstable();
-    next_callees.dedup();
-    one("ManaTheme sync_theme", &next_callees)
+    // Linux Canary 2.0.101828 loads no shadow token there any more. What the sync is for stays:
+    // it calls the function that replaces GPUI's `Theme` global, which names the type.
+    let theme_setters: Vec<usize> = ix.literal(GPUI_THEME).iter().map(|f| f.start).collect();
+    let sets_theme = next
+        .into_iter()
+        .filter(|&callee| {
+            ix.func(callee).is_ok_and(|sync| {
+                sync.calls()
+                    .iter()
+                    .any(|call| theme_setters.binary_search(call).is_ok())
+            })
+        })
+        .collect::<Vec<_>>();
+    one("ManaTheme sync_theme", &sets_theme)
 }
 
 /// Locates the `fn(*const c_void, *mut c_void) -> bool` pool sync helper
