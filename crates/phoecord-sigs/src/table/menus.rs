@@ -282,7 +282,7 @@ fn rows_step(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<usize> {
     for callee in ix.func(builder)?.calls() {
         *counts.entry(callee).or_default() += 1;
     }
-    let mut found = counts
+    let candidates = counts
         .into_iter()
         .filter(|&(_, n)| n <= CALLED)
         .filter_map(|(callee, _)| {
@@ -297,31 +297,52 @@ fn rows_step(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<usize> {
                 }
                 _ => callee,
             };
-            let head = decode(step);
-            // `mov reg, [rdx + 0x10]`: the length a fresh Vec is made for (the rows step after it
-            // multiplies it in place, `imul reg, [rdx + 0x10], size`).
-            let reads_len = head.iter().take(READS_LEN).any(|insn| {
-                insn.mnemonic() == iced_x86::Mnemonic::Mov
-                    && insn.op1_kind() == iced_x86::OpKind::Memory
-                    && insn.memory_base() == iced_x86::Register::RDX
-                    && insn.memory_displacement64() == 0x10
-            });
-            let names_size = head.iter().any(|insn| {
-                (0..insn.op_count()).any(|i| {
-                    matches!(
-                        insn.op_kind(i),
-                        iced_x86::OpKind::Immediate32
-                            | iced_x86::OpKind::Immediate32to64
-                            | iced_x86::OpKind::Immediate8to32
-                            | iced_x86::OpKind::Immediate8to64
-                    ) && usize::try_from(insn.immediate(i)).is_ok_and(|v| v == item_size)
-                })
-            });
-            (reads_len && names_size).then_some(step)
+            Some((step, decode(step)))
         })
         .collect::<Vec<_>>();
-    found.sort_unstable();
-    found.dedup();
+    // `mov reg, [rdx + 0x10]`: the length a fresh Vec is made for (the rows step after it
+    // multiplies it in place, `imul reg, [rdx + 0x10], size`). `rdx` first, since on most builds
+    // that alone already picks one step out of every callee; a build whose compiler keeps the
+    // reference in another register for this particular internal call (2.0.101652's Linux channel
+    // builder, `rbx`) falls back to any base, trusting `names_size` alone to tell the read apart
+    // from an unrelated one once `rdx` turns up none or more than one.
+    let reads_len = |head: &[iced_x86::Instruction], any_base: bool| {
+        head.iter().take(READS_LEN).any(|insn| {
+            insn.mnemonic() == iced_x86::Mnemonic::Mov
+                && insn.op1_kind() == iced_x86::OpKind::Memory
+                && (any_base || insn.memory_base() == iced_x86::Register::RDX)
+                && insn.memory_displacement64() == 0x10
+        })
+    };
+    let names_size = |head: &[iced_x86::Instruction]| {
+        head.iter().any(|insn| {
+            (0..insn.op_count()).any(|i| {
+                matches!(
+                    insn.op_kind(i),
+                    iced_x86::OpKind::Immediate32
+                        | iced_x86::OpKind::Immediate32to64
+                        | iced_x86::OpKind::Immediate8to32
+                        | iced_x86::OpKind::Immediate8to64
+                ) && usize::try_from(insn.immediate(i)).is_ok_and(|v| v == item_size)
+            })
+        })
+    };
+    let pick = |any_base: bool| {
+        let mut found = candidates
+            .iter()
+            .filter(|(_, head)| reads_len(head, any_base) && names_size(head))
+            .map(|&(step, _)| step)
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    let strict = pick(false);
+    let found = if strict.is_empty() || strict.len() > 1 {
+        pick(true)
+    } else {
+        strict
+    };
     crate::one("the menu's rows step", &found).map_err(|e| format!("{e} {found:x?}"))
 }
 
