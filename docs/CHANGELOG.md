@@ -10,6 +10,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Discord Canary 2.0.101917 (Windows and Linux): the access gate is found again, so an account without early access can open that client, gate-only start included. Discord renamed the text the search starts from. Not checked live yet.
+- Windows, Canary 2.0.101917: CallTimer's time and SpotifyControls' card are put into the account area's panel stack again; the client now returns that stack without wrapping it. Not checked live yet.
 - MentionAvatars (Linux x86-64): user mentions now show a round, text-sized picture with a small gap before the name. Custom emoji keep their normal shape.
 - AlwaysAnimate: an animated banner in a DM's user profile panel ("Show User Profile") plays without the mouse on it, as in popouts and the full profile (#1010). `loader.log` says `always_animate: enabled (DM profile panel banner)`. Found and checked live on Stable 2.0.101652.
 
