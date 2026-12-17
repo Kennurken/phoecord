@@ -8,6 +8,10 @@
 //! and frame offsets are not compared, so a build that only renames registers or moves a field
 //! still matches. On 0.1.0.2498 each value is the instruction the AOB table's match plus the
 //! loader's offset gives.
+//!
+//! One exception: since Canary 2.0.101584 the avatar crop slider's range is one 64-bit
+//! immediate, `mov r64, 0x40000000_3F800000` (the minimum `1.0` and the maximum `2.0`), and
+//! that instruction is the value ([`packed_avatar_zoom`]).
 
 use crate::{Found, index::Index};
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
@@ -61,7 +65,10 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             one(
                 Loads::of(ix, 2.0).matching(avatar_zoom),
                 "avatar crop slider",
-            ),
+            )
+            .or_else(|loaded| {
+                packed_avatar_zoom(ix).map_err(|packed| format!("{loaded}; {packed}"))
+            }),
         ),
     ];
     found
@@ -271,4 +278,64 @@ fn avatar_zoom(code: &[Instruction], at: usize) -> bool {
                 && !insn.is_ip_rel_memory_operand()
         })
         && is(code, at, 1, Mnemonic::Call)
+}
+
+/// The avatar crop slider's minimum and maximum as one immediate, `1.0` in the low half and
+/// `2.0` in the high half, as the slider's state stores them side by side.
+pub const PACKED_AVATAR_ZOOM: u64 = (2.0f32.to_bits() as u64) << 32 | 1.0f32.to_bits() as u64;
+/// The label the crop slider's state is built with, next to its range.
+const AVATAR_ZOOM_LABEL: &[u8] = b"IMAGE_UPLOAD_SCALE_A11Y_LABEL";
+/// The slider's step, `0.05`, stored as an immediate in the same function.
+const AVATAR_ZOOM_STEP: u64 = 0x3CCC_CCCD;
+
+/// Since Canary 2.0.101584 the crop slider's state is built in a function of its own: it
+/// stores the value, then `mov r64, PACKED_AVATAR_ZOOM` into the range's two fields, then the
+/// step `0.05`, and loads [`AVATAR_ZOOM_LABEL`]. The `mov` is the one instruction of that
+/// function with that immediate.
+fn packed_avatar_zoom(ix: &Index<'_>) -> Found<usize> {
+    let mut found = Vec::new();
+    for func in ix.literal(AVATAR_ZOOM_LABEL).iter() {
+        let code = decode(ix, func.start, func.end);
+        let step = code.iter().any(|insn| {
+            (0..insn.op_count()).any(|op| {
+                matches!(
+                    insn.op_kind(op),
+                    OpKind::Immediate32 | OpKind::Immediate32to64
+                ) && insn.immediate(op) == AVATAR_ZOOM_STEP
+            })
+        });
+        if step {
+            found.extend(
+                code.iter()
+                    .filter(|insn| packs_zoom(insn))
+                    .map(|insn| insn.ip() as usize),
+            );
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    crate::one("packed avatar crop range", &found)
+}
+
+/// Whether `insn` is `mov r64, PACKED_AVATAR_ZOOM`.
+fn packs_zoom(insn: &Instruction) -> bool {
+    insn.code() == Code::Mov_r64_imm64 && insn.immediate64() == PACKED_AVATAR_ZOOM
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_packed_range_is_one_then_two() {
+        assert_eq!(PACKED_AVATAR_ZOOM, 0x4000_0000_3F80_0000);
+        // `mov rax, 0x400000003F800000`, as on Canary 2.0.101917 (0x14e596b36).
+        let code = [0x48, 0xB8, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40];
+        let insn = Decoder::with_ip(64, &code, 0x1000, DecoderOptions::NONE).decode();
+        assert!(packs_zoom(&insn));
+        let mut other = code;
+        other[9] = 0x41;
+        let insn = Decoder::with_ip(64, &other, 0x1000, DecoderOptions::NONE).decode();
+        assert!(!packs_zoom(&insn));
+    }
 }
