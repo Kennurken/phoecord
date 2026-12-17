@@ -49,20 +49,24 @@ const HEAD: usize = 80;
 
 pub fn mosaic(ix: &Index<'_>) -> Found<Mosaic> {
     let model = ix.isa.arg(1).ok_or("no second argument register")?;
-    let (func, items_len, stride) = match by_height(ix, model) {
-        Ok(found) => found,
+    let (func, items_len, strides) = match by_height(ix, model) {
+        Ok((func, items_len, stride)) => (func, items_len, vec![stride]),
         Err(why) => by_tile(ix, model).map_err(|tile| format!("{why}; {tile}"))?,
     };
     let items_ptr = items_len - 8;
     let reach = item_reach(ix, &func, items_ptr)?;
-    let stride = if stride > reach {
-        stride
-    } else {
-        slice_stride(ix, &func, reach).map_err(|why| {
+    let stride = match strides
+        .iter()
+        .filter(|&&stride| stride > reach)
+        .collect::<Vec<_>>()[..]
+    {
+        [&stride] => stride,
+        _ => slice_stride(ix, &func, reach).map_err(|why| {
             format!(
-                "the stride {stride:#x} does not cover the item's fields (up to {reach:#x}); {why}"
+                "the strides {strides:x?} do not cover the item's fields (up to {reach:#x}) once; \
+                 {why}"
             )
-        })?
+        })?,
     };
     let child = child(ix, &func)?;
     Ok(Mosaic {
@@ -95,8 +99,11 @@ fn by_height<'ix>(ix: &'ix Index<'ix>, model: u8) -> Found<(Func<'ix>, usize, us
 
 /// 2.0.x has no bounds check left in `mosaic.rs`: the mosaic is the caller of a
 /// `media-tile-{}-{}` tile (the one item at its natural size) that loads the count and compares
-/// it with 1, and whose one callee with an item stride is the rows.
-fn by_tile<'ix>(ix: &'ix Index<'ix>, model: u8) -> Found<(Func<'ix>, usize, usize)> {
+/// it with 1, and whose callees with an item stride include the rows. Up to Stable 2.0.101652
+/// one callee had a stride, of another list of the model; since Canary 2.0.101828 a second
+/// callee walks the items themselves (0x2d8 bytes there), so every stride is handed on and
+/// [`mosaic`] keeps the one that covers the item.
+fn by_tile<'ix>(ix: &'ix Index<'ix>, model: u8) -> Found<(Func<'ix>, usize, Vec<usize>)> {
     let mut found = ix
         .text(b"media-tile-")
         .into_iter()
@@ -111,10 +118,7 @@ fn by_tile<'ix>(ix: &'ix Index<'ix>, model: u8) -> Found<(Func<'ix>, usize, usiz
                 .collect::<Vec<_>>();
             strides.sort_unstable();
             strides.dedup();
-            match strides[..] {
-                [stride] => Some((func, len, stride)),
-                _ => None,
-            }
+            (!strides.is_empty()).then_some((func, len, strides))
         })
         .collect::<Vec<_>>();
     found.sort_unstable_by_key(|(func, ..)| func.start);
