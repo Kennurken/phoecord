@@ -398,16 +398,28 @@ pub const VOICE_ROW_USER: usize = 0x48;
 pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
     // Both are entries the loader puts an inline hook on, so one that cannot be hooked misses.
     let hooked = |at: usize| locate::hookable(ix, at).map(|_| at);
-    let panel = locate::user_panel::user_panels(ix);
+    // The render without the wrapper says that the render returns the stack itself, so a wrapper
+    // that is there but cannot be hooked takes the render with it.
+    let panel = locate::user_panel::user_panels(ix).and_then(|p| {
+        hooked(p.render)?;
+        p.wrap.map(|wrap| hooked(wrap.wrapper)).transpose()?;
+        Ok(p)
+    });
     vec![
         ("voice_user_row".to_owned(), voice_user_row(ix).map(rva)),
         (
             "user_panel_render".to_owned(),
-            panel.clone().and_then(|p| hooked(p.render)).map(rva),
+            panel.clone().map(|p| rva(p.render)),
         ),
         (
             "user_panel_wrap".to_owned(),
-            panel.and_then(|p| hooked(p.wrapper)).map(rva),
+            panel.and_then(|p| match p.wrap {
+                Some(wrap) => Ok(rva(wrap.wrapper)),
+                None => Err(
+                    "the render returns the stack itself: drawn on once the render is back"
+                        .to_owned(),
+                ),
+            }),
         ),
     ]
 }

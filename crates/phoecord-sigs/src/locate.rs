@@ -1254,11 +1254,12 @@ pub const LOCATORS: &[Locator] = &[
         families: DESKTOP,
         run: |ix| {
             let found = user_panel::user_panels(ix)?;
-            hookable(ix, found.render).map(|render| {
-                format!(
+            hookable(ix, found.render).map(|render| match found.wrap {
+                Some(wrap) => format!(
                     "render {render}, wrap call {:#x} to {:#x}",
-                    found.wrap, found.wrapper
-                )
+                    wrap.call, wrap.wrapper
+                ),
+                None => format!("render {render}, returns the stack itself"),
             })
         },
     },
