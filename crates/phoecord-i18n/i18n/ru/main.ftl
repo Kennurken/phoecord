@@ -774,6 +774,7 @@ cli-phoenix-structural-partial = У этой сборки Discord нет таб�
 cli-sigs-failed = структурный локатор не нашёл цель в этой сборке
 cli-sigs-layouts = Раскладки структур, которые читают хуки:
 cli-sigs-table = Имена таблицы сигнатур, найденные структурно: { $found } из { $total }
+cli-sigs-views = Рендеры представлений, найденные по типам: { $found } из { $total }
 
 # phoecord signatures (задача 2.2.10)
 cmd-signatures = Обновить файлы сигнатур, которые читает загрузчик (быстрое исправление, Windows)

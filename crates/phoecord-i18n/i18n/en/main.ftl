@@ -769,6 +769,7 @@ cli-phoenix-structural-partial = This Discord build has no signature table, and 
 cli-sigs-failed = a structural locator missed this build
 cli-sigs-layouts = Struct layouts the hooks read:
 cli-sigs-table = Signature-table names found structurally: { $found } of { $total }
+cli-sigs-views = View renders found from their types: { $found } of { $total }
 
 # phoecord signatures (task 2.2.10)
 cmd-signatures = Update the signature files the loader reads (hot-fix, Windows)

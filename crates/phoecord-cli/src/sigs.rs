@@ -12,11 +12,14 @@ use phoecord_sigs::{check, file::BinaryFile, index::Index};
 use std::path::Path;
 
 /// The names printed with their RVAs or values: the transport's targets, the table names found
-/// structurally and the layouts.
+/// structurally, the layouts and the view renders.
 fn is_target(name: &str) -> bool {
     phoecord_sigs::targets::NAMES.contains(&name)
         || phoecord_sigs::table::NAMES.contains(&name)
         || phoecord_sigs::table::LAYOUT_NAMES.contains(&name)
+        || phoecord_sigs::locate::views::VIEW_TYPES
+            .iter()
+            .any(|(render, _)| *render == name)
 }
 
 pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
@@ -54,39 +57,46 @@ pub fn run(exe: &Path, addresses: bool, l10n: &Localizer) -> Result<()> {
     for line in rows(&layouts, addresses, l10n) {
         println!("{line}");
     }
-    let table = targets
-        .table
-        .iter()
-        .map(|(name, r)| {
-            (
-                name.clone(),
-                r.as_ref()
-                    .map(|rva| format!("{rva:#010x}"))
-                    .map_err(Clone::clone),
-            )
-        })
-        .collect::<Vec<_>>();
-    println!(
-        "{}",
-        tf(
-            l10n,
-            "cli-sigs-table",
-            &[
-                (
-                    "found",
-                    &table.iter().filter(|(_, r)| r.is_ok()).count().to_string()
-                ),
-                ("total", &table.len().to_string()),
-            ],
-        )
-    );
-    for line in rows(&table, addresses, l10n) {
-        println!("{line}");
+    for (head, names) in [
+        ("cli-sigs-table", &targets.table),
+        // Each is the one thing its view's hooks need, so a miss turns all of them off.
+        ("cli-sigs-views", &targets.view_renders),
+    ] {
+        for line in section(head, names, addresses, l10n) {
+            println!("{line}");
+        }
     }
     if found.iter().chain(&layouts).any(|(_, r)| r.is_err()) {
         anyhow::bail!(l10n.t("cli-sigs-failed"));
     }
     Ok(())
+}
+
+/// The names of `names` with the RVAs found for them, under the line `head` that counts them.
+fn section(
+    head: &str,
+    names: &[(String, phoecord_sigs::Found<usize>)],
+    addresses: bool,
+    l10n: &Localizer,
+) -> Vec<String> {
+    let names = names
+        .iter()
+        .map(|(name, r)| {
+            let rva = r.as_ref().map(|rva| format!("{rva:#010x}"));
+            (name.clone(), rva.map_err(Clone::clone))
+        })
+        .collect::<Vec<_>>();
+    let ok = names.iter().filter(|(_, r)| r.is_ok()).count();
+    let mut out = vec![tf(
+        l10n,
+        head,
+        &[
+            ("found", &ok.to_string()),
+            ("total", &names.len().to_string()),
+        ],
+    )];
+    out.extend(rows(&names, addresses, l10n));
+    out
 }
 
 /// One row per locator, then the summary. Without `addresses` a row is its name and status only.
@@ -155,6 +165,33 @@ mod tests {
             assert!(text.contains(part), "{part} not in {text}");
         }
         assert!(!text.contains("0x140376340"), "{text}");
+    }
+
+    #[test]
+    fn a_section_counts_its_names_and_prints_every_miss() {
+        let names = [
+            ("typing_render".to_owned(), Ok(0x066f_be30)),
+            (
+                "member_row_render".to_owned(),
+                Err("matched 0 times".to_owned()),
+            ),
+        ];
+        for lang in ["en", "ru", "pl"] {
+            let l10n = Localizer::new(lang);
+            let text = section("cli-sigs-views", &names, true, &l10n).join("\n");
+            for part in [
+                "1",
+                "2",
+                "0x066fbe30",
+                "member_row_render",
+                "matched 0 times",
+            ] {
+                assert!(text.contains(part), "{lang}: {part} not in {text}");
+            }
+            assert!(!text.contains("cli-sigs-views"), "{lang}: {text}");
+            let bare = section("cli-sigs-views", &names, false, &l10n).join("\n");
+            assert!(!bare.contains("0x"), "{lang}: {bare}");
+        }
     }
 
     #[test]

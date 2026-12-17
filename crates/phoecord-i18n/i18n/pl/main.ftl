@@ -773,6 +773,7 @@ cli-phoenix-structural-partial = Ta kompilacja Discorda nie ma tabeli sygnatur, 
 cli-sigs-failed = lokalizator strukturalny nie trafił w tę kompilację
 cli-sigs-layouts = Układy struktur odczytywane przez hooki:
 cli-sigs-table = Nazwy z tabeli sygnatur znalezione strukturalnie: { $found } z { $total }
+cli-sigs-views = Funkcje renderujące widoków znalezione po typach: { $found } z { $total }
 
 # phoecord signatures (task 2.2.10)
 cmd-signatures = Zaktualizuj pliki sygnatur odczytywane przez loader (hot-fix, Windows)
