@@ -388,12 +388,17 @@ fn wrapped_render(
 /// (Canary 2.0.101828 and 2.0.101917's second `into_any_element`, 5 bytes read as 0xc0).
 fn callee_size(ix: &Index<'_>, callee: usize) -> usize {
     ix.func(callee).map_or(0, |func| {
-        let jumps = func
-            .steps()
-            .first()
-            .is_some_and(|step| matches!(step.op, Op::Jump(_)));
-        if jumps { 0 } else { func.size() }
+        if jumps_on(&func.steps()) {
+            0
+        } else {
+            func.size()
+        }
     })
+}
+
+/// Whether a function of these `steps` does nothing but jump to another.
+fn jumps_on(steps: &[Step]) -> bool {
+    matches!(steps.first(), Some(step) if matches!(step.op, Op::Jump(_)))
 }
 
 /// A render is longer than this; the clone and type-id calls before it are shorter.
@@ -693,3 +698,44 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
         "discord_desktop::workspace::ChromeView",
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::Format,
+        index::{
+            Isa, op,
+            test_image::{BASE, image},
+        },
+    };
+
+    #[test]
+    fn only_a_function_starting_with_its_jump_is_a_thunk() {
+        let jumps = |code: &[u8]| {
+            let img = image(Format::Pe, code.to_vec());
+            let isa = Isa::X86_64 { win64: true };
+            jumps_on(&op::decode(&img, isa, BASE, BASE + code.len()))
+        };
+        // Canary 2.0.101917's second `into_any_element`: `jmp`, padding, then the next leaf.
+        let mut thunk = vec![0xE9, 0x0B, 0, 0, 0];
+        thunk.resize(0x10, 0xCC);
+        thunk.extend([0x48, 0x8B, 0x49, 0x08, 0xC3]); // mov rcx, [rcx+8]; ret
+        assert!(jumps(&thunk));
+        // `Div::into_any_element` itself: work first, then a tail jump.
+        assert!(!jumps(&[0x48, 0x8B, 0x49, 0x08, 0xE9, 0, 0, 0, 0]));
+        assert!(!jumps(&[0xC3]));
+        assert!(!jumps(&[]));
+    }
+
+    #[test]
+    fn every_moved_view_is_one_of_the_view_types() {
+        for (old, new) in RENAMED {
+            assert!(VIEW_TYPES.iter().any(|(_, name)| name == old), "{old}");
+            assert_ne!(old, new);
+        }
+        for (name, _) in DRAWN {
+            assert!(VIEW_TYPES.iter().any(|(_, view)| view == name), "{name}");
+        }
+    }
+}

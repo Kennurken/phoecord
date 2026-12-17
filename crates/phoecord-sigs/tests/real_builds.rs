@@ -398,6 +398,55 @@ fn the_message_author_is_found_on_the_given_builds() {
     }
 }
 
+/// Every view's render is found from its type on each given 2.0.x build, but for three no build
+/// has in that shape; the video view's is the function drawing it, not the helper its closures call
+/// the same way; and the media viewer's zoom and pan are read (Windows Canary from 2.0.101722
+/// animates both in one function).
+#[test]
+fn the_view_renders_are_found_on_the_given_builds() {
+    const ELSEWHERE: [&str; 3] = [
+        "member_row_render",
+        "video_player_render",
+        "voice_message_render",
+    ];
+    let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_EXE") else {
+        eprintln!("PHOECORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let gpui = phoecord_sigs::locate::gpui::gpui(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (render, view) in phoecord_sigs::locate::views::VIEW_TYPES {
+            let found =
+                phoecord_sigs::locate::views::view_render(&ix, view.as_bytes(), gpui.div_into_any);
+            eprintln!("{name}: {render} {found:x?}");
+            assert!(
+                found.is_ok() || ELSEWHERE.contains(render),
+                "{name}: {render}: {found:?}"
+            );
+            if *render == "video_view_render" {
+                let drawn = ix
+                    .text(b"video-view-drawn")
+                    .into_iter()
+                    .flat_map(|hit| {
+                        ix.loaders(hit..hit + 1)
+                            .iter()
+                            .map(|f| f.start)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(found.map(|at| vec![at]), Ok(drawn), "{name}");
+            }
+        }
+        let viewer = phoecord_sigs::table::views::viewer_layout(&ix);
+        eprintln!("{name}: {viewer:x?}");
+        assert!(viewer.is_ok(), "{name}: {viewer:?}");
+    }
+}
+
 /// HideNitroClutter: each row above the DM list has one slot, and both quest card views one
 /// render, on each given Linux build.
 #[test]
