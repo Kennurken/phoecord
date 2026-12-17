@@ -334,10 +334,11 @@ pub struct DmListSync;
 /// The builder of a voice user's row in the channel list (P.25).
 #[derive(Debug, PartialEq, Eq)]
 pub struct VoiceUserRow;
-/// The user area's panel stack: the wrapper function (`Found::rva` is the render's).
+/// The user area's panel stack: the wrapper function (`Found::rva` is the render's), or `None`
+/// when the render returns the stack `Div` itself (Windows Canary 2.0.101917).
 #[derive(Debug, PartialEq, Eq)]
 pub struct UserPanel {
-    pub wrap_rva: u32,
+    pub wrap_rva: Option<u32>,
 }
 /// The builder of a member list row (ForceOwnerCrown).
 #[derive(Debug, PartialEq, Eq)]
@@ -1167,13 +1168,14 @@ impl Scan<'_> {
         })
     }
 
-    /// The user panel render and the wrapper its last call reaches, both or none: the render
-    /// marks its return slot, the wrapper pins the call time onto the finished stack.
+    /// The user panel render and the wrapper its last call reaches: the render marks its return
+    /// slot, the wrapper pins the call time onto the finished stack. The render is named alone
+    /// only when it returns the stack itself; any other miss takes both (`table::views`).
     pub fn user_panel(&self) -> Result<Found<UserPanel>, LocatorError> {
         Ok(Found {
             rva: self.rva(USER_PANEL_RENDER)?,
             target: UserPanel {
-                wrap_rva: self.rva(USER_PANEL_WRAP)?,
+                wrap_rva: self.rva(USER_PANEL_WRAP).ok(),
             },
         })
     }

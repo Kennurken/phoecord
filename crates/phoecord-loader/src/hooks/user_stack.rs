@@ -19,6 +19,10 @@
 //!   is pinned onto `stack` ([`Builders::pin_into`]), after the client's children, so it is
 //!   painted over the account area's background, and the original is called.
 //!
+//! Windows Canary 2.0.101917 has no wrapper: the render returns the stack `Div` itself. There
+//! only the render is hooked, and the time is pinned onto the `Div` in its return slot as soon as
+//! the render is back, before its caller turns it into an element.
+//!
 //! The time sits at [`AT`] from the stack's top left edge: the voice panel's first line is the
 //! top of the stack, whatever the panel holds under it. The overlay on `PanelView`'s root at
 //! fixed pixels from the bottom ([`crate::hooks::call_timer`]) stays as the fallback: it draws
@@ -289,11 +293,33 @@ mod install {
     ///
     /// # Safety
     /// `render` and `wrap` must be the entries `phoecord_sigs::locate::user_panel` found (the
-    /// user panel render, and the function its last call reaches).
-    pub unsafe fn prepare(set: &mut HookSet, render: usize, wrap: usize) -> Result<(), HookError> {
+    /// user panel render, and the function its last call reaches); `wrap` is `None` only when
+    /// the render returns the stack `Div` itself.
+    pub unsafe fn prepare(
+        set: &mut HookSet,
+        render: usize,
+        wrap: Option<usize>,
+    ) -> Result<(), HookError> {
         let kept = set.len();
         // Both stubs are made before anything is hooked: on arm64 the slot is in `x8`, so a stub
         // hands the call to the detour the x86-64 way (`crate::macos::call`).
+        let Some(wrap) = wrap else {
+            let render_entry = entry(returned_render as RenderFn as usize)?;
+            // SAFETY: forwarded from the caller's contract; `returned_render` has the render's
+            // ABI and passes its arguments on unchanged.
+            let hook = unsafe { set.add(render as *const (), render_entry as *const ()) };
+            return match hook.and_then(|hook| original(hook.original() as usize)) {
+                Ok(original) => {
+                    RENDER.store(original, Ordering::Release);
+                    ARMED.store(true, Ordering::Release);
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = set.roll_back(kept);
+                    Err(e)
+                }
+            };
+        };
         let render_entry = entry(marked_render as RenderFn as usize)?;
         let wrap_entry = entry(wrapped as WrapFn as usize)?;
         // SAFETY: forwarded from the caller's contract; `marked_render` and `wrapped` have the
@@ -360,26 +386,60 @@ mod install {
         }
     }
 
+    /// The render of a client that returns the stack `Div` itself ([`prepare`] without a
+    /// wrapper): drawn on in the return slot.
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C-unwind" fn returned_render(
+        out: usize,
+        a1: usize,
+        a2: usize,
+        a3: usize,
+        a4: usize,
+        a5: usize,
+        a6: usize,
+        a7: usize,
+    ) -> usize {
+        // SAFETY: the trampoline stored before install, called with the arguments given here.
+        let returned = unsafe {
+            let original: RenderFn = std::mem::transmute(RENDER.load(Ordering::Acquire));
+            original(out, a1, a2, a3, a4, a5, a6, a7)
+        };
+        // SAFETY: the render has just filled its return slot with the finished stack `Div`,
+        // which its caller has not read yet, on this thread.
+        unsafe { draw_on(out) };
+        returned
+    }
+
+    /// Draws the call time and what goes at the top onto the finished stack `Div`; what was
+    /// asked to go at the top is returned.
+    ///
+    /// # Safety
+    /// `stack` is the live `Div` of the user panel render of this thread, finished and not yet
+    /// read by anyone else.
+    unsafe fn draw_on(stack: usize) -> Option<&'static std::sync::Arc<dyn StackTop>> {
+        if let Some(drawing) = DRAWING.get() {
+            let room = TOP.get().map_or(0.0, |top| top.room());
+            // SAFETY: forwarded from the caller's contract; the builders are the client's own.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                drawing.on_wrap(stack, room)
+            }));
+        }
+        let placed = TOP.get()?;
+        // SAFETY: as above.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            placed.begin(stack)
+        }));
+        Some(placed)
+    }
+
     unsafe extern "C-unwind" fn wrapped(slot: usize, stack: usize, rc: usize) -> usize {
         // Only the render's own last call, and only once per render.
         let mut top = None;
         if slot != 0 && SLOT.get() == slot {
             SLOT.set(0);
-            if let Some(drawing) = DRAWING.get() {
-                let room = TOP.get().map_or(0.0, |top| top.room());
-                // SAFETY: the render that is running hands the wrapper its finished stack `Div`
-                // here, on this thread; the builders are the client's own.
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-                    drawing.on_wrap(stack, room)
-                }));
-            }
-            if let Some(placed) = TOP.get() {
-                // SAFETY: as above.
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-                    placed.begin(stack)
-                }));
-                top = Some(placed);
-            }
+            // SAFETY: the render that is running hands the wrapper its finished stack `Div`
+            // here, on this thread.
+            top = unsafe { draw_on(stack) };
         }
         // SAFETY: the trampoline stored before install, called with the arguments given here.
         let returned = unsafe {
@@ -393,6 +453,62 @@ mod install {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { top.end(slot) }));
         }
         returned
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::Arc;
+
+        /// What [`Seen`] was handed and the word it read there.
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        static READ: AtomicUsize = AtomicUsize::new(0);
+
+        struct Seen;
+
+        impl StackTop for Seen {
+            unsafe fn begin(&self, stack: usize) {
+                BEGUN.store(stack, Ordering::Release);
+                // SAFETY: the test hands `returned_render` a live slot.
+                READ.store(unsafe { (stack as *const usize).read() }, Ordering::Release);
+            }
+
+            fn room(&self) -> f32 {
+                0.0
+            }
+
+            unsafe fn end(&self, _slot: usize) {}
+        }
+
+        /// A render that fills its slot with the sum of its other arguments.
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "C-unwind" fn client(
+            out: usize,
+            a1: usize,
+            a2: usize,
+            a3: usize,
+            a4: usize,
+            a5: usize,
+            a6: usize,
+            a7: usize,
+        ) -> usize {
+            // SAFETY: as above.
+            unsafe { (out as *mut usize).write(a1 + a2 + a3 + a4 + a5 + a6 + a7) };
+            out
+        }
+
+        #[test]
+        fn a_returned_stack_is_drawn_on_once_the_render_has_filled_it() {
+            set_top(Arc::new(Seen));
+            RENDER.store(client as RenderFn as usize, Ordering::Release);
+            let mut slot = 0usize;
+            let out = &raw mut slot as usize;
+            // SAFETY: `client` has the render's ABI and `out` is a live slot.
+            let returned = unsafe { returned_render(out, 1, 2, 3, 4, 5, 6, 7) };
+            assert_eq!(returned, out);
+            assert_eq!(BEGUN.load(Ordering::Acquire), out);
+            assert_eq!(READ.load(Ordering::Acquire), 28);
+        }
     }
 }
 

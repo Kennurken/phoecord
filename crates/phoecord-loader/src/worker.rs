@@ -558,7 +558,7 @@ fn prepare_mac_panel_stack(
                 crate::hooks::user_stack::prepare(
                     set,
                     base + found.rva as usize,
-                    base + found.target.wrap_rva as usize,
+                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
                 )
             }
             .map_err(|e| e.to_string())
@@ -4709,7 +4709,7 @@ fn prepare_linux_panel_stack(
                 crate::hooks::user_stack::prepare(
                     set,
                     base + found.rva as usize,
-                    base + found.target.wrap_rva as usize,
+                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
                 )
             }
             .map_err(|e| e.to_string())
@@ -4786,9 +4786,14 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
             return false;
         };
         // SAFETY: both addresses are the unique matches of their locators in this image.
-        let placed =
-            unsafe { user_stack::prepare(&mut set, base + render as usize, base + wrap as usize) }
-                .and_then(|()| set.install_all());
+        let placed = unsafe {
+            user_stack::prepare(
+                &mut set,
+                base + render as usize,
+                wrap.map(|wrap| base + wrap as usize),
+            )
+        }
+        .and_then(|()| set.install_all());
         match placed {
             Ok(()) => {
                 log.log("panel stack: hooked");
