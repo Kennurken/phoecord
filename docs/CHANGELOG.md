@@ -17,6 +17,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Discord Canary 2.0.101917 (Windows and Linux): the access gate is found again, so an account without early access can open that client, gate-only start included. Discord renamed the text the search starts from. Not checked live yet.
 - Windows, Canary 2.0.101917: CallTimer's time and SpotifyControls' card are put into the account area's panel stack again; the client now returns that stack without wrapping it. Not checked live yet.
 - Canary 2.0.101722 and later (Windows and Linux): the profile's role list is found again, for the `expand-profile-roles` tweak and what PhoeCord draws on the roles. Another view of the client draws the same section now, so the search could not tell which one is the profile's. Not checked live yet.
+- Windows, Discord Canary 2.0.101722 and later: NoMosaic and the redraw of cached views after an element rule changes work again. Canary added a step between the window's draw and its present, and a second list next to the mosaic's items, so neither was found. Not checked live yet.
+- Windows, Discord Canary 2.0.101584 and later: UnlockedAvatarZoom raises the avatar crop slider's maximum again. Canary sets the slider's range as one value now, and the patch writes the new maximum into it. Not checked live yet.
 - MentionAvatars (Linux x86-64): user mentions now show a round, text-sized picture with a small gap before the name. Custom emoji keep their normal shape.
 - AlwaysAnimate: an animated banner in a DM's user profile panel ("Show User Profile") plays without the mouse on it, as in popouts and the full profile (#1010). `loader.log` says `always_animate: enabled (DM profile panel banner)`. Found and checked live on Stable 2.0.101652.
 
