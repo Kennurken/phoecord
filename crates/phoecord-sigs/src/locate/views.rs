@@ -435,11 +435,35 @@ pub fn view_render_candidates(ix: &Index<'_>, type_name: &[u8], into_any: usize)
 }
 
 /// Views whose type a later build moved: `(the name in [`VIEW_TYPES`], the later name)`.
-const RENAMED: &[(&str, &str)] = &[(
+const RENAMED: &[(&str, &str)] = &[
     // 2.0.x.
-    "discord_desktop::ui::user_panel_view::PanelView",
-    "discord_desktop::ui::user_panel::PanelView",
-)];
+    (
+        "discord_desktop::ui::user_panel_view::PanelView",
+        "discord_desktop::ui::user_panel::PanelView",
+    ),
+    // Canary 2.0.101722 split the workspace and the channel list's views into their own crates.
+    (
+        "discord_desktop::ui::user_panel_view::PanelView",
+        "discord_desktop_workspace::frame_regions::user_panel::PanelView",
+    ),
+    (
+        "discord_desktop::workspace::ChromeView",
+        "discord_desktop_workspace::frame_regions::ChromeView",
+    ),
+    (
+        "discord_desktop::ui::sidebar::banner::GuildHeaderView",
+        "discord_desktop_workspace::ui::sidebar::banner::GuildHeaderView",
+    ),
+    (
+        "discord_desktop_channel_list::channel_row_view::ChannelRowView",
+        "discord_desktop_channel_list_view::channel_row_view::ChannelRowView",
+    ),
+    // Canary 2.0.101917.
+    (
+        "discord_desktop_media_viewer::video::VideoView",
+        "discord_desktop_media_viewer_view::video::VideoView",
+    ),
+];
 
 fn render_candidates(
     ix: &Index<'_>,
