@@ -74,10 +74,12 @@ const REFRESH_REACH: usize = 12;
 /// How far after `refreshing = false` the end of `Window::draw` reads the
 /// invalidator.
 const CLEAR_REACH: usize = 6;
-/// How many calls before `present` may be `Window::draw`: the last one, or the
-/// one before it since Canary 2.0.101722, which calls another function with
-/// the window and the app in between.
-const DRAW_CALLS: usize = 2;
+/// How many direct calls before `present` may be `Window::draw`. Up to Stable
+/// 2.0.101652 it is the last one. Canary 2.0.101722 runs another step with the
+/// window and the app in between, inlined with four calls of its own; Canary
+/// 2.0.101828 calls it as one function. Only the draw clears `refreshing` and
+/// then reads the invalidator, so a wider window finds nothing else.
+const DRAW_CALLS: usize = 8;
 /// Where an `Rc<RefCell<_>>`'s borrow flag sits, after the two counts.
 const RC_BORROW: isize = 16;
 
@@ -727,7 +729,11 @@ mod tests {
             step(Op::Move { dst: RCX, src: RBX }, 1 << RCX),
             direct(0x7000),
         ];
-        assert_eq!(calls_before(&steps, DRAW_CALLS), [0x7000, 0x6000]);
+        assert_eq!(calls_before(&steps, 2), [0x7000, 0x6000]);
+        assert_eq!(
+            calls_before(&steps, DRAW_CALLS),
+            [0x7000, 0x6000, SET_DIRTY]
+        );
         assert_eq!(calls_before(&steps[..2], 1), [0x6000]);
         assert!(calls_before(&steps[2..3], DRAW_CALLS).is_empty());
     }
