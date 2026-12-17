@@ -389,6 +389,9 @@ const RENDER_MIN: usize = 0x80;
 /// A render that only dispatches (the composer's, whose body the compiler split off) is longer
 /// than this; tried only when no render passes [`RENDER_MIN`].
 const DISPATCH_MIN: usize = 0x30;
+/// GPUI's `app.rs` in the client's vendored copy, which Canary 2.0.101722 renamed from `gpui-pre`
+/// to `gpui`.
+const GPUI_APP: [&str; 2] = ["gpui-pre/src/app.rs", "vendor/gpui/src/app.rs"];
 /// An element's `into_any_element` is a jump or a short copy.
 const INTO_ANY_MAX: usize = 0x40;
 
@@ -481,7 +484,7 @@ fn render_candidates(
                     .loads()
                     .into_iter()
                     .filter_map(|at| ix.location_at(at))
-                    .filter(|loc| loc.ends_with(ix, "gpui-pre/src/app.rs"))
+                    .filter(|loc| GPUI_APP.iter().any(|path| loc.ends_with(ix, path)))
                     .count();
                 if wrapper.size() > WRAPPER || borrows < 2 {
                     continue;
