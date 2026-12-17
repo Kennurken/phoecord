@@ -74,6 +74,10 @@ const REFRESH_REACH: usize = 12;
 /// How far after `refreshing = false` the end of `Window::draw` reads the
 /// invalidator.
 const CLEAR_REACH: usize = 6;
+/// How many calls before `present` may be `Window::draw`: the last one, or the
+/// one before it since Canary 2.0.101722, which calls another function with
+/// the window and the app in between.
+const DRAW_CALLS: usize = 2;
 /// Where an `Rc<RefCell<_>>`'s borrow flag sits, after the two counts.
 const RC_BORROW: isize = 16;
 
@@ -83,10 +87,10 @@ const RC_BORROW: isize = 16;
 /// window when the platform asks for a forced render, then calls
 /// `Window::draw` and `present`: `refresh` is inlined there as a load of the
 /// invalidator's `Rc` from `self`, a store of 1 to a byte of `self`, and a
-/// call with that `Rc` and 1. `Window::draw`, the call before `present`, ends
-/// by clearing the same byte and reading the same invalidator
-/// (`self.refreshing = false; self.invalidator.set_phase(None)`), and the
-/// callee takes the `RefCell` mutably first; all three must hold.
+/// call with that `Rc` and 1. `Window::draw`, one of the last [`DRAW_CALLS`]
+/// calls before `present`, ends by clearing the same byte and reading the same
+/// invalidator (`self.refreshing = false; self.invalidator.set_phase(None)`),
+/// and the callee takes the `RefCell` mutably first; all three must hold.
 pub fn window_refresh(ix: &Index<'_>) -> Found<WindowRefresh> {
     let Isa::X86_64 { win64 } = ix.isa else {
         return Err("the window refresh is located on x86-64 only".to_owned());
@@ -106,26 +110,33 @@ pub fn window_refresh(ix: &Index<'_>) -> Found<WindowRefresh> {
         else {
             continue;
         };
-        let Some(window_draw) = steps[..at].iter().rev().find_map(|step| match step.op {
-            Op::Call(target) => Some(target),
-            _ => None,
-        }) else {
-            continue;
-        };
-        let Ok(window_draw) = ix.func(window_draw) else {
-            continue;
-        };
-        let draw_steps = window_draw.steps();
+        let draws = calls_before(&steps[..at], DRAW_CALLS)
+            .into_iter()
+            .filter_map(|target| Some(ix.func(target).ok()?.steps()))
+            .collect::<Vec<_>>();
         for refresh in inlined_refreshes(&steps[..at], conv) {
             let takes_borrow = ix
                 .func(refresh.set_dirty)
                 .is_ok_and(|f| borrows_mutably(&f.head(16), conv.this));
-            if takes_borrow && clears_refreshing(&draw_steps, refresh) {
+            if takes_borrow && draws.iter().any(|draw| clears_refreshing(draw, refresh)) {
                 found.push(refresh);
             }
         }
     }
     crate::only(found, "Window::refresh")
+}
+
+/// The targets of the last `count` direct calls in `steps`, the nearest first.
+fn calls_before(steps: &[Step], count: usize) -> Vec<usize> {
+    steps
+        .iter()
+        .rev()
+        .filter_map(|step| match step.op {
+            Op::Call(target) => Some(target),
+            _ => None,
+        })
+        .take(count)
+        .collect()
 }
 
 /// Each inlined `Window::refresh` in `steps`: `inv = [w + invalidator]`,
@@ -705,6 +716,20 @@ mod tests {
         assert!(!clears_refreshing(&elsewhere, refresh));
         let unread = [clear(REFRESHING), load(RAX, RSI, 0x10)];
         assert!(!clears_refreshing(&unread, refresh));
+    }
+
+    #[test]
+    fn the_draw_may_be_followed_by_one_more_call() {
+        let direct = |target| step(Op::Call(target), 1 << RAX);
+        let steps = [
+            direct(SET_DIRTY),
+            direct(0x6000),
+            step(Op::Move { dst: RCX, src: RBX }, 1 << RCX),
+            direct(0x7000),
+        ];
+        assert_eq!(calls_before(&steps, DRAW_CALLS), [0x7000, 0x6000]);
+        assert_eq!(calls_before(&steps[..2], 1), [0x6000]);
+        assert!(calls_before(&steps[2..3], DRAW_CALLS).is_empty());
     }
 
     #[test]
