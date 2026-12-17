@@ -169,6 +169,31 @@ pub unsafe fn lift_value(
     Ok(Lifted { at, original })
 }
 
+/// Writes `max` into the high half of the instruction at `at`, `mov r64, PACKED_RANGE`
+/// (UnlockedAvatarZoom on Canary since 2.0.101584, [`crate::ui::avatar_zoom::packed_max`]).
+/// The immediate belongs to that one instruction, so no slot is needed.
+///
+/// # Safety
+/// As [`lift`].
+pub unsafe fn set_packed_max(image: Range<usize>, at: usize, max: f32) -> Result<(), PatchError> {
+    use crate::ui::avatar_zoom::{PACKED_LEN, PACKED_MAX_OFFSET, packed_max};
+    let inside = at >= image.start
+        && at
+            .checked_add(PACKED_LEN)
+            .is_some_and(|end| end <= image.end);
+    if !inside {
+        return Err(PatchError::OutOfImage);
+    }
+    // SAFETY: the instruction lies inside the readable image (checked above).
+    let code = unsafe { (at as *const [u8; PACKED_LEN]).read_unaligned() };
+    if !packed_max(code) {
+        return Err(PatchError::UnexpectedCode);
+    }
+    // SAFETY: the four bytes are the immediate's high half, inside the image; the caller keeps
+    // other threads off the instruction.
+    unsafe { write_code(at + PACKED_MAX_OFFSET, max.to_le_bytes()) }
+}
+
 /// [`lift`] for places that only make sense together: if one fails, those already patched are
 /// put back and nothing changes.
 ///
@@ -340,5 +365,42 @@ mod tests {
         // SAFETY: as above.
         unsafe { lift_all(image, &[(load, LOAD)], &slot) }.unwrap();
         assert_eq!(call(page), 1000.0);
+    }
+
+    #[test]
+    fn the_packed_range_gets_its_new_maximum() {
+        use crate::ui::avatar_zoom::{PACKED_LEN, PACKED_MAX_OFFSET};
+        // `mov rax, 0x400000003F800000; ret`, on a read-only code page as in the client.
+        let code = [
+            0x48, 0xB8, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40, 0xC3,
+        ];
+        // SAFETY: a fresh page, written within its size and then made executable.
+        let page = unsafe {
+            let page = VirtualAlloc(
+                std::ptr::null(),
+                0x1000,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
+            assert!(!page.is_null());
+            std::ptr::copy_nonoverlapping(code.as_ptr(), page.cast::<u8>(), code.len());
+            let mut old = 0;
+            assert_ne!(VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &mut old), 0);
+            page as usize
+        };
+        let image = page..page + 0x1000;
+        // SAFETY: the page is this test's own; nothing runs its code.
+        unsafe { set_packed_max(image.clone(), page, 4.0) }.unwrap();
+        // SAFETY: the page is mapped and readable.
+        let after = unsafe { (page as *const [u8; PACKED_LEN]).read_unaligned() };
+        assert_eq!(after[..PACKED_MAX_OFFSET], code[..PACKED_MAX_OFFSET]);
+        assert_eq!(after[PACKED_MAX_OFFSET..], 4.0f32.to_le_bytes());
+        // Patched once, it is no longer the client's range: a second patch is refused.
+        // SAFETY: as above.
+        let again = unsafe { set_packed_max(image.clone(), page, 8.0) };
+        assert_eq!(again, Err(PatchError::UnexpectedCode));
+        // SAFETY: as above; the instruction would end past the image.
+        let past = unsafe { set_packed_max(page..page + 4, page, 4.0) };
+        assert_eq!(past, Err(PatchError::OutOfImage));
     }
 }

@@ -3305,6 +3305,26 @@ fn install_avatar_zoom(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let image = base..base + image_len as usize;
         let at = base + rva as usize;
+        // Canary since 2.0.101584: the range is one immediate, `mov r64, 1.0 | 2.0 << 32`.
+        let packed = at
+            .checked_add(zoom::PACKED_LEN)
+            .is_some_and(|end| image.contains(&at) && end <= image.end)
+            // SAFETY: `at..at + PACKED_LEN` lies inside the mapped image (checked just above).
+            && zoom::packed_max(unsafe { (at as *const [u8; zoom::PACKED_LEN]).read_unaligned() });
+        if packed {
+            // SAFETY: as for the load below: the image is mapped, `at` is the unique match of its
+            // locator, and the client has not built the slider yet.
+            return match unsafe { volume::set_packed_max(image, at, max) } {
+                Ok(()) => {
+                    log.log(&format!("{ID}: crop zoom up to {max}x"));
+                    true
+                }
+                Err(e) => {
+                    log.log(&format!("{ID}: off ({e})"));
+                    false
+                }
+            };
+        }
         // The minimum's load, right before, must read the client's `1.0` too: two checked
         // values for a signature not yet run against the whole `.text`.
         let min_ok = at
