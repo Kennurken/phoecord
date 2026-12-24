@@ -20,6 +20,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - macOS: the command line builds again.
 - CallTimer on Windows: in Discord's new channel list, pointing at someone under a voice channel did not show how long they have been there. The card is there now, as in the classic list.
 - FakeDeafen on Linux (x86-64): in Discord's new channel list your own row gets the muted and deafened icons and "Turn fake deafen on/off" in its right-click menu, as on Windows since 1.5.7. Read from Linux 2.0.101989 to 2.0.102196, not seen running yet.
+- Translate can have a button in the chat bar again (by Vrunnx, #1269): switch on **Show a button in the chat bar** in its settings (`showButton`, off by default, applies at once). It is green while auto-translate is on. A click opens Translate's window; Shift+click or a right click turns auto-translate on or off. Seen live on Windows, Stable 2.0.102170.
+- Translate's window lists its four languages in dropdowns with the current one marked; a choice applies at once (by Vrunnx, #1269). For plugin authors: windows draw `ModalItem::Choice`, with up to 256 options. Seen live on Windows, Stable 2.0.102170.
+
+### Changed
+
+- Translate's button in Discord's own message toolbar is on by default on Linux too (by Vrunnx, #1269), seen live there on Stable 2.0.102170. `PHOECORD_HOVER_BAR=0` keeps the floating button. (P.96)
 
 ## [1.5.7] - 2026-12-24
 
