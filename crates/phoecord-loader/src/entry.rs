@@ -527,6 +527,7 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_search_menu(log, sigs, text, &v);
             patched |= install_upload_button(log);
             patched |= install_stream_codecs(log);
+            patched |= install_web_screen_share(log);
             patched |= install_sounds(log);
             patched |= install_loading_tip(log);
             patched |= install_quick_switcher(log);
@@ -2664,6 +2665,48 @@ fn install_loading_tip(log: &Logger) -> bool {
     }
 }
 
+/// WebScreenShare (P.104), if the user switched it on, from the structural `stream_policy` layout:
+/// the detours on a stream's quality and sound. Returns whether they are in place.
+fn install_web_screen_share(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::web_screen_share;
+        use phoecord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("web_screen_share: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) =
+            (unsafe { web_screen_share::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("web_screen_share: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
 /// QuickSwitcherFilter (P.108), if the user switched it on, from the structural `quick_switcher`
 /// target: the detour over the quick switcher's search. Returns whether it is in place.
 fn install_quick_switcher(log: &Logger) -> bool {
@@ -4382,16 +4425,14 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
     let Some(format) = crate::ui::call_timer::wanted(&config) else {
         return;
     };
-    let found = scan.voice_user_row().and_then(|row| {
-        scan.element_layout()?;
+    let found = scan.element_layout().and_then(|_| {
         Ok((
-            row,
             scan.element_builders()?,
             scan.element_text()?,
             scan.element_styling()?,
         ))
     });
-    let (row, builders, text, styling) = match found {
+    let (builders, text, styling) = match found {
         Ok(found) => found,
         Err(e) => {
             log.log(&format!("call timer: no hover card ({e})"));
@@ -4418,13 +4459,43 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
     let probe = std::env::var_os(voice_user_card::PROBE_VAR).is_some_and(|v| v == "1");
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    // SAFETY: the builders are the client's own.
-    let card = unsafe { voice_user_card::Card::new(builders, format, probe, out) };
-    match voice_row_part(base + row.rva as usize, Box::new(card)) {
-        Ok(()) if probe => log.log("call timer: hover card on, argument log on"),
-        Ok(()) => log.log("call timer: hover card on"),
+    match scan.voice_user_row() {
+        Ok(row) => {
+            // SAFETY: the builders are the client's own.
+            let card = unsafe { voice_user_card::Card::new(builders, format, probe, out.clone()) };
+            match voice_row_part(base + row.rva as usize, Box::new(card)) {
+                Ok(()) if probe => log.log("call timer: hover card on, argument log on"),
+                Ok(()) => log.log("call timer: hover card on"),
+                Err(e) => log.log(&format!("call timer: no hover card ({e})")),
+            }
+        }
         Err(e) => log.log(&format!("call timer: no hover card ({e})")),
     }
+    // Discord's new channel list draws its rows elsewhere: each list has its own hook.
+    // SAFETY: as above.
+    let card = unsafe { voice_user_card::Card::new(builders, format, false, out) };
+    log.log(&match voice_row_over(base, card) {
+        Ok(()) => "call timer: hover card in the new channel list on".to_owned(),
+        Err(why) => format!("call timer: no hover card in the new channel list ({why})"),
+    });
+}
+
+/// Places `card` on the layer over the voice rows of Discord's new channel list.
+#[cfg(target_arch = "x86_64")]
+fn voice_row_over(base: usize, card: crate::hooks::voice_user_card::Card) -> Result<(), String> {
+    let over = match crate::structural::layouts().map(|l| &l.voice_row_over) {
+        Some(Ok(over)) => *over,
+        Some(Err(why)) => return Err(why.clone()),
+        None => return Err("no structural layouts".to_owned()),
+    };
+    let mut set = crate::hook::global()
+        .lock()
+        .map_err(|_| "hook set poisoned".to_owned())?;
+    // SAFETY: the render is the unique match of its locator in this image, which read where it
+    // keeps the user there.
+    unsafe { crate::hooks::voice_row_over::prepare(&mut set, base + over.render, over.user, card) }
+        .and_then(|()| set.install_all())
+        .map_err(|e| e.to_string())
 }
 
 /// FakeDeafen's marks on your own voice row (P.98): placed wherever the row builder and the flags

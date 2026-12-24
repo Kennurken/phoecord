@@ -16,6 +16,7 @@ pub mod pictures;
 pub mod settings;
 pub mod views;
 pub mod voice;
+pub mod voice_over;
 pub mod volume;
 
 /// The table names [`locate`] covers, in the order it reports them.
@@ -363,6 +364,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "voice menu flag",
     "voice menu channel",
     "voice list row",
+    "voice row over",
 ];
 
 /// The struct layouts the loader's hooks read, decoded from the code of a build without a
@@ -488,6 +490,10 @@ pub struct Layouts {
     /// serializer of Phoenix's `Vec<Codec>` as an RVA and the codec struct's field offsets.
     #[serde(default = "not_decoded")]
     pub codec_list: Found<locate::codecs::CodecList>,
+    /// What a stream's quality and sound go through on their way to the engine and the voice
+    /// server (`locate::stream_policy`, `hooks::stream_policy`, WebScreenShare), as RVAs.
+    #[serde(default = "not_decoded")]
+    pub stream_policy: Found<locate::stream_policy::StreamPolicy>,
     /// The DM list's name call and the recipient in the row's frame, for the marks after a DM's
     /// name (`hooks::dm_name`, UserVoiceShow's badge) on 2.0.x Windows; the call as an RVA.
     #[serde(default = "not_decoded")]
@@ -502,13 +508,17 @@ pub struct Layouts {
     #[serde(default = "not_decoded")]
     pub voice_menu: Found<usize>,
     /// Where they keep the voice channel a row's menu of the new channel list names
-    /// ([`voice::voice_menu_channel`]) on 2.0.x Windows.
+    /// ([`voice::voice_menu_channel`]) on 2.0.x Windows and Linux.
     #[serde(default = "not_decoded")]
     pub voice_menu_channel: Found<usize>,
     /// What makes a voice row's values out of its member record in the new channel list
-    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x Windows, as an RVA.
+    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x Windows and Linux, as an RVA.
     #[serde(default = "not_decoded")]
     pub voice_list_row: Found<usize>,
+    /// The layer over a voice row of the new channel list ([`voice_over::voice_row_over`],
+    /// `hooks::voice_row_over`, CallTimer's hover card) on 2.0.x Windows, its render as an RVA.
+    #[serde(default = "not_decoded")]
+    pub voice_row_over: Found<voice_over::VoiceRowOver>,
 }
 
 /// The message body's builder as `hooks::body_tint` hooks it: `build` an RVA (its first argument
@@ -613,11 +623,13 @@ impl Layouts {
             search_menu: Err(why.to_owned()),
             attach_button: Err(why.to_owned()),
             codec_list: Err(why.to_owned()),
+            stream_policy: Err(why.to_owned()),
             dm_name: Err(why.to_owned()),
             voice_row: Err(why.to_owned()),
             voice_menu: Err(why.to_owned()),
             voice_menu_channel: Err(why.to_owned()),
             voice_list_row: Err(why.to_owned()),
+            voice_row_over: Err(why.to_owned()),
         }
     }
 
@@ -720,10 +732,15 @@ impl Layouts {
                 serialize: rva(c.serialize),
                 ..c
             }),
+            stream_policy: locate::stream_policy::stream_policy(ix).map(|p| p.map(rva)),
             dm_name: views::dm_name(ix, rva),
             voice_menu: voice::voice_menu(ix),
             voice_menu_channel: voice::voice_menu_channel(ix),
             voice_list_row: voice::list_row(ix, &voice_row).map(rva),
+            voice_row_over: voice_over::voice_row_over(ix).map(|o| voice_over::VoiceRowOver {
+                render: rva(o.render),
+                ..o
+            }),
             voice_row,
         }
     }
@@ -922,6 +939,13 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "stream policy",
+                self.stream_policy
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "dm name",
                 self.dm_name
                     .as_ref()
@@ -938,6 +962,13 @@ impl Layouts {
             ("voice menu flag", hex(&self.voice_menu)),
             ("voice menu channel", hex(&self.voice_menu_channel)),
             ("voice list row", hex(&self.voice_list_row)),
+            (
+                "voice row over",
+                self.voice_row_over
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
         ]
     }
 }

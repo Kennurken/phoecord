@@ -214,6 +214,9 @@ pub mod dm_name;
 pub mod element_ids;
 #[cfg(native_hooks)]
 pub mod element_rules;
+/// The media engine's library in this process: waiting for it, and its sections.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod engine_module;
 /// FakeNitro's received emoji and stickers pushed by the proxy for message rows.
 #[cfg(feature = "dll")]
 pub mod fake_pictures;
@@ -407,11 +410,15 @@ pub mod voice_mark;
 /// UserVoiceShow's speaker icon on the member list (task 2.4.27).
 #[cfg(feature = "dll")]
 pub mod voice_row;
+/// Where CallTimer's hover card goes in Discord's new channel list.
+pub mod voice_row_over;
 /// CallTimer's hover card on a voice user's row (task P.25).
 pub mod voice_user_card;
 pub mod voice_user_row;
 #[cfg(windows)]
 pub mod volume;
+/// WebScreenShare (P.104): the quality and sound of your stream.
+pub mod web_screen_share;
 
 use found::HookPlan;
 use gateway::{GatewayAction, GatewayOutcome};
