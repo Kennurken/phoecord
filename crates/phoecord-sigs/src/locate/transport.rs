@@ -455,33 +455,33 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     }
     found.sort_unstable();
     found.dedup();
-    let (schedule, callbacks) = one("frame_schedule", &found).map_err(|why| {
-        let at = found
-            .iter()
-            .map(|(start, callbacks)| format!("{start:#x} (+{callbacks:#x})"))
-            .collect::<Vec<_>>();
-        format!("{why}: {}", at.join(", "))
-    })?;
-    let image = ix.image;
-    let vtables = ix
-        .func(schedule)?
-        .loads()
-        .into_iter()
-        .filter(|&vtable| {
-            let read = |at: usize| image.read_usize(vtable.checked_add(at)?);
-            read(8) == Some(0x10)
-                && read(16) == Some(8)
-                && read(24).is_some_and(|call| image.is_function(call))
-        })
-        .collect::<Vec<_>>();
-    let mut vtables = vtables;
-    vtables.sort_unstable();
-    vtables.dedup();
-    let closure_vtable = one("frame closure vtable", &vtables)?;
-    let call_once = image
-        .read_usize(closure_vtable + 24)
-        .ok_or("closure vtable unreadable")?;
-    let call_once = ix.func(call_once)?;
+    let (schedule, callbacks) = match found[..] {
+        // Canary 2.0.102198 (Linux) compiles it twice, each copy with a closure vtable of its
+        // own. They are one function only if they read the same list and their closures make the
+        // same calls; the first is taken then.
+        [first, ref copies @ ..]
+            if !copies.is_empty()
+                && frame_closure(ix, first.0).is_ok_and(|(_, call_once)| {
+                    let calls = callees(ix, &call_once);
+                    calls.len() > 1
+                        && copies.iter().all(|&(copy, callbacks)| {
+                            callbacks == first.1
+                                && frame_closure(ix, copy)
+                                    .is_ok_and(|(_, other)| callees(ix, &other) == calls)
+                        })
+                }) =>
+        {
+            first
+        }
+        _ => one("frame_schedule", &found).map_err(|why| {
+            let at = found
+                .iter()
+                .map(|(start, callbacks)| format!("{start:#x} (+{callbacks:#x})"))
+                .collect::<Vec<_>>();
+            format!("{why}: {}", at.join(", "))
+        })?,
+    };
+    let (closure_vtable, call_once) = frame_closure(ix, schedule)?;
     let outer = *callees(ix, &call_once)
         .get(1)
         .ok_or_else(|| format!("call_once {call_once:?} makes no second call"))?;
@@ -526,6 +526,29 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
         closure_vtable,
         notify,
     })
+}
+
+/// The vtable of the 16-byte closure `schedule` boxes, and the closure's `call_once`.
+fn frame_closure<'i>(ix: &'i Index<'_>, schedule: usize) -> Found<(usize, Func<'i>)> {
+    let image = ix.image;
+    let mut vtables = ix
+        .func(schedule)?
+        .loads()
+        .into_iter()
+        .filter(|&vtable| {
+            let read = |at: usize| image.read_usize(vtable.checked_add(at)?);
+            read(8) == Some(0x10)
+                && read(16) == Some(8)
+                && read(24).is_some_and(|call| image.is_function(call))
+        })
+        .collect::<Vec<_>>();
+    vtables.sort_unstable();
+    vtables.dedup();
+    let vtable = one("frame closure vtable", &vtables)?;
+    let call_once = image
+        .read_usize(vtable + 24)
+        .ok_or("closure vtable unreadable")?;
+    Ok((vtable, ix.func(call_once)?))
 }
 
 /// `App::notify` as macOS arm64 2.0.101321 calls it (P.89): in a loop over `(index, version)`
@@ -1437,5 +1460,43 @@ mod tests {
         // The same code read as Win64 finds none of it.
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         assert!(frame_requests(&ix, alloc).is_err());
+
+        // Canary 2.0.102198 has the function twice, each copy with its own vtable and closure:
+        // the first is taken when the closures make the same calls, neither when they differ.
+        let (copy, copy_call_once) = (TEXT + 0xA00, TEXT + 0xB00);
+        let copy_vtable = RDATA + 0x300;
+        for (i, word) in [0, 0x10, 8, copy_call_once].into_iter().enumerate() {
+            let at = 0x300 + 8 * i;
+            m.rdata[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        m.func(
+            copy,
+            0x80,
+            &[
+                Insn::Raw(LIST),
+                Insn::Raw(SIZE_16),
+                Insn::Call(alloc),
+                Insn::Raw(FILL),
+                Insn::LeaRdx(copy_vtable),
+            ],
+        );
+        for (second, same) in [(outer, true), (panicky, false)] {
+            m.func(
+                copy_call_once,
+                0x40,
+                &[Insn::Call(first), Insn::Call(second)],
+            );
+            let image = m.elf_image();
+            let ix = Index::new(&image, Isa::X86_64 { win64: false });
+            let requests = frame_requests(&ix, alloc);
+            if same {
+                assert_eq!(
+                    requests.map(|r| (r.schedule, r.notify)),
+                    Ok((schedule, notify))
+                );
+            } else {
+                assert!(requests.unwrap_err().contains("matched 2 times"));
+            }
+        }
     }
 }
