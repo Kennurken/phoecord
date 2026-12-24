@@ -7,7 +7,6 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Added
 
 - Linux, Discord 2.0.x: more plugins do there what they do on Windows. RoleColorEverywhere colours the member list's role headers and the people in voice channels, UserVoiceShow marks direct messages, the lists leave room for SpotifyControls' card, ImageZoom keeps the viewer's zoom, and AlwaysTrust skips all three of its warnings. ColorSighted, MutedServersActivityBadge, DontRoundMyTimestamps, ShowAllMessageButtons, BetterGifPicker, LoadingQuotes, QuickSwitcherFilter, BetterRoleContext and BetterSearch's filters in the search menu work there as well, and so do message alerts. In BetterRoleContext a profile's role menu has no "Edit Role" on Linux, and "View Role Icon" opens PhoeCord's own window. Not seen live yet.
-- WebScreenShare (`web_screen_share`, off by default, Windows x64, restart after switching it on; Vencord's plugin, #1130): your streams with a resolution (480p to 2160p or the source's size), frame rate (15 to 120), encoding hint (smoother video or cleaner text) and sound (all the PC plays but Discord, or none) of your choice instead of the ones picked in Discord's window. Each is as in Discord until you change it, and holds from the next stream. A chosen size or frame rate gets up to 20 Mbit/s. Seen live on Stable 2.0.102170.
 
 ### Changed
 
@@ -15,13 +14,24 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
-- Discord Canary (2.0.102020 and later): PhoeCord's own section was missing from Discord's settings on Windows, and on Linux its pages had no page of Discord's to open on. PhoeCord now finds a page to show them on by itself, so `settings_carrier` under `[phoenix]` is no longer needed. Not seen live yet.
-- `phoecord sigs` finds the hover bar's buttons (Canary 2.0.102113 and 2.0.102198), and the favourite button and the frame requests (2.0.102198), on Linux again.
+- Windows setup: a phoecord.exe in use while the setup copied files (started again, or read by a scanner) was skipped without a word, and the old program stayed beside the new loader. The setup now ends it, moves it aside and copies again, for up to 5 s. The copy step was tried with a held and with a running file. Seen once in eight update tests of 1.5.8.
+- `phoecord sigs` finds the hover bar's buttons (Canary 2.0.102113 and 2.0.102198) and the favourite button (2.0.102198) on Linux again.
 - macOS: the command line builds again.
-- CallTimer on Windows: in Discord's new channel list, pointing at someone under a voice channel did not show how long they have been there. The card is there now, as in the classic list.
-- FakeDeafen on Linux (x86-64): in Discord's new channel list your own row gets the muted and deafened icons and "Turn fake deafen on/off" in its right-click menu, as on Windows since 1.5.7. Read from Linux 2.0.101989 to 2.0.102196, not seen running yet.
+
+## [1.5.8] - 2026-12-24
+
+### Added
+
+- WebScreenShare (`web_screen_share`, off by default, Windows x64, restart after switching it on; Vencord's plugin, #1130): your streams with a resolution (480p to 2160p or the source's size), frame rate (15 to 120), encoding hint (smoother video or cleaner text) and sound (all the PC plays but Discord, or none) of your choice instead of the ones picked in Discord's window. Each is as in Discord until you change it, and holds from the next stream. A chosen size or frame rate gets up to 20 Mbit/s. Seen live on Stable 2.0.102170.
 - Translate can have a button in the chat bar again (by Vrunnx, #1269): switch on **Show a button in the chat bar** in its settings (`showButton`, off by default, applies at once). It is green while auto-translate is on. A click opens Translate's window; Shift+click or a right click turns auto-translate on or off. Seen live on Windows, Stable 2.0.102170.
 - Translate's window lists its four languages in dropdowns with the current one marked; a choice applies at once (by Vrunnx, #1269). For plugin authors: windows draw `ModalItem::Choice`, with up to 256 options. Seen live on Windows, Stable 2.0.102170.
+
+### Fixed
+
+- Discord Canary (2.0.102020 and later): PhoeCord's own section was missing from Discord's settings on Windows, and on Linux its pages had no page of Discord's to open on. PhoeCord now finds a page to show them on by itself, so `settings_carrier` under `[phoenix]` is no longer needed. The section is seen live on Windows, Canary 2.0.102196; opening its pages not yet.
+- Discord Canary 2.0.102200: themes, AlwaysAnimate and PhoeCord's own animations did not work there. All of it is found again, and the build is supported. Themes seen live there; AlwaysAnimate not yet.
+- CallTimer on Windows: in Discord's new channel list, pointing at someone under a voice channel did not show how long they have been there. The card is there now, as in the classic list.
+- FakeDeafen on Linux (x86-64): in Discord's new channel list your own row gets the muted and deafened icons and "Turn fake deafen on/off" in its right-click menu, as on Windows since 1.5.7. Read from Linux 2.0.101989 to 2.0.102196, not seen running yet.
 
 ### Changed
 
