@@ -143,7 +143,7 @@ while sleep 1; do date +%T; adb shell ps -A -o RSS,NAME | grep -i chrome; done |
 
 Leave "Beside" and 359.24 chosen, press "Make the APK". This downloads about as much as Discord is large through my worker, once. Write down: the seconds from the press to "Your APK is ready", split into downloads and the rest; the largest RSS of a `sandboxed_process` and of `com.android.chrome` itself; whether the tab reloads by itself (then the memory was not enough). Then "Save the APK", open it from Downloads, and write down word for word what Android and Play Protect ask.
 
-Should the page fail, `adb install /tmp/beside.apk` goes on with the rest; one was signed with another key than the other, so uninstall `dev.phoecord.discord` (never `com.discord`) between the two.
+Should the page fail, `adb install /tmp/beside.apk` goes on with the rest. It has another key than the one from the page, so uninstall `dev.phoecord.discord` (never `com.discord`) between the two.
 
 **4. Beside, signed out, in A.**
 
