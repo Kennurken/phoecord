@@ -187,7 +187,7 @@ mod tests {
     }
     #[test]
     fn languages_are_localized_and_target_never_offers_source_detection() {
-        for lang in ["ru", "en", "pl", "es", "tr"] {
+        for lang in ["ru", "en", "pl", "es", "tr", "id"] {
             let l = phoecord_i18n::Localizer::new(lang);
             for k in ["sentInput", "receivedOutput"] {
                 for (code, _) in codes(k) {

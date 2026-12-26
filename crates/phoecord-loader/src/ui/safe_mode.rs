@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_window_says_what_happened_and_names_the_new_plugin() {
-        for lang in ["en", "ru", "pl", "es", "tr"] {
+        for lang in ["en", "ru", "pl", "es", "tr", "id"] {
             let tr = Localizer::new(lang);
             let notice = words(&safe(Why::Failed, Some("clear_urls")), &tr, plugin_name);
             assert_eq!(notice.lines.len(), 3);

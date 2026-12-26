@@ -28,6 +28,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("pl", "Polski"),
     ("es", "Español"),
     ("tr", "Türkçe"),
+    ("id", "Bahasa Indonesia"),
 ];
 
 /// The keys of the page's strings, so a test can check both languages have them.
@@ -614,8 +615,8 @@ mod tests {
     }
 
     #[test]
-    fn every_string_of_the_page_is_in_english_and_russian() {
-        for lang in ["en", "ru"] {
+    fn every_string_of_the_page_is_in_every_language() {
+        for lang in ["en", "ru", "pl", "es", "tr", "id"] {
             let tr = phoecord_i18n::Localizer::new(lang);
             for key in KEYS {
                 assert!(tr.try_t(key).is_some(), "{lang}: {key} missing");
