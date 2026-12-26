@@ -80,6 +80,17 @@ for (const [path, p] of pages) {
 }
 for (const loc of sitemap) if (!pages.has(loc.slice(SITE.length))) errors.push(`sitemap.xml: ${loc} does not exist`);
 
+// What the page /android runs (scripts/android.mjs). It is not built for every try on a PC, but the
+// site never goes out without it, nor with a patcher that takes APKs that are not Discord's.
+const built = join(DIST, "android/files.json");
+if (existsSync(built)) {
+  const { dir, loader } = JSON.parse(readFileSync(built, "utf8"));
+  for (const file of ["patcher.js", "patcher_bg.wasm", ...(loader ? ["libpcl.so"] : [])]) {
+    if (!existsSync(join(DIST, dir, file))) errors.push(`${dir}${file} does not exist`);
+    else if (file === "patcher.js" && readFileSync(join(DIST, dir, file)).includes("madeUp")) errors.push(`${dir}${file} takes made-up APKs`);
+  }
+} else if (process.env.CI) errors.push("no android/files.json: scripts/android.mjs did not run");
+
 if (errors.length) {
   console.error(`${errors.length} mistakes in the built site:\n${errors.map((e) => `  ${e}`).join("\n")}`);
   process.exit(1);
