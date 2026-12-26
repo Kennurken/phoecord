@@ -17,7 +17,7 @@ mod tests {
     #[test]
     fn the_log_goes_to_the_app_it_runs_in() {
         assert_eq!(package(b"com.discord\0\0\0"), "com.discord");
-        assert_eq!(package(b"dev.phoecord.discord\0"), "dev.phoecord.discord");
+        assert_eq!(package(b"dev.example.other\0"), "dev.example.other");
         assert_eq!(package(b"com.discord:remote\0"), "com.discord");
         for unknown in [&b""[..], b"zygote64\0", b"/system/bin/app.x\0", b"\xff.a\0"] {
             assert_eq!(package(unknown), "com.discord");
