@@ -96,6 +96,7 @@ pub const KNOWN: &[&str] = &[
     "message_click_actions",
     "no_middle_click_paste",
     "shiki_codeblocks",
+    "show_hidden_channels",
     "show_hidden_things",
     "show_timeout_duration",
     "user_messages_pronouns",
@@ -1082,6 +1083,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-shiki-bg-opacity",
             ),
         ],
+        "show_hidden_channels" => vec![SettingSpec::new(
+            "voiceOnly",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-shc-voice-only",
+        )],
         "show_hidden_things" => vec![
             SettingSpec::new(
                 "showTimeouts",

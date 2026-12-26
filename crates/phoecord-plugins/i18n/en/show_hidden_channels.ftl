@@ -1,0 +1,13 @@
+shc-name = No Access
+shc-kind-text = Hidden text channel
+shc-kind-voice = Hidden voice channel
+shc-kind-stage = Hidden stage channel
+shc-kind-announcement = Hidden announcement channel
+shc-kind-forum = Hidden forum
+shc-kind-media = Hidden media channel
+shc-why = You don't have access, so Discord hides its name and contents.
+shc-category = Category: { $name }
+shc-category-none = none
+shc-category-hidden = hidden
+shc-created = Created: { $date }
+setting-shc-voice-only = Only voice and stage channels

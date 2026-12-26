@@ -164,6 +164,7 @@ pub mod server_list_indicators;
 pub mod settings;
 pub mod shiki_codeblocks;
 pub mod show_connections;
+pub mod show_hidden_channels;
 pub mod show_hidden_things;
 pub mod show_me_your_name;
 pub mod show_timeout_duration;
@@ -2101,6 +2102,31 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "fake_deafen",
         "tr",
         include_str!("../i18n/tr/fake_deafen.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "en",
+        include_str!("../i18n/en/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "ru",
+        include_str!("../i18n/ru/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "pl",
+        include_str!("../i18n/pl/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "es",
+        include_str!("../i18n/es/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "tr",
+        include_str!("../i18n/tr/show_hidden_channels.ftl"),
     ),
     (
         "show_hidden_things",
@@ -4059,6 +4085,9 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let translate_commands = translate.commands();
     let plugins: Vec<Box<dyn Plugin>> = vec![
         Box::new(no_track::NoTrack::new()),
+        // First of those that read channels: the others see the names it gives, and no request for a
+        // channel you cannot open gets past it.
+        Box::new(show_hidden_channels::ShowHiddenChannels::new()),
         Box::new(dearrow::Dearrow::new()),
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),

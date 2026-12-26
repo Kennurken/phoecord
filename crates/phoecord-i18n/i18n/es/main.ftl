@@ -218,6 +218,7 @@ plugin-desc-override_forum_defaults = Tu propio diseño y orden predeterminados 
 plugin-desc-pause_invites_forever = Pausa las invitaciones a un servidor indefinidamente
 plugin-desc-platform_indicators = Mira si la gente está en escritorio, móvil o web
 plugin-desc-read_all_notifications_button = Marca todas las notificaciones de servidor como leídas de una vez
+plugin-desc-show_hidden_channels = Muestra en la lista los canales que no puedes abrir como «Sin acceso» y quién está en los de voz
 plugin-desc-show_hidden_things = Muestra tiempos de espera, invitaciones pausadas y otras cosas ocultas
 plugin-desc-typing_indicator = Mira quién está escribiendo en cada canal
 plugin-desc-user_voice_show = Mira quién está en los canales de voz

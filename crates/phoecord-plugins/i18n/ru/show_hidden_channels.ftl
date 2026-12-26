@@ -1,0 +1,13 @@
+shc-name = Нет доступа
+shc-kind-text = Скрытый текстовый канал
+shc-kind-voice = Скрытый голосовой канал
+shc-kind-stage = Скрытая трибуна
+shc-kind-announcement = Скрытый канал объявлений
+shc-kind-forum = Скрытый форум
+shc-kind-media = Скрытый медиаканал
+shc-why = У вас нет доступа, поэтому Discord скрывает его название и содержимое.
+shc-category = Категория: { $name }
+shc-category-none = нет
+shc-category-hidden = скрыта
+shc-created = Создан: { $date }
+setting-shc-voice-only = Только голосовые каналы и трибуны

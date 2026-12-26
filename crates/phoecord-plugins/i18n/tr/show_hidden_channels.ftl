@@ -1,0 +1,13 @@
+shc-name = Erişim Yok
+shc-kind-text = Gizli metin kanalı
+shc-kind-voice = Gizli ses kanalı
+shc-kind-stage = Gizli sahne kanalı
+shc-kind-announcement = Gizli duyuru kanalı
+shc-kind-forum = Gizli forum
+shc-kind-media = Gizli medya kanalı
+shc-why = Erişiminiz yok, bu yüzden Discord adını ve içeriğini gizliyor.
+shc-category = Kategori: { $name }
+shc-category-none = yok
+shc-category-hidden = gizli
+shc-created = Oluşturuldu: { $date }
+setting-shc-voice-only = Yalnızca ses ve sahne kanalları

@@ -221,6 +221,7 @@ plugin-desc-override_forum_defaults = Własny domyślny układ i sortowanie foru
 plugin-desc-pause_invites_forever = Wstrzymaj zaproszenia na serwer bezterminowo
 plugin-desc-platform_indicators = Zobacz, czy ludzie są na komputerze, telefonie czy w przeglądarce
 plugin-desc-read_all_notifications_button = Oznacz naraz wszystkie powiadomienia serwerów jako przeczytane
+plugin-desc-show_hidden_channels = Pokazuje na liście kanały, których nie możesz otworzyć, jako „Brak dostępu” oraz kto jest w głosowych
 plugin-desc-show_hidden_things = Pokazuje przerwy, wstrzymane zaproszenia i inne ukryte rzeczy
 plugin-desc-typing_indicator = Zobacz, kto pisze na każdym kanale
 plugin-desc-user_voice_show = Zobacz, kto jest na kanałach głosowych

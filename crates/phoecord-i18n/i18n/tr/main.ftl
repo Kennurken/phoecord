@@ -218,6 +218,7 @@ plugin-desc-override_forum_defaults = Forumlar için kendi varsayılan düzenin 
 plugin-desc-pause_invites_forever = Bir sunucunun davetlerini süresiz duraklatır
 plugin-desc-platform_indicators = Kişilerin masaüstünde, mobilde veya web'de olduğunu gösterir
 plugin-desc-read_all_notifications_button = Tüm sunucu bildirimlerini tek seferde okundu olarak işaretler
+plugin-desc-show_hidden_channels = Açamadığınız kanalları listede "Erişim Yok" olarak ve ses kanallarında kimlerin olduğunu gösterir
 plugin-desc-show_hidden_things = Zaman aşımlarını, duraklatılan davetleri ve diğer gizli şeyleri gösterir
 plugin-desc-typing_indicator = Her kanalda kimin yazdığını gösterir
 plugin-desc-user_voice_show = Ses kanallarında kimlerin olduğunu gösterir
