@@ -152,11 +152,11 @@ export const PAGE: TPage = {
           "Эти плагины можно включить. NoTrack, MessageLogger и GlobalBadges включены сразу, остальные выключены. Что делает каждый, описано на [странице плагинов](/plugins).",
           "Şu eklentiler açılabilir. NoTrack, MessageLogger ve GlobalBadges baştan açık, diğerleri kapalıdır. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
         ] },
-        { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
+        { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, ReviewDB, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
         { p: [
-          "In the emulator all 41 were on together for 15 minutes without a crash. That does not show that each one does all it says. If one breaks something, switch it off.",
-          "В эмуляторе все 41 были включены вместе 15 минут без единого падения. Это не значит, что каждый делает всё, что обещает. Если какой-то что-то ломает, выключите его.",
-          "Emülatörde 41'inin tümü 15 dakika boyunca birlikte açıkken çökme olmadı. Bu, her birinin söylediği her şeyi yaptığını göstermez. Biri bir şeyi bozarsa onu kapat.",
+          "In the emulator all of them but ReviewDB, 41, were on together for 15 minutes without a crash. That does not show that each one does all it says. If one breaks something, switch it off.",
+          "В эмуляторе все, кроме ReviewDB, то есть 41, были включены вместе 15 минут без единого падения. Это не значит, что каждый делает всё, что обещает. Если какой-то что-то ломает, выключите его.",
+          "Emülatörde ReviewDB dışındakilerin tümü, yani 41 eklenti, 15 dakika boyunca birlikte açıkken çökme olmadı. Bu, her birinin söylediği her şeyi yaptığını göstermez. Biri bir şeyi bozarsa onu kapat.",
         ] },
         { p: [
           "Not everything from the desktop is here, such as CopyFileContents, PlatformIndicators and PinDMs. The screens of Phoenix on phones are built differently, so most plugins that draw on screen have to be written anew. ShowConnections is not needed: Discord on Android shows connections itself. Some others need things PhoeCord on Android cannot do yet.",
@@ -164,6 +164,11 @@ export const PAGE: TPage = {
           "Bilgisayardaki her şey burada yok; örneğin CopyFileContents, PlatformIndicators ve PinDMs yok. Telefonlarda Phoenix'in ekranları farklı yapılmıştır, bu yüzden ekrana bir şey çizen eklentilerin çoğunun yeniden yazılması gerekir. ShowConnections gerekmez: Android'de Discord bağlantıları kendisi gösterir. Bazı diğerleri de Android'deki PhoeCord'un henüz yapamadığı şeyler ister.",
         ] },
         { ul: [
+          [
+            "**ReviewDB** shows, at the end of a profile, what people wrote about that person on ReviewDB: the number of reviews and the first five. You cannot write one. It is off at first, and the site learns whose profile you open. There is no section for somebody without a picture or banner of their own, or in a profile with tabs. It has not been seen on a phone yet.",
+            "**ReviewDB** показывает в конце профиля, что люди написали об этом человеке на ReviewDB: число отзывов и первые пять. Написать отзыв нельзя. Сначала выключен, и сайт узнаёт, чей профиль вы открываете. Раздела нет у тех, у кого нет своего аватара или баннера, и в профиле с вкладками. На телефоне его ещё не видели.",
+            "**ReviewDB**, bir profilin sonunda o kişi hakkında ReviewDB'ye yazılanları gösterir: inceleme sayısını ve ilk beşini. İnceleme yazamazsın. Başta kapalıdır ve site kimin profilini açtığını öğrenir. Kendi profil resmi ya da afişi olmayanlarda ve sekmeli profillerde bu bölüm yoktur. Henüz bir telefonda görülmedi.",
+          ],
           [
             "**MessageLogger** writes \"Deleted\" and the earlier versions into the message's text.",
             "**MessageLogger** дописывает пометку \"Deleted\" и прежние версии прямо в текст сообщения.",
