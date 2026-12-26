@@ -1,6 +1,6 @@
 # The network plugins on Android (5.4.2)
 
-Read from the code of each plugin on 26.12.2026. **Nothing here was run on Android**: what the tests cover is made-up frames through `Bridge`, on a desktop. The emulator test plan is at the end.
+Read from the code of each plugin on 26.12.2026. The tests cover made-up frames through `Bridge`, on a desktop. Later that day all 41 plugins of the loader ran together in an emulator for 15 minutes without a crash; which were seen working one by one is in the [ledger](ledger.md) (5.4.2). Nothing was run on a real phone. The emulator test plan is at the end.
 
 ## The counts
 

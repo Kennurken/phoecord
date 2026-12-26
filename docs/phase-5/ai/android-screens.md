@@ -1,6 +1,6 @@
 # What on-screen plugins need on Android (5.4.3)
 
-Written on 26.12.2026 from our own code and notes. **Nothing in it was seen in the app**: I had no APK and no emulator. Each statement is marked:
+Written on 26.12.2026 from our own code and notes. **Nothing in it was seen in the app** when I wrote it. Since then the message menu, hiding, badges and ClientTheme are built and were seen in an emulator (the [ledger](ledger.md), 5.4.3). Each statement is marked:
 
 - **read**: it stands in our code or notes, and the settings page (5.4.1) worked with it in the emulator, unless I say otherwise;
 - **guess**: likely, not checked. No code may be built on it.
