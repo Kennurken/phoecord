@@ -91,7 +91,18 @@ impl App {
                 .position(|(v, _)| v.map(str::to_string) == cur)
                 .unwrap_or(0);
             let labels: Vec<String> = opts.iter().map(|o| o.1.clone()).collect();
-            if let Some(i) = widgets::tabs(ui, Id::new("lang-seg"), &labels, idx, 16.0) {
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("lang-pick")
+                .selected_text(&labels[idx])
+                .width(ui.available_width().min(260.0))
+                .show_ui(ui, |ui| {
+                    for (i, label) in labels.iter().enumerate() {
+                        if ui.selectable_label(i == idx, label.as_str()).clicked() {
+                            picked = Some(i);
+                        }
+                    }
+                });
+            if let Some(i) = picked {
                 let v = opts[i].0.map(str::to_string);
                 match app.save_config(|c| c.language = v.clone()) {
                     Ok(()) => app.tr = Tr::new(v.as_deref()),
