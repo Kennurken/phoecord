@@ -8,11 +8,17 @@
 //! The signature covers the whole file, so it comes last: it goes into a block of its own between
 //! the entries and the central directory, and the end record is made to point past it.
 
+#[cfg(not(target_family = "wasm"))]
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Read;
+#[cfg(not(target_family = "wasm"))]
+use std::io::{Seek, SeekFrom, Write};
+#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 
-use anyhow::{Context, ensure};
+use anyhow::Context;
+#[cfg(not(target_family = "wasm"))]
+use anyhow::ensure;
 use ring::digest::{Algorithm, Context as Hasher, Digest, SHA256};
 
 use crate::key::Pair;
@@ -21,11 +27,12 @@ pub(crate) const BLOCK_MAGIC: &[u8] = b"APK Sig Block 42";
 pub(crate) const V2_ID: u32 = 0x7109_871A;
 const CHUNK: usize = 1 << 20;
 
-/// The end record without a comment, which is how `apk::rebuild` writes it.
+/// The end record without a comment, which is how `files.rs` writes it.
 pub(crate) const END_LEN: u64 = 22;
 pub(crate) const END_MAGIC: &[u8] = b"PK\x05\x06";
 
-/// Signs an APK that `apk::rebuild` wrote, in place.
+/// Signs an APK that `files.rs` wrote, in place.
+#[cfg(not(target_family = "wasm"))]
 pub fn sign(apk: &Path, pair: &Pair) -> anyhow::Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(apk)?;
     let end_at = file
@@ -64,6 +71,7 @@ pub fn sign(apk: &Path, pair: &Pair) -> anyhow::Result<()> {
     write_tail(&mut file, central_at, &[&block, &central, &end])
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn write_tail(file: &mut File, at: u32, parts: &[&[u8]]) -> anyhow::Result<()> {
     file.seek(SeekFrom::Start(at.into()))?;
     for part in parts {

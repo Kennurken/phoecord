@@ -499,9 +499,9 @@ fn damaged_zips_do_not_panic() {
 /// Everything that reads an input, without the slow opening of a key.
 fn check_only(apk: &Path) {
     let to = apk.with_extension("rebuilt");
-    if crate::apk::check(apk).is_ok() {
-        let _ = crate::apk::read_stored(apk, TARGET_ENTRY);
-        let _ = crate::apk::rebuild(apk, &to, None);
+    if crate::files::check_file(apk).is_ok() {
+        let _ = crate::files::read_stored(apk, TARGET_ENTRY);
+        let _ = crate::files::rebuild(apk, &to, None);
         let _ = fs::remove_file(to);
     }
 }

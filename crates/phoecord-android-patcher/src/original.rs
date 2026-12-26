@@ -1,10 +1,10 @@
 //! What an APK that did not come from a phone is, before anybody takes it for Discord's.
 
 use std::fmt;
-use std::path::Path;
+use std::io::{Read, Seek};
 
 use crate::manifest::{self, Manifest};
-use crate::{ADDED_ENTRY, DISCORD_CERTIFICATE, TARGET_ENTRY, apk, verify};
+use crate::{ADDED_ENTRY, TARGET_ENTRY, apk, verify};
 
 /// An APK of `com.discord` that nobody changed since it was signed. By whom is for the caller to
 /// judge.
@@ -50,9 +50,19 @@ impl fmt::Display for Unfit {
 impl std::error::Error for Unfit {}
 
 /// Reads an APK and checks its signature over the whole file. Trusts nothing in it.
-pub fn inspect(path: &Path) -> Result<Original, Unfit> {
+#[cfg(not(target_family = "wasm"))]
+pub fn inspect(path: &std::path::Path) -> Result<Original, Unfit> {
+    let file = std::fs::File::open(path).map_err(|error| Unfit::NotApk(error.to_string()))?;
+    read(
+        &mut std::io::BufReader::new(file),
+        crate::DISCORD_CERTIFICATE,
+    )
+}
+
+/// The same of an APK that need not be a file. `discord` is the certificate whose key may be short.
+pub(crate) fn read<R: Read + Seek>(file: &mut R, discord: &str) -> Result<Original, Unfit> {
     let damaged = |error: anyhow::Error| Unfit::NotApk(format!("{error:#}"));
-    let mut archive = apk::open(path).map_err(damaged)?;
+    let mut archive = apk::open(&mut *file).map_err(damaged)?;
     apk::check_entries(&mut archive).map_err(damaged)?;
     let bytes = apk::manifest(&mut archive).map_err(damaged)?;
     let Manifest {
@@ -69,9 +79,8 @@ pub fn inspect(path: &Path) -> Result<Original, Unfit> {
         return Err(Unfit::Patched);
     }
     let has_library = archive.index_for_name(TARGET_ENTRY).is_some();
-    let signed = std::fs::File::open(path)
-        .map_err(anyhow::Error::from)
-        .and_then(|mut file| verify::certificate(&mut file, DISCORD_CERTIFICATE))
+    drop(archive);
+    let signed = verify::certificate(file, discord)
         .map_err(|error| Unfit::Signature(format!("{error:#}")))?;
     Ok(Original {
         split,

@@ -13,7 +13,8 @@ use rsa::{Pkcs1v15Sign, PrivateKey};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::key::{Key, Pair};
+use crate::key::Pair;
+use crate::keyfile::Key;
 pub use crate::manifest::Manifest;
 use crate::sign::{self, prefixed};
 

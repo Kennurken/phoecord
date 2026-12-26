@@ -1,0 +1,253 @@
+//! Patching with files and folders, for the command line and the desktop installer: one APK in, one
+//! APK out, all signed with the key in a file.
+//!
+//! A compressed entry is copied raw, the way Discord shipped it; a stored one is written anew where
+//! Android wants it: libraries on 16 KB pages, which it maps straight from the APK, everything else
+//! on 4 bytes.
+//!
+//! The results are built in a folder of their own inside the output folder and moved out of it
+//! only when every one of them is signed and checked.
+
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, ensure};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::keyfile::Key;
+use crate::{ADDED_ENTRY, INJECTED, REPLACED, TARGET_ENTRY, apk, inputs, needed};
+
+/// `libapp.so` is about 100 MB.
+const MAX_LIBRARY: u64 = 1 << 30;
+
+/// What to patch, with what, and where the results go.
+#[derive(Debug, Clone, Copy)]
+pub struct Job<'a> {
+    /// `base.apk` and every split of one installed Discord, as they came from the phone.
+    pub apks: &'a [PathBuf],
+    /// The bytes of `libpcl.so`.
+    pub loader: &'a [u8],
+    /// The signing key's file; made if there is none. Usually [`default_keystore`]. Every later
+    /// patch needs the same one, or Android does not take the result as an update.
+    pub keystore: &'a Path,
+    /// The folder for the results, each under its input's file name. Made if missing; the
+    /// results of an earlier run are replaced.
+    pub out: &'a Path,
+}
+
+/// What has just been done, for whoever shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Progress<'a> {
+    /// There was no signing key at this path; there is one now.
+    KeyMade(&'a Path),
+    /// One APK is patched, aligned and signed: `done` of `total`.
+    Signed {
+        name: &'a OsStr,
+        done: usize,
+        total: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Patched {
+    /// The results, in the order of the inputs. Android installs them only all together.
+    pub apks: Vec<PathBuf>,
+    /// The key is new, so no copy on any phone can be updated with these results: the Discord
+    /// that is there has to be uninstalled first.
+    pub new_key: bool,
+}
+
+/// Whether [`patch`] knows what to change in these APKs, all of one Discord. Writes nothing.
+pub fn check(apks: &[PathBuf]) -> anyhow::Result<()> {
+    target(apks).map(drop)
+}
+
+/// Which APK gets the loader, and its library, changed already.
+fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
+    let holds = apks
+        .iter()
+        .map(|path| check_file(path).with_context(|| path.display().to_string()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let target = inputs::only_target(apks, &holds, TARGET_ENTRY)?;
+    let mut libapp = read_stored(&apks[target], TARGET_ENTRY)?;
+    needed::rename(&mut libapp, REPLACED, INJECTED)
+        .with_context(|| format!("{TARGET_ENTRY} is not one this patcher knows"))?;
+    Ok((target, libapp))
+}
+
+/// Patches, aligns and signs one Discord. On an error the output folder holds no new result.
+pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::Result<Patched> {
+    // Everything that can be wrong with the inputs is found before anything is written.
+    let names = inputs::file_names(job.apks)?;
+    let outputs: Vec<PathBuf> = names.iter().map(|name| job.out.join(name)).collect();
+    let mut read: Vec<&Path> = job.apks.iter().map(PathBuf::as_path).collect();
+    read.push(job.keystore);
+    inputs::refuse_overwrite(&outputs, &read)?;
+    apk::check_loader(job.loader)?;
+    let (target, libapp) = target(job.apks)?;
+    let patch = Patch {
+        entry: TARGET_ENTRY,
+        bytes: &libapp,
+        added: ADDED_ENTRY,
+        added_bytes: job.loader,
+    };
+
+    let (key, new_key) = Key::open_or_make(job.keystore)?;
+    if new_key {
+        progress(Progress::KeyMade(job.keystore));
+    }
+
+    // Inside the output folder, so that moving the results out is a rename on one disk. Removed
+    // with whatever is left in it, also when a step fails.
+    fs::create_dir_all(job.out).with_context(|| format!("making {}", job.out.display()))?;
+    let work = tempfile::Builder::new()
+        .prefix(".unfinished-")
+        .tempdir_in(job.out)
+        .with_context(|| format!("making a folder in {}", job.out.display()))?;
+    // Apart from the file made beside it, so that an input may have any name.
+    let signed = work.path().join("signed");
+    fs::create_dir(&signed)?;
+    for (i, (from, name)) in job.apks.iter().zip(&names).enumerate() {
+        let to = signed.join(name);
+        rebuild(from, &to, (i == target).then_some(&patch))
+            .with_context(|| format!("rebuilding {}", name.display()))?;
+        key.sign(&to, &work.path().join("unsigned"))
+            .and_then(|()| check_alignment(&to))
+            .with_context(|| format!("signing {}", name.display()))?;
+        progress(Progress::Signed {
+            name,
+            done: i + 1,
+            total: names.len(),
+        });
+    }
+
+    // The results of an earlier run go first: if a move fails, the set is short, never mixed.
+    for output in &outputs {
+        if output.exists() {
+            fs::remove_file(output).with_context(|| format!("replacing {}", output.display()))?;
+        }
+    }
+    for (name, output) in names.iter().zip(&outputs) {
+        fs::rename(signed.join(name), output)
+            .with_context(|| format!("writing {}", output.display()))?;
+    }
+    Ok(Patched {
+        apks: outputs,
+        new_key,
+    })
+}
+
+/// What goes into the one APK that holds the target library.
+pub(crate) struct Patch<'a> {
+    /// The entry whose bytes are replaced.
+    entry: &'a str,
+    bytes: &'a [u8],
+    /// The entry added at the end, and its bytes.
+    added: &'a str,
+    added_bytes: &'a [u8],
+}
+
+fn open(apk: &Path) -> anyhow::Result<ZipArchive<BufReader<File>>> {
+    let file = File::open(apk).with_context(|| format!("opening {}", apk.display()))?;
+    apk::open(BufReader::new(file))
+}
+
+/// Whether this APK, which has to be one of Discord's and not patched yet, holds the library to
+/// patch.
+pub(crate) fn check_file(path: &Path) -> anyhow::Result<bool> {
+    let mut archive = open(path)?;
+    apk::check_entries(&mut archive)?;
+    ensure!(
+        apk::names_package(&apk::manifest(&mut archive)?, apk::PACKAGE),
+        "not an APK of Discord ({})",
+        apk::PACKAGE
+    );
+    ensure!(
+        archive.index_for_name(ADDED_ENTRY).is_none(),
+        "already patched with PhoeCord; take the APKs of the original Discord"
+    );
+    Ok(archive.index_for_name(TARGET_ENTRY).is_some())
+}
+
+/// The bytes of an entry that has to be stored uncompressed.
+pub(crate) fn read_stored(apk: &Path, entry: &str) -> anyhow::Result<Vec<u8>> {
+    let mut archive = open(apk)?;
+    let index = archive
+        .index_for_name(entry)
+        .with_context(|| format!("{entry} not in {}", apk.display()))?;
+    let mut found = archive.by_index(index)?;
+    ensure!(
+        found.compression() == CompressionMethod::Stored,
+        "{entry} is compressed in {}; expected Discord's usual uncompressed native libraries \
+         (extractNativeLibs=false)",
+        apk.display()
+    );
+    ensure!(found.size() <= MAX_LIBRARY, "{entry} is too large");
+    let mut bytes = Vec::new();
+    found
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {entry} from {}", apk.display()))?;
+    Ok(bytes)
+}
+
+/// Copies `from` to `to` without the old signature, applying `patch` on the way if there is one.
+/// The result is aligned but not signed yet. Folders, which an APK does not need, are left out.
+pub(crate) fn rebuild(from: &Path, to: &Path, patch: Option<&Patch<'_>>) -> anyhow::Result<()> {
+    let mut archive = open(from)?;
+    let file = File::create_new(to).with_context(|| format!("writing {}", to.display()))?;
+    let mut writer = ZipWriter::new(BufWriter::new(file));
+    let new = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let aligned = |options: SimpleFileOptions, name: &str| {
+        options.with_android_alignment(apk::alignment(name))
+    };
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i)?;
+        let name = entry.name()?.into_owned();
+        if entry.is_dir() || apk::is_signature_file(&name) {
+            continue;
+        }
+        if let Some(patch) = patch.filter(|patch| patch.entry == name) {
+            writer.start_file(&name, aligned(new, &name))?;
+            writer.write_all(patch.bytes)?;
+        } else if entry.compression() == CompressionMethod::Stored {
+            let options = aligned(entry.options(), &name);
+            drop(entry);
+            writer.start_file(&name, options)?;
+            // Not raw, so that its checksum is checked.
+            io::copy(&mut archive.by_index(i)?, &mut writer)
+                .with_context(|| format!("copying {name}"))?;
+        } else {
+            writer.raw_copy_file(entry)?;
+        }
+    }
+    if let Some(patch) = patch {
+        writer.start_file(patch.added, aligned(new, patch.added))?;
+        writer.write_all(patch.added_bytes)?;
+    }
+    writer.finish()?.flush()?;
+    Ok(())
+}
+
+/// Checks a finished APK, whoever signed it: an old `apksigner` lays the entries out again and
+/// knows only 4 KB pages.
+fn check_alignment(apk: &Path) -> anyhow::Result<()> {
+    let mut archive = open(apk)?;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i)?;
+        if entry.compression() != CompressionMethod::Stored {
+            continue;
+        }
+        let name = entry.name()?;
+        let start = entry.data_start().context("an entry without a place")?;
+        ensure!(
+            start % u64::from(apk::alignment(&name)) == 0,
+            "{name} is not aligned in the signed APK"
+        );
+    }
+    Ok(())
+}
