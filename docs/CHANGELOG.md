@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-26
+
 ### Added
 
 - Android: ClientTheme, the first plugin there that changes what Discord draws: a colour of your choice, or the colours of a PhoeCord theme (Midnight, Catppuccin, system24 and others). Off by default, for Discord's own theme Dark; close Discord and open it again after a change. `/phoecord clienttheme` takes any colour. Quieter texts are made lighter where a theme's own would be hard to read. Seen in the emulator, not on a phone yet.
