@@ -100,6 +100,24 @@ pub struct Patched {
     pub new_key: bool,
 }
 
+/// Whether [`patch`] knows what to change in these APKs, all of one Discord. Writes nothing.
+pub fn check(apks: &[PathBuf]) -> anyhow::Result<()> {
+    target(apks).map(drop)
+}
+
+/// Which APK gets the loader, and its library, changed already.
+fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
+    let holds = apks
+        .iter()
+        .map(|path| apk::check(path).with_context(|| path.display().to_string()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let target = inputs::only_target(apks, &holds, TARGET_ENTRY)?;
+    let mut libapp = apk::read_stored(&apks[target], TARGET_ENTRY)?;
+    needed::rename(&mut libapp, REPLACED, INJECTED)
+        .with_context(|| format!("{TARGET_ENTRY} is not one this patcher knows"))?;
+    Ok((target, libapp))
+}
+
 /// Patches, aligns and signs one Discord. On an error the output folder holds no new result.
 pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::Result<Patched> {
     // Everything that can be wrong with the inputs is found before anything is written.
@@ -109,15 +127,7 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     read.push(job.keystore);
     inputs::refuse_overwrite(&outputs, &read)?;
     apk::check_loader(job.loader)?;
-    let holds = job
-        .apks
-        .iter()
-        .map(|path| apk::check(path).with_context(|| path.display().to_string()))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let target = inputs::only_target(job.apks, &holds, TARGET_ENTRY)?;
-    let mut libapp = apk::read_stored(&job.apks[target], TARGET_ENTRY)?;
-    needed::rename(&mut libapp, REPLACED, INJECTED)
-        .with_context(|| format!("{TARGET_ENTRY} is not one this patcher knows"))?;
+    let (target, libapp) = target(job.apks)?;
     let patch = apk::Patch {
         entry: TARGET_ENTRY,
         bytes: &libapp,
