@@ -301,13 +301,13 @@ Plugins that were built and are gone (owner's rulings): no code, no settings, no
 
 | Plugin | What it did | Removed | Note |
 |:---|:---|:---|:---|
-| ShowHiddenChannels | Show channels you cannot open | 2026-11-26 | (owner's ruling, 2026-11-26): no longer works on any Discord client |
+| ShowHiddenChannels | Show channels you cannot open | 2026-11-26 | (owner's ruling, 2026-11-26): no longer works on any Discord client. It comes back in part, without names (4.5.5) |
 | FakeDeafenDetector | Flag members who speak while marked muted or deafened | 2026-11-30 | (owner's ruling, 2026-11-30): its data part `/phoecord flagged` is deleted |
 | FavoriteAnything | Favorite a channel, server or user from its menu | 2026-12-12 | (owner's ruling, 2026-12-12, "удали не нужно (уже есть от дса)"): Discord has favorites itself; the plugin and `/phoecord favorites` are deleted |
 | localDevBadges | Show staff and developer badges on your own profile, locally only | 2026-12-12 | (owner's ruling, 2026-12-12, "удали"): the plugin and its three settings are deleted |
 | ServerInfo | Server info view | 2026-12-12 | (owner's ruling, 2026-12-12, "удали плагин"): the plugin, `/phoecord serverinfo` and the server window are deleted |
 | AutoDNDWhilePlaying | Set your status automatically while a game runs | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted |
-| BetterFolders | Server folders in their own sidebar | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted |
+| BetterFolders | Server folders in their own sidebar | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted. It comes back as an own column (4.5.4) |
 | BlurNSFW | Blur NSFW attachments until hovered | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted |
 | CollapseChannels | Keep the channel column at a fixed, narrow width | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted |
 | CustomIdle | Change or disable auto-idle | 2026-12-13 | (owner's ruling, 2026-12-13, "удалить" (translated: "delete")): the plugin and its settings are deleted |

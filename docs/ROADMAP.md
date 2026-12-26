@@ -21,7 +21,7 @@ Phase 2 started 25.11.2026: Phoenix Canary is available on the owner's account. 
 | [Phase 2](phase-2/README.md) | 79, closed 25.12.2026 | none |
 | [Phase 2 plugins](phase-2-plugins/README.md) | 108, closed 25.12.2026: 100 done, 6 removed or archived, 1 not needed, 1 moved to Phase 4 (P.86) | none |
 | [Phase 3](phase-3/README.md) | 22 | 3.5.1 (the new Canary on macOS, ctyzc); 3.4.6 deferred |
-| [Phase 4](phase-4/README.md) | 26, closed 25.12.2026: 24 done, 1 not needed | 4.5.1 (ChannelTabs, ibryew) goes on by itself |
+| [Phase 4](phase-4/README.md) | 28: 24 done, 1 not needed | 3: 4.5.1 (ChannelTabs, ibryew), 4.5.4 (BetterFolders, buslan), 4.5.5 (ShowHiddenChannels, Nanda) |
 | [Phase 5](phase-5/README.md) | 17: 14 closed | 3: 5.1.4, 5.1.5, 5.4.2 (ken, matvee, Nanda) |
 
 ---
@@ -48,7 +48,7 @@ Owners (owner's ruling, 2026-12-04): **ken**, the UI and the RE (the egui editor
 
 ## Phase 4. Users' wishes
 
-Closed 25.12.2026 with 1.6.0; only ChannelTabs (4.5.1, ibryew) goes on. I picked them the same day: safe mode, new chat and voice tools, themes by link, Quick CSS, icon packs, animated backgrounds. Tasks: [`phase-4/README.md`](phase-4/README.md).
+Closed 25.12.2026 with 1.6.0; ChannelTabs (4.5.1, ibryew) goes on, and BetterFolders (4.5.4, buslan) and ShowHiddenChannels (4.5.5) come back. I picked them the same day: safe mode, new chat and voice tools, themes by link, Quick CSS, icon packs, animated backgrounds. Tasks: [`phase-4/README.md`](phase-4/README.md).
 
 ---
 
