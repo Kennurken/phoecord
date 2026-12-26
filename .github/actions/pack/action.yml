@@ -144,7 +144,8 @@ runs:
           test -x /usr/bin/phoecord-installer
           test -f /usr/share/applications/phoecord-installer.desktop
           test -f /usr/lib/phoecord-installer/libphoecord_loader.so
-          cmp /usr/lib/phoecord-installer/libpcl.so /a/libpcl.so
+          # No cmp in this image; sha256sum is there.
+          test \"\$(sha256sum < /usr/lib/phoecord-installer/libpcl.so)\" = \"\$(sha256sum < /a/libpcl.so)\"
           rpm -q --recommends phoecord | grep -q certutil
           dnf remove -y phoecord >/dev/null
           test ! -e /usr/lib/phoecord-installer/libpcl.so
