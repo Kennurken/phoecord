@@ -152,6 +152,10 @@ What Vencord does by patching the client (a different badge, no animation, anoth
 
 How the hooks and locators work: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+### 3.6 On Android
+
+A built-in plugin does not come to Android by itself. A network plugin that needs nothing the bridge lacks (frames to the gateway, sending files) is added to `plugins()` in `crates/phoecord-loader-android/src/engine.rs`, with a test in `crates/phoecord-android-bridge/src/tests/plugins.rs`. What a plugin has there and what not: [`phase-5/ai/android-plugins.md`](phase-5/ai/android-plugins.md). For something on screen, read [`phase-5/ai/android-screens.md`](phase-5/ai/android-screens.md) first: the interface is not GPUI there, so no loader hook of the desktop works. WASM packages do not run on Android.
+
 ---
 
 ## 4. Test it
