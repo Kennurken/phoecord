@@ -1,0 +1,32 @@
+[package]
+name = "phoecord-android-web"
+description = "Phase 5: the Android patcher as WebAssembly, for the page on phoecord.dev"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# Empty but for wasm32.
+test = false
+doctest = false
+
+[features]
+# Takes made-up APKs, signed with a certificate the page names, for a try in a browser. Never in the
+# build for the site: site/scripts/android.mjs refuses it.
+made-up = ["phoecord-android-patcher/fixtures"]
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+anyhow = "1"
+js-sys = "0.3"
+phoecord-android-patcher = { path = "../phoecord-android-patcher" }
+# The same version as the wasm-bindgen program that site/scripts/android.mjs runs.
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "FileReaderSync"] }
+
+[lints]
+workspace = true

@@ -18,9 +18,6 @@ pub(crate) const ALIAS: &str = "phoecord";
 /// patched copy of their own app; it protects nothing a stranger could use against them.
 pub(crate) const PASSWORD: &str = "phoecord-android-trial";
 
-/// A keystore with one key is about 2 KB.
-pub(crate) const MAX_KEYSTORE: u64 = 1 << 20;
-
 /// A new key, as the bytes of a keystore.
 pub fn new_keystore() -> anyhow::Result<Vec<u8>> {
     // P-256: every Android since 7 takes it in a v2 signature. Until 5.4.4 it was RSA.

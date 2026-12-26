@@ -12,7 +12,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::fixtures::{self, Manifest, Signer, xml};
 use crate::needed::tests::tiny_elf;
-use crate::one::{BESIDE_LABEL, BESIDE_PACKAGE, Checked, Lack, Part, Refused, Way, merge, sort};
+use crate::one::{
+    BESIDE_LABEL, BESIDE_PACKAGE, Checked, Lack, Part, Refused, Way, merge, sort, unpack,
+};
 use crate::tests::{hex, verify};
 use crate::{ADDED_ENTRY, Pair, TARGET_ENTRY, Unfit, arsc, edit, manifest, new_keystore, sdk};
 
@@ -266,6 +268,32 @@ fn it_says_what_is_missing() {
     assert_eq!(abouts(&|about| about.version_code += 1), Lack::Versions);
     let unknown = abouts(&|about| about.split = Some("feature".into()));
     assert_eq!(unknown, Lack::Unknown("feature".into()));
+}
+
+#[test]
+fn a_bundle_gives_its_apks() {
+    let apks: [&[u8]; 2] = [b"one one one one one one", b"two"];
+    let bundle = zipped(&[
+        ("info.json", b"{}", false),
+        ("base.apk", apks[0], true),
+        ("splits/config.en.APK", apks[1], false),
+    ]);
+    let mut found = [Vec::new(), Vec::new()];
+    let is_bundle = unpack(&mut Cursor::new(&bundle), |number, part| {
+        match part {
+            Part::Copy { range, .. } => {
+                found[number].extend(&bundle[range.start as usize..range.end as usize]);
+            }
+            Part::Bytes(bytes) => found[number].extend(bytes),
+        }
+        Ok(())
+    });
+    assert!(is_bundle.unwrap());
+    assert_eq!(found, apks);
+    let nothing = |bytes: Vec<u8>| unpack(&mut Cursor::new(bytes), |_, _| unreachable!());
+    assert!(!nothing(zipped(&[("a", b"", false)])).unwrap());
+    assert!(!nothing(Discord::new(0).apks.remove(0).1).unwrap());
+    assert!(nothing(b"no zip".to_vec()).is_err());
 }
 
 /// Counts how much of an APK is read at once.

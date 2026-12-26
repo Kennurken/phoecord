@@ -64,6 +64,7 @@ pub(crate) fn manifest<R: Read + Seek>(archive: &mut ZipArchive<R>) -> anyhow::R
     Ok(bytes)
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Whether a binary manifest has this string among its own: they are all in one pool, each with
 /// its length before it and a zero after it, in UTF-8 or UTF-16. A split names the package too.
 pub(crate) fn names_package(manifest: &[u8], package: &str) -> bool {

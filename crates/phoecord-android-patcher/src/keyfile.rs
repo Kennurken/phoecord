@@ -11,10 +11,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use crate::key::{MAX_KEYSTORE, Pair, new_keystore};
+use crate::key::{Pair, new_keystore};
 use crate::sdk::ApkSigner;
 use crate::sign;
 
+/// A keystore with one key is about 2 KB.
+const MAX_KEYSTORE: u64 = 1 << 20;
 /// How the files of Java 8 start (JKS, and JCEKS beside it).
 const JAVA8_MAGIC: [&[u8]; 2] = [&[0xFE, 0xED, 0xFE, 0xED], &[0xCE, 0xCE, 0xCE, 0xCE]];
 

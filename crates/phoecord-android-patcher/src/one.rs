@@ -9,7 +9,7 @@
 //! else in here.
 
 use std::collections::HashMap;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 use std::ops::Range;
 use std::{fmt, iter};
 
@@ -371,38 +371,37 @@ fn resources<R: Read + Seek>(
     arsc::merge(&base, &splits, package)
 }
 
-/// A part of a file as a file: an APK that is stored in a bundle (`.apks`, `.xapk`, `.apkm`).
-#[derive(Debug, Clone)]
-pub struct Window<R> {
-    file: R,
-    range: Range<u64>,
-    at: u64,
-}
-
-impl<R> Window<R> {
-    pub fn new(file: R, range: Range<u64>) -> Self {
-        Self { file, range, at: 0 }
+/// The APKs in a bundle such as `.apks`, `.xapk` or `.apkm`: a zip file with APKs in it. `each` gets
+/// the number of an APK and a piece of it, from first to last. False for what is no bundle.
+pub fn unpack<R: Read + Seek>(
+    file: &mut R,
+    mut each: impl FnMut(usize, Part) -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
+    let mut archive = apk::open(file)?;
+    if archive.index_for_name(apk::MANIFEST).is_some() {
+        return Ok(false);
     }
-}
-
-impl<R: Read + Seek> Read for Window<R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let place = self.range.start.saturating_add(self.at).min(self.range.end);
-        self.file.seek(SeekFrom::Start(place))?;
-        let read = (&mut self.file).take(self.range.end - place).read(buffer)?;
-        self.at += read as u64;
-        Ok(read)
+    let mut count = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        if entry.is_dir() || !entry.name()?.to_ascii_lowercase().ends_with(".apk") {
+            continue;
+        }
+        if entry.compression() == CompressionMethod::Stored {
+            let start = entry.data_start().context("an entry without a place")?;
+            let range = start..start + entry.compressed_size();
+            each(count, Part::Copy { input: 0, range })?;
+        } else {
+            loop {
+                let mut piece = Vec::new();
+                (&mut entry).take(4 << 20).read_to_end(&mut piece)?;
+                if piece.is_empty() {
+                    break;
+                }
+                each(count, Part::Bytes(piece))?;
+            }
+        }
+        count += 1;
     }
-}
-
-impl<R: Read + Seek> Seek for Window<R> {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let at = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(by) => (self.range.end - self.range.start).checked_add_signed(by),
-            SeekFrom::Current(by) => self.at.checked_add_signed(by),
-        };
-        self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
-        Ok(self.at)
-    }
+    Ok(count > 0)
 }

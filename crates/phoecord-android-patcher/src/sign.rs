@@ -19,7 +19,9 @@ use std::path::Path;
 use anyhow::Context;
 #[cfg(not(target_family = "wasm"))]
 use anyhow::ensure;
-use ring::digest::{Algorithm, Context as Hasher, Digest, SHA256};
+#[cfg(not(target_family = "wasm"))]
+use ring::digest::SHA256;
+use ring::digest::{Algorithm, Context as Hasher, Digest};
 
 use crate::key::Pair;
 
