@@ -25,14 +25,14 @@ const MAX_MANIFEST: u64 = 16 << 20;
 /// `libapp.so` is about 100 MB.
 const MAX_LIBRARY: u64 = 1 << 30;
 
-/// What goes into the one APK that holds the target library.
+/// What goes into one APK of the job: entries replaced by name, and at most one new entry added
+/// at the end. `libapp.so`'s rename and `classes*.dex`'s patch (5.1.5, optional) may land in the
+/// same APK of a build or in two different ones; each is one entry of `replace`.
 pub struct Patch<'a> {
-    /// The entry whose bytes are replaced.
-    pub entry: &'a str,
-    pub bytes: &'a [u8],
-    /// The entry added at the end, and its bytes.
-    pub added: &'a str,
-    pub added_bytes: &'a [u8],
+    /// Entries whose bytes are replaced, each matched by exact name.
+    pub replace: &'a [(&'a str, &'a [u8])],
+    /// The entry added at the end, and its bytes; `None` for an APK that gets no new entry.
+    pub added: Option<(&'a str, &'a [u8])>,
 }
 
 pub(crate) type Archive = ZipArchive<BufReader<File>>;
@@ -159,9 +159,10 @@ pub fn rebuild(from: &Path, to: &Path, patch: Option<&Patch<'_>>) -> anyhow::Res
         if entry.is_dir() || is_signature_file(&name) {
             continue;
         }
-        if let Some(patch) = patch.filter(|patch| patch.entry == name) {
+        let replaced = patch.and_then(|patch| patch.replace.iter().find(|(n, _)| *n == name));
+        if let Some((_, bytes)) = replaced {
             writer.start_file(&name, aligned(new, &name))?;
-            writer.write_all(patch.bytes)?;
+            writer.write_all(bytes)?;
         } else if entry.compression() == CompressionMethod::Stored {
             let options = aligned(entry.options(), &name);
             drop(entry);
@@ -173,9 +174,9 @@ pub fn rebuild(from: &Path, to: &Path, patch: Option<&Patch<'_>>) -> anyhow::Res
             writer.raw_copy_file(entry)?;
         }
     }
-    if let Some(patch) = patch {
-        writer.start_file(patch.added, aligned(new, patch.added))?;
-        writer.write_all(patch.added_bytes)?;
+    if let Some((added_name, added_bytes)) = patch.and_then(|patch| patch.added) {
+        writer.start_file(added_name, aligned(new, added_name))?;
+        writer.write_all(added_bytes)?;
     }
     writer.finish()?.flush()?;
     Ok(())

@@ -37,6 +37,14 @@ fn run() -> anyhow::Result<()> {
         Progress::Signed { name, done, total } => {
             println!("[{done}/{total}] aligned and signed {}", name.display());
         }
+        Progress::PhoenixForced { found: true } => {
+            println!("Phoenix without Nitro: classes.dex patched to choose it on its own");
+        }
+        Progress::PhoenixForced { found: false } => {
+            println!(
+                "Phoenix without Nitro: not on this build, Nitro is still needed to turn it on"
+            );
+        }
         _ => {}
     })?;
 

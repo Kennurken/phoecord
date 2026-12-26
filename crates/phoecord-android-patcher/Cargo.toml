@@ -22,6 +22,8 @@ dirs.workspace = true
 # With `fixtures` alone: short RSA keys, which ring checks but does not make.
 getrandom = { version = "0.4", features = ["sys_rng"], optional = true }
 object = { version = "0.41", default-features = false, features = ["elf", "read_core", "std"] }
+# 5.1.5: force_phoenix_in_apk, the classes*.dex patch beside the native library's.
+phoecord-android-bridge = { path = "../phoecord-android-bridge" }
 # The signing key's file, in the format of `keytool`.
 p12-keystore = "0.4"
 rcgen.workspace = true

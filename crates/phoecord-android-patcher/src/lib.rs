@@ -88,6 +88,10 @@ pub enum Progress<'a> {
         done: usize,
         total: usize,
     },
+    /// [`phoecord_android_bridge::force_phoenix_in_apk`] (5.1.5): whether some `classes*.dex` of
+    /// this build defines `PhoenixLaunch.a(Context)` and was patched to answer `"phoenix"` on
+    /// its own. `false` never stops the job; the native patch installs either way.
+    PhoenixForced { found: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +122,20 @@ fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
     Ok((target, libapp))
 }
 
+/// Which APK's `classes*.dex` defines `PhoenixLaunch.a(Context)` (5.1.5): its index in `apks`,
+/// the entry's name, and its patched bytes. `None`: no APK of this build has it; the caller
+/// still installs the native patch, this never stops the job.
+fn force_phoenix(apks: &[PathBuf]) -> anyhow::Result<Option<(usize, String, Vec<u8>)>> {
+    for (i, apk) in apks.iter().enumerate() {
+        if let Some((entry, dex)) = phoecord_android_bridge::force_phoenix_in_apk(apk)
+            .with_context(|| apk.display().to_string())?
+        {
+            return Ok(Some((i, entry, dex)));
+        }
+    }
+    Ok(None)
+}
+
 /// Patches, aligns and signs one Discord. On an error the output folder holds no new result.
 pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::Result<Patched> {
     // Everything that can be wrong with the inputs is found before anything is written.
@@ -128,12 +146,8 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     inputs::refuse_overwrite(&outputs, &read)?;
     apk::check_loader(job.loader)?;
     let (target, libapp) = target(job.apks)?;
-    let patch = apk::Patch {
-        entry: TARGET_ENTRY,
-        bytes: &libapp,
-        added: ADDED_ENTRY,
-        added_bytes: job.loader,
-    };
+    let dex = force_phoenix(job.apks)?;
+    progress(Progress::PhoenixForced { found: dex.is_some() });
 
     let (key, new_key) = key::Key::open_or_make(job.keystore)?;
     if new_key {
@@ -152,7 +166,20 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     fs::create_dir(&signed)?;
     for (i, (from, name)) in job.apks.iter().zip(&names).enumerate() {
         let to = signed.join(name);
-        apk::rebuild(from, &to, (i == target).then_some(&patch))
+        let mut replace = Vec::new();
+        if i == target {
+            replace.push((TARGET_ENTRY, libapp.as_slice()));
+        }
+        if let Some((dex_i, dex_entry, dex_bytes)) = &dex
+            && *dex_i == i
+        {
+            replace.push((dex_entry.as_str(), dex_bytes.as_slice()));
+        }
+        let patch = (!replace.is_empty()).then(|| apk::Patch {
+            replace: &replace,
+            added: (i == target).then_some((ADDED_ENTRY, job.loader)),
+        });
+        apk::rebuild(from, &to, patch.as_ref())
             .with_context(|| format!("rebuilding {}", name.display()))?;
         key.sign(&to, &work.path().join("unsigned"))
             .and_then(|()| apk::check_alignment(&to))

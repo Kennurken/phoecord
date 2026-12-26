@@ -266,11 +266,12 @@ fn patches_aligns_and_signs_every_apk() {
             steps.push(match step {
                 Progress::KeyMade(_) => "key".to_owned(),
                 Progress::Signed { done, total, .. } => format!("{done}/{total}"),
+                Progress::PhoenixForced { found } => format!("phoenix:{found}"),
             });
         },
     )
     .unwrap();
-    assert_eq!(steps, ["key", "1/2", "2/2"]);
+    assert_eq!(steps, ["phoenix:false", "key", "1/2", "2/2"]);
     assert!(patched.new_key);
     assert_eq!(fake.left(), 2);
     let [base, split] = &patched.apks[..] else {
