@@ -266,6 +266,24 @@ fn before_a_batch_that_cannot_be_read_all_comes_back() {
     assert!(!p.send(&[GIFT, VOICE], &composer()));
 }
 
+/// Nothing was hidden, so nothing had to come back; but the places may be others now.
+#[test]
+fn after_a_batch_that_cannot_be_read_no_old_place_counts() {
+    let mut p = Pair::new();
+    p.send(&[GIFT], &composer());
+    p.send(&[], &[view(50, "other")]);
+    assert_eq!(p.bar(), [1, 2, 3, 4]);
+    let change = [edits(BAR, &[edit(0, 1, &[])])];
+    let mut unread = encode(&change);
+    unread.push(99);
+    assert_eq!(p.hidden.on_ops(GUEST, &unread, &[]), None);
+    p.rust.draw(&encode(&change));
+    p.java.draw(&encode(&change));
+    // Before, this took the text field away.
+    p.send(&[GIFT], &[view(51, "other")]);
+    assert_eq!(p.bar(), [2, 3, 4]);
+}
+
 /// Nobody knows what Java does with operation 12.
 #[test]
 fn operation_12_on_what_is_hidden_brings_all_back() {

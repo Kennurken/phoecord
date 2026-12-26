@@ -151,6 +151,10 @@ impl Hidden {
         let back = g.flipped(&[]);
         let Some(ops) = ops::decode(batch) else {
             if back.is_empty() {
+                // Java has all there is, but where our views stand now is not known.
+                g.views.clear();
+                g.lists.clear();
+                g.boxes.clear();
                 return None;
             }
             return self.give_up(guest, batch, &back, "a batch cannot be read");
