@@ -273,6 +273,7 @@ h1, h2, h3 { font-family: var(--font); font-weight: 600; letter-spacing: -.02em;
 
 /* ---------- Download ---------- */
 .os-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+#android + .os-grid { margin-top: 48px; }
 .os { display: flex; flex-direction: column; gap: 10px; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; transition: border-color .2s var(--ease-out); }
 .os h2 { font-size: 26px; }
 .os .note { margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--muted); }
