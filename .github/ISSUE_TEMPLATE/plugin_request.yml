@@ -46,6 +46,6 @@ body:
     attributes:
       label: Checks
       options:
-        - label: The plugin is not in the ROADMAP.md table
+        - label: The plugin is not in the docs/PLUGINS.md table
           required: true
         - label: I am willing to write it myself

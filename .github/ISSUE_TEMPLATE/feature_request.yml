@@ -5,7 +5,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: A new plugin? Use the "Plugin" template. Check [ROADMAP.md](https://github.com/nanda070/phoecord/blob/main/ROADMAP.md) first, it may already be planned.
+      value: A new plugin? Use the "Plugin" template. Check [ROADMAP.md](https://github.com/Nanda070/phoecord/blob/main/docs/ROADMAP.md) first, it may already be planned.
   - type: textarea
     id: problem
     attributes:
