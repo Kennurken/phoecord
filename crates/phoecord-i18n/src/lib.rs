@@ -2,7 +2,7 @@
 //!
 //! Lookup order for a key: requested language, then English, then the key itself
 //! (a missing key is logged once). Other crates keep their own strings in
-//! `crates/<crate>/i18n/{en,ru}/main.ftl`; `scripts/check_i18n.py` keeps the two in sync.
+//! `crates/<crate>/i18n/<lang>/main.ftl`; `scripts/check_i18n.py` keeps translations in sync.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, RwLock};
@@ -18,11 +18,12 @@ const RU: &str = include_str!("../i18n/ru/main.ftl");
 const PL: &str = include_str!("../i18n/pl/main.ftl");
 const ES: &str = include_str!("../i18n/es/main.ftl");
 const TR: &str = include_str!("../i18n/tr/main.ftl");
+const ID: &str = include_str!("../i18n/id/main.ftl");
 
 type Bundle = FluentBundle<FluentResource>;
 
 /// Languages with a translation. English is the source and the fallback.
-pub const SUPPORTED: &[&str] = &["en", "ru", "pl", "es", "tr"];
+pub const SUPPORTED: &[&str] = &["en", "ru", "pl", "es", "tr", "id"];
 
 /// Detects the OS language and returns a supported code (one of [`SUPPORTED`]), or `None`
 /// when the OS language is unknown or has no translation.
@@ -274,6 +275,7 @@ fn source(code: &str) -> &'static str {
         "pl" => PL,
         "es" => ES,
         "tr" => TR,
+        "id" => ID,
         _ => EN,
     }
 }
@@ -356,7 +358,19 @@ mod tests {
         assert_eq!(Localizer::new("ru-RU").language(), "ru");
         assert_eq!(Localizer::new("ru_RU.UTF-8").language(), "ru");
         assert_eq!(Localizer::new("tr_TR.UTF-8").language(), "tr");
+        assert_eq!(Localizer::new("id-ID").language(), "id");
+        assert_eq!(Localizer::new("id_ID.UTF-8").language(), "id");
         assert_eq!(normalize("de-DE"), None);
+    }
+
+    #[test]
+    fn indonesian_lookup_and_arguments() {
+        let l = Localizer::new("id");
+        assert_eq!(l.t("proxy-stopped"), "Proxy dihentikan.");
+        assert_eq!(
+            l.t_args("plugin-enabled", &args("Spoof")),
+            "Plugin Spoof diaktifkan."
+        );
     }
 
     #[test]
