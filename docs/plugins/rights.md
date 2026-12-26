@@ -27,10 +27,10 @@ There are nine, in this order in `Right::ALL`:
 | `kv` | `kv-get`, `kv-set` | A small key/value store of your own that survives restarts |
 | `notify` | `notify` | Desktop notifications |
 | `emit_send` | `emit-send` | Queue a **client → server** gateway frame: act on the user's gateway session (presence, voice state …) |
-| `emit_dispatch` | `emit-dispatch` | Queue a **server → client** frame that only this client sees (a local answer to a slash command) |
 | `guilds` | `guild-emojis`, `channel-guild` | Read which custom emoji a server has and which server a channel belongs to |
 | `fetch` | `fetch`, `fetch-with` | HTTPS to the outside hosts you list in `fetch = [...]` |
 | `rest` | `rest`, `rest-files` | Call Discord's API **as the user** |
+| `emit_dispatch` | `emit-dispatch` | Queue a **server → client** frame that only this client sees (a local answer to a slash command) |
 | `plugins` | `plugin-enabled`, `set-plugin-enabled` | See and switch the user's other plugins |
 | `data` | `append-data` | Append lines to a file in your own folder |
 
