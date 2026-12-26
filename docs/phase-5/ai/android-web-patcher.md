@@ -11,6 +11,9 @@ How far each statement goes: **tested** (I ran it), **read** (in code or officia
 | The desktop's patcher as WebAssembly, not a second one in JavaScript | One set of checks and tests |
 | One APK out of base, `config.arm64_v8a`, one density and, if there is one, the language | A browser can't install several APKs at once, and Android's installer opens only one file |
 | Two ways: beside the normal Discord (`dev.phoecord.discord`, first and recommended) or instead of it (`com.discord`) | Beside it nothing is uninstalled, and a failure costs nothing |
+| The key is asked of the storage each time and added only where there is none; a storage that fails stops the work | Two keys, or a new one over the old, would end the updates of the app on the phone. When the key is new, or the browser does not promise to keep it, the page asks to save it before the APK is installed |
+| The files must be the version that was chosen; picked ones say theirs | A tracker could give an older Discord, with a good signature |
+| Limits: 600 MB a download, 256 APKs and 2 GB in a bundle, 1 MB for a key | A file made to fill the phone stops early |
 | A package name under a domain of mine | When Google's developer verification comes, somebody else's name can't be registered by me |
 | Discord's certificate is checked on every file, over the whole file, before anything is made of it. No switch turns it off | The files come through a tracker I do not run |
 | Every user has a signing key of their own, made without a question and kept in the browser (IndexedDB). Saving it as a file is an offer | One shared key in the repository would let anybody make an "update" for everybody |
@@ -25,7 +28,7 @@ Base, `config.arm64_v8a` (Phoenix, `libapp.so`) and one density. A bundle from t
 
 ## How one APK is made
 
-- `resources.arsc` of the splits is merged into base's, all other entries are copied as they are.
+- `resources.arsc` of the splits is merged into base's; where a split has more entries of a type, base's lists get empty ones. All other entries are copied as they are.
 - The manifest loses `isSplitRequired`, `requiredSplitTypes` and `splitTypes`. Of Google's marks only `com.android.vending.splits.required` is changed, to false; `com.android.vending.splits` stays.
 - `libapp.so` needs `libpcl.so` instead of `liblog.so`: nine bytes.
 - Alignment to 4 bytes, and 16 KB for libraries. Signature: scheme v2, ECDSA P-256.
@@ -51,7 +54,7 @@ The files themselves are blobs. On a PC Chrome holds up to 2 GB of them in memor
 | Push notifications | probably none when the app is closed | the same | guessed: Google ties them to package and certificate, and the certificate is another one in both ways |
 | Passkeys, `https://discord.com` links that open the app by themselves | no | no | read in Android's rules: Discord's `assetlinks.json` names its own certificate |
 | `discord://` links | Android asks which app | as before | read |
-| Providers, permissions | renamed, so both apps can be installed at once | as they were | tested on made-up files |
+| Providers, permissions | renamed, so both apps can be installed at once | as they were | seen in the manifest of the real one: all 13 authorities have the new name; not installed yet |
 | Code of Discord's that has `com.discord` as text, such as a provider's authority | may fail: sharing files is the first thing to try | as before | guessed |
 | Play Integrity, purchases in the app | probably refused | the same | guessed |
 | PhoeCord's own log | goes to the app's own folder | as before | tested on the name alone |
@@ -74,7 +77,7 @@ From Google's pages, as they stood on 2026-12-26:
 
 ## The worker
 
-`site/worker/apk.js`, deployed at the address in `site/src/lib/android.ts` (`PROXY`). It passes on two routes of the tracker, only for `https://phoecord.dev` and `http://localhost:4321`. Files go through it and are kept in Cloudflare's cache for a while; they are Discord's untouched ones.
+`site/worker/apk.js`, deployed at the address in `site/src/lib/android.ts` (`PROXY`). It passes on two routes of the tracker, only for `https://phoecord.dev` and `http://localhost:4321`. Only what begins as an APK goes on, and Cloudflare's cache keeps it for a day at most (the list of versions for five minutes), the browser not at all. The cache was seen to keep a file that broke off as if it were whole (tested in Cloudflare's own runtime, on my PC), so a kept file counts only with a mark that is written after its last byte.
 
 To deploy it again, or in another account (free, a few minutes):
 
@@ -99,6 +102,8 @@ PUBLIC_MADE_UP=<certificate> npm run dev      # "Download the files myself", the
 
 ### On the Mac, with Discord's real files
 
+Steps 1 and 2 were done on 2026-12-26 with 359.24 (359024) and passed: `libpcl.so` 10.5 MB in 85 s, the patcher 1.65 MB in 21 s, each APK 245.5 MB in under a second. `apksigner` verifies both (v2, EC 256), `zipalign` finds them aligned to 16 KB, `aapt2` reads `dev.phoecord.discord` "PhoeCord" and `com.discord` "Discord". Both still have `com.android.vending.splits`; whether anything in Discord minds that, only a start tells. The other steps are open.
+
 **Emulators.** A is the one with a signed-in Discord: only "beside" goes there, and nothing is ever uninstalled or cleared in it. B is a fresh one from a "Google APIs" image (not "Google Play": `adb root` works only without Play), arm64, API 35. "Instead" and step 5 are for B alone. With both running, every `adb` gets `-s <serial>`.
 
 **1. Build.**
@@ -108,8 +113,8 @@ git fetch origin && git switch feat/android-web-patcher && git pull
 rustup target add aarch64-linux-android wasm32-unknown-unknown
 export ANDROID_HOME=~/Library/Android/sdk        # with an ndk/ in it
 cargo build --release --locked -p phoecord-loader-android --target aarch64-linux-android
-brew install llvm                                # Apple's clang can't make wasm
-export CC_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/clang" AR_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/llvm-ar"
+NDK=$(ls -d $ANDROID_HOME/ndk/*/toolchains/llvm/prebuilt/darwin-x86_64/bin | tail -1)
+export CC_wasm32_unknown_unknown="$NDK/clang" AR_wasm32_unknown_unknown="$NDK/llvm-ar"   # Apple's clang can't make wasm
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cd site && npm ci
 node scripts/android.mjs --loader ../target/aarch64-linux-android/release/libpcl.so
