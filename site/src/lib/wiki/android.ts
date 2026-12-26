@@ -20,6 +20,11 @@ export const PAGE: TPage = {
       id: "android-settings",
       title: ["The PhoeCord row in Settings", "Строка PhoeCord в настройках", "Ayarlar'daki PhoeCord satırı"],
       blocks: [
+        { note: [
+          "PhoeCord works only in Phoenix, Discord's new client, and for now Phoenix on a phone needs an account with Nitro. Check this [before you install](/guides/phoecord-android). I am working on Phoenix without Nitro, there is no date yet.",
+          "PhoeCord работает только в Phoenix, новом клиенте Discord, а Phoenix на телефоне пока требует аккаунт с Nitro. Проверьте это [до установки](/ru/guides/phoecord-android). Я работаю над тем, чтобы Phoenix работал без Nitro, срока пока нет.",
+          "PhoeCord yalnızca Discord'un yeni istemcisi Phoenix içinde çalışır ve telefonda Phoenix için şimdilik Nitro'lu bir hesap gerekiyor. Bunu [kurmadan önce](/guides/phoecord-android) kontrol et. Phoenix'in Nitro olmadan çalışması üzerinde çalışıyorum, henüz bir tarih yok.",
+        ] },
         { p: [
           "First install PhoeCord from your computer: [the guide](/guides/phoecord-android). Then open Discord's settings on the phone. **PhoeCord** is a row at the top, under the search box.",
           "Сначала поставьте PhoeCord с компьютера: [инструкция](/guides/phoecord-android). Потом откройте настройки Discord на телефоне. Строка **PhoeCord** находится вверху, под поиском.",

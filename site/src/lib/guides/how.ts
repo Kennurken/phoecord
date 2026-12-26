@@ -565,12 +565,32 @@ const HOW: InThree<Guide>[] = [
     ],
     sections: [
       {
+        title: ["Before you start: you need Nitro for now", "Сначала: пока нужен Nitro", "Başlamadan önce: şimdilik Nitro gerekiyor"],
+        blocks: [
+          { note: [
+            "**PhoeCord works only in Phoenix, Discord's new client. For now Phoenix on a phone needs an account with Nitro.** I have seen it start on an account with Nitro, and it did not start on an account without it.",
+            "**PhoeCord работает только в Phoenix, новом клиенте Discord. Пока что для Phoenix на телефоне нужен аккаунт с Nitro.** На аккаунте с Nitro он запускался, а на аккаунте без Nitro не запустился.",
+            "**PhoeCord yalnızca Discord'un yeni istemcisi Phoenix içinde çalışır. Telefonda Phoenix için şimdilik Nitro'lu bir hesap gerekiyor.** Nitro'lu bir hesapta açıldığını gördüm, Nitro'su olmayan bir hesapta ise açılmadı.",
+          ] },
+          { p: [
+            "Check this on the phone before you install: open Discord's settings, look for a **Phoenix** page and press **Switch to Phoenix** there. If there is no such page, Phoenix does not start or your account has no Nitro, do not install yet. The install signs you out, and nothing of PhoeCord would show.",
+            "Проверьте это на телефоне до установки: откройте настройки Discord, найдите страницу **Phoenix** и нажмите там **Switch to Phoenix**. Если такой страницы нет, Phoenix не запускается или у аккаунта нет Nitro, пока не устанавливайте. При установке вы выйдете из аккаунта, а PhoeCord всё равно не будет виден.",
+            "Kurmadan önce telefonda bunu kontrol et: Discord'un ayarlarını aç, **Phoenix** sayfasını bul ve orada **Switch to Phoenix** düğmesine bas. Böyle bir sayfa yoksa, Phoenix açılmıyorsa ya da hesabında Nitro yoksa henüz kurma. Kurulumda oturumun kapanır ve PhoeCord yine de görünmez.",
+          ] },
+          { p: [
+            "I am working on Phoenix without Nitro. There is no date yet.",
+            "Я работаю над тем, чтобы Phoenix работал без Nitro. Срока пока нет.",
+            "Phoenix'in Nitro olmadan çalışması üzerinde çalışıyorum. Henüz bir tarih yok.",
+          ] },
+        ],
+      },
+      {
         title: ["What you need", "Что нужно", "Gerekenler"],
         blocks: [
           { ul: [
             ["A phone with Android 9 or later and a 64-bit ARM processor and system.", "Телефон с Android 9 или новее, с 64-битным процессором ARM и 64-битной системой.", "Android 9 veya üstü, 64 bit ARM işlemcili ve 64 bit sistemli bir telefon."],
             ["Discord from the Play Store on that phone, opened at least once.", "Discord из Play Маркета на этом телефоне, открытый хотя бы раз.", "O telefonda Play Store'dan kurulmuş ve en az bir kez açılmış Discord."],
-            ["Discord Phoenix on the phone: PhoeCord works only inside it. Before you start, look for **Phoenix** in the settings of Discord on the phone.", "Discord Phoenix на телефоне: PhoeCord работает только в нём. До начала найдите пункт **Phoenix** в настройках Discord на телефоне.", "Telefonda Discord Phoenix: PhoeCord yalnızca onun içinde çalışır. Başlamadan önce telefondaki Discord'un ayarlarında **Phoenix** sayfasını ara."],
+            ["Discord Phoenix on the phone: PhoeCord works only inside it. For now it needs an account with Nitro (see above).", "Discord Phoenix на телефоне: PhoeCord работает только в нём. Пока что для него нужен аккаунт с Nitro (см. выше).", "Telefonda Discord Phoenix: PhoeCord yalnızca onun içinde çalışır. Şimdilik Nitro'lu bir hesap gerekiyor (yukarıya bak)."],
             ["A computer with PhoeCord and about 1 GB of free disk space. You do not need Google's tools or Java.", "Компьютер с PhoeCord и примерно 1 ГБ свободного места. Инструменты Google и Java не нужны.", "PhoeCord kurulu ve yaklaşık 1 GB boş disk alanı olan bir bilgisayar. Google'ın araçları ve Java gerekmez."],
             ["A USB cable that carries data, not only power.", "USB-кабель, который передаёт данные, а не только заряжает.", "Yalnızca şarj etmeyen, veri de taşıyan bir USB kablosu."],
             ["Your Discord password and two-factor codes: the first install signs you out.", "Пароль Discord и коды двухфакторной аутентификации: при первой установке вы выйдете из аккаунта.", "Discord parolan ve iki aşamalı doğrulama kodların: ilk kurulumda oturumun kapanır."],
