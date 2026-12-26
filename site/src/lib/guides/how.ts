@@ -554,14 +554,14 @@ const HOW: InThree<Guide>[] = [
     unreleased: true,
     title: ["PhoeCord on Android: install and update", "PhoeCord на Android: установка и обновление", "Android'de PhoeCord: kurulum ve güncelleme"],
     description: [
-      "Put PhoeCord into Discord on an Android phone from your computer: what you need, the steps, what the first install removes, updating and going back.",
-      "Как поставить PhoeCord в Discord на Android-телефоне с компьютера: что нужно, шаги, что пропадёт при первой установке, обновление и возврат.",
-      "Android telefondaki Discord'a bilgisayardan PhoeCord kur: gerekenler, adımlar, ilk kurulumda neler silinir, güncelleme ve geri dönüş.",
+      "PhoeCord in Discord on an Android phone, with or without a computer: the steps, what is removed, updating and going back.",
+      "PhoeCord в Discord на Android-телефоне, с компьютером или без: шаги, что удаляется, обновление и возврат.",
+      "Android telefondaki Discord'da PhoeCord, bilgisayarla veya bilgisayarsız: adımlar, neler silinir, güncelleme ve geri dönüş.",
     ],
     lead: [
-      "A very early beta. Your computer takes the Discord that is on your phone, adds PhoeCord to it and installs it back over a USB cable.",
-      "Очень ранняя бета. Компьютер берёт Discord, который стоит на телефоне, добавляет в него PhoeCord и ставит обратно по USB-кабелю.",
-      "Çok erken bir beta. Bilgisayarın telefonundaki Discord'u alır, içine PhoeCord ekler ve USB kablosuyla geri kurar.",
+      "A very early beta. PhoeCord goes into Discord on the phone itself, or from a computer.",
+      "Очень ранняя бета. PhoeCord добавляется в Discord прямо на телефоне или с компьютера.",
+      "Çok erken bir beta. PhoeCord Discord'a telefonun kendisinde ya da bir bilgisayardan eklenir.",
     ],
     sections: [
       {
@@ -574,8 +574,8 @@ const HOW: InThree<Guide>[] = [
           ] },
           { ul: [
             ["It needs Phoenix, and so Nitro for now (more below).", "Нужен Phoenix, а значит пока и Nitro (подробнее ниже).", "Phoenix gerekiyor, yani şimdilik Nitro da (ayrıntılar aşağıda)."],
-            ["The first install removes Discord from the phone, so you sign in again.", "Первая установка удаляет Discord с телефона, поэтому придётся войти заново.", "İlk kurulum Discord'u telefondan kaldırır, bu yüzden yeniden giriş yaparsın."],
-            ["There are no themes and no message or profile menus yet.", "Тем, а также меню сообщений и профилей пока нет.", "Henüz tema, mesaj menüsü ve profil menüsü yok."],
+            ["Installed beside the normal Discord, nothing is removed. The other ways remove Discord from the phone first. Either way you sign in again.", "При установке рядом с обычным Discord ничего не удаляется. Остальные способы сначала удаляют Discord с телефона. Войти заново придётся в любом случае.", "Normal Discord'un yanına kurulunca hiçbir şey silinmez. Diğer yollar önce Discord'u telefondan kaldırır. Her durumda yeniden giriş yaparsın."],
+            ["Much of PhoeCord on a computer is not there: no Themes page, no profile menus, nothing in the lists of chats and servers.", "Многого из того, что есть на компьютере, здесь нет: ни страницы тем, ни меню профилей, ничего в списках чатов и серверов.", "Bilgisayardaki PhoeCord'un çoğu burada yok: Temalar sayfası, profil menüleri ve sohbet ile sunucu listelerinde hiçbir şey yok."],
             ["It was tried on one real phone (install and update, Galaxy S24+, Android 17) and in one emulator (the plugins, Android 15).", "Проверено на одном настоящем телефоне (установка и обновление, Galaxy S24+, Android 17) и в одном эмуляторе (плагины, Android 15).", "Tek bir gerçek telefonda (kurulum ve güncelleme, Galaxy S24+, Android 17) ve tek bir emülatörde (eklentiler, Android 15) denendi."],
           ] },
           { note: [
@@ -584,9 +584,9 @@ const HOW: InThree<Guide>[] = [
             "**PhoeCord yalnızca Discord'un yeni istemcisi Phoenix içinde çalışır. Telefonda Phoenix için şimdilik Nitro'lu bir hesap gerekiyor.** Nitro'lu bir hesapta açıldığını gördüm, Nitro'su olmayan bir hesapta ise açılmadı.",
           ] },
           { p: [
-            "Check this on the phone before you install: open Discord's settings, look for a **Phoenix** page and press **Switch to Phoenix** there. If there is no such page, Phoenix does not start or your account has no Nitro, do not install yet. The install signs you out, and nothing of PhoeCord would show.",
-            "Проверьте это на телефоне до установки: откройте настройки Discord, найдите страницу **Phoenix** и нажмите там **Switch to Phoenix**. Если такой страницы нет, Phoenix не запускается или у аккаунта нет Nitro, пока не устанавливайте. При установке вы выйдете из аккаунта, а PhoeCord всё равно не будет виден.",
-            "Kurmadan önce telefonda bunu kontrol et: Discord'un ayarlarını aç, **Phoenix** sayfasını bul ve orada **Switch to Phoenix** düğmesine bas. Böyle bir sayfa yoksa, Phoenix açılmıyorsa ya da hesabında Nitro yoksa henüz kurma. Kurulumda oturumun kapanır ve PhoeCord yine de görünmez.",
+            "Check this on the phone before you install: open Discord's settings, look for a **Phoenix** page and press **Switch to Phoenix** there. If there is no such page, Phoenix does not start or your account has no Nitro, do not install yet. You would have to sign in again, and nothing of PhoeCord would show.",
+            "Проверьте это на телефоне до установки: откройте настройки Discord, найдите страницу **Phoenix** и нажмите там **Switch to Phoenix**. Если такой страницы нет, Phoenix не запускается или у аккаунта нет Nitro, пока не устанавливайте. Пришлось бы входить заново, а PhoeCord всё равно не будет виден.",
+            "Kurmadan önce telefonda bunu kontrol et: Discord'un ayarlarını aç, **Phoenix** sayfasını bul ve orada **Switch to Phoenix** düğmesine bas. Böyle bir sayfa yoksa, Phoenix açılmıyorsa ya da hesabında Nitro yoksa henüz kurma. Yeniden giriş yapman gerekir ve PhoeCord yine de görünmez.",
           ] },
           { p: [
             "I am working on Phoenix without Nitro. There is no date yet.",
@@ -596,7 +596,47 @@ const HOW: InThree<Guide>[] = [
         ],
       },
       {
-        title: ["What you need", "Что нужно", "Gerekenler"],
+        title: ["Without a computer: on the phone", "Без компьютера: прямо на телефоне", "Bilgisayarsız: telefonun kendisinde"],
+        howto: true,
+        blocks: [
+          { p: [
+            "Start with this way. A page takes Discord's own files, adds PhoeCord in the phone's browser and gives you one APK. Nothing is uploaded. It needs Android 9 or later on a 64-bit ARM phone, about 1 GB of free space and Nitro. This way is new and has not been tried on a phone yet.",
+            "Начните с этого способа. Страница берёт файлы самого Discord, добавляет PhoeCord прямо в браузере телефона и отдаёт один APK. Никуда ничего не загружается. Нужны Android 9 или новее, телефон с 64-битным ARM, около 1 ГБ свободного места и Nitro. Этот способ новый, на телефоне его ещё не проверяли.",
+            "Bu yolla başla. Bir sayfa Discord'un kendi dosyalarını alır, PhoeCord'u telefonun tarayıcısında ekler ve sana tek bir APK verir. Hiçbir şey yüklenmez. Android 9 veya üstü, 64 bit ARM bir telefon, yaklaşık 1 GB boş alan ve Nitro gerekir. Bu yol yeni ve henüz bir telefonda denenmedi.",
+          ] },
+          { ol: [
+            ["On the phone, open **phoecord.dev/android**.", "Откройте на телефоне **phoecord.dev/android**.", "Telefonda **phoecord.dev/android** adresini aç."],
+            ["Under **Where should it go?** keep **Beside the normal Discord** (recommended): a second app named PhoeCord, and your normal Discord stays as it is. **Instead of the normal Discord** means uninstalling that first.", "Под заголовком **Куда поставить?** оставьте **Рядом с обычным Discord** (советую): это второе приложение с именем PhoeCord, а обычный Discord останется как был. Для варианта **Вместо обычного Discord** его придётся сначала удалить.", "**Nereye kurulsun?** altında **Normal Discord'un yanına** seçili kalsın (önerilen): PhoeCord adında ikinci bir uygulama olur, normal Discord olduğu gibi kalır. **Normal Discord'un yerine** seçeneği için önce onu kaldırman gerekir."],
+            ["Press **Make the APK** and keep the page open.", "Нажмите **Собрать APK** и не закрывайте страницу.", "**APK'yı hazırla** düğmesine bas ve sayfayı kapatma."],
+            ["Press **Save the APK** and open the saved file from the notification or from Downloads.", "Нажмите **Сохранить APK** и откройте сохранённый файл из уведомления или из папки «Загрузки».", "**APK'yı kaydet** düğmesine bas ve kaydedilen dosyayı bildirimden veya İndirilenler'den aç."],
+            ["Android asks whether this browser may install unknown apps: allow it. You can take that back afterwards. Play Protect may warn that it does not know the app, because it was signed on your phone.", "Android спросит, можно ли этому браузеру устанавливать неизвестные приложения: разрешите. Потом разрешение можно забрать. Play Защита может предупредить, что не знает это приложение: оно подписано на вашем телефоне.", "Android bu tarayıcının bilinmeyen uygulamalar yükleyip yükleyemeyeceğini sorar: izin ver. Sonra bu izni geri alabilirsin. Play Protect uygulamayı tanımadığını söyleyebilir, çünkü senin telefonunda imzalandı."],
+            ["Open the app and sign in. Then go to **Settings → Phoenix** and press **Switch to Phoenix**.", "Откройте приложение и войдите. Затем зайдите в **Настройки → Phoenix** и нажмите **Switch to Phoenix**.", "Uygulamayı aç ve giriş yap. Sonra **Ayarlar → Phoenix** sayfasına git ve **Switch to Phoenix** düğmesine bas."],
+            ["On the page, press **Save the key** and keep the file somewhere safe.", "На странице нажмите **Сохранить ключ** и положите файл в надёжное место.", "Sayfada **Anahtarı kaydet** düğmesine bas ve dosyayı güvenli bir yerde sakla."],
+          ] },
+          { p: [
+            "**The key.** Each user has a signing key of their own, made and kept by the browser. Without it the next version cannot be installed over this one. If you clear the browser or change it, press **Load a saved key** there. Do not give the file to anybody.",
+            "**Ключ.** У каждого свой ключ подписи, его создаёт и хранит браузер. Без него следующую версию нельзя поставить поверх этой. Если вы очистите браузер или смените его, нажмите в новом **Загрузить сохранённый ключ**. Никому не отдавайте этот файл.",
+            "**Anahtar.** Herkesin kendi imza anahtarı vardır; onu tarayıcı oluşturur ve saklar. O olmadan sonraki sürüm bunun üzerine kurulamaz. Tarayıcıyı temizler veya değiştirirsen orada **Kayıtlı anahtarı yükle** düğmesine bas. Dosyayı kimseye verme.",
+          ] },
+          { p: [
+            "**Updating.** Open the page in the same browser, choose the same place as before and install the new APK over the old one. You stay signed in. The Play Store does not update this app.",
+            "**Обновление.** Откройте страницу в том же браузере, выберите то же место, что и раньше, и поставьте новый APK поверх старого. Входить заново не придётся. Play Маркет это приложение не обновляет.",
+            "**Güncelleme.** Sayfayı aynı tarayıcıda aç, önceki yerle aynısını seç ve yeni APK'yı eskisinin üzerine kur. Oturumun açık kalır. Play Store bu uygulamayı güncellemez.",
+          ] },
+          { p: [
+            "**Going back.** Beside the normal Discord: uninstall the PhoeCord app. Instead of it: uninstall it, install Discord from the Play Store and sign in.",
+            "**Возврат.** Если ставили рядом с обычным Discord, удалите приложение PhoeCord. Если вместо него, удалите его, установите Discord из Play Маркета и войдите.",
+            "**Geri dönüş.** Normal Discord'un yanına kurduysan PhoeCord uygulamasını kaldır. Yerine kurduysan onu kaldır, Discord'u Play Store'dan kur ve giriş yap.",
+          ] },
+          { p: [
+            "**What may not work:** notifications while the app is closed, signing in with a passkey, and links to discord.com may open in the normal Discord or in the browser.",
+            "**Что может не работать:** уведомления при закрытом приложении, вход по ключу доступа (passkey), а ссылки на discord.com могут открываться в обычном Discord или в браузере.",
+            "**Neler çalışmayabilir:** uygulama kapalıyken bildirimler, geçiş anahtarıyla (passkey) giriş; discord.com bağlantıları da normal Discord'da veya tarayıcıda açılabilir.",
+          ] },
+        ],
+      },
+      {
+        title: ["With a computer and a USB cable", "С компьютером и USB-кабелем", "Bilgisayar ve USB kablosuyla"],
         blocks: [
           { ul: [
             ["A phone with Android 9 or later and a 64-bit ARM processor and system.", "Телефон с Android 9 или новее, с 64-битным процессором ARM и 64-битной системой.", "Android 9 veya üstü, 64 bit ARM işlemcili ve 64 bit sistemli bir telefon."],
@@ -609,7 +649,7 @@ const HOW: InThree<Guide>[] = [
         ],
       },
       {
-        title: ["What the first install removes", "Что пропадёт при первой установке", "İlk kurulumda neler gider"],
+        title: ["What the first install from a computer removes", "Что пропадёт при первой установке с компьютера", "Bilgisayardan ilk kurulumda neler gider"],
         blocks: [
           { p: [
             "Discord's own copy is signed with Discord's key, so Android does not let the copy with PhoeCord take its place. Discord has to be uninstalled first. PhoeCord asks before it does that.",
@@ -630,7 +670,7 @@ const HOW: InThree<Guide>[] = [
         ],
       },
       {
-        title: ["Install it", "Установка", "Kurulum"],
+        title: ["Install it from the computer", "Установка с компьютера", "Bilgisayardan kurulum"],
         howto: true,
         blocks: [
           { ol: [
@@ -642,6 +682,11 @@ const HOW: InThree<Guide>[] = [
             ["PhoeCord then asks whether to uninstall Discord on the phone. Read what you lose and press **Uninstall Discord and install PhoeCord**; **Replace Discord…** brings the question back if you closed it. Confirm on the phone if it asks, and do not unplug it.", "Затем PhoeCord спросит, удалить ли Discord с телефона. Прочитайте, что пропадёт, и нажмите **Удалить Discord и поставить PhoeCord**; если вы закрыли вопрос, его вернёт кнопка **Заменить Discord…**. Если телефон что-то спросит, подтвердите на нём, и не отключайте его.", "Ardından PhoeCord telefondaki Discord kaldırılsın mı diye sorar. Neleri kaybedeceğini oku ve **Discord'u kaldır ve PhoeCord'u kur** düğmesine bas; soruyu kapattıysan **Discord'u değiştir…** onu geri getirir. Telefon sorarsa onayla ve bağlantıyı kesme."],
             ["Under **Signing key**, press **Save a copy** and keep the file somewhere safe.", "В разделе **Ключ подписи** нажмите **Сохранить копию** и положите файл в надёжное место.", "**İmza anahtarı** bölümünde **Kopyasını kaydet** düğmesine bas ve dosyayı güvenli bir yerde sakla."],
             ["Open Discord on the phone and sign in. If you see the old Discord, open **Settings → Phoenix** and press **Switch to Phoenix**.", "Откройте Discord на телефоне и войдите. Если открылся старый Discord, откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**.", "Telefonda Discord'u aç ve giriş yap. Eski Discord'u görüyorsan **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas."],
+          ] },
+          { p: [
+            "Before anything changes on the phone, PhoeCord checks that it fits this version of Discord. If it does not, it stops and names what is missing.",
+            "Прежде чем что-то менять на телефоне, PhoeCord проверяет, подходит ли он к этой версии Discord. Если нет, он останавливается и называет, чего не хватает.",
+            "Telefonda bir şey değiştirmeden önce PhoeCord bu Discord sürümüne uyup uymadığını denetler. Uymuyorsa durur ve neyin eksik olduğunu söyler.",
           ] },
           { p: [
             "The phone does not show up? On Windows, install the USB driver from the phone's maker. On Linux, your system may need the udev rules for Android phones. Close Android Studio, scrcpy or the phone maker's program if one of them is using the phone.",
@@ -748,14 +793,24 @@ const HOW: InThree<Guide>[] = [
           ] },
         ],
       },
+      {
+        title: ["With files you download yourself", "С файлами, которые вы скачаете сами", "Kendi indirdiğin dosyalarla"],
+        blocks: [
+          { p: [
+            "This is the third way, on the same page, for when it cannot download Discord's files by itself. Press **Download the files myself**: the page shows three links. Then press **Choose the files** and pick them all at once. The page checks Discord's signature on each one, and the rest goes as above.",
+            "Это третий способ, на той же странице, для случая, когда она не может сама скачать файлы Discord. Нажмите **Скачать файлы самому**: страница покажет три ссылки. Затем нажмите **Выбрать файлы** и отметьте все сразу. Страница проверит подпись Discord на каждом, дальше всё как выше.",
+            "Bu üçüncü yol, aynı sayfada: sayfa Discord'un dosyalarını kendisi indiremediğinde kullanılır. **Dosyaları kendim indireyim** düğmesine bas: sayfa üç bağlantı gösterir. Sonra **Dosyaları seç** düğmesine bas ve hepsini tek seferde seç. Sayfa her birinde Discord'un imzasını kontrol eder, gerisi yukarıdaki gibi.",
+          ] },
+        ],
+      },
     ],
     questions: [
       {
-        q: ["Do I need the computer every day?", "Нужен ли компьютер каждый день?", "Bilgisayar her gün gerekli mi?"],
+        q: ["Do I need a computer?", "Нужен ли компьютер?", "Bilgisayar gerekli mi?"],
         a: [
-          "No. It is needed to install PhoeCord and to update it.",
-          "Нет. Он нужен, чтобы поставить PhoeCord и обновить его.",
-          "Hayır. PhoeCord'u kurmak ve güncellemek için gerekir.",
+          "No. The page on the phone does it. If you use the computer way, it is needed only to install and update.",
+          "Нет. Всё делает страница на телефоне. Если ставите с компьютера, он нужен только для установки и обновления.",
+          "Hayır. Telefondaki sayfa bunu yapar. Bilgisayar yolunu kullanırsan yalnızca kurmak ve güncellemek için gerekir.",
         ],
       },
       {
