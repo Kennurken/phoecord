@@ -15,7 +15,6 @@ globalThis.caches = {
       } catch {}
       store.set(key.url, new Response(new Blob(pieces), answer));
     },
-    delete: async (key) => store.delete(key.url),
   },
 };
 globalThis.fetch = async (url) => {
@@ -78,7 +77,7 @@ test("the two routes answer our page, and a second time without the tracker", as
     }
   }
   assert.equal(asked.length, 3);
-  const kept = [...store].map(([url, answer]) => [url.slice(url.lastIndexOf("/") + 1), answer.headers.get("Cache-Control")]);
+  const kept = [...store].filter(([url]) => !url.endsWith("?whole")).map(([url, answer]) => [url.slice(url.lastIndexOf("/") + 1), answer.headers.get("Cache-Control")]);
   assert.deepEqual(kept, [["index", "public, max-age=300"], ["base", "public, max-age=86400"], ["config.arm64_v8a", "public, max-age=86400"]]);
   assert.ok(asked.every((url) => url.startsWith("https://tracker.vendetta.rocks/tracker/")));
 });
@@ -98,21 +97,27 @@ test("anything else is refused before the tracker is asked", async () => {
   assert.deepEqual(asked, []);
 });
 
-test("a file that broke off is not kept", async () => {
+test("a file that broke off is not given to the next one", async () => {
   const answer = await go("/tracker/download/359024/config.cut");
   assert.equal(answer.status, 200);
   await assert.rejects(answer.text());
   await settle();
-  assert.equal(store.size, 0);
+  // The piece may lie in the cache, but nobody gets it.
+  await assert.rejects((await go("/tracker/download/359024/config.cut")).text());
+  await settle();
+  assert.equal(asked.length, 2);
 });
 
-test("a piece left in the cache is not taken for the file", async () => {
-  const piece = new Response("PK", { headers: { "X-Tracker-Length": `${APK.length}`, "Content-Length": "2" } });
-  store.set("https://w.dev/tracker/download/359024/base", piece);
+test("the mark of an earlier download does not count for a piece of a later one", async () => {
+  const url = "https://w.dev/tracker/download/359024/base";
+  assert.equal(await (await go("/tracker/download/359024/base")).text(), APK);
+  await settle();
+  store.set(url, new Response("PK", { headers: { "X-Download": "another" } }));
   const answer = await go("/tracker/download/359024/base");
   assert.equal(await answer.text(), APK);
-  assert.equal(answer.headers.get("X-Tracker-Length"), null);
-  assert.equal(asked.length, 1);
+  assert.equal(answer.headers.get("X-Download"), null);
+  await settle();
+  assert.equal(asked.length, 2);
 });
 
 test("what is no APK or no list is neither passed on nor kept", async () => {

@@ -12,8 +12,8 @@ const SPLIT = /^\/tracker\/download\/\d{6,9}\/(base|config\.[a-z0-9_]{2,20})$/;
 /** The start of every zip file, so of every APK. */
 const ZIP = [0x50, 0x4b, 0x03, 0x04];
 const DAY = 86400;
-/** How long the tracker said a file is; the cache writes its own Content-Length. */
-const LENGTH = "X-Tracker-Length";
+/** The number of one download, in what is kept of it and in the mark that all of it came. */
+const NUMBER = "X-Download";
 
 /** The first bytes of a stream, at least as many as asked for if there are so many. */
 async function start(body, count) {
@@ -40,7 +40,7 @@ async function apk(upstream) {
   }
   const headers = { "Content-Type": "application/octet-stream", "Cache-Control": `public, max-age=${DAY}` };
   const length = upstream.headers.get("Content-Length");
-  if (length) headers["Content-Length"] = headers[LENGTH] = length;
+  if (length) headers["Content-Length"] = length;
   // The runtime moves the rest by itself; with the length it also refuses a file that ends early.
   const { readable, writable } = length ? new FixedLengthStream(Number(length)) : new TransformStream();
   const pass = async () => {
@@ -64,6 +64,22 @@ async function index(upstream) {
   return { answer: new Response(text, { headers }), whole: Promise.resolve() };
 }
 
+/** What the cache has whole. It was seen to keep a file that broke off as if it were one. */
+async function kept(key, mark) {
+  const [answer, whole] = await Promise.all([caches.default.match(key), caches.default.match(mark)]);
+  return answer && whole && (await whole.text()) === answer.headers.get(NUMBER) ? answer : null;
+}
+
+/** Keeps an answer, and marks it once its last byte has come. */
+async function keep(key, mark, answer, whole) {
+  const number = crypto.randomUUID();
+  const copy = new Response(answer.body, answer);
+  copy.headers.set(NUMBER, number);
+  const put = caches.default.put(key, copy);
+  await Promise.all([whole, put]);
+  await caches.default.put(mark, new Response(number, { headers: { "Cache-Control": `public, max-age=${DAY}` } }));
+}
+
 export default {
   async fetch(request, env, context) {
     const origin = request.headers.get("Origin");
@@ -80,10 +96,9 @@ export default {
     if (!split && pathname !== INDEX) return say("not found", 404);
 
     const key = new Request(new URL(pathname, request.url));
-    let answer = await caches.default.match(key);
-    // A download that broke off can end this program before it takes the piece out of the cache.
-    const wanted = answer?.headers.get(LENGTH);
-    if (!answer || (wanted && wanted !== answer.headers.get("Content-Length"))) {
+    const mark = new Request(`${key.url}?whole`);
+    let answer = await kept(key, mark);
+    if (!answer) {
       let upstream;
       try {
         upstream = await fetch(UPSTREAM + pathname);
@@ -97,14 +112,12 @@ export default {
       const found = split ? await apk(upstream) : await index(upstream);
       if (!found) return say("the tracker gave something else", 502);
       answer = found.answer;
-      // The cache may keep a file that broke off as if it were whole, so that one goes again.
-      const kept = Promise.allSettled([found.whole, caches.default.put(key, answer.clone())]);
-      context.waitUntil(kept.then((all) => all.some((one) => one.status === "rejected") && caches.default.delete(key)));
+      context.waitUntil(keep(key, mark, answer.clone(), found.whole).catch(() => {}));
     }
     const headers = new Headers(answer.headers);
     // The browser asks again each time: what it kept, nobody could take back.
     headers.set("Cache-Control", "no-store");
-    headers.delete(LENGTH);
+    headers.delete(NUMBER);
     for (const [name, value] of Object.entries(cors)) headers.set(name, value);
     return new Response(answer.body, { status: 200, headers });
   },
