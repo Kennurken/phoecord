@@ -17,6 +17,9 @@
 //!   few times first, since glibc blocks every signal for a moment around `pthread_create`.
 //! - The threads are listed again once the ones known are stopped, until a list holds no new one:
 //!   a thread not yet stopped may have started another. With all of them stopped none can.
+//! - A list may come out short: while a thread ends, the kernel can leave out those after it. So
+//!   a list is the last one only once the kernel's count of threads is no more than the ones
+//!   known (held, left running, and this one).
 //! - A thread that does not check in within [`ARRIVAL`] fails the round: the others are released
 //!   and the error names it ([`HookError::Stuck`]); `hook::while_suspended` tries again a few
 //!   times with a growing pause.
@@ -253,6 +256,17 @@ impl Tasks {
         })
     }
 
+    /// How many threads the process has now: the kernel gives the folder a link per thread, and
+    /// two of its own. A system call only, as [`Tasks::each`].
+    fn count(&self) -> Option<usize> {
+        // SAFETY: a zeroed `stat` is valid to write into, and the descriptor is ours.
+        let (got, stat) = unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            (libc::fstat(self.dir, &mut stat), stat)
+        };
+        (got == 0).then(|| (stat.st_nlink as usize).saturating_sub(2))
+    }
+
     /// Calls `each` with every thread listed now; `false` when the folder could not be read.
     fn each(&mut self, mut each: impl FnMut(i32)) -> bool {
         // SAFETY: plain system call on a descriptor of ours.
@@ -446,13 +460,20 @@ impl Suspended {
                     None => "cannot list /proc/self/task again".into(),
                 }));
             }
-            if !new {
+            // The count is read first: a thread alive now was alive then, so as many known ones
+            // alive as there were threads means none is left out of them.
+            let complete = !new
+                && tasks.count().is_some_and(|all| {
+                    running.retain(|&t| alive(t));
+                    all <= 1 + guard.tids.len() + running.len()
+                });
+            if complete {
                 guard._used = Some((candidates, running, tasks));
                 return Ok(guard);
             }
         }
         drop(guard);
-        Err(HookError::Stuck("new threads kept starting".into()))
+        Err(HookError::Stuck("threads kept starting or ending".into()))
     }
 
     /// Sends `tid` the signal; `false` when it is refused. A thread that is gone is skipped.
@@ -544,6 +565,20 @@ impl Drop for Suspended {
         let until = Instant::now() + DEPARTURE;
         while DEPARTED.load(Ordering::Acquire) < arrived && Instant::now() < until {
             std::hint::spin_loop();
+        }
+        // Those left running that only a later list found are named too, now that no thread is
+        // held and reading their names may allocate.
+        if let Some((_, running, _)) = &self._used
+            && let Ok(mut left) = LEFT.lock()
+        {
+            for &tid in running {
+                let id = format!("{tid} (");
+                if !left.iter().any(|l| l.starts_with(&id))
+                    && let Some(st) = status(tid)
+                {
+                    left.push(format!("{id}{})", st.name));
+                }
+            }
         }
     }
 }
