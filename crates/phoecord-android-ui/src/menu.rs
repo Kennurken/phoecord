@@ -817,7 +817,7 @@ fn is_picture(names: &Names, drawn: &Drawn<'_, '_>, id: i32) -> bool {
 }
 
 /// Whether it can be written again. An animation's program cannot: without it a view stands still.
-fn writable(value: &Value<'_>) -> bool {
+pub(crate) fn writable(value: &Value<'_>) -> bool {
     match value {
         Value::Other => false,
         Value::List(items) => items.iter().all(writable),

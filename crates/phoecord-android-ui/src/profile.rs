@@ -24,6 +24,7 @@ use std::thread::{self, ThreadId};
 use memchr::memmem;
 
 use crate::look::Drawn;
+use crate::menu::writable;
 use crate::ops::{self, Op, Props, Value, find};
 use crate::{Log, Ranged, Splice};
 
@@ -564,16 +565,6 @@ struct Copy<'n, 'd, 'o, 'a> {
     next: i32,
     ops: Vec<Op<'a>>,
     ids: Vec<i32>,
-}
-
-/// Whether it can be written again. An animation's program cannot: without it a view stands still.
-fn writable(value: &Value<'_>) -> bool {
-    match value {
-        Value::Other => false,
-        Value::List(items) => items.iter().all(writable),
-        Value::Record(fields) => fields.iter().all(|(_, value)| writable(value)),
-        _ => true,
-    }
 }
 
 impl<'a> Copy<'_, '_, '_, 'a> {
