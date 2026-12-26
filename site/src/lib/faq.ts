@@ -446,7 +446,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-gone",
           q: "PhoeCord is gone after a crash.",
-          a: "Discord went back to its old client, and PhoeCord is not there. Open **Settings → Phoenix** and press **Switch to Phoenix**.",
+          a: "After two crashes Discord goes back to its old client by itself, and PhoeCord is not there. Open **Settings → Phoenix** and press **Switch to Phoenix**. That brings PhoeCord back.",
         },
         {
           id: "phone-plugins-off",
@@ -910,7 +910,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-gone",
           q: "После падения PhoeCord пропал.",
-          a: "Discord вернулся на старый клиент, а в нём PhoeCord нет. Откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**.",
+          a: "После двух падений Discord сам возвращается на старый клиент, а в нём PhoeCord нет. Откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**: PhoeCord вернётся.",
         },
         {
           id: "phone-plugins-off",
@@ -1374,7 +1374,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-gone",
           q: "Çökmeden sonra PhoeCord kayboldu.",
-          a: "Discord eski istemcisine döndü ve orada PhoeCord yok. **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas.",
+          a: "Discord iki çökmeden sonra kendiliğinden eski istemcisine döner ve orada PhoeCord yoktur. **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas: PhoeCord geri gelir.",
         },
         {
           id: "phone-plugins-off",

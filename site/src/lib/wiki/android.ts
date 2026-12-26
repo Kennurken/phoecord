@@ -83,9 +83,9 @@ export const PAGE: TPage = {
       blocks: [
         { ul: [
           [
-            "**PhoeCord is gone:** after crashes Discord can go back to its old client by itself, and PhoeCord is not there. Open **Settings → Phoenix** and press **Switch to Phoenix**.",
-            "**PhoeCord пропал:** после падений Discord может сам вернуться на старый клиент, а в нём PhoeCord нет. Откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**.",
-            "**PhoeCord kaybolduysa:** çökmelerden sonra Discord kendiliğinden eski istemcisine dönebilir ve orada PhoeCord yoktur. **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas.",
+            "**PhoeCord is gone:** after two crashes Discord goes back to its old client by itself, and PhoeCord is not there. Open **Settings → Phoenix** and press **Switch to Phoenix**.",
+            "**PhoeCord пропал:** после двух падений Discord сам возвращается на старый клиент, а в нём PhoeCord нет. Откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**.",
+            "**PhoeCord kaybolduysa:** Discord iki çökmeden sonra kendiliğinden eski istemcisine döner ve orada PhoeCord yoktur. **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas.",
           ],
           [
             "**All plugins are off:** on Android 11 and later, after two starts in a row that crashed or hung within 75 seconds, PhoeCord switches every plugin off. Switch them on again one by one to find the one that causes it.",
