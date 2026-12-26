@@ -1037,7 +1037,7 @@ The structural locators (2.4.22): Phoenix's functions, vtables and field offsets
 
 ### `phoecord-loader-android`
 
-Phase 5: the loader inside Discord Phoenix on Android (5.1.3) with NoTrack and MessageLogger on the bridge between Rust and Java (5.2.2). Built for `aarch64-linux-android` only; on any other target the crate is empty, but its tests cover everything except `hooks.rs`, `jvm.rs` and `start.rs`.
+Phase 5: the loader inside Discord Phoenix on Android (5.1.3) with the plugins (`engine.rs`, `plugins()`) on the bridge between Rust and Java (5.2.2, 5.4.2). Built for `aarch64-linux-android` only; on any other target the crate is empty, but its tests cover everything except `hooks.rs`, `jvm.rs` and `start.rs`.
 
 | File | What | Easy to break |
 |:---|:---|:---|
@@ -1212,8 +1212,8 @@ See [`README.md`](README.md) in this folder. Project-level documents live here t
 |:---|:---|
 | `docs/phase-1/`, `docs/phase-2/`, `docs/phase-2-plugins/` | The closed plans, kept as history: `README.md` (task table) and `ai/ledger.md` (the rulings `DECISIONS.md` is made of) |
 | `docs/plugins/` | Developer docs for third-party WASM plugin authors (2.4.4): `README.md` (index), `quick-start.md` (Rust and TypeScript), `events.md` (events, verdicts, `events` filters, `PHOECORD_TIMER`, `PHOECORD_LOCAL_DELETE`), `rights.md` (rights, limits, what the user sees), `publishing.md` (package layout, `plugin.toml` fields, versioning and the v1 freeze, catalog, licensing), `localization.md` (`i18n/<lang>.ftl`, `Host::t`) |
-| `docs/phase-5/` | The Android trial, open: `README.md` (task table), `ai/android-facts.md` (the app and its bridge, not checked by us), `ai/android-build-windows.md` (the linker and the signature check on Windows), `ai/android-colors.md` (ClientTheme there: which colours, what is left, the test plan), `ai/android-screens.md` (what on-screen plugins need, the recorder and its test plan), `ai/ledger.md` |
-| `docs/phase-4/` | The open plan (users' wishes; new tasks are made here): `README.md` (task table), `ai/ledger.md` |
+| `docs/phase-5/` | PhoeCord on Android, open: `README.md` (task table), `ai/android-facts.md` (the app and its bridge, not checked by us), `ai/android-build-windows.md` (the linker and the signature check on Windows), `ai/android-colors.md` (ClientTheme there: which colours, what is left, the test plan), `ai/android-screens.md` (what on-screen plugins need, the recorder and its test plan), `ai/ledger.md` |
+| `docs/phase-4/` | Users' wishes, closed with 1.6.0 but for 4.5.1 (new tasks are made here): `README.md` (task table), `ai/ledger.md` |
 | `docs/phase-3/` | The plan after v1.0: `README.md` (task table), `AGENTS.md` (who does what, the reverse-engineering rules), `ai/spec.md`, `ai/plan.md`, `ai/ledger.md` |
 | `docs/re/notes/` | Reverse-engineering notes the code refers to, addresses per build, without listings or personal data; index in `README.md` |
 | `docs/research/phoenix-linux.md` | Discord Phoenix on Linux: download, install paths, dependencies, TLS, proxy, the locators on the ELF |
