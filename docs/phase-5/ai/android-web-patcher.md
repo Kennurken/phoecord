@@ -44,7 +44,7 @@ Tested in Chrome 159 on a PC, headless, with made-up files of 2 × 120 MB from a
 | Files picked from the disk | 5 s | 207 MB (50 MB of it before the start) |
 | Files downloaded by the page | 7 s | 316 MB |
 
-The files themselves are blobs. On a PC Chrome holds up to 2 GB of them in memory (its browser process grew by 590 MB with the downloads). On Android it holds at most 1% of the phone's memory and puts the rest on the disk, up to 6% of its size (read: `blob_memory_controller.cc` of Chromium). The result is made of slices of the inputs, so it needs no second copy until it is saved. A phone with 32 GB therefore has room for 1.9 GB, and the page needs about 300 MB, then about 250 MB more in Downloads. How long it takes on a phone is not known.
+The files themselves are blobs. On a PC Chrome holds up to 2 GB of them in memory (its browser process grew by 590 MB with the downloads). On Android it holds at most 1% of the phone's memory and puts the rest on the disk, up to 6% of its size (read: `blob_memory_controller.cc` of Chromium). The result is made of slices of the inputs, so it needs no second copy until it is saved. A phone with 32 GB therefore has room for 1.9 GB, and the page needs about 300 MB, then about 250 MB more in Downloads. In an emulator on a Mac the tab had at most 423 MB with the real files. How long it takes on a phone is not known.
 
 ## What the ways break
 
@@ -54,7 +54,7 @@ The files themselves are blobs. On a PC Chrome holds up to 2 GB of them in memor
 | Push notifications | probably none when the app is closed | the same | guessed: Google ties them to package and certificate, and the certificate is another one in both ways |
 | Passkeys, `https://discord.com` links that open the app by themselves | no | no | read in Android's rules: Discord's `assetlinks.json` names its own certificate |
 | `discord://` links | Android asks which app | as before | read |
-| Providers, permissions | renamed, so both apps can be installed at once | as they were | seen in the manifest of the real one: all 13 authorities have the new name; not installed yet |
+| Providers, permissions | renamed, so both apps can be installed at once | as they were | seen in the manifest of the real one: all 13 authorities have the new name; both installed at once in the emulator |
 | Code of Discord's that has `com.discord` as text, such as a provider's authority | may fail: sharing files is the first thing to try | as before | guessed |
 | Play Integrity, purchases in the app | probably refused | the same | guessed |
 | PhoeCord's own log | goes to the app's own folder | as before | tested on the name alone |
@@ -102,7 +102,9 @@ PUBLIC_MADE_UP=<certificate> npm run dev      # "Download the files myself", the
 
 ### On the Mac, with Discord's real files
 
-Steps 1 and 2 were done on 2026-12-26 with 359.24 (359024) and passed: `libpcl.so` 10.5 MB in 85 s, the patcher 1.65 MB in 21 s, each APK 245.5 MB in under a second. `apksigner` verifies both (v2, EC 256), `zipalign` finds them aligned to 16 KB, `aapt2` reads `dev.phoecord.discord` "PhoeCord" and `com.discord` "Discord". Both still have `com.android.vending.splits`; whether anything in Discord minds that, only a start tells. The other steps are open.
+Steps 1 and 2 were done on 2026-12-26 with 359.24 (359024) and passed: `libpcl.so` 10.5 MB in 85 s, the patcher 1.65 MB in 21 s, each APK 245.5 MB in under a second. `apksigner` verifies both (v2, EC 256), `zipalign` finds them aligned to 16 KB, `aapt2` reads `dev.phoecord.discord` "PhoeCord" and `com.discord` "Discord". Both still have `com.android.vending.splits`; nothing at the start minds that.
+
+Steps 3 and 4 on the same day, all built from `96626c7d0`, passed too. The page in the emulator's Chrome: four downloads (5, 72 and 146 MB and a small one) in about 20 s, the rest about 10 s (estimated); the tab had at most 423 MB, Chrome itself 546 MB, and nothing was loaded again. The APK from the page is 234 MB, verifies and is aligned. Beside the normal Discord, signed out, it starts without a crash: the welcome screen has its picture, font and texts, "Register" and "Log In" open, turning the phone and Home are fine, and `com.discord` stays as it was and signed in. Chrome asked on saving whether the file might be harmful. Not seen: Android's question about unknown apps and Play Protect, because the APK was installed with `adb`. Steps 5 to 8 are open.
 
 **Emulators.** A is the one with a signed-in Discord: only "beside" goes there, and nothing is ever uninstalled or cleared in it. B is a fresh one from a "Google APIs" image (not "Google Play": `adb root` works only without Play), arm64, API 35. "Instead" and step 5 are for B alone. With both running, every `adb` gets `-s <serial>`.
 
