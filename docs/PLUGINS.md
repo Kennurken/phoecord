@@ -7,7 +7,7 @@ Checked against the code on 2026-12-25 (1.6.0; what 1.6.1 and 1.6.2 changed, on 
 - **Windows:** everything below, on the Stable and Canary builds of [`site/src/lib/builds.ts`](../site/src/lib/builds.ts).
 - **Linux (x86_64, through the proxy):** all but BetterUploadButton, ComposerSelect, NoMosaic, ImageZoom's wheel and lens in the client's viewer, NoUnblockToJump, MessageLogger's skip of deleted messages on Up, PinDMs' forced DM list sync, SuperReactionTweaks' picker switch, ForceOwnerCrown, streamer mode's automatic switch and CharacterCounter, and what a row calls Windows only. The hooks added in 1.5.10 were not tried on a real Linux PC.
 - **macOS (Apple Silicon, through the proxy):** the network plugins, PhoeCord's settings pages, themes, entries in the context menus and the on-screen plugins whose functions are found on arm64; the others stay off there.
-- **Android (arm64, in beta since 1.6.2):** 42 plugins, listed with what each does there in [`phase-5/ai/android-plugins.md`](phase-5/ai/android-plugins.md). Most are network plugins; ClientTheme, HideComposerButtons and HideNitroClutter change what Discord draws, and MessageLogger, Translate and ViewRaw have entries in a message's menu. Seen in an emulator, not on a real phone with Phoenix yet.
+- **Android (arm64, in beta since 1.6.2):** 42 plugins, listed with what each does there in [`phase-5/ai/android-plugins.md`](phase-5/ai/android-plugins.md). Most are network plugins; ClientTheme, HideComposerButtons, HideNitroClutter and ReviewDB (a section in profiles) change what Discord draws, and MessageLogger, Translate and ViewRaw have entries in a message's menu. Seen in an emulator, not on a real phone with Phoenix yet.
 
 **Goal: every Vencord plugin that makes sense on a native client, plus my own userplugins.** This page maps each one to where it lives in PhoeCord. Names match Vencord's so settings import 1:1 (`phoecord import-vencord`); our ids are the `snake_case` form (`MessageLogger` → `message_logger`). Plugins are rebuilt on the PhoeCord Plugin API; Vencord code may be adapted with attribution, since both projects are GPL-3.0-or-later. How to port one: [`PORTING_PLUGINS.md`](PORTING_PLUGINS.md).
 
@@ -19,8 +19,8 @@ Visual plugins and panels are in scope, not only network ones: every 🎨 plugin
 
 | Layer | What it means | Count |
 |:---|:---|---:|
-| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | 41 |
-| 🌐 + 🎨 | The data part in the proxy, the on-screen part with UI hooks | 47 |
+| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | 40 |
+| 🌐 + 🎨 | The data part in the proxy, the on-screen part with UI hooks | 48 |
 | 🎨 UI | Needs hooks into the client's own code | 105 |
 | 🖌️ Theme | Done by the theme engine (palette, spacing) | 1 |
 | ♻️ Replaced | PhoeCord or Discord does it in another form | 8 |
