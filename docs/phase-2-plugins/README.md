@@ -8,7 +8,7 @@ The plugin work of Phase 2 that has no existing code to port: on-screen parts of
 
 **Closed 25.12.2026** (owner), release 1.5.11. **108 tasks: 100 done, 1 moved to Phase 4 (P.86), 1 not needed, 6 removed.**
 
-Nothing is open. New plugin work goes to [Phase 3](../phase-3/README.md).
+Nothing is open. New plugin work goes to [Phase 4](../phase-4/README.md), plugins on Android to [Phase 5](../phase-5/README.md).
 
 Released, tested on stand-ins and found in the client's code, but nobody of the team has written down seeing them work in a running Discord: P.34, P.37, P.38, P.39, P.45, P.58, P.62, P.69, P.71, P.72, P.73, P.78, P.95, P.97 (new channel list), P.100, P.101, P.103, P.105, P.106. A bug there is reported as any other.
 
@@ -27,7 +27,7 @@ Released, tested on stand-ins and found in the client's code, but nobody of the 
 | ibryew | chat input, message rows | P.37, P.38, P.39, P.107 | — |
 | matvee | roles, status marks | P.57, P.58, P.59, P.67 | — |
 
-The toolbar button of P.96 on Windows is by KAVALDi, an outside contributor (#1215).
+The toolbar button of P.96 on Windows is by KAVALDi, an outside contributor (#1215); P.20 is by ElPistoleroDev, another one.
 
 Every developer does the RE for his own tasks in his own Ghidra (rulings 2026-11-29, 2026-11-30, 2026-12-03, 2026-12-05; ctyzc since 2026-12-07), with write access to `phoecord-recon`.
 

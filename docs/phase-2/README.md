@@ -36,7 +36,7 @@ Owners are in the task tables below. One PR delivers a whole task (ruling, 2026-
 
 ## Open tasks
 
-None: this plan is closed. New work goes to [Phase 3](../phase-3/README.md).
+None: this plan is closed. New work goes to [Phase 4](../phase-4/README.md).
 
 ## Tasks
 
