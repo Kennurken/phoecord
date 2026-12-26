@@ -10,6 +10,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("pl", "Polski"),
     ("es", "Español"),
     ("tr", "Türkçe"),
+    ("id", "Bahasa Indonesia"),
 ];
 
 /// The window's strings in one language.
@@ -64,6 +65,11 @@ impl Tr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn languages_include_indonesian() {
+        assert!(LANGUAGES.contains(&("id", "Bahasa Indonesia")));
+    }
 
     #[test]
     fn first_run_can_return_to_every_supported_language() {
