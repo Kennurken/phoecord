@@ -1,17 +1,17 @@
 # Phase 4. Users' wishes: plan for people
 
-What users of Discord mods like most and PhoeCord does not have yet, as I picked them on 25.12.2026. New tasks are made here.
+What users of Discord mods like most and PhoeCord did not have, as I picked them on 25.12.2026. New tasks are made here; those for Android in [Phase 5](../phase-5/README.md).
 
 > The rulings are in [`ai/ledger.md`](ai/ledger.md). How to work, and the reverse-engineering rules: [`../phase-3/AGENTS.md`](../phase-3/AGENTS.md).
 
 ## Status
 
-**I closed it on 25.12.2026** with release 1.6.0: **26 tasks: 24 closed, 1 not needed (4.2.6), 1 goes on by itself after the release (4.5.1, ChannelTabs, ibryew).** Owner of every task of stages 4.1 to 4.4: Nanda.
+**I closed it on 25.12.2026** with release 1.6.0; the badges (4.5.3) came in 1.6.1. **26 tasks: 24 closed, 1 not needed (4.2.6), 1 goes on by itself after the release (4.5.1, ChannelTabs, ibryew).** Owner of every task of stages 4.1 to 4.4: Nanda.
 
 ## Decisions
 
 - Stages 4.1 to 4.4 ship together in one release, 1.6.0, once every task of theirs is closed. Stage 4.5 comes after it. There are no launch posts outside our own channels (owner, 25.12.2026).
-- New plugins, settings and effects are off by default. Safe mode is on, because it protects, and is easy to switch off.
+- New plugins, settings and effects are off by default, but for GlobalBadges (4.5.3). Safe mode is on, because it protects, and is easy to switch off.
 - VoiceTimeMachine records one mixed track without the user's own microphone, writes nothing to disk until the user saves, and always shows that it records.
 - Previews of received links tell the user that the mirror sees their IP address and the links.
 - "Always super reactions" is a setting of SuperReactionTweaks, not a plugin of its own.
