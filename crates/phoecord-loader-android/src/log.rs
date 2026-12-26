@@ -6,10 +6,19 @@ use std::io::Write as _;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The app's private folder, written out because the first line comes before there is a `Context`
-/// to ask for it. Reading it back takes root or a debuggable APK, so every line also goes to
-/// logcat: `adb logcat -s PhoeCord`.
-const LOG_PATH: &str = "/data/data/com.discord/files/phoecord_loader.log";
+use crate::package::package;
+
+/// The file in the app's private folder, found by the process's name because the first line comes
+/// before there is a `Context` to ask for it. Reading it back takes root or a debuggable APK, so
+/// every line also goes to logcat: `adb logcat -s PhoeCord`.
+fn path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let cmdline = std::fs::read("/proc/self/cmdline").unwrap_or_default();
+        format!("/data/data/{}/files/phoecord_loader.log", package(&cmdline))
+    })
+}
+
 const TAG: &std::ffi::CStr = c"PhoeCord";
 const INFO: c_int = 4;
 
@@ -23,7 +32,7 @@ pub fn line(text: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(LOG_PATH)
+        .open(path())
     {
         let _ = writeln!(file, "{since_epoch} phoecord loader: {text}");
     }

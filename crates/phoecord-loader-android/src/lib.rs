@@ -50,6 +50,8 @@ mod notices;
 #[cfg(any(target_os = "android", test))]
 mod options;
 #[cfg(any(target_os = "android", test))]
+mod package;
+#[cfg(any(target_os = "android", test))]
 mod reviews;
 
 #[cfg(target_os = "android")]
