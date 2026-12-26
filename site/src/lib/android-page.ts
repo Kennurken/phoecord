@@ -1,6 +1,6 @@
 // The page /android at work: download (or take) Discord's files, have the worker check and patch
 // them, hand out the APK. The words are in android-copy.ts, the markup in components/Android.astro.
-import { BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versionName, versions, type Built, type Tell } from "./android";
+import { apkName, BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versionName, versions, type Built, type Tell } from "./android";
 import { ANDROID } from "./android-copy";
 import { Keys, openStore, willStay, type Bytes } from "./android-key";
 import type { Reply, Request, State } from "./android-worker";
@@ -188,7 +188,7 @@ async function check(name: string, file: Blob): Promise<State> {
   return state;
 }
 
-async function build(built: Built) {
+async function build(built: Built, version: number) {
   const line = step(copy.steps.build);
   const answer = await fetch(`${built.dir}libpcl.so`).catch(() => null);
   if (!answer?.ok) throw new Problem("patcher", `libpcl.so: HTTP ${answer?.status}`);
@@ -198,7 +198,7 @@ async function build(built: Built) {
 
   if (save.href) URL.revokeObjectURL(save.href);
   save.href = URL.createObjectURL(apk);
-  save.download = `PhoeCord-${built.loader ?? "dev"}${way ? "" : "-discord"}.apk`;
+  save.download = apkName(built.loader, version, way);
   at("a-size").textContent = copy.done.size.replace("{n}", String(Math.round(apk.size / 1e6)));
   at("a-uninstall").hidden = way;
   at("a-key-made").hidden = !keys.made;
@@ -244,7 +244,7 @@ async function download() {
       if (state.version !== code) throw new Problem("other-version", `${state.version}, not ${code}`);
     }
     if (state?.lacks) throw new Problem(state.lacks);
-    await build(await patcher());
+    await build(await patcher(), code);
   } finally {
     // One that broke off takes the others with it.
     stop.abort();
@@ -310,7 +310,7 @@ picker.addEventListener("change", () => {
       await ask({ do: "forget" });
       throw new Problem(state.lacks);
     }
-    await build(built);
+    await build(built, state!.version!);
   }).finally(() => (picker.value = ""));
 });
 

@@ -48,6 +48,15 @@ export function versionName(code: number): string {
   return `${Math.floor(code / 1000)}.${code % 100}${channel ? ` ${channel}` : ""}`;
 }
 
+/**
+ * What the finished APK is called: `PhoeCord-1.6.2-Discord-359.24.apk`. Only a try on a PC has no
+ * release its libpcl.so is from, and says `dev`.
+ */
+export function apkName(release: string | null, code: number, beside: boolean): string {
+  const discord = versionName(code).replace(" Stable", "").replace(" ", "-");
+  return `PhoeCord-${release ?? "dev"}-Discord-${discord}${beside ? "" : "-instead"}.apk`;
+}
+
 /** The versions in signatures/android-tried.txt, newest first; the Play Store names Stable alone. */
 export function triedVersions(text: string): number[] {
   return text

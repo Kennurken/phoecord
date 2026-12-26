@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { densities, Problem, proxySource, toBlob, triedVersions, versionName, versions } from "./android.ts";
+import { apkName, densities, Problem, proxySource, toBlob, triedVersions, versionName, versions } from "./android.ts";
 import { ANDROID } from "./android-copy.ts";
 import { LANGS } from "../i18n.ts";
 
@@ -24,6 +24,11 @@ test("the version PhoeCord was tried on comes first", () => {
   const all = versions([359024], [361205, 360112, 359024]);
   assert.deepEqual(all.map((v) => [v.name, v.tried]), [["359.24 Stable", true], ["360.12 Beta", false], ["361.5 Alpha", false]]);
   assert.equal(versionName(360007), "360.7 Stable");
+});
+
+test("the APK's name says both versions", () => {
+  assert.equal(apkName("1.6.2", 359024, true), "PhoeCord-1.6.2-Discord-359.24.apk");
+  assert.equal(apkName("1.6.2", 360112, false), "PhoeCord-1.6.2-Discord-360.12-Beta-instead.apk");
 });
 
 test("the patcher's errors carry a code the page has words for, in every language", () => {
