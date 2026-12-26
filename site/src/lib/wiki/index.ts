@@ -18,6 +18,7 @@ import { PAGE as settings } from "./settings.ts";
 import { PAGE as plugins } from "./plugins.ts";
 import { PAGE as themes } from "./themes.ts";
 import { PAGE as updates } from "./updates.ts";
+import { PAGE as android } from "./android.ts";
 import { PAGE as bypass } from "./bypass.ts";
 import { PAGE as commands } from "./commands.ts";
 import { PAGE as config } from "./config.ts";
@@ -33,7 +34,7 @@ import type { Page, T, TBlock, TPage } from "./types.ts";
 export type { Page, Section } from "./types.ts";
 
 export const PAGES: TPage[] = [
-  start, launch, window, settings, plugins, themes, updates, bypass,
+  start, launch, window, settings, plugins, themes, updates, android, bypass,
   commands, config, files, troubleshooting, howItWorks, privacy, pluginDev, development, glossary,
 ];
 
