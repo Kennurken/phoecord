@@ -6,14 +6,14 @@ The work plan after the v1.0 release, written 04.12.2026 at Nanda's request. Goa
 
 ## Status
 
-25.12.2026, release 1.6.0: **22 tasks: 14 closed, 6 moved to [`docs/phase-2-plugins/`](../phase-2-plugins/README.md) (3.2.1–3.2.6, ruling 2026-12-07), 1 deferred (3.4.6), 1 open (3.5.1, ctyzc).** New tasks are made in [Phase 4](../phase-4/README.md).
+26.12.2026, release 1.6.2: **22 tasks: 14 closed, 6 moved to [`docs/phase-2-plugins/`](../phase-2-plugins/README.md) (3.2.1–3.2.6, ruling 2026-12-07), 1 deferred (3.4.6), 1 open (3.5.1, ctyzc).** New tasks are made in [Phase 4](../phase-4/README.md).
 
 - **Stage 3.1 (PDSTheme in the setup):** closed; the themes tab (3.1.2) and saving as a PhoeCord theme (3.1.3) shipped with v1.0. Since 1.2.0 the tab also lists PhoeCord's own themes with Apply, Open in the editor and Delete (#908), and "Save to PhoeCord" opens no CSS save dialog (#888). Blur cannot be drawn on Phoenix (3.1.4).
 - **Stage 3.2 (the `1.x` plugins):** their tasks are P.26–P.79 of `docs/phase-2-plugins/`; only 3.2.7 (USRBG, Decor) was done here.
 - **Stage 3.3 (the site):** closed.
 - **Stage 3.4 (Linux):** in 1.0.0, proxy-only (2026-12-12). The in-process transport on Linux, 3.4.6, is deferred (owner, 2026-12-12).
-- **Stage 3.5 (new Discord builds):** what Canary 2.0.102215 lost on macOS (3.5.1, ctyzc) and on Windows (3.5.2, ken, closed). The macOS port itself was P.89, P.92 and P.93 of `docs/phase-2-plugins/`, all closed.
-- **Themes made since** (built in: Midnight, Catppuccin, ClearVision, system24, Cyberpunk, Modern Glass) have no task here; see [`docs/plugins/themes.md`](../plugins/themes.md) and [`docs/element-rules.md`](../element-rules.md).
+- **Stage 3.5 (new Discord builds):** what Canary has lost on macOS since 2.0.102215 (3.5.1, ctyzc, open) and on Windows (3.5.2, ken, closed). The macOS port itself was P.89, P.92 and P.93 of `docs/phase-2-plugins/`, all closed.
+- **Themes made since** (built in: Midnight, Catppuccin, ClearVision, system24, Cyberpunk, Modern Glass; Dark Matter, Discord+ and NotAnotherAnimeTheme are 4.4.5 of [Phase 4](../phase-4/README.md)) have no task here; see [`docs/plugins/themes.md`](../plugins/themes.md) and [`docs/element-rules.md`](../element-rules.md).
 
 ## What we get
 
@@ -95,6 +95,13 @@ PhoeCord's on-screen layer on Linux (owner's ruling, 2026-12-11). Phoenix exists
 | **3.4.5** | Installer and app: discover the Linux Phoenix, a "Discord Phoenix (PhoeCord)" `.desktop` entry, the app's tile, the `.deb`/`.rpm`/tarball ship the loader | Claude (Nanda's session) | ✅ **merged (#560, 2026-12-11; VM-tested on Arch)**: discovery, `phoecord phoenix install`, `.desktop` entries, and the packages ship the loader. |
 | **3.4.6** | The in-process transport on Linux: the network detours with System V entries, so `auto` can pick the in-process transport and the early hooks work there; the proxy stays as the fallback. Linux only: Windows is untouched | Claude (Nanda's session) | ⏸️ deferred (owner, 2026-12-12), not started: the proxy already carries the UI layer and the plugins on Linux. |
 
+### Stage 3.5. New Discord builds
+
+| Task | What | Who | Status |
+|:--|:--|:--|:--|
+| **3.5.1** | macOS Canary 2.0.102215: the 37 locators it lost against Stable 2.0.102170 (PhoeCord's settings pages, the GIF picker, pictures, emoji and GIF animation, the friend and message counts, the access check). On the newest one, 2.0.102224, the build watch finds 152 of the 205 names ([#1434](https://github.com/Nanda070/phoecord/issues/1434)) | ctyzc | open |
+| **3.5.2** | Windows Canary 2.0.102215: the two locators it lost, 335 of 337 ([#1304](https://github.com/Nanda070/phoecord/issues/1304)): ColorSighted's status marks (`status_shape`) and PinDMs' sync of the DM list (`dm_list_sync`) | ken | ✅ closed (2026-12-25) |
+
 ## Risks
 
 - **A port, not a copy.** About 1,500 lines of CSS generator plus QML editors are rewritten; the output must match PDSTheme's for the same project, or `.pds.json` files from PDSTheme will look different.
@@ -112,13 +119,6 @@ PhoeCord's on-screen layer on Linux (owner's ruling, 2026-12-11). Phoenix exists
 ## How to start
 
 Read [`AGENTS.md`](AGENTS.md), then [`ai/spec.md`](ai/spec.md) and your task in [`ai/plan.md`](ai/plan.md). Branch from a fresh `main`.
-
-### Stage 3.5. New Discord builds
-
-| Task | What | Who | Status |
-|:--|:--|:--|:--|
-| **3.5.1** | macOS Canary 2.0.102215: the 37 locators it lost against Stable 2.0.102170 (PhoeCord's settings pages, the GIF picker, pictures, emoji and GIF animation, the friend and message counts, the access check) | ctyzc | open |
-| **3.5.2** | Windows Canary 2.0.102215: the two locators it lost, 335 of 337 ([#1304](https://github.com/Nanda070/phoecord/issues/1304)): ColorSighted's status marks (`status_shape`) and PinDMs' sync of the DM list (`dm_list_sync`) | ken | ✅ closed (2026-12-25) |
 
 ## Where things are
 
