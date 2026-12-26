@@ -79,7 +79,7 @@ const en = {
   },
   problems: {
     failed: "Something went wrong, and no APK was made.",
-    network: "The download broke off. Check the connection and try again, or download the files yourself below.",
+    network: "The download broke off. Check the connection and try again, or download the files yourself with the links on this page.",
     space: "The browser has no room for the files. Free about 1 GB and try again.",
     patcher: "This page could not load its patcher. Reload it and try again.",
     stranger: "This file is not signed by Discord, so nothing was made of it.",
@@ -174,7 +174,7 @@ const ru: typeof en = {
   },
   problems: {
     failed: "Что-то пошло не так, APK не собран.",
-    network: "Скачивание прервалось. Проверьте связь и попробуйте ещё раз или скачайте файлы сами, ниже.",
+    network: "Скачивание прервалось. Проверьте связь и попробуйте ещё раз или скачайте файлы сами по ссылкам на этой странице.",
     space: "Браузеру не хватает места для файлов. Освободите около 1 ГБ и попробуйте ещё раз.",
     patcher: "Страница не смогла загрузить патчер. Обновите её и попробуйте ещё раз.",
     stranger: "Этот файл подписан не Discord, поэтому страница ничего с ним не сделала.",
@@ -269,7 +269,7 @@ const tr: typeof en = {
   },
   problems: {
     failed: "Bir şeyler ters gitti, APK hazırlanamadı.",
-    network: "İndirme yarıda kaldı. Bağlantını kontrol edip yeniden dene veya aşağıdan dosyaları kendin indir.",
+    network: "İndirme yarıda kaldı. Bağlantını kontrol edip yeniden dene veya dosyaları bu sayfadaki bağlantılardan kendin indir.",
     space: "Tarayıcının dosyalar için yeri yok. Yaklaşık 1 GB yer aç ve yeniden dene.",
     patcher: "Sayfa yamalayıcısını yükleyemedi. Sayfayı yenileyip yeniden dene.",
     stranger: "Bu dosyayı Discord imzalamamış, bu yüzden sayfa ona dokunmadı.",
