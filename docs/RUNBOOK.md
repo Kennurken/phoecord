@@ -1,6 +1,6 @@
 # What to do when something breaks (runbook)
 
-Last partial check: 2026-12-25, 1.6.0 (supported builds, file paths, switch names). Whoever re-checks this document against the code updates this line (rule in `AGENTS.md`).
+Last partial check: 2026-12-25, 1.6.0 (supported builds, file paths, switch names); 2026-12-26, 1.6.2 (supported builds, Android). Whoever re-checks this document against the code updates this line (rule in `AGENTS.md`).
 
 Short steps for when PhoeCord stops working on someone's machine: how to find out what broke and what to do. Living document: a new kind of breakage or a new diagnostic goes here, in the same commit.
 
@@ -303,6 +303,22 @@ A theme's `[elements]` CSS (`docs/element-rules.md`) is applied by the loader as
 - **Red and wanted:** give the pull request the label `perf-ok` and re-run the job. **Red and not wanted:** the row says which case; `callgrind_annotate` on `target/perf/head/<case>.1.callgrind` after a run by hand names the functions.
 - **What it cannot see:** time spent waiting, code that is only in the Windows or macOS build (the runner is Linux), and the programs are built without link-time optimisation, so the sizes are not those of a release.
 - **By hand:** `scripts/perf.sh [base] [head]`, by default the branch's start against what is checked out, uncommitted changes included. On Linux with Valgrind it gives the same table; on Windows (Git Bash) and macOS instructions are left out. `PERF_SIZES=0` skips the three programs.
+
+## 3l. Android
+
+In beta since 1.6.2. It needs Discord Phoenix on the phone, and so Nitro for now.
+
+| Symptom | What to do |
+|:---|:---|
+| Nothing of PhoeCord shows, right after the installation | Is it Phoenix? In Discord's settings open **Phoenix**, **Switch to Phoenix**. PhoeCord does not run in the old client. Without Nitro there is no Phoenix yet (5.1.5) |
+| PhoeCord is gone after a crash | After crashes Discord goes back to its old client by itself. Settings, **Phoenix**, **Switch to Phoenix** brings Phoenix and PhoeCord back |
+| Every plugin is off | Two starts in a row crashed, so PhoeCord switched them off. Switch them on again one by one, the newest last |
+| No **PhoeCord** row in Discord's settings | `/phoecord plugins` and `/phoecord toggle` in any chat do the same. Restart Discord for the row |
+| An entry is missing in a message's menu | After scrolling far up it can be missing until a new message comes or Discord is restarted |
+| Android refuses the update | The app on the phone is signed with another key. Without the old key only uninstalling helps, and then you sign in again. Keep the key: `android-signing.jks` on a PC, the saved file from the page |
+| Discord updated and PhoeCord does not fit | `phoecord-android-check <folder or APKs>` says what is missing in that build; tried builds are in `signatures/android-tried.txt`. What to do with a new one: [`phase-5/ai/android-new-build.md`](phase-5/ai/android-new-build.md) |
+
+Logs: `adb logcat -s PhoeCord`. `alive` and `engine ready, on the bridge` mean that the loader runs; without `alive` it is the old client. The same lines are in `phoecord_loader.log` in the app's private files, which only root can read.
 
 ## 4. Removing everything
 
