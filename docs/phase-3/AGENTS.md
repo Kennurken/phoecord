@@ -1,6 +1,6 @@
 # Instructions for AI agents (Claude Code, Cursor): Phase 3
 
-Phase 3 brought PDSTheme's full functionality into PhoeCord's setup, the site's redesign and Discord Phoenix on Linux. Open: 3.5.1 (the new Canary on macOS, ctyzc) and 3.5.2 (the same on Windows, ken). New tasks are made in [Phase 4](../phase-4/README.md); these instructions hold for it too, with its own `README.md` and `ai/ledger.md`. 3.4.6 (the in-process transport on Linux) is deferred by the owner; every other task is closed or moved. Owner: Nanda.
+Phase 3 brought PDSTheme's full functionality into PhoeCord's setup, the site's redesign and Discord Phoenix on Linux. Open: 3.5.1 (the new Canary on macOS, ctyzc). New tasks are made in [Phase 4](../phase-4/README.md); these instructions hold for it and for [Phase 5](../phase-5/README.md) too, each with its own `README.md` and `ai/ledger.md`. 3.4.6 (the in-process transport on Linux) is deferred by the owner; every other task is closed or moved. Owner: Nanda.
 
 ## Step 0: ask who the developer is
 
@@ -11,7 +11,7 @@ At the start of every new session, before reading code or changing anything, ask
 | Developer | Who | Area | Tasks |
 |:---|:---|:---|:---|
 | **Nanda** | owner: decisions, review and merging; everything in 3.1 except the UI, the RE, 3.1.1 and 3.1.3 (rulings, 2026-12-04) | credits and licences | 3.1.5 |
-| **ken** | the UI and the RE, and 3.1.1 and 3.1.3 (rulings, 2026-12-04); his own RE in his own Ghidra | the theme core in Rust; the setup's themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping; Phoenix RE for what has no token | 3.1.1, 3.1.2, 3.1.3, 3.1.4; **open: 3.5.2** |
+| **ken** | the UI and the RE, and 3.1.1 and 3.1.3 (rulings, 2026-12-04); his own RE in his own Ghidra | the theme core in Rust; the setup's themes tab, editors and live preview; saving as a PhoeCord theme and the Phoenix token mapping; Phoenix RE for what has no token | 3.1.1, 3.1.2, 3.1.3, 3.1.4, 3.5.2 |
 | **ctyzc** | community pictures and the site | 3.2.7 (USRBG, Decor), the site's plugin pages and redesign, macOS | 3.2.7, 3.3.1, 3.3.2; **open: 3.5.1** |
 | **Contributor** | anyone, through a PR that Nanda merges | no task assigned; ask Nanda before taking one | — |
 

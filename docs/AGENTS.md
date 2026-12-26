@@ -5,7 +5,7 @@ The single source of truth for how work is done here. [`CONTRIBUTING.md`](../CON
 ## First
 
 1. Read this file, [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md).
-2. Working on a task: read [`docs/phase-3/AGENTS.md`](phase-3/AGENTS.md) (it holds for Phase 4 too), and the last 30 lines of the ledger of the plan the task is in: [Phase 4](phase-4/README.md), where new tasks are made, or [Phase 3](phase-3/README.md). The other plans are closed.
+2. Working on a task: read [`docs/phase-3/AGENTS.md`](phase-3/AGENTS.md) (it holds for Phases 4 and 5 too), and the last 30 lines of the ledger of the plan the task is in: [Phase 4](phase-4/README.md), where new tasks are made, [Phase 5](phase-5/README.md) (Android) or [Phase 3](phase-3/README.md). The other plans are closed.
 3. Looking for a file: [`docs/CODE_MAP.md`](CODE_MAP.md). Looking for how something works: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Living docs: always update
