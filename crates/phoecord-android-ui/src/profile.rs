@@ -224,7 +224,7 @@ impl Profiles {
 
     /// The guests with a section that says something else than `section` says now.
     pub fn outdated(&self, section: impl Fn(u64) -> Option<Section>) -> Vec<i64> {
-        let old = |guest: &Guest| guest.open.iter().any(|open| open.new(&section).is_some());
+        let old = |guest: &Guest| guest.open.iter().any(|open| open.later(&section).is_some());
         let guests = self.guests.iter().filter(|(_, guest)| old(guest));
         guests.map(|(id, _)| *id).collect()
     }
@@ -239,7 +239,7 @@ impl Profiles {
         let (names, g) = (self.names.as_ref()?, self.guests.get_mut(&guest)?);
         let mut ops = Vec::new();
         for open in &mut g.open {
-            let Some(new) = open.new(&section) else {
+            let Some(new) = open.later(&section) else {
                 continue;
             };
             if open.thread != thread::current().id() {
@@ -261,7 +261,7 @@ impl Profiles {
 
 impl Open {
     /// What it should say, if that is something else than it does.
-    fn new(&self, section: &impl Fn(u64) -> Option<Section>) -> Option<Section> {
+    fn later(&self, section: &impl Fn(u64) -> Option<Section>) -> Option<Section> {
         if self.lost {
             return None;
         }
