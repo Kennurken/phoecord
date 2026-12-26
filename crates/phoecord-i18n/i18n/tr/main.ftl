@@ -79,7 +79,7 @@ cli-help-options = Seçenekler
 cli-help-arguments = Argümanlar
 cli-help-help = Yardımı yazdırır
 cli-help-version = Sürümü yazdırır
-cli-arg-lang = Arayüz dili: en, ru, pl, es veya tr (varsayılan: config.toml içindeki `language`, sonra işletim sistemi dili)
+cli-arg-lang = Arayüz dili: en, ru, pl, es, tr veya id (varsayılan: config.toml içindeki `language`, sonra işletim sistemi dili)
 cli-arg-log-n = Gösterilecek kayıt sayısı (varsayılan 20)
 
 # CLI: run, launch
