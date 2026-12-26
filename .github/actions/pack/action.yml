@@ -76,6 +76,10 @@ runs:
         # An own search for what the package needs: the phone's library is not a part of it.
         cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/ \
           --auto-req scripts/package/find-requires.sh
+        # A need no Linux has (Android's names carry no version, as libc.so) makes dnf refuse it.
+        if rpm -qpR target/packages/*.rpm | grep -E '^lib(c|m|dl|log|android)\.so\('; then
+          echo "::error::the .rpm asks for Android's libraries"; exit 1
+        fi
     - name: Check the loader is in the setup
       if: runner.os == 'Windows'
       shell: bash

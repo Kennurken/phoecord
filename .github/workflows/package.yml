@@ -6,12 +6,23 @@ name: Package
 # and a permission the user gave stays after an update (sign-macos.sh); nothing else is signed. The Linux packages are installed in CI (Ubuntu runner, Fedora
 # container) to prove a user can install them. The files are kept as
 # workflow artifacts for 14 days. release.yml calls this workflow (workflow_call) on a `v*` tag and
-# attaches the installers to the GitHub release, so there is no tag trigger here. It no longer runs on
-# pull requests (owner, 2026-12-08: 18-25 minutes on every PR touching the installer or Cargo.lock):
-# release.yml calls it on every push to main, and a PR that changes packaging runs it by hand
+# attaches the installers to the GitHub release, so there is no tag trigger here.
+# release.yml calls it on every push to main. A pull request runs it only when it changes how the
+# packages are made (the paths below, owner, 2026-12-26): #1395 put libpcl.so into the .rpm, and that
+# Fedora refused to install it was seen only in a run by hand. Not on every PR that touches the
+# installer or Cargo.lock (owner, 2026-12-08: 18-25 minutes each); there it can be run by hand
 # (Actions, Package, Run workflow, on the PR's branch).
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/package.yml"
+      - ".github/actions/pack/**"
+      - "scripts/package/**"
+      - "!scripts/package/README.md"
+      - "scripts/android-clang.sh"
+      - "crates/phoecord-installer-gui/Cargo.toml"
+      - "crates/phoecord-installer-gui/assets/linux/**"
   workflow_dispatch:
   workflow_call:
     secrets:
