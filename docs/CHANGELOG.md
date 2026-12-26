@@ -11,6 +11,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Linux: when PhoeCord changes Discord's code, a list of Discord's threads that came out short (one of them ended at that moment) no longer counts as complete, so none is left running by mistake. The log also names every thread that was left running.
 - `/phoecord` commands understand an option whose name was typed by hand once more (`color:color:1b2a4a`, also for `blockword`, `tag` and all others). They answered with how the command is used.
 - macOS and Linux: a Discord download or a PhoeCord update is no longer now and then refused with "another Phoenix download is running" (or taken as still being put in) right after the one before it finished.
 - MessageLogger: the earlier versions of an edited message stay when the channel is loaded again.
