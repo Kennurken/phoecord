@@ -23,6 +23,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 - ClientTheme on Android, which colours it changes and which not: [`ai/android-colors.md`](ai/android-colors.md).
 - PhoeCord's badges on profiles: how they come without drawing, what is not known, the steps for the emulator: [`ai/android-badges.md`](ai/android-badges.md).
 - A new Discord for Android, from the notice to the list of tried builds: [`ai/android-new-build.md`](ai/android-new-build.md).
+- ReviewDB's section in profiles, how it knows whose profile it is, the steps for the emulator: [`ai/android-reviewdb.md`](ai/android-reviewdb.md).
 - Building the Phase 5 crates on Windows: [`ai/android-build-windows.md`](ai/android-build-windows.md).
 - Requests and the gateway pass through a bridge between Rust and Java. NoTrack needs no address in Discord's library; MessageLogger is better served by the table of gateway events inside it. Read from the code, not run yet.
 
