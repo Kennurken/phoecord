@@ -7,8 +7,9 @@
 //! else would be worse.
 //!
 //! **Where.** `profile-scroll` > a stack > a column: the banner first, the content last. In the
-//! content the picture is first, and the last view of its last view holds the sections, each a
-//! column that begins with a header. Laid out in any other way, it stays Discord's.
+//! content the picture is first, and the last view of its last view holds the sections. Most are a
+//! column that begins with a header; others, as the note only the user sees, are left as they are.
+//! Without any with a header, or laid out in any other way, the profile stays Discord's.
 //!
 //! **What it looks like.** Copies of the views of one of Discord's sections on the way to its
 //! text, with our words. They stand last, so Rust's edits of the list, which count from the front,
@@ -489,17 +490,19 @@ struct Look {
 impl Look {
     fn find(names: &Names, drawn: &Drawn<'_, '_>, sections: i32) -> Result<Look, &'static str> {
         let mut best: Option<Look> = None;
+        let mut headed = false;
         let all = drawn.kids.get(&sections).map_or(&[][..], Vec::as_slice);
         for section in all {
             let kind = drawn.creates.get(section).map(|(kind, _)| *kind);
             let kids = drawn.kids.get(section).map_or(&[][..], Vec::as_slice);
             let Some((header, rest)) = kids.split_first().filter(|_| kind == Some("view")) else {
-                return Err("a section is not known");
+                continue;
             };
             let role = drawn.prop(*header, names.role).and_then(Value::str);
             if role != Some("header") || !plain(names, drawn, *header) {
-                return Err("a section begins without a header");
+                continue;
             }
+            headed = true;
             for id in rest.iter().flat_map(|id| drawn.below(*id)) {
                 let Some(boxes) = boxes(names, drawn, *section, id) else {
                     continue;
@@ -514,7 +517,11 @@ impl Look {
                 }
             }
         }
-        best.ok_or("no section has a plain text")
+        best.ok_or(if headed {
+            "no section has a plain text"
+        } else {
+            "no section begins with a header"
+        })
     }
 }
 
@@ -580,7 +587,9 @@ impl<'a> Copy<'_, '_, '_, 'a> {
             None => ("view", Props::new()),
         };
         props.retain(|(key, value)| {
-            !not.contains(key) && find(&more, *key).is_none() && writable(value)
+            // Nor is it a button for a screen reader.
+            let button = *key == n.role && value.str() != Some("header");
+            !button && !not.contains(key) && find(&more, *key).is_none() && writable(value)
         });
         props.extend(more);
         self.ops.push(Op::Create { id, kind, props });

@@ -111,7 +111,10 @@ fn page(more: i32, uri: &str) -> Page {
     p.header(41, "Bio");
     let parts = Value::List(vec![word("a"), word("b")]);
     p.view(42, "text", &[("text", word("ab")), ("nothing", parts)], &[]);
-    p.view(43, "view", &[], &[41, 42]);
+    // Nor for one with a fixed height.
+    let fixed = [("text", word("add")), ("height", Value::F64(20.0))];
+    p.view(50, "text", &fixed, &[]);
+    p.view(43, "view", &[], &[41, 42, 50]);
     // Member Since: a picture and a text in a row.
     p.header(44, "Member Since");
     p.view(45, "image", &[("uri", word("res://ic"))], &[]);
@@ -120,19 +123,19 @@ fn page(more: i32, uri: &str) -> Page {
         ("maxLines", Value::I32(1)),
         ("on", Value::List(vec![word("press")])),
         ("accessibilityLabel", word("since")),
+        ("role", word("button")),
     ];
     p.view(46, "text", &since, &[]);
     p.view(47, "view", &[("width", word("fill"))], &[45, 46]);
     p.view(48, "view", &[("nothing", Value::F64(8.0))], &[44, 47]);
-    // Note, with a fixed height.
-    p.header(49, "Note");
+    // Note: a button without a header. Its text is nearer than any other, but not to be copied.
+    p.view(49, "text", &[("text", word("Note"))], &[]);
     p.view(
-        50,
-        "text",
-        &[("text", word("add")), ("height", Value::F64(20.0))],
-        &[],
+        51,
+        "view",
+        &[named("Note"), ("role", word("button"))],
+        &[49],
     );
-    p.view(51, "view", &[named("note")], &[49, 50]);
     p.view(SECTIONS, "view", &[], &[43, 48, 51]);
     p.view(9, "view", &[], &[]);
     p.view(10, "view", &[], &[9, SECTIONS]);
@@ -255,12 +258,43 @@ fn ours_listens_to_nothing_and_has_no_name_of_discords() {
             for name in ["on", "accessibilityLabel", "maxLines"] {
                 assert_eq!(find(&props, key(name)), None, "{name}");
             }
+            let role = find(&props, key("role"));
+            assert!(role.is_none_or(|role| *role == word("header")));
             let name = find(&props, key("accessibilityId"));
             assert!(name.is_none_or(|name| *name == word(OURS)));
         }
     }
     // The box, the header, the row and the text in it, without Discord's picture.
     assert_eq!(ours, 4);
+}
+
+#[test]
+fn blocks_without_a_header_stay_where_they_are() {
+    // The note first, in the middle and last; a picture and an empty view among them.
+    for ids in [
+        vec![51, 43, 48],
+        vec![43, 51, 48],
+        vec![45, 48, 8, 51],
+        vec![48, 51],
+    ] {
+        let mut page = page(0, &avatar(USER));
+        let id = SECTIONS;
+        page.change(
+            SECTIONS,
+            Op::Children {
+                id,
+                ids: ids.clone(),
+            },
+        );
+        let (mut p, mut java) = (profiles(), Java::default());
+        assert!(draw(&mut p, &mut java, &page.ops), "{ids:?}");
+        assert_eq!(java.ours(0), ["Reviews", "Loading"]);
+        let all = &java.0[&SECTIONS].1;
+        assert_eq!(all[..all.len() - 1], ids);
+        // Made of "Member Since" and its row, not of the note.
+        assert_eq!(java.count(), 4);
+        assert!(p.take_log().is_empty());
+    }
 }
 
 #[test]
@@ -390,10 +424,11 @@ fn a_profile_laid_out_in_another_way_stays_discords() {
     other.change(13, Op::Children { id: 13, ids });
     assert!(refused(&other).contains("another way"));
 
+    // Only the note, and a view that is no section.
     let mut bare = page(0, &uri);
-    let ids = vec![42, 41];
-    bare.change(43, Op::Children { id: 43, ids });
-    assert!(refused(&bare).contains("without a header"));
+    let ids = vec![9, 51];
+    bare.change(SECTIONS, Op::Children { id: SECTIONS, ids });
+    assert!(refused(&bare).contains("no section begins with a header"));
 
     let mut plain = page(0, &uri);
     let ids = vec![43, 51];
