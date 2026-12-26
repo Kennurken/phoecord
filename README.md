@@ -66,7 +66,7 @@ Which Discord builds work: [Requirements](https://phoecord.dev/wiki#requirements
 
 ## Plugins
 
-Plugin names match Vencord's. The full list with search: **[phoecord.dev/plugins](https://phoecord.dev/plugins)**; every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). Languages: English, Russian, Polish, Spanish and Turkish.
+Plugin names match Vencord's. The full list with search: **[phoecord.dev/plugins](https://phoecord.dev/plugins)**; every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). Languages: English, Russian, Polish, Spanish, Turkish and Indonesian (app UI; built-in plugin strings follow later).
 
 <details>
 <summary>Some of the plugins that ship today (grouped)</summary>
