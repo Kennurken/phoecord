@@ -90,6 +90,7 @@ impl Discord {
                     ("resources.arsc", &density, false),
                     ("res/a-xxhdpi.png", b"large", false),
                     ("res/b-xxhdpi.png", b"new", false),
+                    ("res/c-xxhdpi.png", b"new", false),
                 ]),
             ),
             (
@@ -189,6 +190,7 @@ fn one_apk_holds_what_the_splits_held() {
             "res/a-xxhdpi.png",
             "res/a.png",
             "res/b-xxhdpi.png",
+            "res/c-xxhdpi.png",
             "resources.arsc",
         ]
     );
@@ -377,7 +379,9 @@ fn sdk_accepts_the_one_apk() {
         assert!(badging.contains("native-code: 'arm64-v8a'"));
         let resources = run("aapt2", &["dump", "resources"]);
         println!("{resources}");
-        assert!(resources.contains("res/a-xxhdpi.png"));
+        for path in ["res/a.png", "res/a-xxhdpi.png", "res/c-xxhdpi.png"] {
+            assert!(resources.contains(path), "{path}");
+        }
     }
 }
 

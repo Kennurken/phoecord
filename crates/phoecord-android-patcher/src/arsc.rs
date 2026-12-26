@@ -25,6 +25,8 @@ const OFFSET16: u8 = 2;
 // Of an entry.
 const COMPLEX: u16 = 1;
 const COMPACT: u16 = 8;
+/// An entry's number has 16 bits.
+const MAX_ENTRIES: usize = 1 << 16;
 /// A value that is a string.
 const TEXT: u8 = 3;
 
@@ -154,15 +156,36 @@ impl<'a> Table<'a> {
             self.chunks.push((TYPE_SPEC, Cow::Owned(chunk)));
             return Ok(());
         };
+        // A split can bring entries base has no value for at all: then base's list is the shorter.
+        if count > Bytes(&self.chunks[at].1).place(12)? {
+            ensure!(
+                count <= MAX_ENTRIES && chunk.len() >= 16 + 4 * count,
+                "a wrong number of entries"
+            );
+            self.lengthen(at, id, count)?;
+        }
         let spec = self.chunks[at].1.to_mut();
-        ensure!(
-            count <= Bytes(spec).place(12)?,
-            "it has more entries of type {id} than base"
-        );
         for index in 0..count {
             let place = 16 + 4 * index;
             let both = Bytes(spec).u32(place)? | theirs.u32(place)?;
             put(spec, place, both)?;
+        }
+        Ok(())
+    }
+
+    /// Gives a type `count` entries, the new ones empty: in its description at `spec`, and in
+    /// everything there is of it already.
+    fn lengthen(&mut self, spec: usize, id: u8, count: usize) -> anyhow::Result<()> {
+        let about = self.chunks[spec].1.to_mut();
+        about.resize(16 + 4 * count, 0);
+        let size = len32(about.len())?;
+        put(about, 4, size)?;
+        put(about, 12, len32(count)?)?;
+        let types: Vec<usize> = self.of_type(id, &[TYPE]).collect();
+        for at in types {
+            if let Some(longer) = lengthened(&self.chunks[at].1, count)? {
+                self.chunks[at].1 = Cow::Owned(longer);
+            }
         }
         Ok(())
     }
@@ -226,6 +249,28 @@ pub fn merge(base: &[u8], splits: &[Vec<u8>], name: Option<&str>) -> anyhow::Res
         table.add(Table::parse(split)?, &mut key_index)?;
     }
     table.build(name)
+}
+
+/// A type with empty entries behind its own, so that it has `count`; none if it needs no more.
+fn lengthened(chunk: &[u8], count: usize) -> anyhow::Result<Option<Vec<u8>>> {
+    let bytes = Bytes(chunk);
+    let header = usize::from(bytes.u16(2)?);
+    let flags = bytes.u8(9)?;
+    let (own, entries) = (bytes.place(12)?, bytes.place(16)?);
+    // A sparse one names the entries it has, and counts only those.
+    if flags & SPARSE != 0 || own >= count {
+        return Ok(None);
+    }
+    let width = if flags & OFFSET16 != 0 { 2 } else { 4 };
+    let mut out = bytes.slice(0..header + width * own)?.to_vec();
+    out.resize((header + width * count).next_multiple_of(4), 0xFF);
+    let at = out.len();
+    out.extend(bytes.slice(entries..chunk.len())?);
+    let size = len32(out.len())?;
+    put(&mut out, 4, size)?;
+    put(&mut out, 12, len32(count)?)?;
+    put(&mut out, 16, len32(at)?)?;
+    Ok(Some(out))
 }
 
 /// A split's type with its names and strings where they are in the one table.
@@ -387,7 +432,8 @@ pub(crate) mod tests {
         .concat()
     }
 
-    /// `base.apk`'s table with one picture, and a density split's with it and another.
+    /// `base.apk`'s table with one picture, and a density split's with it and two more, one of which
+    /// base has not even an empty place for.
     pub(crate) fn sample() -> (Vec<u8>, Vec<u8>) {
         let none = u32::MAX;
         let base = table(
@@ -401,16 +447,16 @@ pub(crate) mod tests {
         );
         let split = table(
             0x7F,
-            &["res/b-xxhdpi.png", "res/a-xxhdpi.png"],
+            &["res/b-xxhdpi.png", "res/a-xxhdpi.png", "res/c-xxhdpi.png"],
             &["b", "a", "c"],
             &[
-                spec(1, &[0x100, 0x100]),
+                spec(1, &[0x100, 0x100, 0x100]),
                 typed(
                     480,
                     0,
-                    2,
-                    &words(&[0, 16]),
-                    &[entry(1, 1), entry(0, 0)].concat(),
+                    3,
+                    &words(&[0, 16, 32]),
+                    &[entry(1, 1), entry(0, 0), entry(2, 2)].concat(),
                 ),
             ],
         );
@@ -473,10 +519,15 @@ pub(crate) mod tests {
             [at(160, "a", "res/a.png"), at(480, "a", "res/a-xxhdpi.png")]
         );
         assert_eq!(lookup(&merged, 1), [at(480, "b", "res/b-xxhdpi.png")]);
+        assert_eq!(lookup(&merged, 2), [at(480, "c", "res/c-xxhdpi.png")]);
         let table = Table::parse(&merged).unwrap();
         let spec = Bytes(&table.chunks[0].1);
         assert_eq!(spec.u16(10).unwrap(), 2, "types of it");
         assert_eq!(spec.u32(16).unwrap(), 0x100, "they differ by density");
+        assert_eq!(spec.u32(12).unwrap(), 3, "entries of it");
+        for (_, chunk) in &table.chunks[1..] {
+            assert_eq!(Bytes(chunk).u32(12).unwrap(), 3, "in every type of it");
+        }
         // A name base did not have.
         assert_eq!(table.keys.len(), 3);
         assert_eq!(merge(&merged, &[], None).unwrap(), merged);
@@ -511,6 +562,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_split_with_more_entries_makes_every_kind_of_type_longer() {
+        let base = table(
+            0x7F,
+            &["one", "two"],
+            &["a"],
+            &[
+                spec(4, &[1]),
+                typed(160, 0, 1, &words(&[0]), &entry(0, 0)),
+                typed(240, OFFSET16, 1, &halves(&[0, 0]), &compact(0, 1)),
+                typed(320, SPARSE, 1, &halves(&[0, 0]), &entry(0, 0)),
+            ],
+        );
+        let places = words(&[u32::MAX, u32::MAX, 0]);
+        let split = table(
+            0x7F,
+            &["three"],
+            &["c"],
+            &[spec(1, &[0, 0, 2]), typed(480, 0, 3, &places, &entry(0, 0))],
+        );
+        let merged = merge(&base, &[split], None).unwrap();
+        let first = [
+            at(160, "a", "one"),
+            at(240, "a", "two"),
+            at(320, "a", "one"),
+        ];
+        assert_eq!(lookup(&merged, 0), first);
+        assert_eq!(lookup(&merged, 1), []);
+        assert_eq!(lookup(&merged, 2), [at(480, "c", "three")]);
+        let table = Table::parse(&merged).unwrap();
+        let spec = Bytes(&table.chunks[0].1);
+        let flags = [16, 20, 24].map(|at| spec.u32(at).unwrap());
+        assert_eq!((spec.u32(4).unwrap(), flags), (28, [1, 0, 2]));
+    }
+
+    #[test]
     fn the_package_gets_its_new_name() {
         let (base, _) = sample();
         let merged = merge(&base, &[], Some("dev.example")).unwrap();
@@ -524,7 +610,10 @@ pub(crate) mod tests {
         let (base, split) = sample();
         let other = table(0x7E, &[], &[], &[]);
         assert!(merge(&base, &[other], None).is_err());
-        let more = table(0x7F, &[], &[], &[spec(1, &[0, 0, 0])]);
+        // More entries than it has room for.
+        let mut more = spec(1, &[0, 0, 0]);
+        put(&mut more, 12, 60_000).unwrap();
+        let more = table(0x7F, &[], &[], &[more]);
         assert!(merge(&base, &[more], None).is_err());
         assert!(merge(b"no table", &[split], None).is_err());
     }
