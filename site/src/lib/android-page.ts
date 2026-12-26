@@ -228,7 +228,8 @@ async function download() {
   };
   try {
     const [, ...files] = await Promise.all([
-      patcher(),
+      // Before hundreds of MB come: a key that can't be read stops it all.
+      patcher().then(() => keys.get()),
       must(names.base, ["base"]),
       must(names.library, [LIBRARY]),
       must(names.density, [density, ...otherDensities]),
