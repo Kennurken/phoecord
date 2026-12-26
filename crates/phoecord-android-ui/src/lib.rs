@@ -24,6 +24,7 @@ mod look;
 mod menu;
 mod navigators;
 mod ops;
+mod profile;
 mod record;
 mod themes;
 mod words;
@@ -39,6 +40,7 @@ use memchr::memmem;
 pub use menu::{Chosen, Menus, Offer, Opened};
 use navigators::Navigators;
 use ops::{Op, Value};
+pub use profile::{Profiles, Section};
 pub use record::Recorder;
 
 /// Our views are numbered from here. Rust counts its own up from the bottom.
