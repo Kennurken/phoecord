@@ -471,7 +471,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-plugins",
           q: "Which plugins are there on Android, and why not all?",
-          a: "The list is in [the wiki](/wiki/android#android-plugins). Plugins that draw on screen have to be written anew for the phone, and some others need things PhoeCord on Android cannot do yet.",
+          a: "The list is in [the wiki](/wiki/android#android-plugins). Most plugins that draw on screen have to be written anew for the phone, and some others need things PhoeCord on Android cannot do yet.",
         },
         {
           id: "phone-root",
@@ -950,7 +950,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-plugins",
           q: "Какие плагины есть на Android и почему не все?",
-          a: "Список есть в [вики](/ru/wiki/android#android-plugins). Плагины, которые что-то рисуют на экране, для телефона нужно писать заново, а некоторым другим нужно то, чего PhoeCord на Android пока не умеет.",
+          a: "Список есть в [вики](/ru/wiki/android#android-plugins). Большинство плагинов, которые что-то рисуют на экране, для телефона нужно писать заново, а некоторым другим нужно то, чего PhoeCord на Android пока не умеет.",
         },
         {
           id: "phone-root",
@@ -1429,7 +1429,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "phone-plugins",
           q: "Android'de hangi eklentiler var, neden hepsi değil?",
-          a: "Liste [wiki'de](/tr/wiki/android#android-plugins). Ekrana bir şey çizen eklentilerin telefon için yeniden yazılması gerekiyor, bazıları da Android'deki PhoeCord'un henüz yapamadığı şeyler istiyor.",
+          a: "Liste [wiki'de](/tr/wiki/android#android-plugins). Ekrana bir şey çizen eklentilerin çoğunun telefon için yeniden yazılması gerekiyor, bazıları da Android'deki PhoeCord'un henüz yapamadığı şeyler istiyor.",
         },
         {
           id: "phone-root",
