@@ -14,7 +14,7 @@ How far each statement goes: **tested** (I ran it), **read** (in code or officia
 | The key is asked of the storage each time and added only where there is none; a storage that fails stops the work | Two keys, or a new one over the old, would end the updates of the app on the phone. When the key is new, or the browser does not promise to keep it, the page asks to save it before the APK is installed |
 | The files must be the version that was chosen; picked ones say theirs | A tracker could give an older Discord, with a good signature |
 | Limits: 600 MB a download, 256 APKs and 2 GB in a bundle, 1 MB for a key | A file made to fill the phone stops early |
-| A package name under a domain of mine | When Google's developer verification comes, somebody else's name can't be registered by me |
+| The name `dev.phoecord.discord`, shown as "PhoeCord", is final: under a domain of mine | When Google's developer verification comes, somebody else's name can't be registered by me |
 | Discord's certificate is checked on every file, over the whole file, before anything is made of it. No switch turns it off | The files come through a tracker I do not run |
 | Every user has a signing key of their own, made without a question and kept in the browser (IndexedDB). Saving it as a file is an offer | One shared key in the repository would let anybody make an "update" for everybody |
 | All files must be of one version of `com.discord` | Mixed splits crash |
