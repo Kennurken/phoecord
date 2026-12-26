@@ -6,9 +6,9 @@ export const PAGE: TPage = {
   title: ["PhoeCord on Android", "PhoeCord на Android", "Android'de PhoeCord"],
   short: ["Android", "Android", "Android"],
   lead: [
-    "Where PhoeCord is inside Discord on a phone, how to switch its plugins, and what happens after crashes.",
-    "Где PhoeCord в Discord на телефоне, как переключать плагины и что происходит после падений.",
-    "PhoeCord telefondaki Discord'un neresinde, eklentiler nasıl açılıp kapanır ve çökmelerden sonra ne olur.",
+    "A very early beta. Where PhoeCord is inside Discord on a phone, how to switch its plugins, and what happens after crashes.",
+    "Очень ранняя бета. Где PhoeCord в Discord на телефоне, как переключать плагины и что происходит после падений.",
+    "Çok erken bir beta. PhoeCord telefondaki Discord'un neresinde, eklentiler nasıl açılıp kapanır ve çökmelerden sonra ne olur.",
   ],
   description: [
     "Using PhoeCord in Discord Phoenix on Android: the PhoeCord row in Settings, a plugin's own page, the chat commands, and the list of plugins.",
@@ -20,6 +20,11 @@ export const PAGE: TPage = {
       id: "android-settings",
       title: ["The PhoeCord row in Settings", "Строка PhoeCord в настройках", "Ayarlar'daki PhoeCord satırı"],
       blocks: [
+        { note: [
+          "**Android support is a very early beta. It is raw, things will be missing or break, and it may not work on your phone at all.** There are no themes and no message or profile menus yet.",
+          "**Поддержка Android это очень ранняя бета. Она сырая: чего-то будет не хватать, что-то будет ломаться, и на вашем телефоне она может вовсе не заработать.** Тем, а также меню сообщений и профилей пока нет.",
+          "**Android desteği çok erken bir beta. Ham durumda: bazı şeyler eksik olacak veya bozulacak ve telefonunda hiç çalışmayabilir.** Henüz tema, mesaj menüsü ve profil menüsü yok.",
+        ] },
         { note: [
           "PhoeCord works only in Phoenix, Discord's new client, and for now Phoenix on a phone needs an account with Nitro. Check this [before you install](/guides/phoecord-android). I am working on Phoenix without Nitro, there is no date yet.",
           "PhoeCord работает только в Phoenix, новом клиенте Discord, а Phoenix на телефоне пока требует аккаунт с Nitro. Проверьте это [до установки](/ru/guides/phoecord-android). Я работаю над тем, чтобы Phoenix работал без Nitro, срока пока нет.",
@@ -52,9 +57,9 @@ export const PAGE: TPage = {
           "Ayarı olan eklentinin satırında bir ok vardır. Sayfasını açmak için adına, açıp kapatmak için anahtarına dokun. Sayfada anahtarlar, seçenekler ve azaltma ile artırma düğmeli sayılar bulunur.",
         ] },
         { p: [
-          "Texts and lists, such as ignored users or your own rules, are only shown: they cannot be changed on the phone yet.",
-          "Тексты и списки, например игнорируемые пользователи или свои правила, только показываются: на телефоне их пока нельзя изменить.",
-          "Yok sayılan kullanıcılar veya kendi kuralların gibi metinler ve listeler yalnızca gösterilir: telefonda henüz değiştirilemez.",
+          "Texts and lists, such as ignored users or your own rules, are only shown: they cannot be changed on this page yet. Keywords for BlockKeywords and KeywordNotify are kept with chat commands, below.",
+          "Тексты и списки, например игнорируемые пользователи или свои правила, только показываются: на этой странице их пока нельзя изменить. Ключевые слова для BlockKeywords и KeywordNotify задаются командами в чате, они ниже.",
+          "Yok sayılan kullanıcılar veya kendi kuralların gibi metinler ve listeler yalnızca gösterilir: bu sayfada henüz değiştirilemez. BlockKeywords ve KeywordNotify için anahtar kelimeler aşağıdaki sohbet komutlarıyla tutulur.",
         ] },
       ],
     },
@@ -73,12 +78,20 @@ export const PAGE: TPage = {
             ["`/phoecord plugins`", ["Lists the plugins and which are on", "Показывает плагины и какие из них включены", "Eklentileri ve hangilerinin açık olduğunu listeler"]],
             ["`/phoecord toggle`", ["Switches one plugin on or off", "Включает или выключает один плагин", "Bir eklentiyi açar veya kapatır"]],
             ["`/phoecord gifname`", ["Keeps the list of names for GifNames", "Хранит список имён для GifNames", "GifNames'in ad listesini tutar"]],
+            ["`/phoecord blockword`", ["Keeps the words of BlockKeywords", "Хранит слова для BlockKeywords", "BlockKeywords'ün kelimelerini tutar"]],
+            ["`/phoecord keyword`", ["Keeps the keywords and servers of KeywordNotify", "Хранит слова и серверы для KeywordNotify", "KeywordNotify'ın kelimelerini ve sunucularını tutar"]],
+            ["`/phoecord keywords`", ["Lists what KeywordNotify has found", "Показывает, что нашёл KeywordNotify", "KeywordNotify'ın bulduklarını listeler"]],
           ],
         } },
         { p: [
-          "NoBlockedMessages and NewGuildSettings start to work after Discord is closed and opened again.",
-          "NoBlockedMessages и NewGuildSettings начинают работать после того, как Discord закрыли и открыли снова.",
-          "NoBlockedMessages ve NewGuildSettings, Discord kapatılıp yeniden açılınca çalışmaya başlar.",
+          "Some plugins bring commands of their own, such as `/phoecord tags`.",
+          "Некоторые плагины добавляют свои команды, например `/phoecord tags`.",
+          "Bazı eklentiler kendi komutlarını getirir, örneğin `/phoecord tags`.",
+        ] },
+        { p: [
+          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier and SpotifyShareCommands start to work after Discord is closed and opened again.",
+          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier и SpotifyShareCommands начинают работать после того, как Discord закрыли и открыли снова.",
+          "NoBlockedMessages, NewGuildSettings, RelationshipNotifier ve SpotifyShareCommands, Discord kapatılıp yeniden açılınca çalışmaya başlar.",
         ] },
       ],
     },
@@ -105,11 +118,16 @@ export const PAGE: TPage = {
       title: ["Plugins on Android", "Плагины на Android", "Android'deki eklentiler"],
       blocks: [
         { p: [
-          "These can be switched on. What each does is on the [plugins page](/plugins).",
-          "Эти плагины можно включить. Что делает каждый, описано на [странице плагинов](/plugins).",
-          "Şu eklentiler açılabilir. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
+          "These 33 can be switched on. NoTrack and MessageLogger are on from the start, the rest are off. What each does is on the [plugins page](/plugins).",
+          "Можно включить эти 33 плагина. NoTrack и MessageLogger включены сразу, остальные выключены. Что делает каждый, описано на [странице плагинов](/plugins).",
+          "Şu 33 eklenti açılabilir. NoTrack ve MessageLogger baştan açık, diğerleri kapalıdır. Her birinin ne yaptığı [eklentiler sayfasında](/plugins) yazar.",
         ] },
-        { p: "NoTrack, MessageLogger, AnonymiseFileNames, AnsiColors, BetterGifAltText, ClearURLs, FakeProfileThemes, FixCodeblockGap, FixEmbeds, GifNames, iLoveSpam, ImageLink, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, SendTimestamps, StickerPaste, Unindent, ValidReply, ValidUser, WriteUppercase." },
+        { p: "NoTrack, MessageLogger, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, SendTimestamps, SpotifyShareCommands, StickerPaste, Unindent, ValidReply, ValidUser, WriteUppercase." },
+        { p: [
+          "BetterSearch, BlockKeywords, CustomCommands, Dearrow, FixImagesQuality, FriendInvites, KeywordNotify, RelationshipNotifier and SpotifyShareCommands are new and have not been run on Android yet.",
+          "BetterSearch, BlockKeywords, CustomCommands, Dearrow, FixImagesQuality, FriendInvites, KeywordNotify, RelationshipNotifier и SpotifyShareCommands новые, на Android их ещё не запускали.",
+          "BetterSearch, BlockKeywords, CustomCommands, Dearrow, FixImagesQuality, FriendInvites, KeywordNotify, RelationshipNotifier ve SpotifyShareCommands yeni ve henüz Android'de çalıştırılmadı.",
+        ] },
         { p: [
           "Not everything from the desktop is here. The screens of Phoenix on phones are built differently, so plugins that draw on screen have to be written anew. Some others need things PhoeCord on Android cannot do yet.",
           "Здесь не всё, что есть на компьютере. Экраны Phoenix на телефонах устроены иначе, поэтому плагины, которые что-то рисуют на экране, нужно писать заново. Некоторым другим нужно то, чего PhoeCord на Android пока не умеет.",
@@ -125,6 +143,11 @@ export const PAGE: TPage = {
             "**NoTrack** blocks Discord's own analytics. Crash reports and the statistics of the Google and AppsFlyer libraries still go out.",
             "**NoTrack** блокирует аналитику самого Discord. Отчёты о сбоях и статистика библиотек Google и AppsFlyer всё равно отправляются.",
             "**NoTrack**, Discord'un kendi analitiğini engeller. Çökme raporları ile Google ve AppsFlyer kitaplıklarının istatistikleri yine gönderilir.",
+          ],
+          [
+            "**KeywordNotify** and **RelationshipNotifier** tell you with an Android notification. They see only what happens while Discord runs, and a server may be named by its number.",
+            "**KeywordNotify** и **RelationshipNotifier** сообщают уведомлением Android. Они видят только то, что происходит, пока Discord запущен, а сервер может быть назван по номеру.",
+            "**KeywordNotify** ve **RelationshipNotifier** Android bildirimiyle haber verir. Yalnızca Discord çalışırken olanları görürler ve bir sunucu numarasıyla anılabilir.",
           ],
           [
             "**OnePingPerDM** works while Discord is open. Push notifications come as before.",
