@@ -6,7 +6,12 @@ AOB (array-of-bytes) signatures that let the PhoeCord loader find functions in a
 
 ## `discord.json`: the last build with a table
 
-`discord.json` names the Phoenix build these tables were checked on, Development 0.1.0.2498. **It is not the list of supported builds**: the Stable and Canary 2.0.x builds PhoeCord supports need no table (see "Builds without a table" below), and Development is no longer supported; the current list is in [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §3h. It holds that build's version (`desktop`, per OS) and Discord's own package of it (`distros`, per OS and CPU: `version`, `url` on Discord's download server, `sha256`, `size`). It is compiled into PhoeCord and the app reads it from `main` as well, to compare it with the build on the PC. If a build with a table is ever added, take the values from Discord's updater, never from a mirror. The URL must be `https://` on `dl.discordapp.net` or `dl2.discordapp.net` (or a subdomain of them), or the whole file is refused. Bump it only together with signature tables for that build.
+`discord.json` names the Phoenix build these tables were checked on, Development 0.1.0.2498. **It is not the list of supported builds**: the Stable and Canary 2.0.x builds PhoeCord supports need no table (see "Builds without a table" below), and Development is no longer supported; the current list is in [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §3h. It holds that build's version (`desktop`, per OS) and Discord's own package of it (`distros`, per OS and CPU: `version`, `url` on Discord's download server, `sha256`, `size`). It is compiled into PhoeCord; only the loader's one log line about a differing build reads it (the app takes its builds from Discord's manifest since 2.4.31). If a build with a table is ever added, take the values from Discord's updater, never from a mirror. The URL must be `https://` on `dl.discordapp.net` or `dl2.discordapp.net` (or a subdomain of them), or the whole file is refused. Bump it only together with signature tables for that build.
+
+## The other files here
+
+- `macos-needed.txt`: the locators a macOS build must have; only the build watch reads it.
+- `android-tried.txt`: the versions of Discord for Android PhoeCord was tried on. `phoecord-android-check`, the site's `/android` page and the Android build watch read it.
 
 ## Where the loader looks
 
@@ -58,6 +63,6 @@ Resolved addresses are RVAs (relative to the exe's module base). The loader adds
 
 A build no table names still gets every target the structural locators find (`crates/phoecord-sigs`, `phoecord sigs <exe>`): the in-process transport's, the view renders (`locate::views`), and the table names of `phoecord_sigs::table` (GPUI element builders, the text input, the dismiss stack, the settings layer, header, title and sidebar, the member row builder, the message menu's push, anchor and build call, and more as they are added). Each of those was checked on 0.1.0.2498 to give the same RVA as this table. The struct layouts the hooks read (switch row, settings page byte, text input size, menu record size, sidebar row closure) are decoded from the code too (`table::Layouts`), so the hooks' per-build tables fall back to them on such a build.
 
-`phoecord sigs` prints the layouts and the table names after the locators ("Struct layouts the hooks read", "Signature-table names found structurally: N of M"); the daily build watch posts the same output. With `[phoenix] gate_only = "auto"` a build without a table starts with every hook when the transport and the settings layouts are found (`phoecord_loader::check::structurally_ready`), and gate-only otherwise.
+`phoecord sigs` prints the layouts and the table names after the locators ("Struct layouts the hooks read", "Signature-table names found structurally: N of M"); the build watch (twice an hour) posts the same output. With `[phoenix] gate_only = "auto"` a build without a table starts with every hook when the transport and the settings layouts are found (`phoecord_loader::check::structurally_ready`), and gate-only otherwise.
 
 Per-build results: the issues the build watch opens, and [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §3h.
