@@ -13,6 +13,9 @@
 #   phoecord.exe
 #   phoecord-installer.exe the settings window; beside phoecord.exe it finds it and, with a
 #                          portable.txt next to or above it, runs on the portable folders only
+#   libpcl.so              PhoeCord's library for an Android phone, beside the window that installs
+#                          it; from target/android, and left out when that file is not there
+#                          (package.yml checks that a release has it)
 #   loader\version.dll     the loader, built as phoecord_loader.dll; never beside phoecord.exe,
 #                          where the DLL search order would load it into PhoeCord's own programs
 #   LICENSE, NOTICE, TERMS.md, TERMS.ru.md, LICENSES\...
@@ -36,6 +39,7 @@ cp "$rel/phoecord.exe" "$stage/"
 cp "$rel/phoecord-installer.exe" "$stage/"
 mkdir "$stage/loader"
 cp "$rel/phoecord_loader.dll" "$stage/loader/version.dll"
+if [ -f target/android/libpcl.so ]; then cp target/android/libpcl.so "$stage/"; fi
 for f in LICENSE NOTICE docs/TERMS.md docs/TERMS.ru.md; do
   if [ -f "$f" ]; then cp "$f" "$stage/"; fi
 done

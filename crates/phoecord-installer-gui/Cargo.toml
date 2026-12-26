@@ -90,6 +90,10 @@ resources = [
     # where `phoecord` looks (`loader::default_source`). The bracket keeps this a glob, so it
     # matches nothing, and ships nothing, on Windows and macOS (the loader is a .dll or .dylib there).
     { src = "../../target/release/libphoecord_loader.s[o]", target = "." },
+    # PhoeCord's library for an Android phone, beside the window on every OS: next to the .exe,
+    # Contents/Resources of the .app, /usr/lib/phoecord-installer in the .deb. package.yml builds it
+    # into target/android; a glob too, so a local build without it ships without the Android page.
+    { src = "../../target/android/libpcl.s[o]", target = "." },
 ]
 
 [package.metadata.packager.macos]
@@ -144,6 +148,9 @@ assets = [
     { source = "assets/icon/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/phoecord-installer.png", mode = "644" },
     # The loader Phoenix is started with (`LD_PRELOAD`); the same place as in the .deb.
     { source = "target/release/libphoecord_loader.so", dest = "/usr/lib/phoecord-installer/libphoecord_loader.so", mode = "755" },
+    # The Android library, as in the .deb. .github/actions/pack takes the `#android# ` off; a local
+    # build that has the file does the same by hand.
+    #android# { source = "target/android/libpcl.so", dest = "/usr/lib/phoecord-installer/libpcl.so", mode = "644" },
     { source = "../../LICENSE", dest = "/usr/share/licenses/phoecord/LICENSE", mode = "644", doc = true },
     { source = "../../NOTICE", dest = "/usr/share/licenses/phoecord/NOTICE", mode = "644", doc = true },
     { source = "../../LICENSES/*", dest = "/usr/share/licenses/phoecord/LICENSES/", mode = "644", doc = true },
