@@ -26,7 +26,7 @@ Base, `config.arm64_v8a` (Phoenix, `libapp.so`) and one density. A bundle from t
 ## How one APK is made
 
 - `resources.arsc` of the splits is merged into base's, all other entries are copied as they are.
-- The manifest loses everything about splits (`isSplitRequired`, `requiredSplitTypes`, `com.android.vending.splits` and so on).
+- The manifest loses `isSplitRequired`, `requiredSplitTypes` and `splitTypes`. Of Google's marks only `com.android.vending.splits.required` is changed, to false; `com.android.vending.splits` stays.
 - `libapp.so` needs `libpcl.so` instead of `liblog.so`: nine bytes.
 - Alignment to 4 bytes, and 16 KB for libraries. Signature: scheme v2, ECDSA P-256.
 
