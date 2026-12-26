@@ -3,8 +3,8 @@
 
 use crate::backend::{Backend, Mode, Msg};
 use phoecord_android_install::{
-    Adb, Cancel, DISCORD_CERTIFICATE, Discord, Failure, Found, Installer, Look, Outcome, PhoneId,
-    Phones, Picked, Problem, Put, Ready, Run, Step, default_keystore,
+    Adb, Cancel, DISCORD_CERTIFICATE, Discord, Failure, Fit, Found, Installer, Look, Outcome,
+    PhoneId, Phones, Picked, Problem, Put, Ready, Run, Step, default_keystore,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,6 +63,8 @@ pub struct State {
     pub putting: Put,
     /// The work is an update of the PhoeCord that is on the phone.
     pub updating: bool,
+    /// How well PhoeCord fits the Discord it was last put into (5.4.6).
+    pub fit: Option<Fit>,
     /// The page has just come to `Page::Replace`: the question is opened once.
     pub ask: bool,
     /// Discord went, or may have, and no phone has been looked at since.
@@ -102,6 +104,7 @@ impl State {
             chosen: None,
             putting: Put::PhoeCord,
             updating: false,
+            fit: None,
             ask: false,
             removed: false,
             seen_gone: false,
@@ -219,6 +222,9 @@ impl State {
             }
             Event::Step(step) => {
                 if self.busy() {
+                    if let Step::Fits(fit) = step {
+                        self.fit = Some(fit);
+                    }
                     self.page = Page::Working(step);
                 }
                 None
@@ -498,6 +504,21 @@ impl State {
             }
             "working" => Page::Working(half),
             "checking" => Page::Working(Step::Checking { done: 2, total: 4 }),
+            "fitting" => Page::Working(Step::Fitting),
+            "does-not-fit" => Page::Failed(
+                Problem::DoesNotFit {
+                    version: "359.24 - Stable".into(),
+                    missing: vec!["the table of names has no @ws".into()],
+                }
+                .into(),
+            ),
+            "not-tried" => {
+                self.fit = Some(Fit {
+                    tried: false,
+                    page: false,
+                });
+                Page::Done(Done::Updated)
+            }
             "files" => Page::Failed(Problem::Files(BadFiles::NoArm64).into()),
             "unclear" => Page::Failed(Problem::Unclear("not connected".into()).into()),
             "removing" => Page::Working(Step::Removing),
@@ -691,6 +712,23 @@ mod tests {
         state.page = Page::Opening;
         state.handle(Event::Step(Step::Removing));
         assert!(matches!(state.page, Page::Opening));
+    }
+
+    #[test]
+    fn how_well_it_fits_is_remembered_to_the_end() {
+        let (_dir, mut state) = state();
+        let fit = Fit {
+            tried: false,
+            page: true,
+        };
+        // A late report of work that was stopped.
+        state.handle(Event::Step(Step::Fits(fit)));
+        assert_eq!(state.fit, None);
+        state.page = Page::Working(Step::Fitting);
+        state.handle(Event::Step(Step::Fits(fit)));
+        state.handle(Event::Step(Step::Installing));
+        state.handle(Event::Installed(Ok(Outcome::Installed)));
+        assert_eq!(state.fit, Some(fit));
     }
 
     #[test]

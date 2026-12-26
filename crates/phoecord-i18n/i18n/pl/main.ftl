@@ -2223,3 +2223,7 @@ gui-android-bad-no-base = Brakuje base.apk. Wybierz go razem ze wszystkimi czę�
 gui-android-bad-no-arm64 = Brakuje części dla 64-bitowych telefonów ARM: split_config.arm64_v8a.apk. Wybierz też ją.
 gui-android-bad-missing = Brakuje części, której potrzebuje ten telefon: { $file }. Wybierz też ją.
 gui-android-bad-older = Te pliki to Discord { $files }, a telefon ma nowszą wersję { $phone }. Android nie zainstaluje na niej starszej.
+gui-android-fitting = Sprawdzam, czy PhoeCord pasuje do tego Discorda.
+gui-android-fit-new = PhoeCord nie był jeszcze wypróbowany na tej wersji Discorda. Jest w niej wszystko, czego potrzebuje, ale jeśli coś nie działa, daj nam znać.
+gui-android-fit-no-page = Strona PhoeCord w ustawieniach Discorda nie działa w tej wersji. Włączaj i wyłączaj wtyczki poleceniem /phoecord na czacie.
+gui-android-err-does-not-fit = PhoeCord nie pasuje jeszcze do Discorda { $version }. Gdy pojawi się nowszy PhoeCord, zainstaluj go i spróbuj ponownie. (Brakuje: { $why })

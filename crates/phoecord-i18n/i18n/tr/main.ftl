@@ -2238,3 +2238,7 @@ gui-android-bad-no-base = base.apk eksik. Onu tüm parçalarıyla (split) birlik
 gui-android-bad-no-arm64 = 64 bit ARM telefonlar için olan parça eksik: split_config.arm64_v8a.apk. Onu da seç.
 gui-android-bad-missing = Bu telefonun ihtiyaç duyduğu bir parça eksik: { $file }. Onu da seç.
 gui-android-bad-older = Bu dosyalar Discord { $files }, ama telefonda daha yeni olan { $phone } var. Android eski bir sürümü onun üzerine kurmaz.
+gui-android-fitting = PhoeCord'un bu Discord'a uyup uymadığı denetleniyor.
+gui-android-fit-new = PhoeCord, Discord'un bu sürümünde henüz denenmedi. Gereken her şey var, ama bir şey çalışmazsa bize yaz.
+gui-android-fit-no-page = PhoeCord'un Discord ayarlarındaki sayfası bu sürümde çalışmıyor. Eklentileri bir sohbette /phoecord ile aç ve kapat.
+gui-android-err-does-not-fit = PhoeCord henüz Discord { $version } sürümüne uymuyor. Daha yeni bir PhoeCord çıkınca onu kur ve yeniden dene. (Eksik: { $why })

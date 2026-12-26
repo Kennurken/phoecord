@@ -88,6 +88,9 @@ impl App {
                 };
                 self.android_step(ui, 3, title);
                 widgets::body(ui, self.tr.t(body));
+                if ready.put == Put::PhoeCord {
+                    self.android_fit(ui);
+                }
                 ui.add_space(theme::S4);
                 let go = self.tr.t("gui-android-replace-open");
                 let cancel = self.tr.t("gui-cancel");
@@ -399,6 +402,7 @@ impl App {
                 part(done, total),
                 Some((mb(done), mb(total))),
             ),
+            Step::Fitting | Step::Fits(_) => ("gui-android-fitting", None, None),
             Step::Reading => ("gui-android-reading", None, None),
             Step::Checking { done, total } => (
                 "gui-android-checking",
@@ -467,7 +471,26 @@ impl App {
             ui.add_space(theme::S3);
             widgets::muted(ui, self.tr.t("gui-android-done-key"));
         }
+        if done != Done::PutBack {
+            self.android_fit(ui);
+        }
         self.android_again(ui)
+    }
+
+    /// What the user should know when PhoeCord was not tried on this Discord, or has no page in it.
+    fn android_fit(&self, ui: &mut egui::Ui) {
+        let Some(fit) = self.android.fit else {
+            return;
+        };
+        for (fine, key) in [
+            (fit.tried, "gui-android-fit-new"),
+            (fit.page, "gui-android-fit-no-page"),
+        ] {
+            if !fine {
+                ui.add_space(theme::S3);
+                widgets::muted(ui, self.tr.t(key));
+            }
+        }
     }
 
     fn android_failed(&self, ui: &mut egui::Ui, failure: &Failure) -> Option<Act> {
@@ -567,6 +590,10 @@ impl App {
             Problem::NoLoader(path) => {
                 let path = path.display().to_string();
                 return self.tr.f("gui-android-err-loader", &[("path", &path)]);
+            }
+            Problem::DoesNotFit { version, missing } => {
+                let vars = [("version", &**version), ("why", &*missing.join("; "))];
+                return self.tr.f("gui-android-err-does-not-fit", &vars);
             }
             Problem::Patcher(e) => return why("gui-android-err-patcher", e),
             Problem::Refused(refusal) => {
