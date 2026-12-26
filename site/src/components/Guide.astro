@@ -30,7 +30,7 @@ const href = (p: Plugin) => page(`${site}/plugins/${p.slug}`);
   <header class="doc-hero">
     <h1>{guide.title}</h1>
     <p class="doc-lead">{guide.lead}</p>
-    <p class="guide-meta">{w.checked.replace("{v}", CHECKED.version)}</p>
+    {!guide.unreleased && <p class="guide-meta">{w.checked.replace("{v}", CHECKED.version)}</p>}
   </header>
 
   {guide.sections.map((sec) => (

@@ -19,7 +19,7 @@ export const CHECKED = { version: "1.6.2", date: "2026-12-26" };
 const ORDER = [
   "get-discord-phoenix", "install-phoecord", "vencord-for-discord-phoenix",
   "betterdiscord-on-discord-phoenix", "themes-and-quick-css", "discord-phoenix-linux",
-  "discord-phoenix-mac", "discord-blocked", "discord-does-not-start",
+  "discord-phoenix-mac", "phoecord-android", "discord-blocked", "discord-does-not-start",
   "collect-logs", "update-phoecord", "move-settings", "uninstall-phoecord",
 ];
 const all = (lang: Lang, own: Guide[]) => {

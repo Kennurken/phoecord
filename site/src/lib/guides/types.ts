@@ -23,6 +23,8 @@ export interface Guide {
   description: string;
   /** Under the title, and on the list of guides. */
   lead: string;
+  /** About something no release has yet: the page does not say it was checked against one. */
+  unreleased?: boolean;
   sections: GuideSection[];
   questions: { q: string; a: string }[];
 }
