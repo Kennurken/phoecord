@@ -14,6 +14,8 @@ export interface State {
   /** What is missing or wrong with all files together, as a code; null when they are enough. */
   lacks: string | null;
   splits: string[];
+  /** Discord's build number in the first file; `lacks` says when another has a different one. */
+  version: number | null;
 }
 
 export type Reply = { share: number } | { result: unknown } | { problem: string; detail: string };
@@ -22,6 +24,7 @@ interface Discord {
   add(file: Blob, progress: (share: number) => void): void;
   lacks(): string | undefined;
   splits(): string[];
+  version(): number | undefined;
   build(loader: Uint8Array, key: Uint8Array, beside: boolean, progress: (share: number) => void): Blob;
   free(): void;
   madeUp?(certificate: string): void;
@@ -58,7 +61,7 @@ async function work(request: Request): Promise<unknown> {
       return fresh();
     case "add":
       discord.add(request.file, tell);
-      return { lacks: discord.lacks() ?? null, splits: discord.splits() } satisfies State;
+      return { lacks: discord.lacks() ?? null, splits: discord.splits(), version: discord.version() ?? null } satisfies State;
     case "forget":
       return fresh();
     case "build":

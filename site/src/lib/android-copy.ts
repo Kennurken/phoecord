@@ -42,6 +42,7 @@ const en = {
     chooseText: "The names and the order do not matter. A bundle (.apks, .xapk, .apkm) works too, if Discord's signature in it is untouched.",
     button: "Choose the files",
     missing: "Still missing:",
+    version: "These files are Discord {v}.",
     parts: { base: "Discord itself (base)", library: "Phoenix for your phone (config.arm64_v8a)", density: "the pictures (such as config.xxhdpi)" },
   },
   done: {
@@ -91,6 +92,7 @@ const en = {
     "other-app": "This is the file of another app, not Discord's.",
     "not-apk": "This is not an APK, or it was not downloaded to the end.",
     "too-large": "This is larger than anything of Discord's, so it was not taken.",
+    "other-version": "The tracker gave another version of Discord than the one you chose, so nothing was made of it. Choose another version or try again later.",
     storage: "This browser could not read or store your signing key, and without it no update fits. Nothing was made. Close the other tabs of this page, reload it and try again.",
     versions: "The files are of different versions of Discord. Take all of them from one version.",
     unknown: "There is a part in it that this page does not know.",
@@ -142,6 +144,7 @@ const ru: typeof en = {
     chooseText: "Имена и порядок не важны. Подойдёт и архив (.apks, .xapk, .apkm), если подпись Discord в нём не тронута.",
     button: "Выбрать файлы",
     missing: "Ещё не хватает:",
+    version: "Это файлы Discord {v}.",
     parts: { base: "сам Discord (base)", library: "Phoenix для вашего телефона (config.arm64_v8a)", density: "картинки (например, config.xxhdpi)" },
   },
   done: {
@@ -191,6 +194,7 @@ const ru: typeof en = {
     "other-app": "Это файл другого приложения, а не Discord.",
     "not-apk": "Это не APK, или файл скачан не до конца.",
     "too-large": "Это больше любого файла Discord, поэтому страница его не взяла.",
+    "other-version": "Трекер отдал не ту версию Discord, которую вы выбрали, поэтому страница ничего с ней не сделала. Выберите другую версию или попробуйте позже.",
     storage: "Браузер не смог прочитать или сохранить ваш ключ подписи, а без него не подойдёт ни одно обновление. Ничего не собрано. Закройте другие вкладки с этой страницей, обновите её и попробуйте ещё раз.",
     versions: "Файлы от разных версий Discord. Возьмите все от одной.",
     unknown: "Здесь есть часть, которую страница не знает.",
@@ -242,6 +246,7 @@ const tr: typeof en = {
     chooseText: "Adları ve sıraları önemli değil. Discord'un imzasına dokunulmamışsa bir paket de (.apks, .xapk, .apkm) olur.",
     button: "Dosyaları seç",
     missing: "Hâlâ eksik:",
+    version: "Bu dosyalar Discord {v}.",
     parts: { base: "Discord'un kendisi (base)", library: "telefonun için Phoenix (config.arm64_v8a)", density: "resimler (örneğin config.xxhdpi)" },
   },
   done: {
@@ -291,6 +296,7 @@ const tr: typeof en = {
     "other-app": "Bu, Discord'un değil başka bir uygulamanın dosyası.",
     "not-apk": "Bu bir APK değil veya sonuna kadar indirilmemiş.",
     "too-large": "Bu, Discord'un bütün dosyalarından daha büyük, bu yüzden sayfa onu almadı.",
+    "other-version": "İzleyici, seçtiğin Discord sürümünden başka bir sürüm verdi; bu yüzden sayfa ona dokunmadı. Başka bir sürüm seç veya daha sonra yeniden dene.",
     storage: "Tarayıcı imza anahtarını okuyamadı veya saklayamadı; o olmadan hiçbir güncelleme uymaz. Hiçbir şey hazırlanmadı. Bu sayfanın diğer sekmelerini kapat, sayfayı yenile ve yeniden dene.",
     versions: "Dosyalar farklı Discord sürümlerinden. Hepsini aynı sürümden al.",
     unknown: "İçinde bu sayfanın tanımadığı bir parça var.",

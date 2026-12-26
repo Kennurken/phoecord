@@ -1,6 +1,6 @@
 // The page /android at work: download (or take) Discord's files, have the worker check and patch
 // them, hand out the APK. The words are in android-copy.ts, the markup in components/Android.astro.
-import { BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versions, type Built, type Tell } from "./android";
+import { BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versionName, versions, type Built, type Tell } from "./android";
 import { ANDROID } from "./android-copy";
 import { Keys, openStore, willStay, type Bytes } from "./android-key";
 import type { Reply, Request, State } from "./android-worker";
@@ -239,6 +239,8 @@ async function download() {
     for (const got of files) {
       if (!got) continue;
       state = await check(got.label, got.file);
+      // What the tracker calls a version has to be that one.
+      if (state.version !== code) throw new Problem("other-version", `${state.version}, not ${code}`);
     }
     if (state?.lacks) throw new Problem(state.lacks);
     await build(await patcher());
@@ -278,7 +280,8 @@ picker.addEventListener("change", () => {
   if (!files.length) return;
   void run(async () => {
     const missing = at("a-missing");
-    missing.hidden = true;
+    const about = at("a-picked");
+    missing.hidden = about.hidden = true;
     const built = await patcher();
     let state: State | null = null;
     for (const file of files) {
@@ -290,6 +293,11 @@ picker.addEventListener("change", () => {
         const { code, message } = toProblem(error);
         throw new Problem(code, message.startsWith(file.name) ? message : `${file.name}: ${message}`);
       }
+    }
+    if (state?.version && state.lacks !== "versions") {
+      const known = tried.includes(state.version);
+      about.textContent = `${copy.manual.version.replace("{v}", versionName(state.version))} ${known ? "" : copy.untriedNote}`;
+      about.hidden = false;
     }
     const part = state?.lacks && copy.manual.parts[state.lacks as keyof typeof copy.manual.parts];
     if (part) {
@@ -316,7 +324,7 @@ select.addEventListener("change", () => {
   at("a-untried").hidden = tried.includes(Number(select.value));
   // Files of another version do not go with these.
   void patcher().then(() => ask({ do: "forget" }), () => {});
-  at("a-missing").hidden = true;
+  at("a-missing").hidden = at("a-picked").hidden = true;
   if (!at("a-manual").hidden) links();
 });
 
