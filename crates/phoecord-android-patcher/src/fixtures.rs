@@ -18,19 +18,155 @@ use crate::keyfile::Key;
 pub use crate::manifest::Manifest;
 use crate::sign::{self, prefixed};
 
+/// An element of a made-up binary XML file.
+pub struct Node {
+    tag: &'static str,
+    attributes: Vec<(u32, &'static str, Value)>,
+    children: Vec<Node>,
+}
+
+/// What an attribute holds.
+#[derive(Clone, Copy)]
+pub enum Value {
+    Text(&'static str),
+    Ref(u32),
+    Number(u32),
+    Bool(bool),
+}
+
+/// An element with attributes, each with the number Android knows it by (0 for `package`, `split`).
+pub fn node(
+    tag: &'static str,
+    attributes: &[(u32, &'static str, Value)],
+    children: Vec<Node>,
+) -> Node {
+    Node {
+        tag,
+        attributes: attributes.to_vec(),
+        children,
+    }
+}
+
+/// A binary XML file as `aapt2` lays it out: Android's own attributes first in the table of texts,
+/// in the order of their numbers, with these numbers beside them.
+pub fn xml(root: &Node) -> Vec<u8> {
+    const SPACE: &str = "http://schemas.android.com/apk/res/android";
+    fn attributes(node: &Node, known: &mut Vec<(u32, &'static str)>) {
+        known.extend(node.attributes.iter().map(|a| (a.0, a.1)));
+        for child in &node.children {
+            attributes(child, known);
+        }
+    }
+    fn index(texts: &mut Vec<&'static str>, fixed: usize, text: &'static str) -> u32 {
+        // The first ones are kept for the attributes.
+        let at = texts[fixed..].iter().position(|t| *t == text);
+        at.map_or_else(
+            || {
+                texts.push(text);
+                texts.len() - 1
+            },
+            |at| at + fixed,
+        ) as u32
+    }
+    fn write(node: &Node, known: &[(u32, &str)], texts: &mut Vec<&'static str>, out: &mut Vec<u8>) {
+        let none = u32::MAX;
+        let fixed = known.len();
+        let tag = index(texts, fixed, node.tag);
+        let mut element = words(&[none, tag]);
+        let count = node.attributes.len() as u16;
+        for half in [20u16, 20, count, 0, 0, 0] {
+            element.extend(half.to_le_bytes());
+        }
+        let mut sorted = node.attributes.clone();
+        sorted.sort_by_key(|a| if a.0 == 0 { u32::MAX } else { a.0 });
+        for (id, name, value) in sorted {
+            let (space, name) = if id == 0 {
+                (none, index(texts, fixed, name))
+            } else {
+                let at = known.iter().position(|k| k.0 == id).unwrap();
+                (index(texts, fixed, SPACE), at as u32)
+            };
+            let (raw, kind, data) = match value {
+                Value::Text(text) => {
+                    let text = index(texts, fixed, text);
+                    (text, 0x03, text)
+                }
+                Value::Ref(to) => (none, 0x01, to),
+                Value::Number(number) => (none, 0x10, number),
+                Value::Bool(yes) => (none, 0x12, if yes { u32::MAX } else { 0 }),
+            };
+            element.extend(words(&[space, name, raw, kind << 24 | 8, data]));
+        }
+        let line = words(&[1, none]);
+        out.extend(chunk(0x0102, &line, &element));
+        for child in &node.children {
+            write(child, known, texts, out);
+        }
+        out.extend(chunk(0x0103, &line, &words(&[none, tag])));
+    }
+
+    let mut known = Vec::new();
+    attributes(root, &mut known);
+    known.retain(|(id, _)| *id != 0);
+    known.sort_unstable();
+    known.dedup();
+    let mut texts: Vec<&'static str> = known.iter().map(|(_, name)| *name).collect();
+    let mut elements = Vec::new();
+    let fixed = known.len();
+    let space = words(&[
+        index(&mut texts, fixed, "android"),
+        index(&mut texts, fixed, SPACE),
+    ]);
+    write(root, &known, &mut texts, &mut elements);
+    let line = words(&[1, u32::MAX]);
+    let ids: Vec<u32> = known.iter().map(|(id, _)| *id).collect();
+    let parts = [
+        strings(&texts),
+        chunk(0x0180, &[], &words(&ids)),
+        chunk(0x0100, &line, &space),
+        elements,
+        chunk(0x0101, &line, &space),
+    ];
+    chunk(3, &[], &parts.concat())
+}
+
+fn words(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+fn chunk(kind: u16, header: &[u8], body: &[u8]) -> Vec<u8> {
+    let header_len = 8 + header.len();
+    let mut out = Vec::new();
+    out.extend(kind.to_le_bytes());
+    out.extend((header_len as u16).to_le_bytes());
+    out.extend(((header_len + body.len()) as u32).to_le_bytes());
+    out.extend(header);
+    out.extend(body);
+    out
+}
+
+/// A table of texts, in UTF-16.
+fn strings<T: AsRef<str>>(texts: &[T]) -> Vec<u8> {
+    let mut offsets = Vec::new();
+    let mut pool = Vec::new();
+    for text in texts {
+        let text = text.as_ref();
+        offsets.push(pool.len() as u32);
+        pool.extend((text.encode_utf16().count() as u16).to_le_bytes());
+        pool.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        pool.extend([0, 0]);
+    }
+    pool.resize(pool.len().next_multiple_of(4), 0);
+    let count = texts.len() as u32;
+    chunk(
+        1,
+        &words(&[count, 0, 0, 28 + 4 * count, 0]),
+        &[words(&offsets), pool].concat(),
+    )
+}
+
 /// A binary `AndroidManifest.xml` with nothing but its root element, as `aapt2` lays it out.
 pub fn manifest(manifest: &Manifest) -> Vec<u8> {
-    let chunk = |kind: u16, header: &[u8], body: &[u8]| {
-        let header_len = 8 + header.len();
-        let mut out = Vec::new();
-        out.extend(kind.to_le_bytes());
-        out.extend((header_len as u16).to_le_bytes());
-        out.extend(((header_len + body.len()) as u32).to_le_bytes());
-        out.extend(header);
-        out.extend(body);
-        out
-    };
-    let words = |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
     let none = u32::MAX;
 
     // The names of Android's own attributes come first, in the order of their numbers.
@@ -68,21 +204,7 @@ pub fn manifest(manifest: &Manifest) -> Vec<u8> {
         text(none, 7, split);
     }
 
-    let mut offsets = Vec::new();
-    let mut pool = Vec::new();
-    for text in &texts {
-        offsets.push(pool.len() as u32);
-        pool.extend((text.encode_utf16().count() as u16).to_le_bytes());
-        pool.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        pool.extend([0, 0]);
-    }
-    pool.resize(pool.len().next_multiple_of(4), 0);
-    let count = texts.len() as u32;
-    let strings = chunk(
-        1,
-        &words(&[count, 0, 0, 28 + 4 * count, 0]),
-        &[words(&offsets), pool].concat(),
-    );
+    let strings = strings(&texts);
     let known = chunk(
         0x0180,
         &[],

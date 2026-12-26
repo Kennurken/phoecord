@@ -21,6 +21,7 @@
 mod apk;
 mod arsc;
 mod bytes;
+mod edit;
 #[cfg(not(target_family = "wasm"))]
 mod files;
 #[cfg(all(any(test, feature = "fixtures"), not(target_family = "wasm")))]
