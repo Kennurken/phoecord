@@ -14,3 +14,6 @@ local_dumps/
 site/node_modules/
 site/.astro/
 site/dist/
+
+# The patcher and libpcl.so for the page /android (site/scripts/android.mjs)
+site/public/android/
