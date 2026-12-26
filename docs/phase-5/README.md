@@ -22,6 +22,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 - What on-screen plugins need, the recorder that finds it out, and which plugins are worth bringing: [`ai/android-screens.md`](ai/android-screens.md).
 - ClientTheme on Android, which colours it changes and which not: [`ai/android-colors.md`](ai/android-colors.md).
 - PhoeCord's badges on profiles: how they come without drawing, what is not known, the steps for the emulator: [`ai/android-badges.md`](ai/android-badges.md).
+- A new Discord for Android, from the notice to the list of tried builds: [`ai/android-new-build.md`](ai/android-new-build.md).
 - Building the Phase 5 crates on Windows: [`ai/android-build-windows.md`](ai/android-build-windows.md).
 - Requests and the gateway pass through a bridge between Rust and Java. NoTrack needs no address in Discord's library; MessageLogger is better served by the table of gateway events inside it. Read from the code, not run yet.
 
@@ -71,6 +72,6 @@ From the trial to something a user can install.
 | **5.4.3** | What on-screen plugins need: message menu, profile, message box, colours. Then a list of the plugins worth writing anew | free | open |
 | **5.4.4** | Installing without a command line: the user's own Discord is patched, signed and installed on the user's side, and updated without signing in again | Nanda; the check on a real phone: matvee | in work: the patcher signs by itself, without the Android SDK and Java (#1380); the installer page (#1386, #1399) installed and updated Discord on matvee's phone through an ADB server; Samsung phones over USB alone are #1415. The last fixes wait for a live check |
 | **5.4.5** | CI builds the Android loader and patcher and runs their checks, so that desktop work cannot break them unseen | Nanda | ✅ closed (2026-12-26): the job "Android loader" in `ci.yml` |
-| **5.4.6** | A new Discord build on Android: how we notice it, what is checked, what a user sees when we do not know the build yet | matvee | open |
+| **5.4.6** | A new Discord build on Android: how we notice it, what is checked, what a user sees when we do not know the build yet | matvee | in review: the check, its command and the installer ([`ai/android-new-build.md`](ai/android-new-build.md)); a message on the phone is for later |
 | **5.4.7** | The guide, the FAQ and the site in three languages, and the first release with Android in it | Nanda, last | open |
 | **5.4.8** | Installing without a computer: a page of phoecord.dev, opened on the phone, patches Discord in the browser and gives back one APK, beside the normal Discord or instead of it. Everybody has a signing key of their own, and Discord's signature is checked before patching | Nanda | in work |

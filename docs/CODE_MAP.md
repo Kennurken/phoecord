@@ -78,7 +78,8 @@ Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how the layers work; [`PL
 | `phoecord-android-bridge` | `crates/phoecord-android-bridge/` | lib | `core`, `transport` |
 | `phoecord-android-ui` | `crates/phoecord-android-ui/` | lib (no `unsafe`) | none |
 | `phoecord-android-patcher` | `crates/phoecord-android-patcher/` | lib, bin `phoecord-android-patcher` | none |
-| `phoecord-android-install` | `crates/phoecord-android-install/` | lib | android-patcher |
+| `phoecord-android-check` | `crates/phoecord-android-check/` | lib, bin `phoecord-android-check` | android-bridge, android-patcher, android-ui |
+| `phoecord-android-install` | `crates/phoecord-android-install/` | lib | android-check, android-patcher |
 
 ## 3. Files by crate
 
@@ -1075,8 +1076,10 @@ Phase 5, 5.2.2: what Discord Phoenix on Android passes between Rust and Java, as
 | `src/form.rs` | 5.4.2: a `multipart/form-data` body: finds `payload_json` and puts another in its place | Every other byte stays, so there is no rename of files as in the proxy's `multipart.rs`. What is not understood to its last part passes |
 | `src/gateway.rs` | One `@ws` event: a JSON dispatch goes through the engine and keeps its sequence number, a dropped one becomes `PHOECORD_DROPPED`, extra payloads become events of their own on the same connection | Compressed and ETF bodies pass. Our events repeat the arguments of the connection's newest dispatch. Only the main gateway sends op 0 with a name, never a voice connection |
 | `src/guests.rs` | What is remembered of each running Phoenix: accounts, gateway connections, requests whose answer is wanted, the queue; all of it bounded | No plugin is called while its lock is held |
-| `src/names.rs` | `Names`: the numbers this build gives the module, method, events and fields we use, from one dex (`from_dex`) or from `base.apk` (`from_apk`, which unpacks its dex files in order and stops at the one with the table); `view_names`, the other table, of view properties and events (5.4.1) | The number is the line, empty lines counted; a name missing or there twice is an error; `tests/android_names.rs` checks the `base.apk` files `PHOECORD_PHOENIX_ANDROID_APK` names |
-| `src/dex.rs` | Finds the method that joins the table's string constants and reads their order from its `filled-new-array`; `view_names` takes the strings one method loads one by one | The order of the constants in the code is not the order of the table |
+| `src/names.rs` | `Names`: the numbers this build gives the module, method, events and fields we use, from one dex (`from_dex`) or from `base.apk` (`from_apk`, which unpacks its dex files in order and stops at the one with the table); `view_names`, the other table, of view properties and events (5.4.1); `class_methods`, the methods of one class (5.4.6) | The number is the line, empty lines counted; a name missing or there twice is an error; `tests/android_names.rs` checks the `base.apk` files `PHOECORD_PHOENIX_ANDROID_APK` names |
+| `src/needs.rs` | The classes, methods and exports the loader looks up by name in Discord, for the loader and `phoecord-android-check` alike | A name the loader uses is written here, never in `hooks.rs` |
+| `src/fixtures.rs` | Small dex files for tests, also for `phoecord-android-check` | Feature `fixtures`, only ever a dev-dependency |
+| `src/dex.rs` | Finds the method that joins the table's string constants and reads their order from its `filled-new-array`; `view_names` takes the strings one method loads one by one; `methods` lists what a class declares | The order of the constants in the code is not the order of the table |
 | `src/wire.rs` | The bytes: header, tagged values read in place, batches | Everything comes from another program: a length is checked before it is used, nesting is limited, an unknown tag means "pass". Tag 0 is an absent optional value |
 | `src/request.rs` | `Networking.request`: asks the engine as the desktop's `hooks/http.rs` does; a local answer is the `@http` event Java would make. `on_answer` gives the engine the answers it wants | Only the hosts of `net_rules::is_api_host`. An answer names only its request's number, so it is read only if the request was seen from the same guest. Gateway frames for Discord have no way out yet: counted and dropped. URLs, headers and bodies are never logged. A new body changes the `content-length` among the headers, if there is one |
 | `src/search.rs` | 5.4.2: the form of each message search of the app, of its request for preloaded messages and of the answer, once for the log (`Bridge::take_forms`): method, route, names of fields | Names and kinds only: a key that is not small letters is a `?` |
@@ -1111,7 +1114,7 @@ Phase 5, 5.1.3 and 5.4.4: takes the user's own `base.apk` and all its splits, ad
 
 | File | What | Easy to break |
 |:---|:---|:---|
-| `src/lib.rs` | `patch(&Job, progress) -> Patched`: checks all inputs, patches the one with `lib/arm64-v8a/libapp.so`, aligns and signs every one | Prints nothing and never exits. Results are built in `<out>/.unfinished-*` and moved out only when all are signed. The key is opened, or made, only after the inputs are checked |
+| `src/lib.rs` | `patch(&Job, progress) -> Patched`: checks all inputs, patches the one with `lib/arm64-v8a/libapp.so`, aligns and signs every one; `check` is the first part alone | Prints nothing and never exits. Results are built in `<out>/.unfinished-*` and moved out only when all are signed. The key is opened, or made, only after the inputs are checked |
 | `src/main.rs`, `src/cli.rs` | `phoecord-android-patcher --loader <libpcl.so> --out <folder> [--keystore <path>] <base.apk> <split.apk>...`; prints the `adb install-multiple` command | |
 | `src/inputs.rs` | The checks on file names: two inputs of one name, not exactly one with the library, an output that is an input | Names that differ only in case count as the same (Windows, macOS) |
 | `src/apk.rs` | Refuses what is not an original APK of `com.discord` (another package, already patched, names that repeat or lead out, overlapping entries); rebuilds an APK: compressed entries as they are, stored ones aligned (`.so` 16 KB, the rest 4 bytes), without the old signature | Only `MANIFEST.MF`, `*.SF`, `*.RSA`, `*.DSA` and `*.EC` directly in `META-INF/` go, and `stamp-cert-sha256`: `base.apk` keeps `META-INF/services/`, read at run time |
@@ -1125,6 +1128,17 @@ Phase 5, 5.1.3 and 5.4.4: takes the user's own `base.apk` and all its splits, ad
 | `src/sdk.rs` | `apksigner` of the Android SDK, only for keystores in Java 8's own format (JKS) or with a kind of key we do not sign with | Build-tools versions compare by number, a release above its `-rc` |
 | `src/tests.rs`, `testdata/` | The whole way on small APKs made in the test, with a check of the signature that shares no code with `sign.rs`; keystores made by `keytool` for the tests only | `apksigner_accepts_the_results` (ignored) needs the SDK: CI's Android job runs it |
 
+### `phoecord-android-check`
+
+Phase 5, 5.4.6: whether PhoeCord fits a build of Discord for Android, told from its APKs before anything is installed. The installer runs it, and we run it on a new build: `docs/phase-5/ai/android-new-build.md`.
+
+| File | What | Easy to break |
+|:---|:---|:---|
+| `src/lib.rs` | `check(base, apks) -> Check`: one `Part` for each thing the loader needs, with why it is not there; `fits`, `has_page`; `was_tried`, by `signatures/android-tried.txt` | What the loader starts to need gets a part here, or a user installs a Discord that starts without PhoeCord. It finds what is there, not whether it works |
+| `src/main.rs` | `phoecord-android-check <folder or APKs>`: the result as text for the issue of a new build; ends with 0, 1 (does not fit) or 2 (can't be told) | Only Discord's own APKs of one version are taken |
+| `src/fixtures.rs` | A made-up Discord that fits, with parts left out on request; also for `phoecord-android-install` | Feature `fixtures`, only ever a dev-dependency |
+| `src/tests.rs` | The check on that Discord, with one thing after another taken out | |
+
 ### `phoecord-android-install`
 
 Phase 5, 5.4.4: PhoeCord put into the Discord on a phone from the desktop. The installer window's Android page shows what is done here. A phone is a trait (`Phone`, `Phones`), so the steps are tested on a made-up one. Google's tools are not needed: over USB it speaks ADB itself (with `nusb`), and when an ADB server already runs on the computer, it goes through that.
@@ -1132,7 +1146,7 @@ Phase 5, 5.4.4: PhoeCord put into the Discord on a phone from the desktop. The i
 | File | What | Easy to break |
 |:---|:---|:---|
 | `src/lib.rs` | What the window uses | |
-| `src/steps.rs` | `Installer`: `look`, `install` (originals, patch, send, install over the old one; `MustReplace` when Android refuses because of the key), `replace` (the user agreed: send, uninstall, install), `recover` (finish, or put the original back); `update_from` (a newer Discord from the user's files over a patched one); `Unknown` for a Discord, on the phone or in files, that is not signed with `DISCORD_CERTIFICATE`, and `use_anyway` after a yes; `restore` (the kept original back, up to `MustReplace`) | The order is the point: everything is on the phone, and the phone had nothing against it but the key, before Discord is removed. Between the uninstall and the install only two short commands are sent and nothing can be cancelled. "Unchanged" is said only of a Discord that was seen again after a failed uninstall; a lost answer to an update is `Unclear`. An original the user agreed to is only for the phone it was agreed for |
+| `src/steps.rs` | `Installer`: `look`, `install` (originals, patch, send, install over the old one; `MustReplace` when Android refuses because of the key), `replace` (the user agreed: send, uninstall, install), `recover` (finish, or put the original back); `update_from` (a newer Discord from the user's files over a patched one); `Unknown` for a Discord, on the phone or in files, that is not signed with `DISCORD_CERTIFICATE`, and `use_anyway` after a yes; `restore` (the kept original back, up to `MustReplace`) . Before patching it asks `phoecord-android-check`: `DoesNotFit` stops, `Step::Fits` says how well it fits | The order is the point: everything is on the phone, and the phone had nothing against it but the key, before Discord is removed. Between the uninstall and the install only two short commands are sent and nothing can be cancelled. "Unchanged" is said only of a Discord that was seen again after a failed uninstall; a lost answer to an update is `Unclear`. An original the user agreed to is only for the phone it was agreed for |
 | `src/command.rs` | `Command`: every command the phone is ever given, and `ApkPath`, the only text of the phone's that goes back to it | They run in the phone's shell: a new one takes checked types only. `Paths` ends with a line of its own, so that a cut answer is not "not installed" |
 | `src/answers.rs` | Reads the phone's answers: model, paths, version, free space, `Success` and `Failure [CODE]` | Not trusted. `clean` before anything is shown |
 | `src/files.rs` | The user's APKs, or one plain zip with them: copied under numbers with a limit, each one inspected, then as a set (one certificate, one version, base and arm64, every split the phone has, not older), and only what fits the phone taken | Names of files and entries are only shown; the name an APK is kept under comes from its signed manifest and has to pass `ApkPath` |

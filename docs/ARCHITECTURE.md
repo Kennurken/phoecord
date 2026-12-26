@@ -52,7 +52,7 @@ So PhoeCord splits the work into two layers by one rule: **everything that can b
 | `phoecord-installer` | Client discovery, CA, DLL install/remove, Vencord import | Act without an explicit user action |
 | `phoecord-cli` | `phoecord …` commands | Hold logic that is not in a library |
 
-For the Android trial ([Phase 5](phase-5/README.md)), in no release: `phoecord-loader-android` (the loader inside Discord's app), `phoecord-android-bridge` (the bytes between Phoenix's Rust and its Java) and `phoecord-android-patcher` (patches the user's own APK).
+For the Android trial ([Phase 5](phase-5/README.md)), in no release: `phoecord-loader-android` (the loader inside Discord's app), `phoecord-android-bridge` (the bytes between Phoenix's Rust and its Java), `phoecord-android-patcher` (patches the user's own APK) and `phoecord-android-check` (tells from the APKs whether PhoeCord fits a build).
 
 Also: `phoecord-transport` (the boundary between a transport and the plugin chain), `phoecord-sigs` (structural locators), `phoecord-installer-gui` (the window), `phoecord-catalog` (plugin packages and the catalog), `phoecord-i18n`, `phoecord-bypass` and `phoecord-flow` (the experimental bypass, [`BYPASS.md`](BYPASS.md)).
 
