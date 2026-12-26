@@ -901,7 +901,7 @@ The installer window (stage 1.4.3). Every change to the machine goes through `ph
 | `assets/installer/nsis/installer.nsi` | PhoeCord's NSIS template (`template` in `Cargo.toml`): cargo-packager 0.11.8's, plus `loader\version.dll`, `phoecord stop` before copying, `phoecord uninstall` on removal (not with `/UPDATE`), `/LAUNCHPROXY`, `/LAUNCHCLIENT` (`phoecord resume-launch`, also from `.onInstFailed`), `/WARMCLIENT` (installs nothing: runs its own `phoecord.exe warm-client` from the temporary folder), `phoecord warm-client` after an install | Every change is marked `PhoeCord:`; compare with upstream when `PACKAGER_VERSION` changes |
 | `assets/linux/phoecord-installer.desktop` | Menu entry of the `.rpm` (the `.deb` gets cargo-packager's own) | |
 | `assets/icon/` | App icon: `icon.svg` (source), `icon-256.png` (window and in-app mark), `icon.ico` (Windows), `icon.icns` (macOS) | Regenerate the rest from the SVG when it changes (`python scripts/package/make_art.py`, which also draws `assets/installer/`) |
-| `assets/installer/nsis/Russian.nsh`, `Turkish.nsh` | Russian and Turkish strings for cargo-packager's own NSIS pages (`custom-language-file` in `Cargo.toml`) | UTF-8 with BOM; keys must match cargo-packager's `English.nsh` for the pinned version |
+| `assets/installer/nsis/Russian.nsh`, `Turkish.nsh`, `Indonesian.nsh` | Russian, Turkish and Indonesian strings for cargo-packager's own NSIS pages (`custom-language-file` in `Cargo.toml`) | UTF-8 with BOM; keys must match cargo-packager's `English.nsh` for the pinned version |
 | `build.rs` (here and in `phoecord-cli`) | Embeds `assets/icon/icon.ico` and version info in the Windows `.exe` files (`winresource`) | Taskbar, Explorer and Settings > Apps read the icon from the exe; `with_icon` covers only the title bar |
 | `assets/fonts/Onest-*.ttf` | Onest 400/500/600, static instances of the variable font | SIL OFL 1.1, `LICENSES/OFL-onest.txt` |
 | `src/pds/*.rs` | The theme core (task 3.1.1): PDSTheme's projects, CSS generator, presets and palette randomizer in Rust, for the setup's themes tab (3.1.2) and saving as a PhoeCord theme (3.1.3). | |
@@ -1007,7 +1007,7 @@ The structural locators (2.4.22): Phoenix's functions, vtables and field offsets
 | File | What | Easy to break |
 |:---|:---|:---|
 | `src/lib.rs` | `Localizer` (`new`, `t`, `t_args`, `language`), `normalize`, `fold` (text and query of a search, so that Turkish `İ` and `ı` match `i`), `detect_os_language`, `resolve_language`, `SUPPORTED`; `PluginStrings` (per plugin and language bundles behind `Host::t`) | Bundles are `include_str!`-ed: a new language needs a `source()` arm |
-| `i18n/en/main.ftl`, `i18n/ru/main.ftl`, `i18n/pl/main.ftl`, `i18n/es/main.ftl`, `i18n/tr/main.ftl` | Shared strings; English is the source | Every `en` key needs a `ru` twin with the same variables (`check_i18n.py`); other languages (`pl`, `es`, `tr`) may be partial (missing keys fall back to English), but a key they have must exist in `en` with the same variables |
+| `i18n/en/main.ftl`, `i18n/ru/main.ftl`, `i18n/pl/main.ftl`, `i18n/es/main.ftl`, `i18n/tr/main.ftl`, `i18n/id/main.ftl` | Shared strings; English is the source | Every `en` key needs a `ru` twin with the same variables (`check_i18n.py`); other languages (`pl`, `es`, `tr`, `id`) may be partial (missing keys fall back to English), but a key they have must exist in `en` with the same variables |
 
 ### `phoecord-cli`
 

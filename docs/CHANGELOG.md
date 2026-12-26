@@ -8,6 +8,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Added
 
+- Indonesian (`id`): the installer window, the pages inside Discord, the command line and the Windows setup. Chosen from the system's language, with "Bahasa Indonesia" in the language pickers or with `--lang id`; `phoecord` takes `ya` as a yes. Built-in plugin strings and the terms of use stay in English for now.
 - Android: ClientTheme, the first plugin there that changes what Discord draws: a colour of your choice, or the colours of a PhoeCord theme (Midnight, Catppuccin, system24 and others). Off by default, for Discord's own theme Dark; close Discord and open it again after a change. `/phoecord clienttheme` takes any colour. Quieter texts are made lighter where a theme's own would be hard to read. Seen in the emulator, not on a phone yet.
 - Android: ReviewDB shows what people wrote about somebody at the end of their profile. Off by default; the site learns whose profile you open. Only for people with a picture or banner of their own, not in profiles with tabs. Not seen on a phone yet.
 - PlatformIndicators on Windows, Discord 2.0.x: someone on a phone has Discord's phone on their avatar in every status, in its colour (yellow when idle, red on Do Not Disturb), not only when online, as in Vencord: in the member list, the DM list and on the Friends page. Not where a desktop is online too, and not yet in the full profile, where Discord Phoenix draws no phone at all. Vencord's setting `colorMobileIndicator` turns it off. Seen live on Stable 2.0.102170.
