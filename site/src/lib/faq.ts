@@ -102,7 +102,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Which systems are supported?",
-          a: "Windows 10 and 11 (x64), macOS 13 Ventura or later (Apple Silicon only; Intel Macs build from source since 0.10.1) and Linux x86_64 (`.deb` for Debian, Ubuntu, Mint; `.rpm` for Fedora, openSUSE). Other Linux distributions can use the command-line archive. PhoeCord's on-screen part in Discord Phoenix runs on Windows, on Linux (since 1.0.0, Phoenix Stable) and on macOS with Apple Silicon (since 1.2.0, with fewer on-screen plugins).",
+          a: "Windows 10 and 11 (x64), macOS 13 Ventura or later (Apple Silicon only; Intel Macs build from source since 0.10.1) and Linux x86_64 (`.deb` for Debian, Ubuntu, Mint; `.rpm` for Fedora, openSUSE). Other Linux distributions can use the command-line archive. PhoeCord's on-screen part in Discord Phoenix runs on Windows, on Linux (since 1.0.0, Phoenix Stable) and on macOS with Apple Silicon (since 1.2.0, with fewer on-screen plugins). Android phones have [a PhoeCord of their own](/guides/phoecord-android), installed from the computer.",
         },
         {
           id: "which-file",
@@ -434,6 +434,47 @@ export const FAQ: Record<Lang, Category[]> = {
         },
       ],
     },
+    {
+      id: "android",
+      title: "PhoeCord on Android",
+      items: [
+        {
+          id: "phone-phoenix",
+          q: "Does PhoeCord need Discord Phoenix on the phone too?",
+          a: "Yes, it works only inside Phoenix. Look for **Phoenix** in the settings of Discord on the phone and press **Switch to Phoenix**. If your Discord has no such option, PhoeCord cannot do anything on that phone yet. So far Phoenix has been seen to run with PhoeCord on an account with Nitro, and did not start on a phone whose account had none. Check this before you [install it](/guides/phoecord-android), because the first install signs you out.",
+        },
+        {
+          id: "phone-gone",
+          q: "PhoeCord is gone after a crash.",
+          a: "Discord went back to its old client, and PhoeCord is not there. Open **Settings → Phoenix** and press **Switch to Phoenix**.",
+        },
+        {
+          id: "phone-plugins-off",
+          q: "All plugins on my phone went off by themselves.",
+          a: "Discord crashed or hung at two starts in a row, so PhoeCord switched every plugin off. Switch them on again one by one: [after crashes](/wiki/android#android-crashes).",
+        },
+        {
+          id: "phone-plugins",
+          q: "Which plugins are there on Android, and why not all?",
+          a: "The list is in [the wiki](/wiki/android#android-plugins). Plugins that draw on screen have to be written anew for the phone, and some others need things PhoeCord on Android cannot do yet.",
+        },
+        {
+          id: "phone-root",
+          q: "Does the phone need root?",
+          a: "No. A computer and a USB cable are enough.",
+        },
+        {
+          id: "iphone",
+          q: "Is there PhoeCord for iPhone?",
+          a: "No. On phones PhoeCord is for Android only.",
+        },
+        {
+          id: "phone-apk",
+          q: "Is there a ready APK to download?",
+          a: "No. PhoeCord patches your own copy of Discord: your computer takes it from your phone, adds PhoeCord and puts it back. [How to do it](/guides/phoecord-android).",
+        },
+      ],
+    },
   ],
   ru: [
     {
@@ -525,7 +566,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Какие системы поддерживаются?",
-          a: "Windows 10 и 11 (x64), macOS 13 Ventura и новее (только Apple Silicon; на Intel Mac с 0.10.1 сборка из исходников) и Linux x86_64 (`.deb` для Debian, Ubuntu, Mint; `.rpm` для Fedora, openSUSE). Для других дистрибутивов Linux есть архив с консольной утилитой. Экранная часть PhoeCord в Discord Phoenix работает на Windows, на Linux (с 1.0.0, Phoenix Stable) и на macOS с Apple Silicon (с 1.2.0, экранных плагинов там меньше).",
+          a: "Windows 10 и 11 (x64), macOS 13 Ventura и новее (только Apple Silicon; на Intel Mac с 0.10.1 сборка из исходников) и Linux x86_64 (`.deb` для Debian, Ubuntu, Mint; `.rpm` для Fedora, openSUSE). Для других дистрибутивов Linux есть архив с консольной утилитой. Экранная часть PhoeCord в Discord Phoenix работает на Windows, на Linux (с 1.0.0, Phoenix Stable) и на macOS с Apple Silicon (с 1.2.0, экранных плагинов там меньше). Для Android-телефонов есть [свой PhoeCord](/ru/guides/phoecord-android), он ставится с компьютера.",
         },
         {
           id: "which-file",
@@ -857,6 +898,47 @@ export const FAQ: Record<Lang, Category[]> = {
         },
       ],
     },
+    {
+      id: "android",
+      title: "PhoeCord на Android",
+      items: [
+        {
+          id: "phone-phoenix",
+          q: "На телефоне тоже нужен Discord Phoenix?",
+          a: "Да, PhoeCord работает только в Phoenix. Найдите пункт **Phoenix** в настройках Discord на телефоне и нажмите **Switch to Phoenix**. Если такого пункта у вас нет, PhoeCord на этом телефоне пока ничего сделать не может. Пока что Phoenix с PhoeCord запускался на аккаунте с Nitro и не запустился на телефоне, где в аккаунте Nitro не было. Проверьте это до того, как [ставить](/ru/guides/phoecord-android): при первой установке вы выйдете из аккаунта.",
+        },
+        {
+          id: "phone-gone",
+          q: "После падения PhoeCord пропал.",
+          a: "Discord вернулся на старый клиент, а в нём PhoeCord нет. Откройте **Настройки → Phoenix** и нажмите **Switch to Phoenix**.",
+        },
+        {
+          id: "phone-plugins-off",
+          q: "На телефоне сами выключились все плагины.",
+          a: "Два запуска Discord подряд упали или зависли, и PhoeCord выключил все плагины. Включайте их по одному: [после падений](/ru/wiki/android#android-crashes).",
+        },
+        {
+          id: "phone-plugins",
+          q: "Какие плагины есть на Android и почему не все?",
+          a: "Список есть в [вики](/ru/wiki/android#android-plugins). Плагины, которые что-то рисуют на экране, для телефона нужно писать заново, а некоторым другим нужно то, чего PhoeCord на Android пока не умеет.",
+        },
+        {
+          id: "phone-root",
+          q: "Нужен ли root?",
+          a: "Нет. Достаточно компьютера и USB-кабеля.",
+        },
+        {
+          id: "iphone",
+          q: "Есть ли PhoeCord для iPhone?",
+          a: "Нет. Из телефонов PhoeCord работает только на Android.",
+        },
+        {
+          id: "phone-apk",
+          q: "Есть ли готовый APK?",
+          a: "Нет. PhoeCord патчит вашу собственную копию Discord: компьютер берёт её с телефона, добавляет PhoeCord и ставит обратно. [Как это сделать](/ru/guides/phoecord-android).",
+        },
+      ],
+    },
   ],
   tr: [
     {
@@ -948,7 +1030,7 @@ export const FAQ: Record<Lang, Category[]> = {
         {
           id: "systems",
           q: "Hangi sistemler destekleniyor?",
-          a: "Windows 10 ve 11 (x64), macOS 13 Ventura veya daha yenisi (yalnızca Apple Silicon; Intel işlemcili Mac'lerde 0.10.1'den beri kaynak koddan derlemek gerekiyor) ve Linux x86_64 (Debian, Ubuntu, Mint için `.deb`; Fedora, openSUSE için `.rpm`). Diğer Linux dağıtımlarında komut satırı arşivi kullanılabilir. PhoeCord'un Discord Phoenix'te ekranda görünen kısmı Windows'ta, Linux'ta (1.0.0'dan beri, Phoenix Stable) ve Apple Silicon işlemcili macOS'ta (1.2.0'dan beri, ekranda görünen daha az eklentiyle) çalışır.",
+          a: "Windows 10 ve 11 (x64), macOS 13 Ventura veya daha yenisi (yalnızca Apple Silicon; Intel işlemcili Mac'lerde 0.10.1'den beri kaynak koddan derlemek gerekiyor) ve Linux x86_64 (Debian, Ubuntu, Mint için `.deb`; Fedora, openSUSE için `.rpm`). Diğer Linux dağıtımlarında komut satırı arşivi kullanılabilir. PhoeCord'un Discord Phoenix'te ekranda görünen kısmı Windows'ta, Linux'ta (1.0.0'dan beri, Phoenix Stable) ve Apple Silicon işlemcili macOS'ta (1.2.0'dan beri, ekranda görünen daha az eklentiyle) çalışır. Android telefonlar için [ayrı bir PhoeCord](/tr/guides/phoecord-android) var, bilgisayardan kurulur.",
         },
         {
           id: "which-file",
@@ -1277,6 +1359,47 @@ export const FAQ: Record<Lang, Category[]> = {
           id: "catalog",
           q: "Eklentimi kataloğa nasıl ekletirim?",
           a: "Onu paketle, `plugin.toml` dosyasını doldur ve depodaki yayımlama rehberini izle (`docs/plugins/publishing.md`, `catalog/README.md`). Katalog incelemesinde istediğin izinlere bakılır: en azını iste.",
+        },
+      ],
+    },
+    {
+      id: "android",
+      title: "Android'de PhoeCord",
+      items: [
+        {
+          id: "phone-phoenix",
+          q: "Telefonda da Discord Phoenix gerekli mi?",
+          a: "Evet, PhoeCord yalnızca Phoenix içinde çalışır. Telefondaki Discord'un ayarlarında **Phoenix** sayfasını bul ve **Switch to Phoenix** düğmesine bas. Discord'unda böyle bir seçenek yoksa PhoeCord o telefonda henüz bir şey yapamaz. Şimdiye kadar Phoenix, PhoeCord ile Nitro'lu bir hesapta çalıştı, hesabında Nitro olmayan bir telefonda ise açılmadı. [Kurmadan](/tr/guides/phoecord-android) önce buna bak, çünkü ilk kurulumda oturumun kapanır.",
+        },
+        {
+          id: "phone-gone",
+          q: "Çökmeden sonra PhoeCord kayboldu.",
+          a: "Discord eski istemcisine döndü ve orada PhoeCord yok. **Ayarlar → Phoenix** sayfasını aç ve **Switch to Phoenix** düğmesine bas.",
+        },
+        {
+          id: "phone-plugins-off",
+          q: "Telefonumda tüm eklentiler kendiliğinden kapandı.",
+          a: "Discord art arda iki açılışta çöktü veya dondu, bu yüzden PhoeCord bütün eklentileri kapattı. Onları tek tek yeniden aç: [çökmelerden sonra](/tr/wiki/android#android-crashes).",
+        },
+        {
+          id: "phone-plugins",
+          q: "Android'de hangi eklentiler var, neden hepsi değil?",
+          a: "Liste [wiki'de](/tr/wiki/android#android-plugins). Ekrana bir şey çizen eklentilerin telefon için yeniden yazılması gerekiyor, bazıları da Android'deki PhoeCord'un henüz yapamadığı şeyler istiyor.",
+        },
+        {
+          id: "phone-root",
+          q: "Telefonda root gerekli mi?",
+          a: "Hayır. Bir bilgisayar ve bir USB kablosu yeter.",
+        },
+        {
+          id: "iphone",
+          q: "iPhone için PhoeCord var mı?",
+          a: "Hayır. PhoeCord telefonlarda yalnızca Android'de çalışır.",
+        },
+        {
+          id: "phone-apk",
+          q: "İndirilecek hazır bir APK var mı?",
+          a: "Hayır. PhoeCord senin kendi Discord kopyanı yamalar: bilgisayarın onu telefondan alır, PhoeCord'u ekler ve geri kurar. [Nasıl yapılır](/tr/guides/phoecord-android).",
         },
       ],
     },

@@ -49,7 +49,7 @@ test("every question has an address of its own, and the old ones are still there
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.match(id, /^[a-z][a-z0-9-]*$/);
   // The topics had these addresses on /faq; released PhoeCord links to /faq#using.
-  assert.deepEqual(FAQ.en.map((c) => c.id), ["basics", "safety", "install", "using", "problems", "plugins"]);
+  assert.deepEqual(FAQ.en.map((c) => c.id), ["basics", "safety", "install", "using", "problems", "plugins", "android"]);
   assert.equal(FAQ.en.find((c) => c.id === "using")!.items[0].id, "get-phoenix");
 });
 
