@@ -14,7 +14,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::rc::Rc;
 
 use js_sys::{Array, Function, Uint8Array};
-use phoecord_android_patcher::one::{self, Checked, Lack, Part, Refused, Way};
+use phoecord_android_patcher::one::{self, Checked, Lack, Part, Refused, TooLarge, Way};
 use phoecord_android_patcher::{Pair, Unfit};
 use wasm_bindgen::prelude::*;
 use web_sys::{Blob, BlobPropertyBag, FileReaderSync};
@@ -191,7 +191,14 @@ impl Discord {
     /// Adds an APK, or a bundle of some, once Discord's signature over all of it is checked.
     /// `progress` gets the share that is done, from 0 to 1.
     pub fn add(&mut self, file: Blob, progress: Function) -> Result<(), JsError> {
-        let not_apk = |what: anyhow::Error| error("not-apk", format!("{what:#}"));
+        let not_apk = |what: anyhow::Error| {
+            let code = if what.is::<TooLarge>() {
+                "too-large"
+            } else {
+                "not-apk"
+            };
+            error(code, format!("{what:#}"))
+        };
         let mut inside: Vec<Parts> = Vec::new();
         let mut page = Page::new(file.clone(), &Rc::default())?;
         let source = [file.clone()];

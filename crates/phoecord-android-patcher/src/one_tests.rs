@@ -13,7 +13,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::fixtures::{self, Manifest, Signer, xml};
 use crate::needed::tests::tiny_elf;
 use crate::one::{
-    BESIDE_LABEL, BESIDE_PACKAGE, Checked, Lack, Part, Refused, Way, merge, sort, unpack,
+    BESIDE_LABEL, BESIDE_PACKAGE, Checked, Lack, MAX_APKS, Part, Refused, TooLarge, Way, merge,
+    sort, unpack, unpack_at_most,
 };
 use crate::tests::{hex, verify};
 use crate::{ADDED_ENTRY, Pair, TARGET_ENTRY, Unfit, arsc, edit, manifest, new_keystore, sdk};
@@ -296,6 +297,40 @@ fn a_bundle_gives_its_apks() {
     assert!(!nothing(zipped(&[("a", b"", false)])).unwrap());
     assert!(!nothing(Discord::new(0).apks.remove(0).1).unwrap());
     assert!(nothing(b"no zip".to_vec()).is_err());
+}
+
+#[test]
+fn a_bundle_with_too_much_in_it_is_refused() {
+    let unpacked = |most: u64, bundle: &[u8]| {
+        let mut bytes = 0;
+        let result = unpack_at_most(most, &mut Cursor::new(bundle), |_, part| {
+            bytes += match part {
+                Part::Bytes(piece) => piece.len() as u64,
+                Part::Copy { range, .. } => range.end - range.start,
+            };
+            Ok(())
+        });
+        assert!(bytes <= most, "{bytes}");
+        result
+    };
+    let is_too_large = |result: anyhow::Result<bool>| result.unwrap_err().is::<TooLarge>();
+
+    let names: Vec<String> = (0..=MAX_APKS).map(|n| format!("{n}.apk")).collect();
+    let mut entries: Vec<_> = names
+        .iter()
+        .map(|name| (&**name, &b"x"[..], true))
+        .collect();
+    assert!(is_too_large(unpacked(1000, &zipped(&entries))));
+    entries.pop();
+    assert!(unpacked(1000, &zipped(&entries)).unwrap());
+
+    // 20 MB of zeros, packed into a few KB, and the same as they are.
+    let zeros = vec![0; 10 << 20];
+    for packed in [true, false] {
+        let bundle = zipped(&[("a.apk", &zeros, packed), ("b.apk", &zeros, packed)]);
+        assert!(is_too_large(unpacked((20 << 20) - 1, &bundle)));
+        assert!(unpacked(20 << 20, &bundle).unwrap());
+    }
 }
 
 /// Counts how much of an APK is read at once.

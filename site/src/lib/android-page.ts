@@ -1,6 +1,6 @@
 // The page /android at work: download (or take) Discord's files, have the worker check and patch
 // them, hand out the APK. The words are in android-copy.ts, the markup in components/Android.astro.
-import { BUILT, densities, LIBRARY, Problem, proxySource, PROXY, trackerLink, versions, type Built, type Tell } from "./android";
+import { BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versions, type Built, type Tell } from "./android";
 import { ANDROID } from "./android-copy";
 import { storedKey, storeKey } from "./android-key";
 import type { Reply, Request, State } from "./android-worker";
@@ -171,6 +171,7 @@ keyPicker.addEventListener("change", async () => {
   at("a-key-loaded").hidden = true;
   try {
     say(null);
+    if (file.size > MAX_KEY) throw new Problem("key", `${file.size} bytes`);
     const bytes = new Uint8Array(await file.arrayBuffer());
     await patcher();
     await ask({ do: "checkKey", key: bytes });

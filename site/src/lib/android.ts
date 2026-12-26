@@ -92,11 +92,20 @@ export interface Source {
 }
 
 const PIECE = 8 << 20;
+/** A key file has about 1 KB. */
+export const MAX_KEY = 1 << 20;
+/** Discord's largest file has some 120 MB. */
+export const MAX_DOWNLOAD = 600e6;
 
 /** The body of an answer as a Blob, in pieces the browser can put on the disk as they come. */
-export async function toBlob(answer: Response, tell: Tell): Promise<Blob> {
+export async function toBlob(answer: Response, tell: Tell, most = MAX_DOWNLOAD): Promise<Blob> {
   const all = Number(answer.headers.get("Content-Length")) || 0;
   const reader = answer.body!.getReader();
+  const refuse = async () => {
+    await reader.cancel().catch(() => {});
+    throw new Problem("too-large", `more than ${most} bytes`);
+  };
+  if (all > most) await refuse();
   const pieces: Blob[] = [];
   let open: Uint8Array<ArrayBuffer>[] = [];
   let [size, done] = [0, 0];
@@ -106,6 +115,7 @@ export async function toBlob(answer: Response, tell: Tell): Promise<Blob> {
       open.push(value as Uint8Array<ArrayBuffer>);
       size += value.length;
       done += value.length;
+      if (done > most) await refuse();
       tell(done, all);
     }
     if (size >= PIECE || end) {
@@ -143,7 +153,7 @@ export function proxySource(address: string): Source {
         return await toBlob(answer, tell);
       } catch (error) {
         if (signal.aborted) throw error;
-        throw Problem.of(error).code === "network" ? error : new Problem("network", String(error));
+        throw error instanceof Problem ? error : new Problem("network", String(error));
       }
     },
   };

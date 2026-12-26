@@ -47,6 +47,11 @@ test("a file that ends too early is not taken", async () => {
   assert.deepEqual(told, [5]);
   const short = new Response("123", { headers: { "Content-Length": "5" } });
   await assert.rejects(toBlob(short, () => {}), { code: "network" });
+  // Too much, as the server says, and as it comes.
+  const long = (headers = {}) => new Response("12345", { headers });
+  await assert.rejects(toBlob(long({ "Content-Length": "5" }), () => assert.fail(), 4), { code: "too-large" });
+  await assert.rejects(toBlob(long(), () => {}, 4), { code: "too-large" });
+  assert.equal((await toBlob(long(), () => {}, 5)).size, 5);
 });
 
 test("a missing split is no error, a dead tracker is", async (t) => {

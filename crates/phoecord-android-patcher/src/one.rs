@@ -29,6 +29,7 @@ pub use crate::zip_out::Part;
 
 /// The package name of a Discord beside the normal one. In our own domain: the name of a package
 /// is claimed by who owns it (Android's developer verification), and `com.discord` is Discord's.
+/// Written only here. After a release another name is another app to Android, with a new sign-in.
 pub const BESIDE_PACKAGE: &str = "dev.phoecord.discord";
 /// Its name on the phone.
 pub const BESIDE_LABEL: &str = "PhoeCord";
@@ -36,6 +37,9 @@ pub const BESIDE_LABEL: &str = "PhoeCord";
 const RESOURCES: &str = "resources.arsc";
 /// Discord's is some MB.
 const MAX_RESOURCES: u64 = 256 << 20;
+/// In a bundle. One with every split of Discord's has some 60, and a quarter of a GB.
+pub(crate) const MAX_APKS: usize = 256;
+const MAX_UNPACKED: u64 = 2 << 30;
 const ARM64: &str = "config.arm64_v8a";
 const OTHER_PROCESSORS: [&str; 6] = [
     "config.armeabi",
@@ -371,9 +375,34 @@ fn resources<R: Read + Seek>(
     arsc::merge(&base, &splits, package)
 }
 
+/// What [`unpack`] says of a bundle with more in it than any Discord has.
+#[derive(Debug)]
+pub struct TooLarge;
+
+impl fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "more than {MAX_APKS} APKs, or more than {} GB of them",
+            MAX_UNPACKED >> 30
+        )
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
 /// The APKs in a bundle such as `.apks`, `.xapk` or `.apkm`: a zip file with APKs in it. `each` gets
-/// the number of an APK and a piece of it, from first to last. False for what is no bundle.
+/// the number of an APK and a piece of it, from first to last. False for what is no bundle, and
+/// [`TooLarge`] before more is unpacked than a phone should have to hold.
 pub fn unpack<R: Read + Seek>(
+    file: &mut R,
+    each: impl FnMut(usize, Part) -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
+    unpack_at_most(MAX_UNPACKED, file, each)
+}
+
+pub(crate) fn unpack_at_most<R: Read + Seek>(
+    most: u64,
     file: &mut R,
     mut each: impl FnMut(usize, Part) -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
@@ -381,15 +410,23 @@ pub fn unpack<R: Read + Seek>(
     if archive.index_for_name(apk::MANIFEST).is_some() {
         return Ok(false);
     }
-    let mut count = 0;
+    let (mut count, mut unpacked) = (0, 0);
+    // What is really there counts, not what the file says of itself.
+    let mut add = |bytes: u64| -> anyhow::Result<()> {
+        unpacked += bytes;
+        ensure!(unpacked <= most, TooLarge);
+        Ok(())
+    };
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         if entry.is_dir() || !entry.name()?.to_ascii_lowercase().ends_with(".apk") {
             continue;
         }
+        ensure!(count < MAX_APKS, TooLarge);
         if entry.compression() == CompressionMethod::Stored {
             let start = entry.data_start().context("an entry without a place")?;
             let range = start..start + entry.compressed_size();
+            add(entry.compressed_size())?;
             each(count, Part::Copy { input: 0, range })?;
         } else {
             loop {
@@ -398,6 +435,7 @@ pub fn unpack<R: Read + Seek>(
                 if piece.is_empty() {
                     break;
                 }
+                add(piece.len() as u64)?;
                 each(count, Part::Bytes(piece))?;
             }
         }
