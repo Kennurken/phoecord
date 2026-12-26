@@ -42,6 +42,13 @@ const pr = await getPortableRelease();
     <a href={r.url}>{s.allFiles}</a> · {s.verify}
   </p>
 
+  <section class="section portable" id="android">
+    <h2>{s.android.title}</h2>
+    <p class="wiki-note" id="on-phone" hidden>{s.android.onPhone}</p>
+    <p class="muted">{s.android.text}</p>
+    <a class="btn btn-primary" href={page(`${prefix}/android`)}>{s.android.button}</a>
+  </section>
+
   <section class="section portable" id="portable">
     <h2>{s.portable.title}</h2>
     <p class="muted">{s.portable.text}</p>
@@ -75,7 +82,12 @@ cargo run --release -- setup`}</pre>
 </div>
 
 <script>
-  import { osOf } from "../lib/os";
+  import { isAndroid, osOf } from "../lib/os";
   const os = osOf(navigator.userAgent, navigator.maxTouchPoints);
   if (os) document.querySelector(`.os[data-os="${os}"]`)?.classList.add("current");
+  // On a phone nothing else here can be installed, so its part comes first.
+  if (isAndroid(navigator.userAgent)) {
+    document.querySelector(".os-grid")!.before(document.getElementById("android")!);
+    document.getElementById("on-phone")!.hidden = false;
+  }
 </script>

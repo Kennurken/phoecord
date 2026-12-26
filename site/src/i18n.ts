@@ -145,6 +145,12 @@ const en = {
       macos: { name: "macOS", note: "Apple Silicon (M series)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: no download since 0.10.1, build from source.", intelLink: "How" },
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
+    android: {
+      title: "Android (very early beta)",
+      text: "It is raw and may not work on your phone at all. It needs Discord Phoenix, so an account with Nitro for now. A page of this site makes the APK right on the phone, without a computer.",
+      button: "PhoeCord for Android",
+      onPhone: "You are on an Android phone: this is the one for you.",
+    },
     stepsTitle: "After installing",
     steps: [
       "Open PhoeCord from the Start menu, Launchpad or your app menu.",
@@ -338,6 +344,12 @@ const ru: typeof en = {
       macos: { name: "macOS", note: "Apple Silicon (серия M)", arm: "Apple Silicon (.dmg)", intel: "Intel Mac: с 0.10.1 готовой сборки нет, соберите из исходников.", intelLink: "Как" },
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
+    android: {
+      title: "Android (очень ранняя бета)",
+      text: "Она сырая и на вашем телефоне может вовсе не заработать. Нужен Discord Phoenix, а значит пока и аккаунт с Nitro. APK собирает страница этого сайта прямо на телефоне, без компьютера.",
+      button: "PhoeCord для Android",
+      onPhone: "Вы зашли с Android-телефона: вам сюда.",
+    },
     stepsTitle: "После установки",
     steps: [
       "Откройте PhoeCord из меню «Пуск», Launchpad или меню приложений.",
@@ -530,6 +542,12 @@ const tr: typeof en = {
       windows: { name: "Windows", note: "Windows 10 ve 11, x64", button: "Kurulum dosyasını indir (.exe)" },
       macos: { name: "macOS", note: "Apple Silicon (M serisi)", arm: "Apple Silicon (.dmg)", intel: "Intel işlemcili Mac: 0.10.1'den beri hazır indirme yok, kaynak koddan derle.", intelLink: "Nasıl?" },
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
+    },
+    android: {
+      title: "Android (çok erken beta)",
+      text: "Ham durumda ve telefonunda hiç çalışmayabilir. Discord Phoenix ister, yani şimdilik Nitro'lu bir hesap. APK'yı bu sitenin bir sayfası bilgisayar olmadan doğrudan telefonda hazırlar.",
+      button: "Android için PhoeCord",
+      onPhone: "Android telefondasın: sana uygun olan bu.",
     },
     stepsTitle: "Kurduktan sonra",
     steps: [

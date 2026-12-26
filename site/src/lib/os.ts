@@ -1,7 +1,10 @@
 // The visitor's system, for the download buttons. Runs in the browser.
 export type Os = "windows" | "macos" | "linux";
 
-/** The desktop system a user agent names; null for phones and tablets, which PhoeCord has no build for. */
+/** A phone or tablet with Android, which has a page of its own (/android). */
+export const isAndroid = (ua: string) => /Android/i.test(ua);
+
+/** The desktop system a user agent names; null for phones and tablets, which have no installer. */
 export function osOf(ua: string, touchPoints = 0): Os | null {
   // An iPhone says "like Mac OS X" and Android says "Linux"; an iPad calls itself a Mac, but has touch.
   if (/iPhone|iPad|iPod|Android/i.test(ua)) return null;
