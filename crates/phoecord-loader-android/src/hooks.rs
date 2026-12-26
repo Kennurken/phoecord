@@ -23,13 +23,11 @@ use jni_sys::{
     JNI_OK, JNIEnv, JNINativeInterface__1_6, JNINativeMethod, jbyteArray, jclass, jlong, jmethodID,
     jobject, jvalue,
 };
-use phoecord_android_bridge::Bridge;
+use phoecord_android_bridge::{Bridge, needs};
 
 use crate::calls::{Calls, Destroy, Dispatch, Originals};
 use crate::env::{self, clear_exception, jni};
 use crate::{image, jvm, log};
-
-const HOST_LIBRARY: &str = "liblibdiscord_wasm_host.so";
 
 /// Everything the replaced functions need, set before the first of them can run.
 static CALLS: OnceLock<Calls> = OnceLock::new();
@@ -37,8 +35,6 @@ static CALLS: OnceLock<Calls> = OnceLock::new();
 static INVOKE: AtomicUsize = AtomicUsize::new(0);
 /// `GuestHost.applyOps`'s, the same way.
 static APPLY_OPS: AtomicUsize = AtomicUsize::new(0);
-
-const GUEST_HOST: &CStr = c"com.discord.nativeapp.leyline.bridge.GuestHost";
 
 /// Looks everything up, then changes the natives, then the table. A failure leaves both as they
 /// were.
@@ -53,22 +49,12 @@ pub unsafe fn install(
     // SAFETY: by the contract above; every id is used with the class it was looked up on, and the
     // exports have the types their Java declarations give them.
     unsafe {
-        let guest_host = app_class(env, loader, GUEST_HOST)?;
-        let runtime = app_class(
-            env,
-            loader,
-            c"com.discord.nativeapp.leyline.bridge.WasmRuntime",
-        )?;
-        let invoke = env::method(env, guest_host, c"invoke", c"([B)[B")?;
-        let turn_failed = env::method(env, guest_host, c"turnFailed", c"()V")?;
-        let dispatch = jvm::library_symbol(
-            HOST_LIBRARY,
-            c"Java_com_discord_nativeapp_leyline_bridge_WasmRuntime_nativeDispatch",
-        )?;
-        let destroy = jvm::library_symbol(
-            HOST_LIBRARY,
-            c"Java_com_discord_nativeapp_leyline_bridge_WasmRuntime_nativeDestroy",
-        )?;
+        let guest_host = app_class(env, loader, needs::GUEST_HOST)?;
+        let runtime = app_class(env, loader, needs::WASM_RUNTIME)?;
+        let invoke = env::method(env, guest_host, needs::INVOKE.0, needs::INVOKE.1)?;
+        let turn_failed = env::method(env, guest_host, needs::TURN_FAILED.0, needs::TURN_FAILED.1)?;
+        let dispatch = jvm::library_symbol(needs::HOST_LIBRARY, needs::DISPATCH_EXPORT)?;
+        let destroy = jvm::library_symbol(needs::HOST_LIBRARY, needs::DESTROY_EXPORT)?;
         let slot = slot(env, offset_of!(JNINativeInterface__1_6, CallObjectMethodA));
 
         let originals = Originals {
@@ -114,8 +100,8 @@ pub unsafe fn watch_drawing(env: *mut JNIEnv, loader: jobject) -> anyhow::Result
     // SAFETY: by the contract above; the slot's new function has the type of the old one, and
     // passes everything on until APPLY_OPS is set.
     unsafe {
-        let guest_host = app_class(env, loader, GUEST_HOST)?;
-        let apply_ops = env::method(env, guest_host, c"applyOps", c"([BI)V")?;
+        let guest_host = app_class(env, loader, needs::GUEST_HOST)?;
+        let apply_ops = env::method(env, guest_host, needs::APPLY_OPS.0, needs::APPLY_OPS.1)?;
         let slot = slot(env, offset_of!(JNINativeInterface__1_6, CallVoidMethodA));
         swap_slot(slot, original, call_void_method_a as *const () as usize)?;
         APPLY_OPS.store(apply_ops as usize, Ordering::Release);
@@ -170,14 +156,14 @@ unsafe fn register(
     dispatch: *mut c_void,
     destroy: *mut c_void,
 ) -> anyhow::Result<()> {
-    let native = |name: &'static CStr, signature: &'static CStr, function| JNINativeMethod {
+    let native = |(name, signature): needs::Method, function| JNINativeMethod {
         name: name.as_ptr().cast_mut(),
         signature: signature.as_ptr().cast_mut(),
         fnPtr: function,
     };
     let natives = [
-        native(c"nativeDispatch", c"(J[B)Z", dispatch),
-        native(c"nativeDestroy", c"(J)V", destroy),
+        native(needs::DISPATCH, dispatch),
+        native(needs::DESTROY, destroy),
     ];
     // SAFETY: by the contract above; ART copies what it needs from the array.
     unsafe {

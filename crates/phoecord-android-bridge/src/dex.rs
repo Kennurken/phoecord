@@ -92,6 +92,18 @@ pub fn view_names(dex: &[u8]) -> Result<Option<Vec<String>>> {
         .map(Some)
 }
 
+/// The methods which the class `name` (with dots) declares, each as its name with its JNI signature
+/// behind it: `invoke([B)[B`. `None` when this dex does not define the class.
+pub fn methods(dex: &[u8], name: &str) -> Result<Option<Vec<String>>> {
+    ensure!(dex.starts_with(b"dex\n"), "not a dex file");
+    let dex = Dex(dex);
+    let Some(name) = dex.number_of(&format!("L{};", name.replace('.', "/"))) else {
+        return Ok(None);
+    };
+    dex.methods_of(name)
+        .context("the dex file's classes cannot be read")
+}
+
 struct Dex<'a>(&'a [u8]);
 
 impl<'a> Dex<'a> {
@@ -138,12 +150,78 @@ impl<'a> Dex<'a> {
 
     /// The number of the string `text`.
     fn number_of(&self, text: &str) -> Option<u32> {
+        // Every text we look for is short enough for a length of one byte.
         let whole = [&[text.len() as u8], text.as_bytes(), &[0]].concat();
         let at = self.string_ids()?.position(|start| {
             let data = self.0.get(start..);
             data.is_some_and(|data| data.starts_with(&whole))
         })?;
         u32::try_from(at).ok()
+    }
+
+    fn type_name(&self, number: usize) -> Option<&'a str> {
+        let (types, _) = self.section(0x40, 4)?.as_chunks::<4>();
+        self.string(u32::from_le_bytes(*types.get(number)?))
+    }
+
+    /// `name(parameters)result` of a method by its number.
+    fn method(&self, number: usize) -> Option<String> {
+        let (methods, _) = self.section(0x58, 8)?.as_chunks::<8>();
+        let [_, _, p0, p1, name @ ..] = *methods.get(number)?;
+        let (protos, _) = self.section(0x48, 12)?.as_chunks::<12>();
+        let proto = protos.get(usize::from(u16::from_le_bytes([p0, p1])))?;
+        let word = |at: usize| Some(u32::from_le_bytes(*proto[at..].first_chunk()?) as usize);
+
+        let mut text = format!("{}(", self.string(u32::from_le_bytes(name))?);
+        let list = word(8)?;
+        if list != 0 {
+            let size = self.offset(list)?.checked_mul(2)?;
+            let (types, _) = self.0.get(list + 4..)?.get(..size)?.as_chunks::<2>();
+            for one in types {
+                text += self.type_name(u16::from_le_bytes(*one).into())?;
+            }
+        }
+        text += ")";
+        text += self.type_name(word(4)?)?;
+        Some(text)
+    }
+
+    /// The methods of the class whose name is the string `name`. The outer `None`: a broken file.
+    fn methods_of(&self, name: u32) -> Option<Option<Vec<String>>> {
+        let (types, _) = self.section(0x40, 4)?.as_chunks::<4>();
+        let Some(class) = types.iter().position(|t| u32::from_le_bytes(*t) == name) else {
+            return Some(None);
+        };
+        let (classes, _) = self.section(0x60, 32)?.as_chunks::<32>();
+        let word = |def: &[u8; 32], at: usize| {
+            let bytes = def[at..].first_chunk()?;
+            Some(u32::from_le_bytes(*bytes) as usize)
+        };
+        let Some(def) = classes.iter().find(|def| word(def, 0) == Some(class)) else {
+            return Some(None);
+        };
+        let data = word(def, 24)?;
+        if data == 0 {
+            return Some(Some(Vec::new()));
+        }
+        let mut data = self.0.get(data..)?;
+        let fields = u64::from(uleb(&mut data)?) + u64::from(uleb(&mut data)?);
+        let (direct, virtual_) = (uleb(&mut data)?, uleb(&mut data)?);
+        for _ in 0..fields {
+            uleb(&mut data)?;
+            uleb(&mut data)?;
+        }
+        let mut found = Vec::new();
+        for count in [direct, virtual_] {
+            let mut number = 0usize;
+            for _ in 0..count {
+                number = number.checked_add(uleb(&mut data)? as usize)?;
+                uleb(&mut data)?;
+                uleb(&mut data)?;
+                found.push(self.method(number)?);
+            }
+        }
+        Some(Some(found))
     }
 
     /// Gives `f` the instructions of every method that has some.
@@ -295,52 +373,8 @@ fn width(op: u8, a: u8) -> Option<usize> {
 pub mod tests {
     use super::*;
 
-    /// The smallest file with what [`names_table`] reads: `strings`, and one class with one
-    /// method per entry of `codes`.
     pub fn build(strings: &[&str], codes: &[&[u16]]) -> Vec<u8> {
-        let ids = 0x70;
-        let class = ids + 4 * strings.len();
-        let mut out = vec![0; class + 32];
-        let put = |out: &mut Vec<u8>, at: usize, v: usize| {
-            out[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes());
-        };
-        let push_uleb = |out: &mut Vec<u8>, mut v: usize| {
-            while v > 0x7f {
-                out.push(v as u8 | 0x80);
-                v >>= 7;
-            }
-            out.push(v as u8);
-        };
-        out[..8].copy_from_slice(b"dex\n039\0");
-        put(&mut out, 0x38, strings.len());
-        put(&mut out, 0x3c, ids);
-        put(&mut out, 0x60, 1);
-        put(&mut out, 0x64, class);
-        for (i, s) in strings.iter().enumerate() {
-            let at = out.len();
-            put(&mut out, ids + 4 * i, at);
-            push_uleb(&mut out, s.len());
-            out.extend_from_slice(s.as_bytes());
-            out.push(0);
-        }
-        let mut offsets = Vec::new();
-        for code in codes {
-            offsets.push(out.len());
-            out.extend_from_slice(&[0; 12]);
-            out.extend_from_slice(&(code.len() as u32).to_le_bytes());
-            out.extend(code.iter().flat_map(|u| u.to_le_bytes()));
-        }
-        let data = out.len();
-        put(&mut out, class + 24, data);
-        // No static field, one of the instance, the methods.
-        out.extend_from_slice(&[0, 1]);
-        push_uleb(&mut out, codes.len());
-        out.extend_from_slice(&[0, 5, 1]);
-        for offset in offsets {
-            out.extend_from_slice(&[1, 8]);
-            push_uleb(&mut out, offset);
-        }
-        out
+        crate::fixtures::dex(strings, codes, &[])
     }
 
     /// The parts in the pool in another order than the array's, as in the app.
@@ -398,6 +432,47 @@ pub mod tests {
         assert!(names(&[&table(&[0, 1, 3])]).is_err(), "not ASCII");
         assert_eq!(view_names(&build(&["other"], &[&short])).unwrap(), None);
         assert!(view_names(b"PK").is_err());
+    }
+
+    #[test]
+    fn a_class_tells_its_methods() {
+        let classes: [crate::fixtures::Class<'_>; 3] = [
+            ("a.Other", &[("invoke", "()V")]),
+            (
+                "a.b.Host",
+                &[
+                    ("invoke", "([B)[B"),
+                    ("apply", "([BI)V"),
+                    ("ask", "(JLjava/lang/String;[[I)Ljava/util/List;"),
+                ],
+            ),
+            ("a.Empty", &[]),
+        ];
+        let dex = crate::fixtures::dex(&STRINGS, &[&CODE], &classes);
+        assert!(names_table(&dex).unwrap().is_some());
+        let of = |name| methods(&dex, name).unwrap();
+        assert_eq!(
+            of("a.b.Host").unwrap(),
+            [
+                "invoke([B)[B",
+                "apply([BI)V",
+                "ask(JLjava/lang/String;[[I)Ljava/util/List;"
+            ]
+        );
+        assert_eq!(of("a.Other").unwrap(), ["invoke()V"]);
+        assert_eq!(of("a.Empty").unwrap(), [""; 0]);
+        assert_eq!(of("a.b"), None);
+        // A type that is only named here, and defined elsewhere.
+        assert_eq!(of("java.lang.String"), None);
+
+        for at in 0..dex.len() {
+            let _ = methods(&dex[..at], "a.b.Host");
+            for value in [0, 0x7f, 0xff] {
+                let mut broken = dex.clone();
+                broken[at] = value;
+                let _ = methods(&broken, "a.b.Host");
+            }
+        }
     }
 
     #[test]
