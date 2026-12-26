@@ -73,7 +73,7 @@ From Google's pages, as they stood on 2026-12-26:
 
 ## Later
 
-- **Does PhoeCord fit this build** (5.4.6, #1427): the desktop looks before it installs, the page does not. Its check reads files by their paths and stands on `phoecord-android-bridge`, which brings the plugin engine's crates with it. For the page the names and the dex reader have to move into a small crate that works on bytes; both sides then ask the same list. Until then the page offers the tried version first and marks others "not tried yet".
+- **Does PhoeCord fit this build** (5.4.6): the desktop looks before it installs, the page does not. Its check reads files by their paths and stands on `phoecord-android-bridge`, which brings the plugin engine's crates with it. For the page the names and the dex reader have to move into a small crate that works on bytes; both sides then ask the same list. Until then the page offers the tried version first and marks others "not tried yet".
 
 ## The worker
 
