@@ -15,8 +15,10 @@
 //! [`inspect`] tells what an APK from elsewhere is: whose, which version, which split, and signed by
 //! whom.
 //!
-//! What this does **not** do: merge the splits into one APK, touch the access gate, or install
-//! anything.
+//! [`one`] makes one APK of them all instead, for the page on our site: it works in a browser,
+//! without files.
+//!
+//! What this does **not** do: touch the access gate, or install anything.
 
 mod apk;
 mod arsc;
@@ -33,6 +35,9 @@ mod key;
 mod keyfile;
 mod manifest;
 mod needed;
+pub mod one;
+#[cfg(test)]
+mod one_tests;
 mod original;
 mod pool;
 #[cfg(not(target_family = "wasm"))]
@@ -41,9 +46,11 @@ mod sign;
 #[cfg(test)]
 mod tests;
 mod verify;
+mod zip_out;
 
 #[cfg(not(target_family = "wasm"))]
-pub use files::{Job, Patched, Progress, check, patch};
+pub use files::{Job, Patched, Progress, check, patch, patch_one};
+pub use key::{Pair, new_keystore};
 #[cfg(not(target_family = "wasm"))]
 pub use keyfile::default_path as default_keystore;
 #[cfg(not(target_family = "wasm"))]

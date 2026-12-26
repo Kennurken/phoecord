@@ -158,7 +158,7 @@ fn item<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8], String> {
 }
 
 /// Checks the v2 signature as Android does and returns the SHA-256 of the signer's certificate.
-fn verify(apk: &[u8]) -> Result<String, String> {
+pub(crate) fn verify(apk: &[u8]) -> Result<String, String> {
     let end = apk.len() - 22;
     let central = number(apk, end + 16);
     if &apk[end..end + 4] != b"PK\x05\x06" || central + number(apk, end + 12) != end {
@@ -243,7 +243,7 @@ fn verify(apk: &[u8]) -> Result<String, String> {
     Ok(hex(&Sha256::digest(certificate)))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

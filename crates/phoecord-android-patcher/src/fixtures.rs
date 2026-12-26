@@ -354,6 +354,11 @@ impl Signer {
         }
     }
 
+    /// A signed copy of an APK that is in memory.
+    pub fn signed(&self, apk: &[u8]) -> Vec<u8> {
+        self.schemed(apk, false, &self.certificate, &self.public_key)
+    }
+
     /// Signs with this key, but names the certificate of `other`.
     pub fn sign_as(&self, other: &Self, apk: &Path) {
         self.scheme(apk, false, &other.certificate, &other.public_key);
@@ -366,9 +371,13 @@ impl Signer {
 
     fn scheme(&self, apk: &Path, v3: bool, certificate: &[u8], key: &[u8]) {
         let whole = fs::read(apk).unwrap();
+        fs::write(apk, self.schemed(&whole, v3, certificate, key)).unwrap();
+    }
+
+    fn schemed(&self, whole: &[u8], v3: bool, certificate: &[u8], key: &[u8]) -> Vec<u8> {
         let mut contents = sign::Contents::new(&SHA256);
         let end = whole.len() - 22;
-        let central = word(&whole, end + 16);
+        let central = word(whole, end + 16);
         for mut section in [&whole[..central], &whole[central..end], &whole[end..]] {
             contents.add(&mut section).unwrap();
         }
@@ -398,7 +407,7 @@ impl Signer {
             sign::BLOCK_MAGIC,
         ]
         .concat();
-        fs::write(apk, insert_block(&whole, &block)).unwrap();
+        insert_block(whole, &block)
     }
 }
 

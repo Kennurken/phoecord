@@ -10,14 +10,15 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::keyfile::Key;
+use crate::one::{self, Checked, Part, Way};
 use crate::{ADDED_ENTRY, INJECTED, REPLACED, TARGET_ENTRY, apk, inputs, needed};
 
 /// `libapp.so` is about 100 MB.
@@ -140,6 +141,50 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
         apks: outputs,
         new_key,
     })
+}
+
+/// Makes one APK of them all at `job.out`, which is then a file: what the page on our site does,
+/// for trying it without a browser. Only Discord's own files are taken.
+pub fn patch_one(job: &Job<'_>, way: Way) -> anyhow::Result<()> {
+    let mut read: Vec<&Path> = job.apks.iter().map(PathBuf::as_path).collect();
+    read.push(job.keystore);
+    inputs::refuse_overwrite(&[job.out.to_owned()], &read)?;
+    let open = |path: &PathBuf| -> anyhow::Result<_> {
+        Ok(Checked::new(BufReader::new(File::open(path)?))?)
+    };
+    let mut apks = job
+        .apks
+        .iter()
+        .map(|path| open(path).with_context(|| path.display().to_string()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut inputs = job
+        .apks
+        .iter()
+        .map(File::open)
+        .collect::<io::Result<Vec<_>>>()?;
+    let Key::Ours(pair) = Key::open_or_make(job.keystore)?.0 else {
+        bail!("this key is one that only apksigner can use");
+    };
+    // Beside its place until it is whole.
+    let dir = job.out.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let mut file = tempfile::NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
+    let mut to = BufWriter::new(&mut file);
+    one::merge(&mut apks, job.loader, way, &pair, |part| {
+        match part {
+            Part::Copy { input, range } => {
+                let from = &mut inputs[input];
+                from.seek(SeekFrom::Start(range.start))?;
+                io::copy(&mut from.take(range.end - range.start), &mut to)?;
+            }
+            Part::Bytes(bytes) => to.write_all(&bytes)?,
+        }
+        Ok(())
+    })?;
+    to.flush()?;
+    drop(to);
+    file.persist(job.out)
+        .with_context(|| format!("writing {}", job.out.display()))?;
+    Ok(())
 }
 
 /// What goes into the one APK that holds the target library.

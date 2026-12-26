@@ -224,4 +224,4 @@ jobs:
       # and zipalign have to take them.
       - name: sign test APKs, check them with apksigner
         if: steps.needs.outputs.code == 'true'
-        run: cargo test -p phoecord-android-patcher apksigner_accepts_the_results -- --ignored --nocapture
+        run: cargo test -p phoecord-android-patcher -- --ignored --nocapture apksigner_accepts_the_results sdk_accepts_the_one_apk

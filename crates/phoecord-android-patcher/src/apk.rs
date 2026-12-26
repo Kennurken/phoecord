@@ -14,7 +14,7 @@ use zip::ZipArchive;
 pub(crate) const MANIFEST: &str = "AndroidManifest.xml";
 pub(crate) const PACKAGE: &str = "com.discord";
 /// Discord's own is well under 1 MB.
-const MAX_MANIFEST: u64 = 16 << 20;
+pub(crate) const MAX_MANIFEST: u64 = 16 << 20;
 
 pub(crate) fn open<R: Read + Seek>(apk: R) -> anyhow::Result<ZipArchive<R>> {
     ZipArchive::new(apk).context("not an APK (not a zip file, or a damaged one)")

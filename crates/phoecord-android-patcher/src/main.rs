@@ -1,12 +1,12 @@
-//! `phoecord-android-patcher --loader <libpcl.so> --out <folder> [--keystore <path>] <base.apk>
-//! <split.apk>...`: the command line over the library of the same name.
+//! `phoecord-android-patcher --loader <libpcl.so> --out <folder> [--keystore <path>]
+//! [--one-apk beside|instead] <base.apk> <split.apk>...`: the command line over the library of the same name.
 
 mod cli;
 
 use std::{env, fs, process};
 
 use anyhow::Context;
-use phoecord_android_patcher::{Job, Progress, default_keystore, patch};
+use phoecord_android_patcher::{Job, Progress, default_keystore, patch, patch_one};
 
 fn main() {
     if let Err(err) = run() {
@@ -29,6 +29,12 @@ fn run() -> anyhow::Result<()> {
         keystore: &keystore,
         out: &args.out,
     };
+    if let Some(way) = args.one {
+        patch_one(&job, way)?;
+        println!("one APK, signed with {}:", keystore.display());
+        println!("adb install \"{}\"", args.out.display());
+        return Ok(());
+    }
     let patched = patch(&job, |step| match step {
         Progress::KeyMade(path) => println!(
             "made a new signing key at {}: keep it, updates need the same one (never share it)",

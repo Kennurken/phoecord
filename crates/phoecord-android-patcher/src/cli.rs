@@ -4,9 +4,12 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use anyhow::{Context, bail, ensure};
+use phoecord_android_patcher::one::Way;
 
 pub const USAGE: &str = "usage: phoecord-android-patcher --loader <libpcl.so> --out <folder> \
-                         [--keystore <path>] <base.apk> <split.apk>...";
+                         [--keystore <path>] [--one-apk beside|instead] <base.apk> <split.apk>...
+
+with --one-apk, --out is the file for the one APK: beside the normal Discord or instead of it";
 
 #[derive(Debug, PartialEq)]
 pub struct Args {
@@ -15,6 +18,8 @@ pub struct Args {
     pub out: PathBuf,
     /// Absent: the default one, see `key::default_path`.
     pub keystore: Option<PathBuf>,
+    /// One APK of them all.
+    pub one: Option<Way>,
     pub apks: Vec<PathBuf>,
 }
 
@@ -23,6 +28,7 @@ impl Args {
         let mut loader = None;
         let mut out = None;
         let mut keystore = None;
+        let mut one = None;
         let mut apks = Vec::new();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -35,6 +41,13 @@ impl Args {
                 Some("--loader") => loader = Some(value()?),
                 Some("--out") => out = Some(value()?),
                 Some("--keystore") => keystore = Some(value()?),
+                Some("--one-apk") => {
+                    one = Some(match value()?.to_str() {
+                        Some("beside") => Way::Beside,
+                        Some("instead") => Way::Instead,
+                        _ => bail!("--one-apk is beside or instead\n{USAGE}"),
+                    });
+                }
                 Some(flag) if flag.starts_with("--") => bail!("unknown flag {flag}\n{USAGE}"),
                 _ => apks.push(PathBuf::from(arg)),
             }
@@ -44,6 +57,7 @@ impl Args {
             loader: loader.with_context(|| format!("--loader is missing\n{USAGE}"))?,
             out: out.with_context(|| format!("--out is missing\n{USAGE}"))?,
             keystore,
+            one,
             apks,
         })
     }
@@ -79,11 +93,14 @@ mod tests {
                 loader: "l.so".into(),
                 out: "o".into(),
                 keystore: None,
+                one: None,
                 apks: paths(&["base.apk", "arm.apk"]),
             }
         );
         let args = parse(&["--loader", "l", "--out", "o", "--keystore", "k", "a"]).unwrap();
         assert_eq!(args.keystore, Some("k".into()));
+        let args = parse(&["--loader", "l", "--out", "o", "--one-apk", "beside", "a"]).unwrap();
+        assert_eq!(args.one, Some(Way::Beside));
     }
 
     #[test]
@@ -94,6 +111,7 @@ mod tests {
             (&["--loader", "l", "--out", "o"], "no APK given"),
             (&["a.apk", "--loader", "l", "--out"], "--out needs a value"),
             (&["--sign", "a.apk"], "unknown flag --sign"),
+            (&["--one-apk", "x"], "--one-apk is beside or instead"),
         ] {
             let error = parse(args).unwrap_err().to_string();
             assert!(error.contains(want), "{error}");

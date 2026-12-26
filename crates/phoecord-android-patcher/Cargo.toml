@@ -18,6 +18,7 @@ fixtures = ["dep:getrandom", "dep:rsa"]
 
 [dependencies]
 anyhow = "1"
+crc32fast = "1"
 # With `fixtures` alone: short RSA keys, which ring checks but does not make.
 getrandom = { version = "0.4", features = ["sys_rng"], optional = true }
 object = { version = "0.41", default-features = false, features = ["elf", "read_core", "std"] }
