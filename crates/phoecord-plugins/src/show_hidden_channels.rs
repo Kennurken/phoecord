@@ -65,9 +65,10 @@ struct HiddenChannel {
     category: Option<u64>,
 }
 
+/// One account's channels. The account switcher keeps a connection for each account, and what one
+/// may not view another may.
 #[derive(Default)]
 struct State {
-    me: Option<u64>,
     hidden: HashMap<u64, HiddenChannel>,
     /// The names of the categories you can see.
     categories: HashMap<u64, String>,
@@ -124,9 +125,27 @@ fn open_up(channel: &mut Val, me: u64, name: &str) {
     }
 }
 
+/// How a hidden channel is shown: to whom, under which name, and whether only voice ones are.
+struct How {
+    me: u64,
+    name: String,
+    voice: bool,
+}
+
+/// The accounts, by id.
+type Accounts = HashMap<u64, State>;
+
+/// The channels of the account the host names; of any that has some when it names none.
+fn of_account(accounts: &Accounts, me: Option<u64>) -> Option<&State> {
+    match me {
+        Some(me) => accounts.get(&me),
+        None => accounts.values().find(|s| !s.hidden.is_empty()),
+    }
+}
+
 impl State {
     /// One channel of a payload; `true` when it was changed.
-    fn channel(&mut self, channel: &mut Val, guild: Option<u64>, name: &str, voice: bool) -> bool {
+    fn channel(&mut self, channel: &mut Val, guild: Option<u64>, how: &How) -> bool {
         let Some(id) = channel.id_at(&["id"]) else {
             return false;
         };
@@ -141,8 +160,7 @@ impl State {
             return false;
         }
         self.categories.remove(&id);
-        let Some(me) = self.me else { return false };
-        if voice && !matches!(kind, VOICE | STAGE | CATEGORY) {
+        if how.voice && !matches!(kind, VOICE | STAGE | CATEGORY) {
             self.hidden.remove(&id);
             return false;
         }
@@ -154,38 +172,37 @@ impl State {
                 category: channel.id_at(&["parent_id"]),
             },
         );
-        open_up(channel, me, name);
+        open_up(channel, how.me, &how.name);
         true
     }
 
-    fn guild(&mut self, guild: &mut Val, name: &str, voice: bool) -> bool {
+    fn guild(&mut self, guild: &mut Val, how: &How) -> bool {
         let id = guild.id_at(&["id"]);
         let Some(channels) = guild.get_mut("channels").and_then(Val::as_list_mut) else {
             return false;
         };
         let mut changed = false;
         for channel in channels {
-            changed |= self.channel(channel, id, name, voice);
+            changed |= self.channel(channel, id, how);
         }
         changed
     }
 
-    fn dispatch(&mut self, event: &str, d: &mut Val, name: &str, voice: bool) -> bool {
+    fn dispatch(&mut self, event: &str, d: &mut Val, how: &How) -> bool {
         match event {
             "READY" => {
                 self.hidden.clear();
                 self.categories.clear();
-                self.me = d.id_at(&["user", "id"]).or(self.me);
                 let Some(guilds) = d.get_mut("guilds").and_then(Val::as_list_mut) else {
                     return false;
                 };
                 let mut changed = false;
                 for guild in guilds {
-                    changed |= self.guild(guild, name, voice);
+                    changed |= self.guild(guild, how);
                 }
                 changed
             }
-            "GUILD_CREATE" => self.guild(d, name, voice),
+            "GUILD_CREATE" => self.guild(d, how),
             "GUILD_DELETE" => {
                 if let Some(id) = d.id_at(&["id"]) {
                     self.hidden.retain(|_, c| c.guild != Some(id));
@@ -194,7 +211,7 @@ impl State {
             }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
                 let guild = d.id_at(&["guild_id"]);
-                self.channel(d, guild, name, voice)
+                self.channel(d, guild, how)
             }
             "CHANNEL_DELETE" => {
                 if let Some(id) = d.id_at(&["id"]) {
@@ -283,7 +300,7 @@ fn unsubscribe(v: &mut Val, hidden: &HashMap<u64, HiddenChannel>) -> bool {
 
 pub struct ShowHiddenChannels {
     manifest: Manifest,
-    state: Shared<State>,
+    accounts: Shared<Accounts>,
 }
 
 impl ShowHiddenChannels {
@@ -308,7 +325,7 @@ impl ShowHiddenChannels {
         m.vencord = Some("ShowHiddenChannels".into());
         ShowHiddenChannels {
             manifest: m,
-            state: Shared::new(State::default()),
+            accounts: Shared::new(Accounts::new()),
         }
     }
 }
@@ -327,8 +344,10 @@ impl Plugin for ShowHiddenChannels {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),
-            EventKind::RestRequest { route, .. } => channel_route(route)
-                .is_some_and(|(id, _)| self.state.lock().hidden.contains_key(&id)),
+            EventKind::RestRequest { route, .. } => channel_route(route).is_some_and(|(id, _)| {
+                let accounts = self.accounts.lock();
+                accounts.values().any(|s| s.hidden.contains_key(&id))
+            }),
             EventKind::Send { op } => matches!(*op, VOICE_STATE | SUBSCRIBE | SUBSCRIBE_BULK),
             _ => false,
         }
@@ -341,11 +360,22 @@ impl Plugin for ShowHiddenChannels {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
             Event::Dispatch { name, payload, .. } => {
-                let voice = host.setting("voiceOnly").and_then(|v| v.as_bool()) == Some(true);
-                let label = host.t("shc-name", &[]);
-                let mut state = self.state.lock();
-                state.me = state.me.or(host.self_id());
-                let changed = state.dispatch(name, dispatch_data_mut(payload), &label, voice);
+                let d = dispatch_data_mut(payload);
+                let login = match name {
+                    "READY" => d.id_at(&["user", "id"]),
+                    _ => None,
+                };
+                let Some(me) = login.or(host.self_id()) else {
+                    return Verdict::Pass;
+                };
+                let how = How {
+                    me,
+                    name: host.t("shc-name", &[]),
+                    voice: host.setting("voiceOnly").and_then(|v| v.as_bool()) == Some(true),
+                };
+                let mut accounts = self.accounts.lock();
+                let state = accounts.entry(me).or_default();
+                let changed = state.dispatch(name, d, &how);
                 if name == "READY" {
                     host.log(&format!("{} channels without access", state.hidden.len()));
                 }
@@ -359,8 +389,9 @@ impl Plugin for ShowHiddenChannels {
                 let Some((id, tail)) = channel_route(route) else {
                     return Verdict::Pass;
                 };
-                let state = self.state.lock();
-                let Some(card) = state.card(id, host) else {
+                let accounts = self.accounts.lock();
+                let state = of_account(&accounts, host.self_id());
+                let Some(card) = state.and_then(|s| s.card(id, host)) else {
                     return Verdict::Pass;
                 };
                 if (method, tail) != ("GET", "messages") {
@@ -383,10 +414,10 @@ impl Plugin for ShowHiddenChannels {
                 }
             }
             Event::Send { op, payload } => {
-                let state = self.state.lock();
-                if state.hidden.is_empty() {
+                let accounts = self.accounts.lock();
+                let Some(state) = of_account(&accounts, host.self_id()) else {
                     return Verdict::Pass;
-                }
+                };
                 let d = dispatch_data_mut(payload);
                 if op == VOICE_STATE {
                     let joins = d
@@ -559,7 +590,10 @@ mod tests {
 
     #[test]
     fn access_given_makes_it_a_normal_channel() {
-        let mut h = Cfg::default();
+        let mut h = Cfg {
+            me: Some(7),
+            ..Cfg::default()
+        };
         let (p, _) = ready(&mut h);
         let full = r#"{"op":0,"d":{"id":"12","guild_id":"1","type":0,"name":"staff","flags":0}}"#;
         let mut update = j(full);
@@ -584,5 +618,18 @@ mod tests {
             rest(&p, &mut h, "GET", "/channels/12/messages"),
             Verdict::Pass
         );
+    }
+
+    #[test]
+    fn accounts_do_not_share_their_channels() {
+        let mut h = Cfg::default();
+        let (p, _) = ready(&mut h);
+        let mut other = j(r#"{"op":0,"d":{"user":{"id":"8"},"guilds":[]}}"#);
+        assert_eq!(dispatch(&p, &mut h, "READY", &mut other), Verdict::Pass);
+        h.me = Some(8);
+        let messages = "/channels/12/messages";
+        assert_eq!(rest(&p, &mut h, "GET", messages), Verdict::Pass);
+        h.me = Some(7);
+        assert_ne!(rest(&p, &mut h, "GET", messages), Verdict::Pass);
     }
 }
