@@ -1,6 +1,6 @@
 # Writing PhoeCord plugins
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026). Whoever re-checks these pages against the code updates this line (rule in [`AGENTS.md`](../AGENTS.md)).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026). Whoever re-checks these pages against the code updates this line (rule in [`AGENTS.md`](../AGENTS.md)).
 
 Developer documentation for **third-party plugin authors**: people who build a WebAssembly (WASM) plugin that PhoeCord loads from a folder, in Rust, TypeScript or any language that can produce a WASM component. The Plugin API is **frozen at v1** (task 2.4.3): a plugin built today keeps loading in every later 1.x PhoeCord.
 

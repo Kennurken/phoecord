@@ -1,6 +1,6 @@
 # Rights and limits
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
 
 A WASM plugin runs in a sandbox: no WASI, no files, no sockets, no clock. Its only door to the outside is the `host` interface of [`wit/phoecord.wit`](../../wit/phoecord.wit), and most of that door is locked until `plugin.toml` lists the **right** for it. This page lists every right, the `Host` methods behind it, the limits that apply, and what the user sees. Back to the [index](README.md).
 

@@ -1,6 +1,6 @@
 # Publishing a plugin
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
 
 How a plugin is packaged, what goes into `plugin.toml`, how to version it, what the v1 freeze promises, and how users get it. Back to the [index](README.md).
 

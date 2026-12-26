@@ -1,6 +1,6 @@
 # Localization
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
 
 A plugin can show text in the user's language: notification titles, answers to slash commands, labels of context menu entries. The strings live in Fluent files next to `plugin.toml`, and `Host::t` looks them up. Back to the [index](README.md).
 

@@ -1,6 +1,6 @@
 # Quick start
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
 
 From an empty folder to a plugin that PhoeCord loads, in Rust or TypeScript. Both build the same plugin as the repository's examples: it logs the message id and channel id of every `MESSAGE_CREATE` with a running count, and never the text. The commands below are the ones the repository's CI runs (`SDK example (wasm32-wasip2)` and `TypeScript template (componentize-js)` in [`ci.yml`](../../.github/workflows/ci.yml)), and the Rust and TypeScript steps were run outside the repository, from a clean folder, when these pages were written.
 

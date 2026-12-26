@@ -1,6 +1,6 @@
 # Events
 
-Checked against code: `1714b943`, 2026-12-16 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
+Checked against code: `dd16f80cd`, 2026-12-26 (the WIT, the nine rights, the host functions and the UI event names were compared with `wit/phoecord.wit`, `Right::ALL` and `UiEvent`; before: `24e0362`, 26.11.2026).
 
 Everything a plugin reacts to is an **event**: REST calls, gateway frames and, on Phoenix, things the user does in the UI. This page lists each one, when it fires, what it carries, what your answer (the **verdict**) does, and how to subscribe in `plugin.toml`. Back to the [index](README.md).
 
