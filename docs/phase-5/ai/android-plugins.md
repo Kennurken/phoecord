@@ -4,7 +4,7 @@ Read from the code of each plugin on 26.12.2026. The tests cover made-up frames 
 
 ## The counts
 
-[`../../PLUGINS.md`](../../PLUGINS.md) counts 41 plugins in the network layer. Two are not built in (CustomRPC is archived, TrustMeBro is not scheduled), so 39 are left:
+[`../../PLUGINS.md`](../../PLUGINS.md) counts 40 plugins in the network layer. One is not built in (TrustMeBro is not scheduled), so 39 are left:
 
 | | Count |
 |:--|--:|

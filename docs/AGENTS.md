@@ -40,7 +40,7 @@ A large document starts with a line `Checked against code: <sha>, <date>.` Whoev
 
 - Commit Discord tokens, `ca.key`, `ca.pem`, traffic dumps, `.env` files, Discord client binaries or disassembly of them.
 - Remove or edit [`LICENSE`](../LICENSE), [`NOTICE`](../NOTICE) or the notices in [`LICENSES/`](../LICENSES/).
-- Use `unsafe` outside `crates/phoecord-loader`, or without a `// SAFETY:` comment.
+- Use `unsafe` outside the loaders (`crates/phoecord-loader`, `crates/phoecord-loader-android`) when there is a safe way, or without a `// SAFETY:` comment.
 - Write tests that touch the network or need a Discord token.
 - Change `crates/phoecord-core/src/plugin.rs` without a task that says so and the owner's review.
 - Adapt code from Vencord or a userplugin without the attribution header, or from code whose license is not GPL-3.0-compatible; see [`docs/PORTING_PLUGINS.md`](PORTING_PLUGINS.md) §0.

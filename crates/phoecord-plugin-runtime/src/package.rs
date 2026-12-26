@@ -58,7 +58,7 @@
 //! | `plugins`       | `plugin_enabled`, `set_plugin_enabled`            |
 //! | `data`          | `append_data` (`data/plugins/<id>/<file>`)        |
 //!
-//! Strings: an optional `i18n/<lang>.ftl` (Fluent; `<lang>` is `en` or `ru`) next to the manifest
+//! Strings: an optional `i18n/<lang>.ftl` (Fluent; `<lang>` is `en`, `ru`, `pl`, `es` or `tr`) next to the manifest
 //! holds the plugin's own messages. `Host::t` reads them in the user's language, falling back to
 //! English and then to the key. They load with the package and again on every hot reload.
 //!
