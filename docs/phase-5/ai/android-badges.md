@@ -1,6 +1,6 @@
 # PhoeCord's badges on Android (5.4.3)
 
-Written on 26.12.2026. **Not seen on Android yet**: what is proved is proved with made-up frames on a desktop, and what I assume is marked so.
+Written on 26.12.2026. Seen in the emulator on 359024 on the same day: the badge stands last in the row with its picture, a bot has none, off and on works. **Switched on while Discord runs, it came only after a restart**; a tap opens Discord's own page of badges, in which ours is not. Another person's profile was not looked at. The rest is proved with made-up frames on a desktop, and what I assume is marked so.
 
 ## The way: no drawing
 

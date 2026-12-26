@@ -6,7 +6,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 
 ## Status
 
-25.12.2026: **17 tasks, 9 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
+25.12.2026: **17 tasks, 10 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
 
 ## Decisions
 
@@ -22,6 +22,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 - What on-screen plugins need, the recorder that finds it out, and which plugins are worth bringing: [`ai/android-screens.md`](ai/android-screens.md).
 - ClientTheme on Android, which colours it changes and which not: [`ai/android-colors.md`](ai/android-colors.md).
 - PhoeCord's badges on profiles: how they come without drawing, what is not known, the steps for the emulator: [`ai/android-badges.md`](ai/android-badges.md).
+- A new Discord for Android, from the notice to the list of tried builds: [`ai/android-new-build.md`](ai/android-new-build.md).
 - Building the Phase 5 crates on Windows: [`ai/android-build-windows.md`](ai/android-build-windows.md).
 - Requests and the gateway pass through a bridge between Rust and Java. NoTrack needs no address in Discord's library; MessageLogger is better served by the table of gateway events inside it. Read from the code, not run yet.
 
@@ -67,10 +68,10 @@ From the trial to something a user can install.
 | Task | What | Who | Status |
 |:--|:--|:--|:--|
 | **5.4.1** | PhoeCord's page inside Discord's own settings, with a switch for each plugin and its options. `/phoecord` stays as the way in when the page breaks | Nanda | ✅ closed (2026-12-26): the page and the switches (#1382), the options (#1391); both work in the emulator |
-| **5.4.2** | The network plugins: which of the 39 work over the bridge as they are, switched on in groups, each group tried live. First what they lack here: requests of our own to Discord and frames to the gateway | Nanda | in work: 33 plugins can be switched on. The first 24 ran together in the emulator for half an hour without a crash (#1385, #1391). Of the 7 that ask Discord or another site first (#1404), Dearrow works in the emulator, BetterSearch does not see Android's search, the others are being tried. KeywordNotify and RelationshipNotifier with Android's notifications are in (#1407), not tried live. Frames to the gateway are open |
-| **5.4.3** | What on-screen plugins need: message menu, profile, message box, colours. Then a list of the plugins worth writing anew | free | open |
+| **5.4.2** | The network plugins: which of the 39 work over the bridge as they are, switched on in groups, each group tried live. First what they lack here: requests of our own to Discord and frames to the gateway | Nanda | in work: 41 plugins can be switched on. The first 24 ran together in the emulator for half an hour without a crash (#1385, #1391). All 41 of today ran together for 15 minutes on 26.12.2026, also those that ask Discord or another site first. KeywordNotify and RelationshipNotifier run (#1407), but no notification was seen yet. Frames to the gateway are open |
+| **5.4.3** | What on-screen plugins need: message menu, profile, message box, colours. Then a list of the plugins worth writing anew | Nanda | in work: the message menu (#1425), hiding (#1422), badges (#1423) and ClientTheme (#1424, #1432) work in the emulator; ReviewDB is #1431 |
 | **5.4.4** | Installing without a command line: the user's own Discord is patched, signed and installed on the user's side, and updated without signing in again | Nanda; the check on a real phone: matvee | in work: the patcher signs by itself, without the Android SDK and Java (#1380); the installer page (#1386, #1399) installed and updated Discord on matvee's phone through an ADB server; Samsung phones over USB alone are #1415. The last fixes wait for a live check |
 | **5.4.5** | CI builds the Android loader and patcher and runs their checks, so that desktop work cannot break them unseen | Nanda | ✅ closed (2026-12-26): the job "Android loader" in `ci.yml` |
-| **5.4.6** | A new Discord build on Android: how we notice it, what is checked, what a user sees when we do not know the build yet | matvee | open |
+| **5.4.6** | A new Discord build on Android: how we notice it, what is checked, what a user sees when we do not know the build yet | matvee | ✅ closed (2026-12-26): the check, its command and the installer ([`ai/android-new-build.md`](ai/android-new-build.md)); a message on the phone is for later |
 | **5.4.7** | The guide, the FAQ and the site in three languages, and the first release with Android in it | Nanda, last | open |
 | **5.4.8** | Installing without a computer: a page of phoecord.dev, opened on the phone, patches Discord in the browser and gives back one APK, beside the normal Discord or instead of it. Everybody has a signing key of their own, and Discord's signature is checked before patching | Nanda | in work |

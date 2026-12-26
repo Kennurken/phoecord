@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use phoecord_android_check::fixtures::{HOST_ENTRY, classes_dex, host_library, library};
 use phoecord_android_patcher::fixtures::{self, Manifest};
 use tempfile::TempDir;
 use zip::write::SimpleFileOptions;
@@ -26,53 +27,20 @@ const ANDROID_ID: &str = "0123456789abcdef";
 const IDENTITY: &str = "3A021FDH\n0123456789abcdef";
 const OTHER_SERIAL: &str = "R58N12ABCDE";
 
-/// The smallest library the patcher takes: a header, one segment with everything, and a dynamic
-/// section that needs `liblog.so`.
-fn library() -> Vec<u8> {
-    let names = b"\0liblog.so\0";
-    let (names_at, dynamic_at) = (64 + 2 * 56, 64 + 2 * 56 + names.len() as u64);
-    // DT_STRTAB, DT_NEEDED, DT_NULL
-    let dynamic: Vec<u8> = [5, names_at, 1, 1, 0, 0]
-        .iter()
-        .flat_map(|word: &u64| word.to_le_bytes())
-        .collect();
-    let total = dynamic_at + dynamic.len() as u64;
-
-    let mut out = Vec::new();
-    out.extend(b"\x7fELF\x02\x01\x01");
-    out.resize(16, 0);
-    for half in [3u16, 183] {
-        out.extend(half.to_le_bytes());
-    }
-    out.extend(1u32.to_le_bytes());
-    for word in [0u64, 64, 0] {
-        out.extend(word.to_le_bytes());
-    }
-    out.extend(0u32.to_le_bytes());
-    for half in [64u16, 56, 2, 0, 0, 0] {
-        out.extend(half.to_le_bytes());
-    }
-    for (kind, at, size) in [(1u32, 0, total), (2, dynamic_at, dynamic.len() as u64)] {
-        out.extend(kind.to_le_bytes());
-        out.extend(4u32.to_le_bytes());
-        for word in [at, at, at, size, size, 8] {
-            out.extend(word.to_le_bytes());
-        }
-    }
-    out.extend(names);
-    out.extend(dynamic);
-    out
-}
-
 static DISCORD: LazyLock<fixtures::Signer> = LazyLock::new(fixtures::Signer::new);
 static STRANGER: LazyLock<fixtures::Signer> = LazyLock::new(fixtures::Signer::new);
 
 /// One of Discord's APKs, as its signer left it; the base without a split's name.
 fn apk(split: Option<&str>, code: u64, by: &fixtures::Signer) -> Vec<u8> {
-    let library = library();
+    apk_without(split, code, by, &[])
+}
+
+/// The same without some of what PhoeCord needs in it.
+fn apk_without(split: Option<&str>, code: u64, by: &fixtures::Signer, without: &[&str]) -> Vec<u8> {
+    let (library, host, dex) = (library(), host_library(), classes_dex(without));
     let entries: &[(&str, &[u8])] = match split {
-        None => &[("classes.dex", &[7; 300_000])],
-        Some("config.arm64_v8a") => &[(LIBAPP, &library)],
+        None => &[("classes.dex", &dex), ("res/raw/x", &[7; 300_000])],
+        Some("config.arm64_v8a") => &[(LIBAPP, &library), (HOST_ENTRY, &host)],
         Some(_) => &[("res/x", b"picture")],
     };
     let about = Manifest {
@@ -635,9 +603,107 @@ fn a_discord_the_patcher_does_not_know_stays() {
     let (mut computer, mut phone) = (Computer::new(), Fake::new());
     phone.app.as_mut().unwrap().files.remove(ARM);
     let problem = computer.problem(&mut phone);
-    assert!(matches!(problem, Problem::Patcher(_)), "{problem:?}");
+    assert!(matches!(problem, Problem::DoesNotFit { .. }), "{problem:?}");
     assert_eq!(phone.state(), Some(Signer::Discord));
     assert_eq!(computer.left(), 0);
+}
+
+/// What was said about the Discord in the last work, and nothing twice.
+fn fit(computer: &Computer) -> Fit {
+    let steps = &computer.steps;
+    let at = steps.iter().position(|step| *step == Step::Fitting);
+    let at = at.expect("it was looked at");
+    let before = |step: &Step| matches!(step, Step::Patching { .. } | Step::Sending { .. });
+    assert!(!steps[..at].iter().any(before), "{steps:?}");
+    assert!(
+        !steps[at..]
+            .iter()
+            .any(|step| matches!(step, Step::Copying { .. })),
+        "{steps:?}"
+    );
+    let Step::Fits(fit) = steps[at + 1] else {
+        panic!("{steps:?}");
+    };
+    assert_eq!(steps.iter().filter(|s| **s == Step::Fitting).count(), 1);
+    fit
+}
+
+#[test]
+fn a_discord_without_what_phoecord_needs_stays() {
+    let (mut computer, mut phone) = (Computer::new(), Fake::new());
+    let base = apk_without(None, 359_024, &DISCORD, &["invoke", "@ws"]);
+    let app = phone.app.as_mut().unwrap();
+    app.files.insert("base.apk".into(), base);
+    let Problem::DoesNotFit { version, missing } = computer.problem(&mut phone) else {
+        panic!("it fits");
+    };
+    assert_eq!(version, "359.24 - Stable");
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(missing[0].ends_with("has no @ws"), "{missing:?}");
+    assert!(missing[1].ends_with("invoke([B)[B"), "{missing:?}");
+    assert_eq!(phone.asked("install"), 0, "nothing was sent");
+    assert_eq!(phone.state(), Some(Signer::Discord));
+    assert_eq!(computer.left(), 0);
+}
+
+#[test]
+fn an_update_to_a_discord_that_does_not_fit_leaves_the_old_one() {
+    let (mut computer, mut phone) = patched();
+    let base = apk_without(None, NEW, &DISCORD, &["nativeDispatch"]);
+    let arm = apk(Some("config.arm64_v8a"), NEW, &DISCORD);
+    let files = [
+        computer.file("one.apk", &base),
+        computer.file("two.apk", &arm),
+    ];
+    let problem = computer.update_from(&mut phone, &files).unwrap_err();
+    assert!(
+        matches!(&problem, Problem::DoesNotFit { version, .. } if version == "361.205 - Stable"),
+        "{problem:?}"
+    );
+    assert_eq!(phone.asked("install"), 0);
+    assert_eq!(phone.app.as_ref().unwrap().code, 359_024);
+    assert_eq!(phone.state(), Some(Signer::Us));
+    // The PhoeCord that is there can still be updated.
+    computer.install(&mut phone).unwrap();
+    assert_eq!(phone.app.as_ref().unwrap().code, 359_024);
+}
+
+#[test]
+fn it_is_told_how_well_it_fits() {
+    let whole = Fit {
+        tried: true,
+        page: true,
+    };
+    let (mut computer, mut phone) = (Computer::new(), Fake::new());
+    let ready = computer.ready(&mut phone);
+    assert_eq!(fit(&computer), whole);
+    computer.replace(&mut phone, &ready).unwrap();
+
+    let files = computer.pair(NEW, &DISCORD);
+    computer.update_from(&mut phone, &files).unwrap();
+    let new = Fit {
+        tried: false,
+        page: true,
+    };
+    assert_eq!(fit(&computer), new);
+    // Again with every later update of PhoeCord.
+    computer.install(&mut phone).unwrap();
+    assert_eq!(fit(&computer), new);
+
+    // The way back to Discord's own needs nothing of it.
+    computer.restore(&mut phone).unwrap();
+    assert!(!computer.steps.contains(&Step::Fitting));
+
+    let (mut computer, mut phone) = (Computer::new(), Fake::new());
+    let base = apk_without(None, 359_024, &DISCORD, &["applyOps"]);
+    let app = phone.app.as_mut().unwrap();
+    app.files.insert("base.apk".into(), base);
+    computer.ready(&mut phone);
+    let no_page = Fit {
+        tried: true,
+        page: false,
+    };
+    assert_eq!(fit(&computer), no_page);
 }
 
 #[test]

@@ -72,9 +72,11 @@ def report(version, known):
         body = (
             f"The Play Store has Discord {version} for Android. PhoeCord has not been tried on it.\n\n"
             "To check, on a phone or emulator that got this version from the Play Store:\n\n"
-            "1. Patch and install it (`docs/phase-5/ai/android-build-windows.md` or the installer).\n"
-            "2. Phoenix starts, `adb logcat -s PhoeCord` says `alive` and `engine ready`.\n"
-            "3. The PhoeCord row is in Discord's settings, `/phoecord plugins` answers, NoTrack works.\n\n"
+            "1. `cargo run -p phoecord-android-check -- <folder with its APKs>` says that PhoeCord fits "
+            "(`docs/phase-5/ai/android-new-build.md`).\n"
+            "2. Patch and install it (`docs/phase-5/ai/android-build-windows.md` or the installer).\n"
+            "3. Phoenix starts, `adb logcat -s PhoeCord` says `alive` and `engine ready`.\n"
+            "4. The PhoeCord row is in Discord's settings, `/phoecord plugins` answers, NoTrack works.\n\n"
             "If it works, add the version to `signatures/android-tried.txt` and close this issue as completed: "
             "#discord-apk-builds is told then. If it does not, write here what is missing."
         )

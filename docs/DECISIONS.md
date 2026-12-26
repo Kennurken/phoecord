@@ -331,7 +331,7 @@ Source: `docs/phase-4/ai/ledger.md`, decisions: 9.
 
 ## Phase 5. PhoeCord on Android
 
-Source: `docs/phase-5/ai/ledger.md`, decisions: 18.
+Source: `docs/phase-5/ai/ledger.md`, decisions: 22.
 
 - Ruling: Phase 5 is a trial of PhoeCord on Android with our own code, in the same repository (owner Nanda, 2026-12-25, "сделаем фазу 5 где будет тестировать android с нашим кодом phoecord / phoenix. Репозиторий думаю будем использовать тот же" (translated: "we make phase 5, where we test Android with our phoecord / phoenix code. I think we use the same repository")) — why: users ask for it and the network plugins are shared — risk: a second platform to repair after each Discord update
 - Ruling: Phase 5 runs beside Phase 4, not after 1.6.0; ken starts it after 3.5.2 (owner Nanda, 2026-12-25, "Ок делай новые доки и в фазе" (translated: "OK, make the new docs and the phase")) — why: the two touch different files — risk: shared code changed from two sides, so it is agreed with Nanda first
@@ -351,3 +351,7 @@ Source: `docs/phase-5/ai/ledger.md`, decisions: 18.
 - Ruling: that release waits for the on-screen plugins (5.4.3) too (owner Nanda, 2026-12-26, "ждем" (translated: "we wait")) — why: Android without them shows little of PhoeCord — risk: their size is not known yet, so there is no date
 - Ruling: PhoeCord on Android is also installed without a computer, by a page that patches in the phone's browser; Discord's files come from tracker.vendetta.rocks through a proxy of ours, their signature is checked, and everybody has a signing key of their own (owner Nanda, 2026-12-26, "нужно сделать установку без ПК", "да, берём" (translated: "installing without a PC has to be made", "yes, we take it")) — why: most people with a phone will not connect it to a computer — risk: the tracker or the proxy can go away, then the files are picked by hand
 - Ruling: PhoeCord's badges (GlobalBadges) are on by default on Android, as on the desktop (owner Nanda, 2026-12-26, "Да включай" (translated: "Yes, switch it on")) — why: users see each other on phones too, without looking for a switch — risk: every phone with PhoeCord asks GitHub for the list, once an hour at most
+- Ruling: Android is announced as an ordinary beta, no longer as a very early or raw one (owner Nanda, 2026-12-26, "обычная бета, не сырая" (translated: "an ordinary beta, not a raw one")) — why: all 41 plugins ran together in the emulator without a crash — risk: people expect more of it than of a raw one; the texts keep saying that it needs Phoenix, and so Nitro for now
+- Ruling: 1.6.2 goes out without a run on a real phone with Nitro (owner Nanda, 2026-12-26, "Все три да" (translated: "Yes to all three")) — why: nobody has such a phone at hand, and it is a beta — risk: a phone may show what the emulator did not
+- Ruling: the second app beside the normal Discord is `dev.phoecord.discord`, with the label "PhoeCord" (owner Nanda, 2026-12-26, "Все три да") — why: Android knows an app by this name — risk: another name later means a new install and a new sign-in
+- Ruling: Android stays in this repository (owner Nanda asked on 2026-12-26 and left the answer to me; the ruling of 2026-12-25 stands) — why: the core, the plugins, CI and the release are shared — risk: none new

@@ -4003,12 +4003,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoecord-android-check"
+version = "1.6.1"
+dependencies = [
+ "anyhow",
+ "memchr",
+ "phoecord-android-bridge",
+ "phoecord-android-patcher",
+ "phoecord-android-ui",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "phoecord-android-install"
 version = "1.6.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
  "nusb",
+ "phoecord-android-check",
  "phoecord-android-patcher",
  "rsa",
  "serde",

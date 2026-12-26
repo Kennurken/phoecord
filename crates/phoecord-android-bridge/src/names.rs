@@ -110,6 +110,12 @@ pub fn view_names(apk: &Path) -> Result<Vec<String>> {
         .context("no classes*.dex of base.apk has the table of views")
 }
 
+/// The methods a class of the app's `base.apk` declares, each as `invoke([B)[B`; the class by its
+/// name with dots. `None` when no dex file defines it.
+pub fn class_methods(apk: &Path, class: &str) -> Result<Option<Vec<String>>> {
+    find_in_dex_files(apk, |dex| dex::methods(dex, class))
+}
+
 /// What `find` finds in the first `classes*.dex` that has it.
 fn find_in_dex_files<T>(
     path: &Path,

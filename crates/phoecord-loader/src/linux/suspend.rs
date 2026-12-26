@@ -17,6 +17,11 @@
 //!   few times first, since glibc blocks every signal for a moment around `pthread_create`.
 //! - The threads are listed again once the ones known are stopped, until a list holds no new one:
 //!   a thread not yet stopped may have started another. With all of them stopped none can.
+//! - A list may come out short: while a thread ends, the kernel can leave out those after it. So
+//!   one list with nothing new is enough only when the kernel's count of threads is no more than
+//!   the ones known (held, left running, and this one). Where helpers that are left running keep
+//!   starting and ending, the count never agrees, and [`QUIET`] lists in a row with nothing new
+//!   end the round instead: a thread would have to be left out of every one.
 //! - A thread that does not check in within [`ARRIVAL`] fails the round: the others are released
 //!   and the error names it ([`HookError::Stuck`]); `hook::while_suspended` tries again a few
 //!   times with a growing pause.
@@ -229,6 +234,8 @@ fn settled_status(tid: i32, sig: libc::c_int) -> Option<Status> {
 
 /// Most times one round lists the threads; a process that keeps starting some past it fails it.
 const LISTS: usize = 16;
+/// Lists in a row with nothing new that end a round whose count of threads does not agree.
+const QUIET: usize = 4;
 /// How many times, a millisecond apart, a thread first seen while the others are stopped is read
 /// again while it blocks the signal: it has most likely only just been started
 /// ([`settled_status`]).
@@ -251,6 +258,17 @@ impl Tasks {
             dir,
             entries: vec![0; 4096],
         })
+    }
+
+    /// How many threads the process has now: the kernel gives the folder a link per thread, and
+    /// two of its own. A system call only, as [`Tasks::each`].
+    fn count(&self) -> Option<usize> {
+        // SAFETY: a zeroed `stat` is valid to write into, and the descriptor is ours.
+        let (got, stat) = unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            (libc::fstat(self.dir, &mut stat), stat)
+        };
+        (got == 0).then(|| (stat.st_nlink as usize).saturating_sub(2))
     }
 
     /// Calls `each` with every thread listed now; `false` when the folder could not be read.
@@ -420,6 +438,7 @@ impl Suspended {
             }
         }
         let me = gettid();
+        let mut quiet = 0;
         for _ in 0..LISTS {
             if !guard.arrived() {
                 return Err(guard.stuck());
@@ -446,7 +465,18 @@ impl Suspended {
                     None => "cannot list /proc/self/task again".into(),
                 }));
             }
-            if !new {
+            if new {
+                quiet = 0;
+                continue;
+            }
+            quiet += 1;
+            // The count is read first: a thread alive now was alive then, so as many known ones
+            // alive as there were threads means none is left out of them.
+            let all_known = tasks.count().is_some_and(|all| {
+                running.retain(|&t| alive(t));
+                all <= 1 + guard.tids.len() + running.len()
+            });
+            if all_known || quiet == QUIET {
                 guard._used = Some((candidates, running, tasks));
                 return Ok(guard);
             }
@@ -545,6 +575,20 @@ impl Drop for Suspended {
         while DEPARTED.load(Ordering::Acquire) < arrived && Instant::now() < until {
             std::hint::spin_loop();
         }
+        // Those left running that only a later list found are named too, now that no thread is
+        // held and reading their names may allocate.
+        if let Some((_, running, _)) = &self._used
+            && let Ok(mut left) = LEFT.lock()
+        {
+            for &tid in running {
+                let id = format!("{tid} (");
+                if !left.iter().any(|l| l.starts_with(&id))
+                    && let Some(st) = status(tid)
+                {
+                    left.push(format!("{id}{})", st.name));
+                }
+            }
+        }
     }
 }
 
@@ -632,6 +676,84 @@ mod tests {
         );
         stop.store(true, Ordering::Relaxed);
         blocker.join().unwrap();
+    }
+
+    /// Blocks `sig` on the calling thread (and on those it starts from then on).
+    fn block(sig: libc::c_int) {
+        // SAFETY: a local signal set, blocking one signal on this thread only.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, sig);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        }
+    }
+
+    /// While threads end, the kernel may cut a list of `/proc/self/task` short, leaving out the
+    /// threads after the one that ended. A thread must still be held, or named as left running.
+    #[test]
+    fn threads_are_held_and_named_while_others_come_and_go() {
+        const ROUNDS: usize = 150;
+        let _serial = crate::hook::serial();
+        let sig = signal().unwrap();
+        let done = AtomicBool::new(false);
+        let (mut unnamed, mut ran, mut failed) = (0, 0, Vec::new());
+        std::thread::scope(|s| {
+            // Helpers that block the signal, as drivers' do, forever starting short-lived ones.
+            for _ in 0..4 {
+                s.spawn(|| {
+                    block(sig);
+                    while !done.load(Ordering::Relaxed) {
+                        let short: Vec<_> = (0..2).map(|_| std::thread::spawn(|| ())).collect();
+                        short.into_iter().for_each(|t| t.join().unwrap());
+                    }
+                });
+            }
+            // Counted here, asserted after the scope: a panic would leave the helpers running.
+            for _ in 0..ROUNDS {
+                let (stop, ticks) = (AtomicBool::new(false), AtomicU64::new(0));
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::scope(|s| {
+                    // Both started after the helpers, so they come late in the list.
+                    s.spawn(|| {
+                        block(sig);
+                        tx.send(gettid()).unwrap();
+                        while !stop.load(Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    });
+                    s.spawn(|| {
+                        while !stop.load(Ordering::Relaxed) {
+                            ticks.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                    let blocker = rx.recv().unwrap();
+                    while ticks.load(Ordering::Relaxed) == 0 {
+                        std::thread::yield_now();
+                    }
+                    match hold() {
+                        Ok(held) => {
+                            let before = ticks.load(Ordering::Relaxed);
+                            std::thread::sleep(Duration::from_millis(2));
+                            let moved = ticks.load(Ordering::Relaxed) != before;
+                            drop(held);
+                            ran += usize::from(moved);
+                            let named = format!("{blocker} (");
+                            unnamed +=
+                                usize::from(!left_running().iter().any(|l| l.starts_with(&named)));
+                        }
+                        Err(e) => failed.push(e),
+                    }
+                    stop.store(true, Ordering::Relaxed);
+                });
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        assert!(
+            unnamed == 0 && ran == 0 && failed.is_empty(),
+            "of {ROUNDS} rounds: blocker not named in {unnamed}, a thread ran while held in {ran}, \
+             failed: {failed:?}"
+        );
     }
 
     #[test]

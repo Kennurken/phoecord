@@ -7,12 +7,15 @@
 mod asks;
 mod dex;
 mod dispatch;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
 mod form;
 mod gateway;
 mod guests;
 mod later;
 mod menu;
 mod names;
+pub mod needs;
 mod request;
 mod search;
 mod wire;
@@ -31,7 +34,7 @@ use phoecord_transport::{
 
 pub use asks::{Asks, Call, Due, Fetch, Fetched, ONLY_A_TIMER, ToJava, Turn, waits_here};
 pub use later::Ready;
-pub use names::{Names, view_names};
+pub use names::{Names, class_methods, view_names};
 
 /// What to do with one `GuestHost.invoke([B)[B` call.
 #[derive(Debug, PartialEq)]
