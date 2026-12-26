@@ -22,6 +22,10 @@
 //! Menu: "View Reviews" in a user's menu opens the first page of their reviews in a window, as
 //! Vencord's does (read again when the kept ones are older than ten minutes).
 //!
+//! **On Android** ([`ReviewDb::on_android`], 5.4.3) the section is drawn by
+//! `phoecord-loader-android` (`reviews.rs`), which asks for the reviews ([`profile_tag`]) only of a
+//! profile it has drawn one in; no answer of Discord's does. ReviewDB's own notices stay out.
+//!
 //! Not ported: writing, voting, reporting and deleting, and `notifyReviews`. They need the
 //! ReviewDB token in an `Authorization` header, which `Host::fetch_with` refuses.
 
@@ -69,9 +73,22 @@ pub struct ProfileReview {
     pub text: String,
 }
 
+/// What ReviewDB said of a user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// The first page of their reviews, and how many ReviewDB counts.
+    Reviews {
+        count: u64,
+        reviews: Vec<ProfileReview>,
+    },
+    OptedOut,
+    /// It could not be asked, or gave no list.
+    Nothing,
+}
+
 #[derive(Default)]
 struct Model {
-    users: Option<Bounded<u64, (Instant, Vec<ProfileReview>)>>,
+    users: Option<Bounded<u64, (Instant, Found)>>,
 }
 
 /// The reviews of the profiles the client opened, which the loader's profile hook reads.
@@ -85,11 +102,18 @@ impl Reviews {
 
     /// `user`'s reviews: `None` while not fetched (or the fetch failed), an empty list for none.
     pub fn user(&self, user: u64) -> Option<Vec<ProfileReview>> {
-        self.lock()
-            .users
-            .as_ref()?
-            .get(&user)
-            .map(|(_, r)| r.clone())
+        match self.found(user)? {
+            Found::Reviews { reviews, .. } => Some(reviews),
+            Found::OptedOut => Some(Vec::new()),
+            Found::Nothing => None,
+        }
+    }
+
+    /// The last that is known of `user`; `None`: never asked, or forgotten.
+    pub fn found(&self, user: u64) -> Option<Found> {
+        let model = self.lock();
+        let (_, found) = model.users.as_ref()?.get(&user)?;
+        Some(found.clone())
     }
 
     fn fresh(&self, user: u64) -> bool {
@@ -97,15 +121,15 @@ impl Reviews {
             .users
             .as_ref()
             .and_then(|u| u.get(&user))
-            .is_some_and(|(at, _)| at.elapsed() < FRESH)
+            .is_some_and(|(at, found)| *found != Found::Nothing && at.elapsed() < FRESH)
     }
 
-    /// Keeps `reviews` as `user`'s, fetched now.
-    pub fn set(&self, user: u64, reviews: Vec<ProfileReview>) {
+    /// Keeps `found` as `user`'s, fetched now.
+    pub fn set(&self, user: u64, found: Found) {
         self.lock()
             .users
             .get_or_insert_with(|| Bounded::new(KEPT_USERS))
-            .insert(user, (Instant::now(), reviews));
+            .insert(user, (Instant::now(), found));
     }
 }
 
@@ -121,6 +145,12 @@ pub struct ReviewDb {
     model: Arc<Reviews>,
     /// Users you blocked, from the gateway, by account.
     blocked: Mutex<HashMap<Option<u64>, HashSet<u64>>>,
+    android: bool,
+}
+
+/// The tag of the timer that reads `user`'s reviews into the model, unless they are fresh.
+pub fn profile_tag(user: u64) -> String {
+    format!("{PROFILE_TAG}{user}")
 }
 
 impl ReviewDb {
@@ -147,7 +177,16 @@ impl ReviewDb {
             kept: Kept::default(),
             model: shared_reviews(),
             blocked: Mutex::default(),
+            android: false,
         }
+    }
+
+    /// For Android: only what a [`profile_tag`] asks for.
+    pub fn on_android() -> ReviewDb {
+        let mut plugin = ReviewDb::new();
+        plugin.manifest.menu.clear();
+        plugin.android = true;
+        plugin
     }
 
     /// A plugin that fills `model` instead of the shared one (tests).
@@ -248,7 +287,7 @@ impl ReviewDb {
     /// Reads the first page of `user`'s reviews into the model; the text that says why not, else.
     fn fetch_profile(&self, host: &mut dyn Host, user: u64) -> Result<(), &'static str> {
         let mut url = format!("https://{HOST}/api/reviewdb/users/{user}/reviews?limit={PER_PAGE}");
-        if !flag(host, "showWarning", true) {
+        if self.android || !flag(host, "showWarning", true) {
             url.push_str(&format!("&flags={WARNING_FLAG}"));
         }
         let data = match host.fetch_with("GET", &url, &[("Accept", "application/json")], None) {
@@ -266,30 +305,38 @@ impl ReviewDb {
             .get(&host.self_id())
             .cloned()
             .unwrap_or_default();
-        let reviews = if data.get("hasOptedOut").and_then(Val::as_bool) == Some(true) {
-            Vec::new()
+        let opted_out = data.get("hasOptedOut").and_then(Val::as_bool) == Some(true);
+        let reviews: Vec<ProfileReview> = data
+            .get("reviews")
+            .map(Val::as_list)
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| {
+                !hide
+                    || r.get("sender")
+                        .and_then(|s| s.id_at(&["discordID"]))
+                        .is_none_or(|id| !blocked.contains(&id))
+            })
+            .map(|r| ProfileReview {
+                author: r
+                    .str_at(&["sender", "username"])
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("?")
+                    .to_string(),
+                text: r.str_at(&["comment"]).unwrap_or("").to_string(),
+            })
+            .collect();
+        let count = data.get("reviewCount").and_then(Val::as_i64);
+        let count = count.and_then(|n| u64::try_from(n).ok());
+        let found = if opted_out {
+            Found::OptedOut
         } else {
-            data.get("reviews")
-                .map(Val::as_list)
-                .unwrap_or_default()
-                .iter()
-                .filter(|r| {
-                    !hide
-                        || r.get("sender")
-                            .and_then(|s| s.id_at(&["discordID"]))
-                            .is_none_or(|id| !blocked.contains(&id))
-                })
-                .map(|r| ProfileReview {
-                    author: r
-                        .str_at(&["sender", "username"])
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or("?")
-                        .to_string(),
-                    text: r.str_at(&["comment"]).unwrap_or("").to_string(),
-                })
-                .collect()
+            Found::Reviews {
+                count: count.unwrap_or(reviews.len() as u64),
+                reviews,
+            }
         };
-        self.model.set(user, reviews);
+        self.model.set(user, found);
         Ok(())
     }
 
@@ -469,8 +516,12 @@ impl Plugin for ReviewDb {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
-            EventKind::RestRequest { method, route } => is_interaction(method, route),
-            EventKind::RestResponse { method, route } => profile_user(method, route).is_some(),
+            EventKind::RestRequest { method, route } => {
+                !self.android && is_interaction(method, route)
+            }
+            EventKind::RestResponse { method, route } => {
+                !self.android && profile_user(method, route).is_some()
+            }
             EventKind::Dispatch { name } => *name == TIMER_EVENT || is_relationship(name),
             EventKind::Ui { name } => *name == "user_menu_action",
             _ => false,
@@ -500,7 +551,7 @@ impl Plugin for ReviewDb {
                 if let Some(user) = profile_user(method, route)
                     && !self.model.fresh(user)
                 {
-                    let _ = host.schedule(0, &format!("{PROFILE_TAG}{user}"));
+                    let _ = host.schedule(0, &profile_tag(user));
                 }
                 return Verdict::Pass;
             }
@@ -514,7 +565,9 @@ impl Plugin for ReviewDb {
                     && !self.model.fresh(user)
                 {
                     // A profile without its reviews is asked for again when it is next opened.
-                    let _ = self.fetch_profile(host, user);
+                    if self.fetch_profile(host, user).is_err() {
+                        self.model.set(user, Found::Nothing);
+                    }
                 }
                 return Verdict::Pass;
             }
@@ -793,7 +846,42 @@ mod tests {
             },
         );
         assert_eq!(h.scheduled.len(), 1);
+        assert!(matches!(
+            model.found(5),
+            Some(Found::Reviews { count: 3, .. })
+        ));
         assert_eq!(profile_user("GET", "/users/@me/profile"), None);
         assert_eq!(profile_user("POST", "/users/5/profile"), None);
+    }
+
+    #[test]
+    fn on_android_only_the_drawn_section_asks() {
+        let model = Arc::new(Reviews::default());
+        let p = ReviewDb {
+            model: model.clone(),
+            ..ReviewDb::on_android()
+        };
+        let (method, route) = ("GET", "/users/5/profile");
+        assert!(!p.wants(&EventKind::RestResponse { method, route }));
+        assert!(p.manifest().menu.is_empty());
+        let ask = |h: &mut Rec| {
+            let mut timer = Rec::timer_frame(&profile_tag(5));
+            p.on_event(
+                h,
+                Event::Dispatch {
+                    name: TIMER_EVENT,
+                    payload: &mut timer,
+                    extra: &mut Vec::new(),
+                },
+            );
+        };
+        let quiet = format!("{URL}&flags=2");
+        ask(&mut Rec::default().answer_fetch("GET", &quiet, 500, "{}"));
+        assert_eq!(model.found(5), Some(Found::Nothing));
+        assert_eq!(model.user(5), None);
+        // Not fresh: asked again.
+        ask(&mut Rec::default().answer_fetch("GET", &quiet, 200, r#"{"hasOptedOut":true}"#));
+        assert_eq!(model.found(5), Some(Found::OptedOut));
+        assert_eq!(model.user(5), Some(Vec::new()));
     }
 }

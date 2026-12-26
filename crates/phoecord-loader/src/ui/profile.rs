@@ -858,19 +858,22 @@ mod tests {
 
     #[test]
     fn the_review_model_fills_the_reviews() {
-        use phoecord_plugins::review_db::ProfileReview;
+        use phoecord_plugins::review_db::{Found, ProfileReview};
         let models = Models::default();
         let mut facts = Facts::default();
         models.fill(&mut facts, 5);
         assert_eq!(facts.reviews, None, "not fetched");
         models.reviews.set(
             5,
-            vec![ProfileReview {
-                author: "ann".into(),
-                text: "nice".into(),
-            }],
+            Found::Reviews {
+                count: 1,
+                reviews: vec![ProfileReview {
+                    author: "ann".into(),
+                    text: "nice".into(),
+                }],
+            },
         );
-        models.reviews.set(6, Vec::new());
+        models.reviews.set(6, Found::OptedOut);
         models.fill(&mut facts, 5);
         assert_eq!(
             facts.reviews,
