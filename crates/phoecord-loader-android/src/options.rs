@@ -25,7 +25,7 @@ fn specs(plugin: &str) -> Vec<SettingSpec> {
 }
 
 /// What does nothing on Android, or harm.
-const LEFT_OUT: [(&str, &str); 9] = [
+const LEFT_OUT: [(&str, &str); 11] = [
     // There are no rows of ours to fold up.
     ("message_logger", "collapseDeleted"),
     // Nor to put a translation or a button into, and what is sent is not translated.
@@ -39,6 +39,9 @@ const LEFT_OUT: [(&str, &str); 9] = [
     // Their pictures are not on Discord's CDN, so they would have to be drawn.
     ("global_badges", "otherMods"),
     ("global_badges", "badgeVault"),
+    // Our section shows neither.
+    ("review_db", "showWarning"),
+    ("review_db", "hideTimestamps"),
 ];
 
 /// Choices that mean less here than on the desktop: the setting, its name, and the values left

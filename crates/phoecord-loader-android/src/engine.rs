@@ -16,7 +16,7 @@ use phoecord_plugins::{
     client_theme, custom_commands, dearrow, fake_profile_themes, fix_codeblock_gap, fix_embeds,
     fix_images_quality, friend_invites, gif_names, global_badges, history, i_love_spam, image_link,
     keyword_notify, new_guild_settings, no_profile_themes, no_reply_mention,
-    normalize_message_links, one_ping_per_dm, relationship_notifier, send_timestamps,
+    normalize_message_links, one_ping_per_dm, relationship_notifier, review_db, send_timestamps,
     silent_message_toggle, silent_typing, spotify_share_commands, sticker_paste, translate,
     unindent, valid_reply, valid_user, view_raw, write_uppercase,
 };
@@ -47,7 +47,13 @@ fn opens_again(plugin: &str) -> bool {
 
 /// The plugins whose timers ask Discord (`Host::rest`) or another site something. These run apart
 /// from the others (`calls.rs`), and nothing else of any plugin can ask.
-const ASKING: [&str; 4] = [BADGES, "new_guild_settings", "valid_reply", "valid_user"];
+const ASKING: [&str; 5] = [
+    BADGES,
+    "new_guild_settings",
+    "review_db",
+    "valid_reply",
+    "valid_user",
+];
 
 const BADGES: &str = global_badges::PLUGIN_ID;
 
@@ -135,6 +141,8 @@ fn with_commands() -> (Vec<Box<dyn Plugin>>, OwnCommands) {
         // Switches only: `hide.rs` does their work.
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
         Box::new(hide_nitro_clutter::HideNitroClutter::new()),
+        // It reads the reviews; `reviews.rs` shows them.
+        Box::new(review_db::ReviewDb::on_android()),
     ];
     (plugins, commands)
 }
@@ -187,6 +195,11 @@ fn listed(plugin: &dyn Plugin) -> PluginInfo {
         BADGES => {
             "Show PhoeCord's badges in the profiles of people who asked for one. The list comes \
              from GitHub, once an hour at most"
+        }
+        "review_db" => {
+            "Show what people wrote about somebody on ReviewDB, at the end of their profile. The \
+             site (manti.vendicated.dev) learns whose profile you open. Reviews by people you \
+             blocked are left out once Discord was opened again"
         }
         "fix_images_quality" => {
             "Load attached images as they were uploaded, once the option on its page is on. They \

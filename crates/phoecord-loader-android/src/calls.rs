@@ -29,6 +29,10 @@
 //! Rust's own batch, so nothing has to be sent. A press is told to its plugin when Discord's
 //! `nativeDispatch`, which closes the menu, has returned.
 //!
+//! **ReviewDB's section in a profile** (5.4.3, `phoecord_android_ui::Profiles`). It is put into
+//! Rust's own batch. When the reviews are here a turn is asked for, and at its end, where the
+//! settings page draws as well, the texts of our views are changed.
+//!
 //! **Requests of plugins** (`Host::rest`, 5.4.2, `phoecord_android_bridge::Asks`). The plugins
 //! that ask Discord something run their timers on a thread of their own ([`Calls::run_asking`]),
 //! without [`Calls::order`]: they wait there for the answer, which arrives on Discord's thread.
@@ -58,7 +62,8 @@ use anyhow::{Context as _, bail};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jlong, jmethodID, jobject, jvalue};
 use phoecord_android_bridge::{Bridge, Due, Invoke, Ready, ToJava, waits_here, with_events};
 use phoecord_android_ui::{
-    Change, Chosen, Job, Menus, Offer, Opened, Paint, Plugin, Rest, Screens, Spot,
+    Change, Chosen, Job, Menus, Offer, Opened, Paint, Plugin, Profiles, Rest, Screens, Section,
+    Spot,
 };
 
 use crate::alarm::Alarm;
@@ -71,6 +76,7 @@ use crate::guests::{Guests, Left, Waiting};
 use crate::hide::{self, Hiding};
 use crate::log;
 use crate::options;
+use crate::reviews;
 use crate::watch::Watch;
 
 /// The frame header, enough to tell whether the bridge wants the rest.
@@ -157,6 +163,16 @@ pub trait Plugins: Send + Sync {
     fn hidden(&self) -> Vec<Spot> {
         Vec::new()
     }
+    /// Whether profiles get a section. By default none does.
+    fn has_reviews(&self) -> bool {
+        false
+    }
+    /// What it says in the profile of `user`; `None`: there is none. It must not wait.
+    fn reviews(&self, _user: u64) -> Option<Section> {
+        None
+    }
+    /// A section was drawn for `user`: their reviews are wanted.
+    fn ask_reviews(&self, _user: u64) {}
 }
 
 impl Plugins for Bridge {
@@ -259,6 +275,15 @@ impl Plugins for Bridge {
     fn hidden(&self) -> Vec<Spot> {
         hide::wanted(&self.engine().cfg())
     }
+    fn has_reviews(&self) -> bool {
+        reviews::on(self.engine())
+    }
+    fn reviews(&self, user: u64) -> Option<Section> {
+        reviews::section(self.engine(), user)
+    }
+    fn ask_reviews(&self, user: u64) {
+        reviews::ask(self.engine(), user);
+    }
 }
 
 /// The functions of Discord and ART that ours stand in front of, and two methods of `GuestHost`.
@@ -300,6 +325,8 @@ pub struct Calls {
     pressed: Mutex<VecDeque<(Instant, jlong, Chosen)>>,
     /// Whether that thread runs.
     asks_run: AtomicBool,
+    /// Our section in profiles. Plugins only say what is in it with it.
+    profiles: Mutex<Profiles>,
     /// The recorder of 5.4.3, off unless a system property asks for it.
     pub watch: Watch,
 }
@@ -377,6 +404,7 @@ impl Calls {
             pressed: Mutex::default(),
             asks_run: AtomicBool::new(false),
             hiding: Hiding::default(),
+            profiles: Mutex::default(),
             watch: Watch::default(),
         }
     }
@@ -397,6 +425,11 @@ impl Calls {
         if let Err(e) = entries {
             log::line(&format!("no entries in the menu of a message: {e}"));
         }
+        // A statement of its own: the log is a file.
+        let profiles = lock(&self.profiles).set_names(names);
+        if let Err(e) = profiles {
+            log::line(&format!("no section in profiles: {e}"));
+        }
         self.hiding.start(names);
         lock(&self.screens).set_names(names)
     }
@@ -407,6 +440,19 @@ impl Calls {
             let mut menus = lock(&self.menus);
             let result = ask(&mut menus);
             (result, menus.take_log())
+        };
+        for line in lines {
+            log::line(&line);
+        }
+        result
+    }
+
+    /// As [`Calls::screens`], for the section in profiles.
+    fn profiles<R>(&self, ask: impl FnOnce(&mut Profiles) -> R) -> R {
+        let (result, lines) = {
+            let mut profiles = lock(&self.profiles);
+            let result = ask(&mut profiles);
+            (result, profiles.take_log())
         };
         for line in lines {
             log::line(&line);
@@ -575,7 +621,8 @@ impl Calls {
     }
 
     /// The batch of drawing operations behind `head` in the first `len` bytes of `frame` as a new
-    /// array with `head`, if hiding, the settings page, the menu entries or ClientTheme change it.
+    /// array with `head`, if hiding, the settings page, the menu entries, the section in profiles
+    /// or ClientTheme change it.
     ///
     /// # Safety
     /// As [`Calls::on_invoke`], with no exception pending.
@@ -605,7 +652,14 @@ impl Calls {
         });
         let entered = with_entries.is_some();
         let ours = with_entries.or(paged);
-        // Last, so that what is copied for the menu is Discord's own and painted once.
+        let active = self.plugins.has_reviews();
+        let with_section = self.profiles(|profiles| {
+            let batch = ours.as_deref().unwrap_or(batch);
+            profiles.on_ops(guest, batch, active, |user| self.plugins.reviews(user))
+        });
+        let sectioned = with_section.is_some();
+        let ours = with_section.or(ours);
+        // Last, so that what is copied for the menu or the section is Discord's own and painted once.
         let batch = ours.as_deref().unwrap_or(batch);
         let painted = self.painter.drawn(guest, batch, ours.is_some());
         // The last that changed something had what the others made.
@@ -625,6 +679,13 @@ impl Calls {
             if let Some(guest) = guest.filter(|_| entered) {
                 self.menus(|menus| menus.failed(guest));
             }
+            if let Some(guest) = guest.filter(|_| sectioned) {
+                self.profiles(|profiles| profiles.failed(guest));
+            }
+        }
+        let opened = guest.map(|guest| self.profiles(|profiles| profiles.take_opened(guest)));
+        for user in opened.into_iter().flatten() {
+            self.plugins(|plugins| plugins.ask_reviews(user));
         }
         array.ok()
     }
@@ -749,6 +810,47 @@ impl Calls {
                 {
                     self.screens(|screens| screens.failed(handle));
                 }
+            }
+            jni!(env, DeleteLocalRef, host);
+        }
+    }
+
+    /// The guests with a section that does not say what it should.
+    fn outdated(&self) -> Vec<jlong> {
+        lock(&self.profiles).outdated(|user| self.plugins.reviews(user))
+    }
+
+    /// Brings our section in the profiles of `handle` up to date, at the end of its
+    /// `nativeDispatch`. `nested`: it ran inside another one.
+    ///
+    /// # Safety
+    /// `env` is the current thread's.
+    unsafe fn review(&self, env: *mut JNIEnv, handle: jlong, nested: bool) {
+        // SAFETY: ExceptionCheck may be called at any time.
+        if !self.outdated().contains(&handle) || unsafe { jni!(env, ExceptionCheck) } {
+            return;
+        }
+        if nested || CALLING.try_with(Cell::get).unwrap_or(1) > 0 {
+            // Rust is in the middle of a call. The turn asked for here comes after it.
+            // SAFETY: by the contract above, and no exception is pending.
+            unsafe { self.turn(env, handle) };
+            return;
+        }
+        if (self.originals.on_main)() {
+            self.profiles(|profiles| profiles.lost(handle));
+            return;
+        }
+        // SAFETY: as above; the strong reference is deleted once, here.
+        unsafe {
+            let Some(host) = self.host(env, handle) else {
+                return;
+            };
+            let section = |user| self.plugins.reviews(user);
+            let batch = self.profiles(|profiles| profiles.update(handle, section));
+            if let Some(batch) = batch
+                && !self.send(env, host, &[&DRAWING, &batch[..]].concat())
+            {
+                self.profiles(|profiles| profiles.lost(handle));
             }
             jni!(env, DeleteLocalRef, host);
         }
@@ -1024,6 +1126,7 @@ impl Calls {
         let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
             self.choose(env, handle);
             self.draw(env, handle, outer != 0);
+            self.review(env, handle, outer != 0);
             self.ask(env, handle, outer != 0);
             // `/phoecord` may have changed it.
             if self.painter.started() {
@@ -1202,6 +1305,7 @@ impl Calls {
             lock(&self.menus).closed(handle);
             lock(&self.pressed).retain(|p| p.1 != handle);
             self.hiding.closed(handle);
+            lock(&self.profiles).closed(handle);
             self.watch.see(|recorder| recorder.closed(handle));
         }));
         // SAFETY: `env` is this thread's by the contract above, `left` is ours alone, and the host
@@ -1344,6 +1448,10 @@ impl Calls {
             }
         }
         held();
+        for handle in self.outdated() {
+            // SAFETY: by the contract above. Without a turn the next one of Discord's does it.
+            unsafe { self.turn(env, handle) };
+        }
         // What was set while this round ran.
         self.plugins(|_| ());
     }

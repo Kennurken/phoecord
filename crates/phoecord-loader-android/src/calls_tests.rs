@@ -16,6 +16,8 @@ mod asks;
 mod colors;
 #[path = "menu_tests.rs"]
 mod menu;
+#[path = "profile_tests.rs"]
+mod profile;
 
 const REQUEST: &[u8; HEADER] = b"request.........";
 const METHOD: jmethodID = crate::fake_vm::INVOKE as jmethodID;
@@ -43,6 +45,9 @@ struct Script {
     /// Queued when an entry is chosen.
     when_chosen: Mutex<Option<Vec<u8>>>,
     hidden: Mutex<Vec<Spot>>,
+    /// What the section says; `None`: the plugin is off.
+    reviews: Mutex<Option<Section>>,
+    wanted: Mutex<Vec<u64>>,
 }
 
 impl Script {
@@ -153,6 +158,15 @@ impl Plugins for Arc<Script> {
     }
     fn paint(&self) -> Option<Paint> {
         *lock(&self.paint)
+    }
+    fn has_reviews(&self) -> bool {
+        lock(&self.reviews).is_some()
+    }
+    fn reviews(&self, _user: u64) -> Option<Section> {
+        lock(&self.reviews).clone()
+    }
+    fn ask_reviews(&self, user: u64) {
+        lock(&self.wanted).push(user);
     }
 }
 
