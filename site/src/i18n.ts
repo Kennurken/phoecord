@@ -146,8 +146,8 @@ const en = {
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
     android: {
-      title: "Android (very early beta)",
-      text: "It is raw and may not work on your phone at all. It needs Discord Phoenix, so an account with Nitro for now. A page of this site makes the APK right on the phone, without a computer.",
+      title: "Android (beta)",
+      text: "Not all plugins are there yet. It needs Discord Phoenix, so an account with Nitro for now. A page of this site makes the APK right on the phone, without a computer.",
       button: "PhoeCord for Android",
       onPhone: "You are on an Android phone: this is the one for you.",
     },
@@ -345,8 +345,8 @@ const ru: typeof en = {
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
     android: {
-      title: "Android (очень ранняя бета)",
-      text: "Она сырая и на вашем телефоне может вовсе не заработать. Нужен Discord Phoenix, а значит пока и аккаунт с Nitro. APK собирает страница этого сайта прямо на телефоне, без компьютера.",
+      title: "Android (бета)",
+      text: "Плагины пока есть не все. Нужен Discord Phoenix, а значит пока и аккаунт с Nitro. APK собирает страница этого сайта прямо на телефоне, без компьютера.",
       button: "PhoeCord для Android",
       onPhone: "Вы зашли с Android-телефона: вам сюда.",
     },
@@ -544,8 +544,8 @@ const tr: typeof en = {
       linux: { name: "Linux", note: "x86_64", deb: "Debian / Ubuntu (.deb)", rpm: "Fedora / openSUSE (.rpm)" },
     },
     android: {
-      title: "Android (çok erken beta)",
-      text: "Ham durumda ve telefonunda hiç çalışmayabilir. Discord Phoenix ister, yani şimdilik Nitro'lu bir hesap. APK'yı bu sitenin bir sayfası bilgisayar olmadan doğrudan telefonda hazırlar.",
+      title: "Android (beta)",
+      text: "Eklentilerin hepsi henüz yok. Discord Phoenix ister, yani şimdilik Nitro'lu bir hesap. APK'yı bu sitenin bir sayfası bilgisayar olmadan doğrudan telefonda hazırlar.",
       button: "Android için PhoeCord",
       onPhone: "Android telefondasın: sana uygun olan bu.",
     },

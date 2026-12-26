@@ -6,8 +6,8 @@ const en = {
   head: "PhoeCord for Android, without a computer",
   lead: "This page puts PhoeCord into Discord right here in your browser and gives you one APK to install. Nothing is uploaded.",
   beta: {
-    title: "This is a very early beta",
-    text: "It is raw, and it may not work on your phone at all. PhoeCord works only in Discord's new client, Phoenix, and for now Phoenix on a phone needs an account with Nitro. Without it you get the normal Discord and see nothing of PhoeCord.",
+    title: "This is a beta",
+    text: "Some things do not work yet, and not all plugins are there. PhoeCord works only in Discord's new client, Phoenix, and for now Phoenix on a phone needs an account with Nitro. Without it you get the normal Discord and see nothing of PhoeCord.",
     needs: "You need Android 9 or later on a 64-bit ARM phone (almost every phone since 2018) and about 1 GB of free space.",
   },
   way: {
@@ -109,8 +109,8 @@ const ru: typeof en = {
   head: "PhoeCord для Android без компьютера",
   lead: "Эта страница добавляет PhoeCord в Discord прямо у вас в браузере и отдаёт один APK для установки. Никуда ничего не загружается.",
   beta: {
-    title: "Это очень ранняя бета",
-    text: "Она сырая и на вашем телефоне может вовсе не заработать. PhoeCord работает только в новом клиенте Discord, Phoenix, а Phoenix на телефоне пока требует аккаунт с Nitro. Без него откроется обычный Discord, и PhoeCord в нём не будет виден.",
+    title: "Это бета",
+    text: "Кое-что ещё не работает, и плагины есть не все. PhoeCord работает только в новом клиенте Discord, Phoenix, а Phoenix на телефоне пока требует аккаунт с Nitro. Без него откроется обычный Discord, и PhoeCord в нём не будет виден.",
     needs: "Нужны Android 9 или новее, телефон с 64-битным ARM (почти любой с 2018 года) и примерно 1 ГБ свободного места.",
   },
   way: {
@@ -212,8 +212,8 @@ const tr: typeof en = {
   head: "Android için PhoeCord, bilgisayar olmadan",
   lead: "Bu sayfa PhoeCord'u Discord'a doğrudan tarayıcında ekler ve sana kurman için tek bir APK verir. Hiçbir şey hiçbir yere yüklenmez.",
   beta: {
-    title: "Bu çok erken bir beta",
-    text: "Ham durumda ve telefonunda hiç çalışmayabilir. PhoeCord yalnızca Discord'un yeni istemcisi Phoenix'te çalışır, telefonda Phoenix ise şimdilik Nitro'lu bir hesap ister. Nitro yoksa normal Discord açılır ve PhoeCord'dan hiçbir şey görmezsin.",
+    title: "Bu bir beta",
+    text: "Bazı şeyler henüz çalışmıyor ve eklentilerin hepsi yok. PhoeCord yalnızca Discord'un yeni istemcisi Phoenix'te çalışır, telefonda Phoenix ise şimdilik Nitro'lu bir hesap ister. Nitro yoksa normal Discord açılır ve PhoeCord'dan hiçbir şey görmezsin.",
     needs: "Android 9 veya daha yenisi, 64 bit ARM bir telefon (2018'den beri neredeyse hepsi) ve yaklaşık 1 GB boş alan gerekir.",
   },
   way: {
