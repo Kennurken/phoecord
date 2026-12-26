@@ -7,9 +7,6 @@ import { join, relative } from "node:path";
 
 const DIST = "dist";
 const SITE = "https://phoecord.dev";
-// /android is built by #1426, merged for the same release. Once the page is there it is checked like
-// any other; then this line goes.
-const LATER = new Set(["/android/", "/ru/android/", "/tr/android/"]);
 const errors = [];
 const pages = new Map();
 const decode = (s) => s.replace(/&#38;|&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;|&#34;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
@@ -45,7 +42,6 @@ for (const [path, p] of pages) {
     const url = new URL(href, SITE + path);
     const target = pages.get(url.pathname);
     const anchor = decodeURIComponent(url.hash.slice(1));
-    if (!target && LATER.has(url.pathname)) continue;
     if (!target && !existsSync(join(DIST, url.pathname))) bad(`the link ${href} leads nowhere`);
     else if (!target && !/\.\w+$/.test(url.pathname)) bad(`the link ${href} has no closing slash`);
     else if (target && anchor && anchor !== "top" && !target.ids.has(anchor)) bad(`${href}: no such section`);
