@@ -201,6 +201,14 @@ Release binaries are not code-signed (no publisher certificate; only `SHA256SUMS
 - A build or installer job failed: nothing was published (publishing waits for every job). Fix on `main`, delete the tag and push it again.
 - `publish the release` failed after the release was created: delete the half-made release on GitHub, then re-run the failed job.
 
+### `libpcl.so` in the release (Android)
+
+`package.yml` builds PhoeCord's library for a phone once (job `android`, the runner's NDK) and every installer carries that file: beside `phoecord-installer.exe` in the setup and in the Windows zip (so in PhoeCord Portable too), in `PhoeCord.app/Contents/Resources`, in `/usr/lib/phoecord-installer` from the `.deb` and the `.rpm`. The window shows its Android page only where the file is. It is updated and removed with the rest of the package, and the updater's signed `SHA256SUMS` covers it as a part of the installer. The first release built from a tree with these steps is therefore the first release with Android in it.
+
+The run stops when the file is not an AArch64 library, is not stripped, lacks 16 KB alignment (`scripts/package/check-android-so.py`) or is missing from a package or differs in it (`.github/actions/pack`). In `codesign` it is a sealed resource of the app, not code, so it is not signed by itself; it must not move into `Contents/MacOS` or `Frameworks`.
+
+**No patched Discord APK is ever published**, in a release, an artifact or anywhere else: a release holds only PhoeCord's own library, and the user patches the APK of their own phone.
+
 ## 3f. Installing and updating PhoeCord
 
 Which file to install: `PhoeCord_<version>_x64-setup.exe` (Windows), `PhoeCord_<version>_aarch64.dmg` (Mac, Apple Silicon only since 0.10.1; an Intel Mac builds from source), `PhoeCord_<version>_amd64.deb` (`sudo apt install ./<file>`, Debian/Ubuntu/Mint) or `PhoeCord_<version>_x86_64.rpm` (`sudo dnf install ./<file>`, Fedora/openSUSE). Other Linux distributions use the `phoecord-*-linux-x86_64.tar.gz` archive: the CLI and `libphoecord_loader.so` beside it, no window.

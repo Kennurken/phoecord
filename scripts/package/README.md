@@ -17,6 +17,11 @@ themselves (`phoecord_installer::update::asset_name`).
 
 The Windows `phoecord-<tag>-windows-x86_64.zip` (no installer, for PhoeCord Portable) is packed by `scripts/package/windows-zip.sh` and the command-line archives by `package.yml`, all from the same built files as the installers.
 
+The installers and the Windows zip also carry `libpcl.so`, PhoeCord's library for an Android phone,
+when it is at `target/android/libpcl.so` (`package.yml` builds it there and fails without it; see
+`docs/RUNBOOK.md`, §3e). A local build without it has no Android page. To have it in a local
+`.rpm` too, take `#android# ` off its line in `Cargo.toml`.
+
 Both binaries go in: the window (`phoecord-installer`) and the proxy (`phoecord`), side by side,
 because the window looks for `phoecord` next to itself.
 
