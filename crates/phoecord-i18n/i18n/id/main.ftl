@@ -218,6 +218,7 @@ plugin-desc-override_forum_defaults = Tata letak dan urutan forum bawaan pilihan
 plugin-desc-pause_invites_forever = Jeda undangan server tanpa batas waktu
 plugin-desc-platform_indicators = Lihat apakah orang sedang memakai desktop, ponsel, atau web
 plugin-desc-read_all_notifications_button = Tandai semua notifikasi server sudah dibaca sekaligus
+plugin-desc-show_hidden_channels = Menampilkan channel yang tidak bisa kamu buka sebagai "Tidak Ada Akses" dan siapa yang ada di channel suaranya
 plugin-desc-show_hidden_things = Tampilkan timeout, undangan yang dijeda, dan hal tersembunyi lainnya
 plugin-desc-typing_indicator = Lihat siapa yang sedang mengetik di setiap channel
 plugin-desc-user_voice_show = Lihat siapa yang berada di channel suara
