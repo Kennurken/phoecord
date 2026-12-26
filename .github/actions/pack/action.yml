@@ -1,7 +1,7 @@
 name: Pack the release files
 description: >-
-  Packs what is built in target/release: the installers, the Windows zip and the command-line
-  archives. Builds nothing itself. Needs PACKAGER_VERSION and GENERATE_RPM_VERSION in the environment.
+  Packs what is built in target/release, and libpcl.so from target/android: the installers, the
+  Windows zip and the command-line archives. Builds nothing itself. Needs PACKAGER_VERSION and GENERATE_RPM_VERSION in the environment.
 inputs:
   os:
     description: The runner's label, for the names of the artifact and the checksum list
@@ -21,6 +21,15 @@ inputs:
 runs:
   using: composite
   steps:
+    # A missing libpcl.so would only leave the window without its Android page, so it is checked
+    # here, and every package is compared with it below. 644: it is data for the phone, and
+    # cargo-generate-rpm would look for the libraries an executable one needs.
+    - name: Check libpcl.so
+      shell: bash
+      run: |
+        py=python3; if [ "$RUNNER_OS" = Windows ]; then py=python; fi
+        "$py" -I scripts/package/check-android-so.py target/android/libpcl.so
+        chmod 644 target/android/libpcl.so
     - name: Packaging tools from the cache
       id: tools
       uses: actions/cache/restore@v6
@@ -59,7 +68,13 @@ runs:
     - name: Build the .rpm
       if: runner.os == 'Linux'
       shell: bash
-      run: cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/
+      run: |
+        # The .rpm's line for libpcl.so is commented out: a build without the Android NDK has no
+        # such file, and cargo-generate-rpm stops at a missing one.
+        toml=crates/phoecord-installer-gui/Cargo.toml
+        grep -q '^ *#android# ' "$toml"
+        sed -i 's/^\( *\)#android# /\1/' "$toml"
+        cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/
     - name: Check the loader is in the setup
       if: runner.os == 'Windows'
       shell: bash
@@ -71,6 +86,9 @@ runs:
         if grep -E '(^|[ \/])version\.dll$' listing.txt | grep -v loader; then
           echo "::error::version.dll next to the binaries"; exit 1
         fi
+        # libpcl.so beside the window, byte for byte the checked one.
+        7z e -y -bso0 -ocheck/setup "$exe" libpcl.so
+        cmp check/setup/libpcl.so target/android/libpcl.so
     - name: The setup replaces a phoecord.exe that is in use
       if: runner.os == 'Windows'
       shell: pwsh
@@ -93,6 +111,7 @@ runs:
         mnt=$(mktemp -d)
         hdiutil attach "$dmg" -mountpoint "$mnt" -nobrowse -quiet
         codesign --verify --deep --strict --verbose=2 "$mnt/PhoeCord.app"
+        cmp "$mnt/PhoeCord.app/Contents/Resources/libpcl.so" target/android/libpcl.so
         hdiutil detach "$mnt" -quiet
     - name: Name the files
       shell: bash
@@ -109,16 +128,21 @@ runs:
         test -f /usr/share/applications/phoecord-installer.desktop
         # The loader Phoenix is started with (`LD_PRELOAD`), where `phoecord` looks for it.
         test -f /usr/lib/phoecord-installer/libphoecord_loader.so
+        cmp /usr/lib/phoecord-installer/libpcl.so target/android/libpcl.so
         # The updater tells a .deb install from an .rpm one by this file.
         test -f /var/lib/dpkg/info/phoecord.list
         sudo apt-get remove -y phoecord
-        docker run --rm -v "$PWD/target/packages:/p:ro" fedora:41 bash -euc "
+        test ! -e /usr/lib/phoecord-installer/libpcl.so
+        docker run --rm -v "$PWD/target/packages:/p:ro" -v "$PWD/target/android:/a:ro" fedora:41 bash -euc "
           dnf install -y /p/$(basename "$rpm") >/dev/null
           phoecord --version
           test -x /usr/bin/phoecord-installer
           test -f /usr/share/applications/phoecord-installer.desktop
           test -f /usr/lib/phoecord-installer/libphoecord_loader.so
+          cmp /usr/lib/phoecord-installer/libpcl.so /a/libpcl.so
           rpm -q --recommends phoecord | grep -q certutil
+          dnf remove -y phoecord >/dev/null
+          test ! -e /usr/lib/phoecord-installer/libpcl.so
         "
     - name: SHA256SUMS
       shell: bash
@@ -142,6 +166,8 @@ runs:
           # phoecord-portable): its launcher matches `^phoecord-.*-windows-x86_64\.zip$`, so the
           # name and the layout (no top folder, loader\version.dll) are a contract. Own script.
           bash scripts/package/windows-zip.sh "$tag" out
+          7z e -y -bso0 -ocheck/zip "out/phoecord-$tag-windows-x86_64.zip" libpcl.so
+          cmp check/zip/libpcl.so target/android/libpcl.so
           ls -l out
           exit 0
         fi
