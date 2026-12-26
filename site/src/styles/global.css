@@ -427,6 +427,47 @@ pre.code { margin: 0; padding: 18px; overflow-x: auto; background: var(--surface
 .cr-group { margin-top: 30px; }
 .cr-group-title { margin: 0 0 4px; color: var(--muted); font-weight: 600; font-size: 15px; }
 
+/* ---------- /android: made for a phone, one column everywhere ---------- */
+.android { display: grid; gap: 20px; max-width: 680px; margin-inline: auto; }
+.android :is(h2, h3, p, ul, ol) { margin: 0; }
+.android h2 { font-size: 24px; }
+.android h3 { font-size: 19px; }
+.a-beta { display: grid; gap: 8px; }
+.a-ways { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; border: 0; }
+.a-ways legend { margin-bottom: 12px; padding: 0; font-weight: 600; font-size: 24px; letter-spacing: -.02em; }
+.a-way { display: flex; gap: 14px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--surface); cursor: pointer; transition: border-color .2s var(--ease-out); }
+.a-way:has(:checked) { border-color: var(--flame-2); }
+.a-way:has(:focus-visible) { outline: 2px solid var(--flame-3); outline-offset: 3px; }
+.a-way input { flex: none; width: 22px; height: 22px; margin: 3px 0 0; accent-color: var(--flame-2); }
+.a-way b { display: block; font-weight: 600; }
+.a-way em { margin-left: 6px; font-style: normal; }
+.a-way small { display: block; margin-top: 4px; color: var(--muted); font-size: 16px; }
+.a-version { display: grid; gap: 8px; font-weight: 600; }
+.a-version select { width: 100%; min-height: 52px; padding: 12px 14px; border: 1px solid var(--rim); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; font-weight: 400; }
+.a-start { width: 100%; min-height: 60px; }
+.a-start small { font-weight: 500; font-size: 15px; }
+.android :disabled, .a-pick:has(:disabled) { opacity: .55; cursor: default; }
+.a-source { font-size: 16px; }
+.a-text { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
+.a-box { display: grid; gap: 14px; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); scroll-margin-top: 90px; }
+.a-box .seq { max-width: none; }
+.a-links { display: grid; gap: 10px; padding: 0; list-style: none; }
+.a-links .btn, .a-box .actions .btn, .a-box .a-pick { width: 100%; min-height: 54px; }
+.a-pick { position: relative; overflow: hidden; }
+.a-pick:has(:focus-visible) { outline: 2px solid var(--flame-3); outline-offset: 3px; }
+.a-pick input { position: absolute; inset: 0; opacity: 0; font-size: 0; cursor: pointer; }
+.a-problem { display: grid; gap: 6px; padding: 16px 18px; border-left: 3px solid var(--danger); border-radius: 0 10px 10px 0; background: var(--surface); overflow-wrap: anywhere; }
+.a-problem small { color: var(--muted); font-size: 14.4px; }
+.a-steps { display: grid; gap: 16px; padding: 0; list-style: none; }
+.a-steps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.a-steps small { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.a-steps progress { grid-column: 1 / -1; width: 100%; height: 8px; border: 0; border-radius: 999px; overflow: hidden; appearance: none; background: var(--raised); }
+.a-steps progress::-webkit-progress-bar { background: var(--raised); }
+.a-steps progress::-webkit-progress-value { background: var(--flame); }
+.a-steps progress::-moz-progress-bar { background: var(--flame-2); }
+.a-steps [data-state="done"] span::after { content: " ✓"; color: var(--ok); }
+.a-steps [data-state="failed"] span { color: var(--danger); }
+
 /* ---------- Motion: CSS only, one orchestrated moment (the hero and fig. 1) ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes lit { from { opacity: 0; transform: translateX(-8px); } }

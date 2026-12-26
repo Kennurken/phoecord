@@ -1,0 +1,112 @@
+---
+// The page /android (5.4.4): PhoeCord put into Discord in the phone's own browser. What it does is in
+// src/lib/android-page.ts, which finds everything by the ids here.
+import { readFileSync } from "node:fs";
+import { triedVersions } from "../lib/android";
+import { ANDROID } from "../lib/android-copy";
+import { type Lang } from "../i18n";
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const s = ANDROID[lang];
+// Versions of Discord PhoeCord was seen working on; the newest is the one offered.
+const tried = triedVersions(readFileSync("../signatures/android-tried.txt", "utf8"));
+if (!tried.length) throw new Error("signatures/android-tried.txt names no version");
+---
+<section class="page-head">
+  <div class="wrap">
+    <h1>{s.title}</h1>
+    <p>{s.lead}</p>
+  </div>
+</section>
+
+<div class="wrap android" id="android" data-lang={lang} data-tried={JSON.stringify(tried)}>
+  <aside class="wiki-note a-beta">
+    <h2>{s.beta.title}</h2>
+    <p>{s.beta.text}</p>
+    <p class="muted">{s.beta.needs}</p>
+  </aside>
+  <noscript><p class="wiki-note">{s.noScript}</p></noscript>
+
+  <fieldset class="a-ways">
+    <legend>{s.way.title}</legend>
+    <label class="a-way">
+      <input type="radio" name="a-way" value="beside" checked />
+      <span><b>{s.way.beside} <em class="since">{s.way.recommended}</em></b><small>{s.way.besideText}</small></span>
+    </label>
+    <label class="a-way">
+      <input type="radio" name="a-way" value="instead" />
+      <span><b>{s.way.instead}</b><small>{s.way.insteadText}</small></span>
+    </label>
+  </fieldset>
+
+  <label class="a-version">
+    <span>{s.version}</span>
+    <select id="a-version"></select>
+  </label>
+  <p class="muted" id="a-untried" hidden>{s.untriedNote}</p>
+
+  <p class="wiki-note" id="a-soon" hidden>{s.soon}</p>
+  <button class="btn btn-primary a-start" id="a-start" type="button" disabled>{s.start}</button>
+  <p class="muted a-source">{s.source}</p>
+  <button class="a-text" id="a-manual-open" type="button">{s.manual.open}</button>
+
+  <section id="a-manual" class="a-box" hidden>
+    <h2>{s.manual.title}</h2>
+    <p id="a-blocked" hidden>{s.manual.blocked}</p>
+    <h3>{s.manual.links.replace("{n}", "3")}</h3>
+    <ol id="a-links" class="a-links"></ol>
+    <h3>{s.manual.choose}</h3>
+    <p class="muted">{s.manual.chooseText}</p>
+    <label class="btn btn-primary a-pick">
+      {s.manual.button}
+      <input id="a-files" type="file" multiple />
+    </label>
+    <p id="a-missing" role="status" hidden></p>
+  </section>
+
+  <div id="a-problem" class="a-problem" role="alert" hidden><p></p><small></small></div>
+  <ol id="a-steps" class="a-steps" hidden></ol>
+
+  <section id="a-done" class="a-box" hidden>
+    <h2>{s.done.title}</h2>
+    <a class="btn btn-primary a-start" id="a-save">{s.done.save}<small id="a-size"></small></a>
+    <h3>{s.done.next}</h3>
+    <ol class="seq">
+      <li id="a-uninstall">{s.done.uninstall}</li>
+      <li>{s.done.open}</li>
+      <li>{s.done.allow}</li>
+      <li>{s.done.protect}</li>
+      <li>{s.done.signIn}</li>
+    </ol>
+  </section>
+
+  <section class="a-box" id="key">
+    <h2>{s.key.title}</h2>
+    <p>{s.key.why}</p>
+    <p class="wiki-note" id="a-key-lost" hidden>{s.key.lost}</p>
+    <p class="muted">{s.key.secret}</p>
+    <div class="actions">
+      <button class="btn btn-ghost" id="a-key-save" type="button">{s.key.save}</button>
+      <label class="btn btn-ghost a-pick">
+        {s.key.load}
+        <input id="a-key-file" type="file" />
+      </label>
+    </div>
+    <p id="a-key-loaded" role="status" hidden>{s.key.loaded}</p>
+  </section>
+
+  <section class="a-box" id="update">
+    <h2>{s.update.title}</h2>
+    <p>{s.update.text}</p>
+  </section>
+
+  <section class="a-box" id="limits">
+    <h2>{s.limits.title}</h2>
+    <ul>{s.limits.items.map((item) => <li>{item}</li>)}</ul>
+  </section>
+</div>
+
+<script>
+  import "../lib/android-page";
+</script>
