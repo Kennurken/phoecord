@@ -559,14 +559,25 @@ const HOW: InThree<Guide>[] = [
       "Android telefondaki Discord'a bilgisayardan PhoeCord kur: gerekenler, adımlar, ilk kurulumda neler silinir, güncelleme ve geri dönüş.",
     ],
     lead: [
-      "Your computer takes the Discord that is on your phone, adds PhoeCord to it and installs it back over a USB cable.",
-      "Компьютер берёт Discord, который стоит на телефоне, добавляет в него PhoeCord и ставит обратно по USB-кабелю.",
-      "Bilgisayarın telefonundaki Discord'u alır, içine PhoeCord ekler ve USB kablosuyla geri kurar.",
+      "A very early beta. Your computer takes the Discord that is on your phone, adds PhoeCord to it and installs it back over a USB cable.",
+      "Очень ранняя бета. Компьютер берёт Discord, который стоит на телефоне, добавляет в него PhoeCord и ставит обратно по USB-кабелю.",
+      "Çok erken bir beta. Bilgisayarın telefonundaki Discord'u alır, içine PhoeCord ekler ve USB kablosuyla geri kurar.",
     ],
     sections: [
       {
-        title: ["Before you start: you need Nitro for now", "Сначала: пока нужен Nitro", "Başlamadan önce: şimdilik Nitro gerekiyor"],
+        title: ["Read this first: a very early beta", "Сначала прочитайте: очень ранняя бета", "Önce bunu oku: çok erken bir beta"],
         blocks: [
+          { note: [
+            "**Android support is a very early beta. It is raw, things will be missing or break, and it may not work on your phone at all.**",
+            "**Поддержка Android это очень ранняя бета. Она сырая: чего-то будет не хватать, что-то будет ломаться, и на вашем телефоне она может вовсе не заработать.**",
+            "**Android desteği çok erken bir beta. Ham durumda: bazı şeyler eksik olacak veya bozulacak ve telefonunda hiç çalışmayabilir.**",
+          ] },
+          { ul: [
+            ["It needs Phoenix, and so Nitro for now (more below).", "Нужен Phoenix, а значит пока и Nitro (подробнее ниже).", "Phoenix gerekiyor, yani şimdilik Nitro da (ayrıntılar aşağıda)."],
+            ["The first install removes Discord from the phone, so you sign in again.", "Первая установка удаляет Discord с телефона, поэтому придётся войти заново.", "İlk kurulum Discord'u telefondan kaldırır, bu yüzden yeniden giriş yaparsın."],
+            ["There are no themes and no message or profile menus yet.", "Тем, а также меню сообщений и профилей пока нет.", "Henüz tema, mesaj menüsü ve profil menüsü yok."],
+            ["It was tried on one real phone (install and update, Galaxy S24+, Android 17) and in one emulator (the plugins, Android 15).", "Проверено на одном настоящем телефоне (установка и обновление, Galaxy S24+, Android 17) и в одном эмуляторе (плагины, Android 15).", "Tek bir gerçek telefonda (kurulum ve güncelleme, Galaxy S24+, Android 17) ve tek bir emülatörde (eklentiler, Android 15) denendi."],
+          ] },
           { note: [
             "**PhoeCord works only in Phoenix, Discord's new client. For now Phoenix on a phone needs an account with Nitro.** I have seen it start on an account with Nitro, and it did not start on an account without it.",
             "**PhoeCord работает только в Phoenix, новом клиенте Discord. Пока что для Phoenix на телефоне нужен аккаунт с Nitro.** На аккаунте с Nitro он запускался, а на аккаунте без Nitro не запустился.",
