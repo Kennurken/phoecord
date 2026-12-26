@@ -25,7 +25,7 @@ use crate::key::Pair;
 
 pub(crate) const BLOCK_MAGIC: &[u8] = b"APK Sig Block 42";
 pub(crate) const V2_ID: u32 = 0x7109_871A;
-const CHUNK: usize = 1 << 20;
+pub(crate) const CHUNK: usize = 1 << 20;
 
 /// The end record without a comment, which is how `files.rs` writes it.
 pub(crate) const END_LEN: u64 = 22;
@@ -108,10 +108,16 @@ impl Contents {
             if chunk.is_empty() {
                 return Ok(());
             }
-            let digest = self.digest(&[&[0xA5], &length(chunk.len())?, &chunk]);
-            self.chunks.extend(digest.as_ref());
-            self.count += 1;
+            self.add_chunk(&chunk)?;
         }
+    }
+
+    /// Adds the digest of one chunk: 1 MB, or less at the end of a section.
+    pub fn add_chunk(&mut self, chunk: &[u8]) -> anyhow::Result<()> {
+        let digest = self.digest(&[&[0xA5], &length(chunk.len())?, chunk]);
+        self.chunks.extend(digest.as_ref());
+        self.count += 1;
+        Ok(())
     }
 
     /// The one digest over those of all chunks.
@@ -128,7 +134,7 @@ impl Contents {
     }
 }
 
-fn signing_block(digest: &[u8], pair: &Pair) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn signing_block(digest: &[u8], pair: &Pair) -> anyhow::Result<Vec<u8>> {
     let algorithm = pair.algorithm_id().to_le_bytes();
     // Lists of one item each: a list has its length before it, and so has every item.
     let one_of_algorithm =

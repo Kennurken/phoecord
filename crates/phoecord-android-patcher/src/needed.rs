@@ -6,9 +6,12 @@
 //! lose the section header table and still run (the dynamic linker never reads it; only
 //! `PT_DYNAMIC` matters at load time).
 
-use anyhow::{Context, bail, ensure};
+#[cfg(not(target_family = "wasm"))]
+use anyhow::ensure;
+use anyhow::{Context, bail};
 use object::Endianness;
 use object::elf::{self, FileHeader64};
+use object::read::ReadRef;
 use object::read::elf::{Dyn as _, FileHeader as _, ProgramHeader as _};
 
 /// Finds the one `DT_NEEDED` entry named `from` and overwrites it with `to` in place.
@@ -16,16 +19,24 @@ use object::read::elf::{Dyn as _, FileHeader as _, ProgramHeader as _};
 /// `from` and `to` must be the same length: a `DT_NEEDED` value is an offset into the dynamic
 /// string table, shared with other strings that follow it, so growing or shrinking it would
 /// require moving everything after it and fixing up every offset that points past it.
+#[cfg(not(target_family = "wasm"))]
 pub fn rename(bytes: &mut [u8], from: &str, to: &str) -> anyhow::Result<usize> {
     ensure!(
         from.len() == to.len(),
         "{from:?} and {to:?} must be the same length to rename in place"
     );
+    let at = usize::try_from(locate(&*bytes, from)?)?;
+    bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
+    Ok(at)
+}
 
-    let header = FileHeader64::<Endianness>::parse(&*bytes).context("not an ELF64 file")?;
+/// Where the name of the one `DT_NEEDED` entry `from` is. Reads only the headers, the dynamic
+/// section and the names, so the library need not be in memory.
+pub fn locate<'data>(data: impl ReadRef<'data>, from: &str) -> anyhow::Result<u64> {
+    let header = FileHeader64::<Endianness>::parse(data).context("not an ELF64 file")?;
     let endian = header.endian().context("unsupported ELF endianness")?;
     let program_headers = header
-        .program_headers(endian, &*bytes)
+        .program_headers(endian, data)
         .context("invalid ELF program headers")?;
 
     // DT_STRTAB is a virtual address; every DT_NEEDED value is an offset from it. Collecting
@@ -35,7 +46,7 @@ pub fn rename(bytes: &mut [u8], from: &str, to: &str) -> anyhow::Result<usize> {
     let mut needed_vals = Vec::new();
     for ph in program_headers {
         let Some(dynamics) = ph
-            .dynamic(endian, &*bytes)
+            .dynamic(endian, data)
             .context("invalid PT_DYNAMIC segment")?
         else {
             continue;
@@ -68,17 +79,13 @@ pub fn rename(bytes: &mut [u8], from: &str, to: &str) -> anyhow::Result<usize> {
 
     let mut hits = Vec::new();
     for val in needed_vals {
-        let Some(at) = strtab_offset
-            .checked_add(val)
-            .and_then(|at| usize::try_from(at).ok())
-        else {
+        let Some(at) = strtab_offset.checked_add(val) else {
             continue;
         };
         // With the zero that ends it: `liblog.so.1` is another library.
-        if bytes
-            .get(at..)
-            .and_then(|rest| rest.strip_prefix(from.as_bytes()))
-            .is_some_and(|rest| rest.first() == Some(&0))
+        if data
+            .read_bytes_at(at, from.len() as u64 + 1)
+            .is_ok_and(|name| name.strip_prefix(from.as_bytes()) == Some(&[0]))
         {
             hits.push(at);
         }
@@ -88,9 +95,7 @@ pub fn rename(bytes: &mut [u8], from: &str, to: &str) -> anyhow::Result<usize> {
         0 => bail!("no DT_NEEDED entry named {from:?}"),
         n => bail!("{n} DT_NEEDED entries named {from:?}, want exactly one"),
     }
-    let at = hits[0];
-    bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
-    Ok(at)
+    Ok(hits[0])
 }
 
 #[cfg(test)]

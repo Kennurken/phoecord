@@ -19,6 +19,8 @@
 //! anything.
 
 mod apk;
+mod arsc;
+mod bytes;
 #[cfg(not(target_family = "wasm"))]
 mod files;
 #[cfg(all(any(test, feature = "fixtures"), not(target_family = "wasm")))]
@@ -31,6 +33,7 @@ mod keyfile;
 mod manifest;
 mod needed;
 mod original;
+mod pool;
 #[cfg(not(target_family = "wasm"))]
 mod sdk;
 mod sign;
