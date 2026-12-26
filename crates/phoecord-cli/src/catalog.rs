@@ -133,7 +133,7 @@ fn confirm(l: &Localizer, c: &Candidate, author: &str, yes: bool) -> Result<bool
 pub fn is_yes(line: &str) -> bool {
     matches!(
         line.trim().to_lowercase().as_str(),
-        "y" | "yes" | "д" | "да" | "t" | "tak" | "s" | "sí" | "si" | "e" | "evet"
+        "y" | "yes" | "д" | "да" | "t" | "tak" | "s" | "sí" | "si" | "e" | "evet" | "ya"
     )
 }
 
@@ -344,5 +344,13 @@ mod tests {
         remove(&paths, &l, "hello_wasm").unwrap();
         assert!(s.list().is_empty());
         assert!(remove(&paths, &l, "hello_wasm").is_err());
+    }
+
+    #[test]
+    fn is_yes_accepts_indonesian() {
+        assert!(is_yes("ya"));
+        assert!(is_yes("Ya\n"));
+        assert!(is_yes("y"));
+        assert!(!is_yes("tidak"));
     }
 }
