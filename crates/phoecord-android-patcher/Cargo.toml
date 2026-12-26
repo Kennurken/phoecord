@@ -34,9 +34,6 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs.workspace = true
 tempfile = "3"
-# force_phoenix_in_apk (5.1.5), files.rs's own path only: it pulls in the desktop engine, never
-# built for a browser (crate::dex has a small copy of the same patch, with no such dependency).
-phoecord-android-bridge = { path = "../phoecord-android-bridge" }
 
 # In a browser, random numbers come from the page (`crypto.getRandomValues`).
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]

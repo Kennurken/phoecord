@@ -23,8 +23,8 @@
 mod apk;
 mod arsc;
 mod bytes;
-/// `classes*.dex`'s `PhoenixLaunch.a(Context)` (5.1.5): self-contained, no dependency on
-/// `phoecord-android-bridge`'s own copy, so it builds for a browser too. See the module itself.
+/// `classes*.dex`'s `PhoenixLaunch.a(Context)` (5.1.5), the one copy `files.rs` and `one.rs` both
+/// use: no dependency beyond `ring`, already here for signing, so it builds for a browser too.
 mod dex;
 mod edit;
 #[cfg(not(target_family = "wasm"))]

@@ -18,8 +18,6 @@ anyhow = "1"
 memchr = "2"
 phoecord-core.workspace = true
 phoecord-transport.workspace = true
-# Only for force_phoenix's dex signature (5.1.5): rewriting it after an in-place byte patch.
-ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -54,6 +54,12 @@ fn zipped(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
 impl Discord {
     /// `large` bytes are added to the library and to a file of base, for a look at the memory.
     fn new(large: usize) -> Self {
+        Self::with_dex(large, b"code, code, code, code, code")
+    }
+
+    /// As [`Discord::new`], `classes.dex` is `dex` instead of placeholder text (5.1.5: a real,
+    /// well-formed dex that still does not fit `force_phoenix`'s patch).
+    fn with_dex(large: usize, classes_dex: &[u8]) -> Self {
         // Discord's key is as short.
         let signer = Signer::short();
         let (table, density) = arsc::tests::sample();
@@ -64,7 +70,7 @@ impl Discord {
                 "base",
                 zipped(&[
                     ("AndroidManifest.xml", &xml(&edit::tests::discord()), true),
-                    ("classes.dex", b"code, code, code, code, code", true),
+                    ("classes.dex", classes_dex, true),
                     ("assets/large", &filling, false),
                     ("res/a.png", b"small", false),
                     ("resources.arsc", &table, false),
@@ -209,6 +215,19 @@ fn one_apk_holds_what_the_splits_held() {
         (&*about.package, about.version_code),
         ("com.discord", 359_024)
     );
+}
+
+/// 5.1.5: a real, well-formed dex, but not one `force_phoenix` fits (no `PhoenixLaunch` class at
+/// all here). `merge` must not fail because of it, and must not touch its bytes either.
+#[test]
+fn a_classes_dex_that_does_not_fit_passes_through_unchanged() {
+    let mut empty_dex = vec![0u8; 0x70];
+    empty_dex[..8].copy_from_slice(b"dex\n039\0");
+    let discord = Discord::with_dex(0, &empty_dex);
+    let apk = one(&discord, &ALL, Way::Instead).unwrap();
+    verify(&apk).unwrap();
+    let files = contents(&apk);
+    assert_eq!(files["classes.dex"], empty_dex);
 }
 
 #[test]

@@ -54,25 +54,35 @@ always answer `"phoenix"`, without reading the preference at all.
   everywhere it is used, `None` and not an error on a build that does not have it, the same as any
   other Discord update some locator of ours has not caught up with yet.
 
-**Two copies of the same small function, for the patcher's two ways out (5.4.4, 5.4.8):**
-`phoecord-android-bridge::dex::force_phoenix` (used by the file-based path, `files.rs`, through
-`force_phoenix_in_apk`) and a self-contained copy in `phoecord-android-patcher::dex` (used by the
-in-memory, streaming merge a browser runs, `one.rs`, built as WebAssembly for `phoecord-android-web`).
-The second copy exists only so the browser build never has to try linking the desktop engine
-(`phoecord-core`, `phoecord-transport`) that the bridge crate also carries: untested for
-WebAssembly and not worth the risk for one dex patch.
+One copy, `phoecord-android-patcher::dex::force_phoenix`, called by both of the patcher's ways
+out: `files.rs` (CLI, desktop installer) and `one.rs` (a browser's in-memory merge, built as
+WebAssembly for `phoecord-android-web`). Nothing in it depends on anything beyond `ring`, already
+a dependency for signing, so it needed no change to build for a browser.
+
+**Never stops an install it does not fit.** `force_phoenix` answers `Ok(false)`, never an error,
+for every reason this particular build might not fit the patch: no such class, no such method,
+more than one answer (ambiguous, left alone), the method too small for the two new instructions,
+a `try` block in it (a handler could lead into the `nop`s and off the end of the method once
+`const-string`'s real body is gone, which ART's verifier refuses — `PhoenixLaunch.a` has none on
+359024, checked structurally), or no `"phoenix"` string to point at. A caller always goes on with
+the APK's own, untouched copy of that `classes.dex` either way. `patch` and `merge` both have a
+test with a real, well-formed dex that still does not fit, confirming the whole job still
+succeeds and the entry passes through byte-for-byte unchanged — the first version of this patch
+let these cases raise an error that `?` carried all the way up, which a Discord update that moved
+this one method even slightly would have turned into nobody being able to install PhoeCord at
+all.
 
 **Checked on 359.24 Stable, fresh install, no account signed in, no `adb root`, nothing written by
 hand:** `com.discord/.main.MainActivity` resolves straight to `com.discord/.nativeapp.MainActivity`
 on a cold start. The loader comes up (`alive`, `engine ready, on the bridge`, settings page ready),
 NoTrack answers `/science`. Stable across more cold restarts. No crash, no `FATAL EXCEPTION`, no
 `AndroidRuntime` line in `logcat` on any start, checked again after the patcher's own rewrite onto
-bytes (#1441).
+bytes (#1441) and again after the fixes above.
 
 **Known not to generalise automatically:** on 361205 (an older, differently obfuscated alpha build)
-no `classes*.dex` defines a method matching this exact class and descriptor — `force_phoenix_in_apk`
-answers `None`, the native patch still installs, nothing breaks, but Phoenix on that build still
-needs the switch written another way. This is the same shape every native locator in this
+no `classes*.dex` defines a method matching this exact class and descriptor — `force_phoenix`
+answers `Ok(false)`, the native patch still installs, nothing breaks, but Phoenix on that build
+still needs the switch written another way. This is the same shape every native locator in this
 repository already has.
 
 **Not checked here: whether the site's own `/android` page still builds.** Linking

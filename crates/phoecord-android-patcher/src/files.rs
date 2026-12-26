@@ -19,7 +19,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::keyfile::Key;
 use crate::one::{self, Checked, Part, Way};
-use crate::{ADDED_ENTRY, INJECTED, REPLACED, TARGET_ENTRY, apk, inputs, needed};
+use crate::{ADDED_ENTRY, INJECTED, REPLACED, TARGET_ENTRY, apk, dex, inputs, needed};
 
 /// `libapp.so` is about 100 MB.
 const MAX_LIBRARY: u64 = 1 << 30;
@@ -85,15 +85,40 @@ fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
     Ok((target, libapp))
 }
 
+/// No `classes*.dex` of a real build has been over 11 MB.
+const MAX_DEX: u64 = 128 << 20;
+
 /// Which APK's `classes*.dex` defines `PhoenixLaunch.a(Context)` (5.1.5): its index in `apks`,
-/// the entry's name, and its patched bytes. `None`: no APK of this build has it; the caller
-/// still installs the native patch, this never stops the job.
-fn force_phoenix(apks: &[PathBuf]) -> anyhow::Result<Option<(usize, String, Vec<u8>)>> {
+/// the entry's name, and its patched bytes. `None`: no APK of this build has it, or none of its
+/// `classes*.dex` happens to be `dex::force_phoenix`'s to patch; the caller still installs the
+/// native patch, this never stops the job.
+pub(crate) fn force_phoenix(apks: &[PathBuf]) -> anyhow::Result<Option<(usize, String, Vec<u8>)>> {
     for (i, apk) in apks.iter().enumerate() {
-        if let Some((entry, dex)) = phoecord_android_bridge::force_phoenix_in_apk(apk)
-            .with_context(|| apk.display().to_string())?
-        {
-            return Ok(Some((i, entry, dex)));
+        let mut archive = open(apk).with_context(|| apk.display().to_string())?;
+        for number in 1.. {
+            let name = match number {
+                1 => "classes.dex".to_string(),
+                n => format!("classes{n}.dex"),
+            };
+            let Some(index) = archive.index_for_name(&name) else {
+                break;
+            };
+            let mut entry = archive.by_index(index)?;
+            ensure!(
+                entry.size() <= MAX_DEX,
+                "{name} is too large: {} bytes",
+                entry.size()
+            );
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry
+                .by_ref()
+                .take(MAX_DEX)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("{name} cannot be unpacked"))?;
+            drop(entry);
+            if bytes.starts_with(b"dex\n") && dex::force_phoenix(&mut bytes)? {
+                return Ok(Some((i, name, bytes)));
+            }
         }
     }
     Ok(None)

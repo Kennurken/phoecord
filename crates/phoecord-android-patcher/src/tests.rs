@@ -12,6 +12,7 @@ use x509_parser::prelude::{AlgorithmIdentifier, FromDer, X509Certificate};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::files;
 use crate::fixtures;
 use crate::manifest::Manifest;
 use crate::needed::tests::tiny_elf;
@@ -302,6 +303,71 @@ fn patches_aligns_and_signs_every_apk() {
                 _ => 1,
             };
             assert_eq!(entry.data_start().unwrap() % align, 0, "{name}");
+        }
+    }
+}
+
+/// 5.1.5: a real, well-formed dex, but not one `force_phoenix` fits (no `PhoenixLaunch` class at
+/// all here). `patch` must not fail because of it (the bug this guards: `force_phoenix` used to
+/// return an error for "not on this build" cases, and both `files.rs` and `one.rs` passed it on
+/// with `?`), and the entry must pass through unchanged.
+#[test]
+fn a_classes_dex_that_does_not_fit_does_not_stop_the_install() {
+    let fake = Fake::new().with_key(KEYTOOL.0);
+    let mut empty_dex = vec![0u8; 0x70];
+    empty_dex[..8].copy_from_slice(b"dex\n039\0");
+    write_zip(
+        &fake.apks[0],
+        &[
+            ("AndroidManifest.xml", &manifest("com.discord"), true),
+            ("classes.dex", &empty_dex, false),
+        ],
+    );
+    let mut steps = Vec::new();
+    let patched = patch(
+        &Job {
+            apks: &fake.apks,
+            loader: &fake.loader,
+            keystore: &fake.path("key.jks"),
+            out: &fake.path("out"),
+        },
+        |step| {
+            if let Progress::PhoenixForced { found } = step {
+                steps.push(found);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(steps, [false]);
+    let [base, _split] = &patched.apks[..] else {
+        panic!("{:?}", patched.apks);
+    };
+    assert_eq!(entry(base, "classes.dex").unwrap(), empty_dex);
+}
+
+/// `force_phoenix` (5.1.5) on real builds, offline: not every one has to, the same as a locator
+/// in `phoecord-sigs` may miss on one. Runs only when `PHOECORD_PHOENIX_ANDROID_APK` names one
+/// or more local `base.apk` files (separated like `PATH`); Discord's files never go into the
+/// repository. Only reports which given builds it was found and patched on.
+#[test]
+fn phoenix_is_forced_on_the_builds_that_have_the_reader() {
+    let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_ANDROID_APK") else {
+        eprintln!("PHOECORD_PHOENIX_ANDROID_APK is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display();
+        let started = std::time::Instant::now();
+        match files::force_phoenix(std::slice::from_ref(&path))
+            .unwrap_or_else(|e| panic!("{name}: {e:#}"))
+        {
+            Some((_, entry, _)) => {
+                eprintln!(
+                    "{name}: found and patched in {entry} in {:?}",
+                    started.elapsed()
+                );
+            }
+            None => eprintln!("{name}: missed: no classes*.dex defines PhoenixLaunch.a"),
         }
     }
 }

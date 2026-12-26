@@ -33,9 +33,8 @@ use phoecord_transport::{
 };
 
 pub use asks::{Asks, Call, Due, Fetch, Fetched, ONLY_A_TIMER, ToJava, Turn, waits_here};
-pub use dex::force_phoenix;
 pub use later::Ready;
-pub use names::{Names, class_methods, force_phoenix_in_apk, view_names};
+pub use names::{Names, class_methods, view_names};
 
 /// What to do with one `GuestHost.invoke([B)[B` call.
 #[derive(Debug, PartialEq)]
