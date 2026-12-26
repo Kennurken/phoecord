@@ -1,0 +1,444 @@
+//! `classes*.dex`'s `PhoenixLaunch.a(Context)` patched in place (5.1.5), to answer `"phoenix"` on
+//! its own: `docs/phase-5/ai/android-no-nitro.md` has the reasoning and what was checked live.
+//!
+//! A small, self-contained copy of `phoecord-android-bridge::dex`'s own `force_phoenix`: that
+//! crate also pulls in the desktop engine (`phoecord-core`, `phoecord-transport`), which has
+//! never been built for a browser and is not worth the risk of trying for one `classes.dex`
+//! patch. `files.rs` (never built for a browser) uses the bridge crate's copy instead, through
+//! `force_phoenix_in_apk`, for the one path that already has it as a dependency.
+
+use anyhow::{Context, Result, bail, ensure};
+
+const CONST_STRING: u8 = 0x1a;
+const CONST_STRING_JUMBO: u8 = 0x1b;
+const RETURN_OBJECT: u8 = 0x11;
+
+/// `PhoenixLaunch.a(Context)`: the one reader `android-no-nitro.md` found, that decides whether
+/// Discord Phoenix starts. Patches it in place to always answer `"phoenix"`, without reading
+/// `discord_fat_client`'s `launch_client` at all: every other decision (the gate, the restart and
+/// push paths) only ever asks this reader, never the raw preference itself.
+///
+/// The new body — `const-string`, then `return-object`, in the method's own first register, so
+/// its declared register count never changes — is padded with `nop` up to the method's own
+/// `insns_size`: nothing here changes the file's length, which would shift every offset after it.
+/// `Ok(false)`: no such class, no such method, more than one answer (ambiguous; left alone), or
+/// it already holds the patch (idempotent, so this may run twice). The dex header's checksum and
+/// SHA-1 signature are rewritten to match.
+pub(crate) fn force_phoenix(dex: &mut [u8]) -> Result<bool> {
+    ensure!(dex.starts_with(b"dex\n"), "not a dex file");
+    const CLASS: &str = "com.discord.phoenix_launch.PhoenixLaunch";
+    const DESCRIPTOR: &str = "a(Landroid/content/Context;)Ljava/lang/String;";
+
+    let (code_off, insns_size, phoenix) = {
+        let ro = Dex(&dex[..]);
+        let descriptor_class = format!("L{};", CLASS.replace('.', "/"));
+        let Some(class_str) = ro.number_of(&descriptor_class) else {
+            return Ok(false);
+        };
+        let found = ro
+            .methods_matching(class_str, DESCRIPTOR)
+            .context("the dex file's classes cannot be read")?;
+        let code_off = match found.as_slice() {
+            [] => return Ok(false),
+            [one] => *one,
+            many => bail!(
+                "{} methods match {CLASS}.{DESCRIPTOR}, expected 1",
+                many.len()
+            ),
+        };
+        let insns_size = ro
+            .offset(code_off + 12)
+            .context("a method's insns_size cannot be read")?;
+        let Some(phoenix) = ro.number_of("phoenix") else {
+            bail!("this dex has no \"phoenix\" string constant");
+        };
+        (code_off, insns_size, phoenix)
+    };
+
+    const REG: u8 = 0;
+    let mut insns = Vec::with_capacity(6);
+    if phoenix <= u32::from(u16::MAX) {
+        insns.extend_from_slice(&[CONST_STRING, REG]);
+        insns.extend_from_slice(&(phoenix as u16).to_le_bytes());
+    } else {
+        insns.extend_from_slice(&[CONST_STRING_JUMBO, REG]);
+        insns.extend_from_slice(&phoenix.to_le_bytes());
+    }
+    insns.extend_from_slice(&[RETURN_OBJECT, REG]);
+    let new_units = insns.len() / 2;
+    ensure!(
+        new_units <= insns_size,
+        "{CLASS}.{DESCRIPTOR} is only {insns_size} code units, the patch needs {new_units}"
+    );
+    insns.resize(insns_size * 2, 0); // nop = 0x0000
+
+    let at = code_off + 16;
+    ensure!(
+        dex.get(at..at + insns.len()).is_some(),
+        "a method's instructions are outside the file"
+    );
+    if dex[at..at + insns.len()] == insns[..] {
+        return Ok(false); // already patched
+    }
+    dex[at..at + insns.len()].copy_from_slice(&insns);
+    rehash(dex);
+    Ok(true)
+}
+
+/// Rewrites the dex header's checksum and SHA-1 signature to match the rest of the file, after a
+/// byte in it changed in place without changing the file's length.
+fn rehash(dex: &mut [u8]) {
+    let signature = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &dex[32..]);
+    dex[12..32].copy_from_slice(signature.as_ref());
+    let checksum = adler32(&dex[12..]);
+    dex[8..12].copy_from_slice(&checksum.to_le_bytes());
+}
+
+/// The checksum the dex format itself uses (the same algorithm as `zlib`'s), of everything after
+/// it in the file.
+fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65521;
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % MOD;
+        b = (b + a) % MOD;
+    }
+    (b << 16) | a
+}
+
+/// A read of a dex file by its own structure, only as much of it as [`force_phoenix`] needs: no
+/// table of names, no view of every method's instructions.
+struct Dex<'a>(&'a [u8]);
+
+impl<'a> Dex<'a> {
+    fn u32(&self, at: usize) -> Option<u32> {
+        let bytes = self.0.get(at..)?.first_chunk()?;
+        Some(u32::from_le_bytes(*bytes))
+    }
+
+    fn offset(&self, at: usize) -> Option<usize> {
+        usize::try_from(self.u32(at)?).ok()
+    }
+
+    /// The section whose size and offset are at `header`, as items of `item` bytes.
+    fn section(&self, header: usize, item: usize) -> Option<&'a [u8]> {
+        let size = self.offset(header)?.checked_mul(item)?;
+        self.0.get(self.offset(header + 4)?..)?.get(..size)
+    }
+
+    fn string_ids(&self) -> Option<impl Iterator<Item = usize> + 'a> {
+        let (ids, _) = self.section(0x38, 4)?.as_chunks::<4>();
+        Some(ids.iter().map(|id| u32::from_le_bytes(*id) as usize))
+    }
+
+    /// Only for text without the characters dex writes differently from UTF-8, which every text
+    /// `force_phoenix` looks for has none of.
+    fn string(&self, index: u32) -> Option<&'a str> {
+        let start = self.string_ids()?.nth(usize::try_from(index).ok()?)?;
+        let mut data = self.0.get(start..)?;
+        let length = uleb(&mut data)?;
+        let end = memchr(0, data)?;
+        let text = std::str::from_utf8(&data[..end]).ok()?;
+        (text.is_ascii() && text.len() == length as usize).then_some(text)
+    }
+
+    /// The number of the string `text`.
+    fn number_of(&self, text: &str) -> Option<u32> {
+        // Every text force_phoenix looks for is short enough for a length of one byte.
+        let whole = [&[text.len() as u8], text.as_bytes(), &[0]].concat();
+        let at = self.string_ids()?.position(|start| {
+            let data = self.0.get(start..);
+            data.is_some_and(|data| data.starts_with(&whole))
+        })?;
+        u32::try_from(at).ok()
+    }
+
+    fn type_name(&self, number: usize) -> Option<&'a str> {
+        let (types, _) = self.section(0x40, 4)?.as_chunks::<4>();
+        self.string(u32::from_le_bytes(*types.get(number)?))
+    }
+
+    /// `name(parameters)result` of a method by its number.
+    fn method(&self, number: usize) -> Option<String> {
+        let (methods, _) = self.section(0x58, 8)?.as_chunks::<8>();
+        let [_, _, p0, p1, name @ ..] = *methods.get(number)?;
+        let (protos, _) = self.section(0x48, 12)?.as_chunks::<12>();
+        let proto = protos.get(usize::from(u16::from_le_bytes([p0, p1])))?;
+        let word = |at: usize| Some(u32::from_le_bytes(*proto[at..].first_chunk()?) as usize);
+
+        let mut text = format!("{}(", self.string(u32::from_le_bytes(name))?);
+        let list = word(8)?;
+        if list != 0 {
+            let size = self.offset(list)?.checked_mul(2)?;
+            let (types, _) = self.0.get(list + 4..)?.get(..size)?.as_chunks::<2>();
+            for one in types {
+                text += self.type_name(u16::from_le_bytes(*one).into())?;
+            }
+        }
+        text += ")";
+        text += self.type_name(word(4)?)?;
+        Some(text)
+    }
+
+    /// Every method of the class whose descriptor has the string number `name` that is `wanted`
+    /// (`name(parameters)result`), by its `code_off`: 0 (no code) is left out. The outer `None`:
+    /// a broken file; an empty `Vec` (not `None`): no such class, or the class has no such
+    /// method.
+    fn methods_matching(&self, name: u32, wanted: &str) -> Option<Vec<usize>> {
+        let (types, _) = self.section(0x40, 4)?.as_chunks::<4>();
+        let Some(class) = types.iter().position(|t| u32::from_le_bytes(*t) == name) else {
+            return Some(Vec::new());
+        };
+        let (classes, _) = self.section(0x60, 32)?.as_chunks::<32>();
+        let word = |def: &[u8; 32], at: usize| {
+            let bytes = def[at..].first_chunk()?;
+            Some(u32::from_le_bytes(*bytes) as usize)
+        };
+        let Some(def) = classes.iter().find(|def| word(def, 0) == Some(class)) else {
+            return Some(Vec::new());
+        };
+        let data = word(def, 24)?;
+        if data == 0 {
+            return Some(Vec::new());
+        }
+        let mut data = self.0.get(data..)?;
+        let fields = u64::from(uleb(&mut data)?) + u64::from(uleb(&mut data)?);
+        let (direct, virtual_) = (uleb(&mut data)?, uleb(&mut data)?);
+        for _ in 0..fields {
+            uleb(&mut data)?;
+            uleb(&mut data)?;
+        }
+        let mut found = Vec::new();
+        for count in [direct, virtual_] {
+            let mut number = 0usize;
+            for _ in 0..count {
+                number = number.checked_add(uleb(&mut data)? as usize)?;
+                uleb(&mut data)?; // access_flags, not needed to pick the method
+                let code_off = uleb(&mut data)? as usize;
+                if code_off != 0 && self.method(number)?.as_str() == wanted {
+                    found.push(code_off);
+                }
+            }
+        }
+        Some(found)
+    }
+}
+
+fn uleb(data: &mut &[u8]) -> Option<u32> {
+    let mut value = 0;
+    for shift in (0..35).step_by(7) {
+        let (&byte, rest) = data.split_first()?;
+        *data = rest;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The first `needle` in `data`, without pulling in `memchr` for one byte.
+fn memchr(needle: u8, data: &[u8]) -> Option<usize> {
+    data.iter().position(|&b| b == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uleb_push(out: &mut Vec<u8>, mut v: usize) {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn intern(strings: &mut Vec<String>, s: &str) -> u32 {
+        strings
+            .iter()
+            .position(|x| x == s)
+            .unwrap_or_else(|| {
+                strings.push(s.to_string());
+                strings.len() - 1
+            })
+            .try_into()
+            .unwrap()
+    }
+
+    fn put32(out: &mut [u8], at: usize, v: u32) {
+        out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A minimal, hand-built dex with one real class and one real method whose own
+    /// `class_data_item` entry carries its `code_item`. Checked byte-for-byte against the same
+    /// fixture in `phoecord_android_bridge::dex`'s own tests.
+    fn phoenix_launch_dex(code: &[u16]) -> Vec<u8> {
+        let mut strings = Vec::new();
+        let s_class = intern(&mut strings, "Lcom/discord/phoenix_launch/PhoenixLaunch;");
+        let s_param = intern(&mut strings, "Landroid/content/Context;");
+        let s_ret = intern(&mut strings, "Ljava/lang/String;");
+        let s_name = intern(&mut strings, "a");
+        intern(&mut strings, "phoenix");
+        let (type_class, type_param, type_ret) = (0u32, 1u32, 2u32);
+
+        let mut out = vec![0u8; 0x70];
+        out[..8].copy_from_slice(b"dex\n039\0");
+
+        let mut string_offsets = Vec::new();
+        for s in &strings {
+            string_offsets.push(out.len());
+            uleb_push(&mut out, s.len());
+            out.extend_from_slice(s.as_bytes());
+            out.push(0);
+        }
+
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        let type_list_off = out.len();
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&(type_param as u16).to_le_bytes());
+        out.extend_from_slice(&[0, 0]); // pad the type_list to a 4-byte multiple
+
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        let code_off = out.len();
+        out.extend_from_slice(&2u16.to_le_bytes()); // registers_size
+        out.extend_from_slice(&1u16.to_le_bytes()); // ins_size
+        out.extend_from_slice(&0u16.to_le_bytes()); // outs_size
+        out.extend_from_slice(&0u16.to_le_bytes()); // tries_size
+        out.extend_from_slice(&0u32.to_le_bytes()); // debug_info_off
+        out.extend_from_slice(&(code.len() as u32).to_le_bytes()); // insns_size
+        for unit in code {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+
+        let class_data_off = out.len();
+        uleb_push(&mut out, 0); // static_fields_size
+        uleb_push(&mut out, 0); // instance_fields_size
+        uleb_push(&mut out, 1); // direct_methods_size
+        uleb_push(&mut out, 0); // virtual_methods_size
+        uleb_push(&mut out, 0); // method_idx_diff: our only method, index 0
+        uleb_push(&mut out, 0x9); // access_flags, not read by force_phoenix
+        uleb_push(&mut out, code_off); // code_off
+
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        let string_ids_off = out.len();
+        for off in &string_offsets {
+            out.extend_from_slice(&(*off as u32).to_le_bytes());
+        }
+
+        let type_ids_off = out.len();
+        for t in [s_class, s_param, s_ret] {
+            out.extend_from_slice(&t.to_le_bytes());
+        }
+
+        let proto_ids_off = out.len();
+        out.extend_from_slice(&0u32.to_le_bytes()); // shorty_idx, not read
+        out.extend_from_slice(&type_ret.to_le_bytes());
+        out.extend_from_slice(&(type_list_off as u32).to_le_bytes());
+
+        let method_ids_off = out.len();
+        out.extend_from_slice(&(type_class as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // proto_idx: our only proto
+        out.extend_from_slice(&s_name.to_le_bytes());
+
+        let class_defs_off = out.len();
+        out.extend_from_slice(&type_class.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // access_flags
+        out.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // superclass_idx: NO_INDEX
+        out.extend_from_slice(&0u32.to_le_bytes()); // interfaces_off
+        out.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // source_file_idx: NO_INDEX
+        out.extend_from_slice(&0u32.to_le_bytes()); // annotations_off
+        out.extend_from_slice(&(class_data_off as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // static_values_off
+
+        put32(&mut out, 0x38, strings.len() as u32);
+        put32(&mut out, 0x3c, string_ids_off as u32);
+        put32(&mut out, 0x40, 3);
+        put32(&mut out, 0x44, type_ids_off as u32);
+        put32(&mut out, 0x48, 1);
+        put32(&mut out, 0x4c, proto_ids_off as u32);
+        put32(&mut out, 0x58, 1);
+        put32(&mut out, 0x5c, method_ids_off as u32);
+        put32(&mut out, 0x60, 1);
+        put32(&mut out, 0x64, class_defs_off as u32);
+        out
+    }
+
+    /// An empty but well-formed dex: no strings, no types, no classes.
+    fn empty_dex() -> Vec<u8> {
+        let mut out = vec![0u8; 0x70];
+        out[..8].copy_from_slice(b"dex\n039\0");
+        out
+    }
+
+    #[test]
+    fn it_finds_and_patches_the_reader() {
+        let mut dex = phoenix_launch_dex(&[0; 8]); // 8 code units of filler (nop)
+        assert!(force_phoenix(&mut dex).unwrap());
+
+        let ro = Dex(&dex[..]);
+        let class_str = ro
+            .number_of("Lcom/discord/phoenix_launch/PhoenixLaunch;")
+            .unwrap();
+        let code_off = ro
+            .methods_matching(class_str, "a(Landroid/content/Context;)Ljava/lang/String;")
+            .unwrap()[0];
+
+        // const-string v0, "phoenix" (4 bytes) + return-object v0 (2 bytes) + 5 nop units.
+        let insns = &dex[code_off + 16..][..16];
+        assert_eq!(insns[0], CONST_STRING);
+        assert_eq!(insns[1], 0); // register 0
+        assert_eq!(insns[4], RETURN_OBJECT);
+        assert_eq!(insns[5], 0);
+        assert_eq!(&insns[6..], &[0u8; 10]); // nop padding to 8 code units
+
+        // The header's checksum and signature were rewritten to match.
+        let signature = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &dex[32..]);
+        assert_eq!(&dex[12..32], signature.as_ref());
+        assert_eq!(
+            u32::from_le_bytes(dex[8..12].try_into().unwrap()),
+            adler32(&dex[12..])
+        );
+    }
+
+    #[test]
+    fn it_is_idempotent() {
+        let mut dex = phoenix_launch_dex(&[0; 8]);
+        assert!(force_phoenix(&mut dex).unwrap());
+        let patched = dex.clone();
+        assert!(!force_phoenix(&mut dex).unwrap());
+        assert_eq!(
+            dex, patched,
+            "a second run changes nothing, header included"
+        );
+    }
+
+    #[test]
+    fn a_method_too_small_for_the_patch_is_refused() {
+        // Only 2 code units: const-string alone (2 units) fits, but not + return-object too.
+        let mut dex = phoenix_launch_dex(&[0; 2]);
+        assert!(force_phoenix(&mut dex).is_err());
+    }
+
+    #[test]
+    fn no_such_class_is_not_an_error() {
+        let mut dex = empty_dex();
+        assert!(!force_phoenix(&mut dex).unwrap());
+    }
+
+    #[test]
+    fn not_a_dex_file_is_an_error() {
+        let mut not_dex = b"PK\x03\x04 not a dex at all".to_vec();
+        assert!(force_phoenix(&mut not_dex).is_err());
+    }
+}

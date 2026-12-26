@@ -51,6 +51,10 @@ pub enum Progress<'a> {
         done: usize,
         total: usize,
     },
+    /// `force_phoenix_in_apk` (5.1.5): whether some `classes*.dex` of this build defines
+    /// `PhoenixLaunch.a(Context)` and was patched to answer `"phoenix"` on its own. `false`
+    /// never stops the job; the native patch installs either way.
+    PhoenixForced { found: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +85,20 @@ fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
     Ok((target, libapp))
 }
 
+/// Which APK's `classes*.dex` defines `PhoenixLaunch.a(Context)` (5.1.5): its index in `apks`,
+/// the entry's name, and its patched bytes. `None`: no APK of this build has it; the caller
+/// still installs the native patch, this never stops the job.
+fn force_phoenix(apks: &[PathBuf]) -> anyhow::Result<Option<(usize, String, Vec<u8>)>> {
+    for (i, apk) in apks.iter().enumerate() {
+        if let Some((entry, dex)) = phoecord_android_bridge::force_phoenix_in_apk(apk)
+            .with_context(|| apk.display().to_string())?
+        {
+            return Ok(Some((i, entry, dex)));
+        }
+    }
+    Ok(None)
+}
+
 /// Patches, aligns and signs one Discord. On an error the output folder holds no new result.
 pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::Result<Patched> {
     // Everything that can be wrong with the inputs is found before anything is written.
@@ -91,12 +109,10 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     inputs::refuse_overwrite(&outputs, &read)?;
     apk::check_loader(job.loader)?;
     let (target, libapp) = target(job.apks)?;
-    let patch = Patch {
-        entry: TARGET_ENTRY,
-        bytes: &libapp,
-        added: ADDED_ENTRY,
-        added_bytes: job.loader,
-    };
+    let dex = force_phoenix(job.apks)?;
+    progress(Progress::PhoenixForced {
+        found: dex.is_some(),
+    });
 
     let (key, new_key) = Key::open_or_make(job.keystore)?;
     if new_key {
@@ -115,7 +131,20 @@ pub fn patch(job: &Job<'_>, mut progress: impl FnMut(Progress<'_>)) -> anyhow::R
     fs::create_dir(&signed)?;
     for (i, (from, name)) in job.apks.iter().zip(&names).enumerate() {
         let to = signed.join(name);
-        rebuild(from, &to, (i == target).then_some(&patch))
+        let mut replace = Vec::new();
+        if i == target {
+            replace.push((TARGET_ENTRY, libapp.as_slice()));
+        }
+        if let Some((dex_i, dex_entry, dex_bytes)) = &dex
+            && *dex_i == i
+        {
+            replace.push((dex_entry.as_str(), dex_bytes.as_slice()));
+        }
+        let patch = (!replace.is_empty()).then(|| Patch {
+            replace: &replace,
+            added: (i == target).then_some((ADDED_ENTRY, job.loader)),
+        });
+        rebuild(from, &to, patch.as_ref())
             .with_context(|| format!("rebuilding {}", name.display()))?;
         key.sign(&to, &work.path().join("unsigned"))
             .and_then(|()| check_alignment(&to))
@@ -187,14 +216,14 @@ pub fn patch_one(job: &Job<'_>, way: Way) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What goes into the one APK that holds the target library.
+/// What goes into one APK of the job: entries replaced by name, and at most one new entry added
+/// at the end. `libapp.so`'s rename and `classes*.dex`'s patch (5.1.5, optional) may land in the
+/// same APK of a build or in two different ones; each is one entry of `replace`.
 pub(crate) struct Patch<'a> {
-    /// The entry whose bytes are replaced.
-    entry: &'a str,
-    bytes: &'a [u8],
-    /// The entry added at the end, and its bytes.
-    added: &'a str,
-    added_bytes: &'a [u8],
+    /// Entries whose bytes are replaced, each matched by exact name.
+    replace: &'a [(&'a str, &'a [u8])],
+    /// The entry added at the end, and its bytes; `None` for an APK that gets no new entry.
+    added: Option<(&'a str, &'a [u8])>,
 }
 
 fn open(apk: &Path) -> anyhow::Result<ZipArchive<BufReader<File>>> {
@@ -256,9 +285,10 @@ pub(crate) fn rebuild(from: &Path, to: &Path, patch: Option<&Patch<'_>>) -> anyh
         if entry.is_dir() || apk::is_signature_file(&name) {
             continue;
         }
-        if let Some(patch) = patch.filter(|patch| patch.entry == name) {
+        let replaced = patch.and_then(|patch| patch.replace.iter().find(|(n, _)| *n == name));
+        if let Some((_, bytes)) = replaced {
             writer.start_file(&name, aligned(new, &name))?;
-            writer.write_all(patch.bytes)?;
+            writer.write_all(bytes)?;
         } else if entry.compression() == CompressionMethod::Stored {
             let options = aligned(entry.options(), &name);
             drop(entry);
@@ -270,9 +300,9 @@ pub(crate) fn rebuild(from: &Path, to: &Path, patch: Option<&Patch<'_>>) -> anyh
             writer.raw_copy_file(entry)?;
         }
     }
-    if let Some(patch) = patch {
-        writer.start_file(patch.added, aligned(new, patch.added))?;
-        writer.write_all(patch.added_bytes)?;
+    if let Some((added_name, added_bytes)) = patch.and_then(|patch| patch.added) {
+        writer.start_file(added_name, aligned(new, added_name))?;
+        writer.write_all(added_bytes)?;
     }
     writer.finish()?.flush()?;
     Ok(())

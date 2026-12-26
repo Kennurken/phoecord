@@ -37,6 +37,8 @@ pub const BESIDE_LABEL: &str = "PhoeCord";
 const RESOURCES: &str = "resources.arsc";
 /// Discord's is some MB.
 const MAX_RESOURCES: u64 = 256 << 20;
+/// `classes*.dex` (5.1.5): no `classes.dex` of a real build has been over 11 MB.
+const MAX_DEX: u64 = 128 << 20;
 /// In a bundle. One with every split of Discord's has some 60, and a quarter of a GB.
 pub(crate) const MAX_APKS: usize = 256;
 const MAX_UNPACKED: u64 = 2 << 30;
@@ -248,6 +250,14 @@ fn read<R: Read + Seek>(file: &mut R, name: &str, most: u64) -> anyhow::Result<O
     Ok(Some(bytes))
 }
 
+/// `classes.dex`, `classes2.dex`, `classes3.dex`, … (5.1.5): every one of a multidex build's dex
+/// files, by Android's own naming.
+fn is_classes_dex(name: &str) -> bool {
+    name.strip_prefix("classes")
+        .and_then(|rest| rest.strip_suffix(".dex"))
+        .is_some_and(|rest| rest.is_empty() || rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Writes the one APK: `emit` gets its parts from first to last, where [`Part::Copy`] counts the
 /// inputs in the order of `apks`.
 pub fn merge<R: Read + Seek>(
@@ -296,6 +306,16 @@ pub fn merge<R: Read + Seek>(
                 library(&mut writer, input, file, &entry)?;
                 writer.stored(ADDED_ENTRY, loader.to_vec())?;
                 continue;
+            }
+            // Phoenix without Nitro (5.1.5): not every build has the one method this patches,
+            // the same as a locator in `phoecord-sigs` may miss on one; left alone either way,
+            // the generic path below takes it through unchanged.
+            if is_classes_dex(&entry.name) {
+                let mut dex = read(file, &entry.name, MAX_DEX)?.context("just listed")?;
+                if dex.starts_with(b"dex\n") && crate::dex::force_phoenix(&mut dex)? {
+                    writer.stored(&entry.name, dex)?;
+                    continue;
+                }
             }
             let deflated = match entry.method {
                 CompressionMethod::Stored => false,

@@ -23,6 +23,9 @@
 mod apk;
 mod arsc;
 mod bytes;
+/// `classes*.dex`'s `PhoenixLaunch.a(Context)` (5.1.5): self-contained, no dependency on
+/// `phoecord-android-bridge`'s own copy, so it builds for a browser too. See the module itself.
+mod dex;
 mod edit;
 #[cfg(not(target_family = "wasm"))]
 mod files;

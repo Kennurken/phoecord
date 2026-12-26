@@ -116,6 +116,41 @@ pub fn class_methods(apk: &Path, class: &str) -> Result<Option<Vec<String>>> {
     find_in_dex_files(apk, |dex| dex::methods(dex, class))
 }
 
+/// [`dex::force_phoenix`] (5.1.5) on the `classes*.dex` of `apk` that defines it: that entry's
+/// name and its patched bytes. `None`, not an error: no dex file of this APK defines the one
+/// method, so the native patch (the loader and the library rename) still installs without it.
+pub fn force_phoenix_in_apk(apk: &Path) -> Result<Option<(String, Vec<u8>)>> {
+    let file = File::open(apk).context("base.apk cannot be opened")?;
+    let mut archive =
+        ZipArchive::new(BufReader::new(file)).context("base.apk is not a zip file")?;
+    for number in 1.. {
+        let name = match number {
+            1 => "classes.dex".to_string(),
+            n => format!("classes{n}.dex"),
+        };
+        let entry = match archive.by_name(&name) {
+            Ok(entry) => entry,
+            Err(ZipError::FileNotFound) => break,
+            Err(e) => return Err(e).context(name),
+        };
+        let size = entry.size();
+        ensure!(size <= MAX_DEX, "{name} is too large: {size} bytes");
+        let mut dex = Vec::with_capacity(size as usize);
+        entry
+            .take(MAX_DEX)
+            .read_to_end(&mut dex)
+            .with_context(|| format!("{name} cannot be unpacked"))?;
+        // Not a dex at all (an APK nobody made this way, or a test's own placeholder under this
+        // name): this entry is skipped, never an error. The feature is optional everywhere else.
+        if dex.starts_with(b"dex\n")
+            && dex::force_phoenix(&mut dex).with_context(|| name.clone())?
+        {
+            return Ok(Some((name, dex)));
+        }
+    }
+    Ok(None)
+}
+
 /// What `find` finds in the first `classes*.dex` that has it.
 fn find_in_dex_files<T>(
     path: &Path,
