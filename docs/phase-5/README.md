@@ -1,19 +1,20 @@
-# Phase 5. PhoeCord on Android: the trial
+# Phase 5. PhoeCord on Android
 
-Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth making a real PhoeCord Mobile? I opened it on 25.12.2026, beside Phase 4.
+It began on 25.12.2026 as a trial: does PhoeCord's code run inside Discord Phoenix on Android, and is it worth making a real PhoeCord Mobile? The answer is yes, and it goes out in 1.6.2 as a beta.
 
 > The rulings are in [`ai/ledger.md`](ai/ledger.md). How to work, and the reverse-engineering rules: [`../phase-3/AGENTS.md`](../phase-3/AGENTS.md).
 
 ## Status
 
-25.12.2026: **17 tasks, 10 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
+25.12.2026: **17 tasks, 10 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4: nobody has run it on a real phone with Phoenix yet. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
 
 ## Decisions
 
 - Same repository, own crates and own branches. Code shared with the desktop is changed only after asking me, and nothing of Phase 5 goes into 1.6.0.
 - Android only (arm64, Android 9 or later). iOS is not part of the trial.
 - No ready Discord APK in our releases or anywhere else of ours: the user's own copy is patched on the user's side.
-- The trial can end with "no". Stage 5.2 starts only when 5.1.2 finds enough functions.
+- 1.6.2 carries Android as an ordinary beta, without a run on a real phone. It needs Discord Phoenix, and so Nitro for now; 5.1.5 does not hold it back.
+- Beside the normal Discord the app is `dev.phoecord.discord`, with the label "PhoeCord".
 - An emulator on a PC is good for a first look only: it translates ARM code, so what our hooks do there proves nothing about a phone. On a Mac with Apple Silicon the emulator runs ARM code directly, so there the hooks can be tried too; the last word is still a phone's.
 
 ## What is known
@@ -25,7 +26,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 - A new Discord for Android, from the notice to the list of tried builds: [`ai/android-new-build.md`](ai/android-new-build.md).
 - ReviewDB's section in profiles, how it knows whose profile it is, the steps for the emulator: [`ai/android-reviewdb.md`](ai/android-reviewdb.md).
 - Building the Phase 5 crates on Windows: [`ai/android-build-windows.md`](ai/android-build-windows.md).
-- Requests and the gateway pass through a bridge between Rust and Java. NoTrack needs no address in Discord's library; MessageLogger is better served by the table of gateway events inside it. Read from the code, not run yet.
+- Requests and the gateway pass through a bridge between Rust and Java. NoTrack needs no address in Discord's library; MessageLogger is better served by the table of gateway events inside it. Both run in the emulator.
 
 - The interface of Phoenix on phones is the system's own, not GPUI. The logic in Rust is shared with the desktop.
 - By the layers in [`../PLUGINS.md`](../PLUGINS.md): 39 network plugins could move almost as they are, 45 only in their network part, 98 on-screen ones would have to be written anew. This is an estimate from the code; the trial tells.
