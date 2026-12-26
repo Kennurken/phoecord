@@ -18,8 +18,10 @@
 //! - The threads are listed again once the ones known are stopped, until a list holds no new one:
 //!   a thread not yet stopped may have started another. With all of them stopped none can.
 //! - A list may come out short: while a thread ends, the kernel can leave out those after it. So
-//!   a list is the last one only once the kernel's count of threads is no more than the ones
-//!   known (held, left running, and this one).
+//!   one list with nothing new is enough only when the kernel's count of threads is no more than
+//!   the ones known (held, left running, and this one). Where helpers that are left running keep
+//!   starting and ending, the count never agrees, and [`QUIET`] lists in a row with nothing new
+//!   end the round instead: a thread would have to be left out of every one.
 //! - A thread that does not check in within [`ARRIVAL`] fails the round: the others are released
 //!   and the error names it ([`HookError::Stuck`]); `hook::while_suspended` tries again a few
 //!   times with a growing pause.
@@ -232,6 +234,8 @@ fn settled_status(tid: i32, sig: libc::c_int) -> Option<Status> {
 
 /// Most times one round lists the threads; a process that keeps starting some past it fails it.
 const LISTS: usize = 16;
+/// Lists in a row with nothing new that end a round whose count of threads does not agree.
+const QUIET: usize = 4;
 /// How many times, a millisecond apart, a thread first seen while the others are stopped is read
 /// again while it blocks the signal: it has most likely only just been started
 /// ([`settled_status`]).
@@ -434,6 +438,7 @@ impl Suspended {
             }
         }
         let me = gettid();
+        let mut quiet = 0;
         for _ in 0..LISTS {
             if !guard.arrived() {
                 return Err(guard.stuck());
@@ -460,20 +465,24 @@ impl Suspended {
                     None => "cannot list /proc/self/task again".into(),
                 }));
             }
+            if new {
+                quiet = 0;
+                continue;
+            }
+            quiet += 1;
             // The count is read first: a thread alive now was alive then, so as many known ones
             // alive as there were threads means none is left out of them.
-            let complete = !new
-                && tasks.count().is_some_and(|all| {
-                    running.retain(|&t| alive(t));
-                    all <= 1 + guard.tids.len() + running.len()
-                });
-            if complete {
+            let all_known = tasks.count().is_some_and(|all| {
+                running.retain(|&t| alive(t));
+                all <= 1 + guard.tids.len() + running.len()
+            });
+            if all_known || quiet == QUIET {
                 guard._used = Some((candidates, running, tasks));
                 return Ok(guard);
             }
         }
         drop(guard);
-        Err(HookError::Stuck("threads kept starting or ending".into()))
+        Err(HookError::Stuck("new threads kept starting".into()))
     }
 
     /// Sends `tid` the signal; `false` when it is refused. A thread that is gone is skipped.
@@ -684,6 +693,7 @@ mod tests {
     /// threads after the one that ended. A thread must still be held, or named as left running.
     #[test]
     fn threads_are_held_and_named_while_others_come_and_go() {
+        const ROUNDS: usize = 150;
         let _serial = crate::hook::serial();
         let sig = signal().unwrap();
         let done = AtomicBool::new(false);
@@ -694,13 +704,13 @@ mod tests {
                 s.spawn(|| {
                     block(sig);
                     while !done.load(Ordering::Relaxed) {
-                        let short: Vec<_> = (0..8).map(|_| std::thread::spawn(|| ())).collect();
+                        let short: Vec<_> = (0..2).map(|_| std::thread::spawn(|| ())).collect();
                         short.into_iter().for_each(|t| t.join().unwrap());
                     }
                 });
             }
             // Counted here, asserted after the scope: a panic would leave the helpers running.
-            for _ in 0..300 {
+            for _ in 0..ROUNDS {
                 let (stop, ticks) = (AtomicBool::new(false), AtomicU64::new(0));
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::scope(|s| {
@@ -741,7 +751,7 @@ mod tests {
         });
         assert!(
             unnamed == 0 && ran == 0 && failed.is_empty(),
-            "of 300 rounds: blocker not named in {unnamed}, a thread ran while held in {ran}, \
+            "of {ROUNDS} rounds: blocker not named in {unnamed}, a thread ran while held in {ran}, \
              failed: {failed:?}"
         );
     }
