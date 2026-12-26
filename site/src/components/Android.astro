@@ -70,6 +70,11 @@ if (!tried.length) throw new Error("signatures/android-tried.txt names no versio
 
   <section id="a-done" class="a-box" hidden>
     <h2>{s.done.title}</h2>
+    <p class="wiki-note" id="a-key-made" hidden>{s.key.made} <a href="#key">{s.key.load}</a></p>
+    <div class="a-keep" id="a-key-keep" hidden>
+      <p>{s.key.keep}</p>
+      <button class="btn btn-ghost" id="a-key-now" type="button">{s.key.now}</button>
+    </div>
     <a class="btn btn-primary a-start" id="a-save">{s.done.save}<small id="a-size"></small></a>
     <h3>{s.done.next}</h3>
     <ol class="seq">

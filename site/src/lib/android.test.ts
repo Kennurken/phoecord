@@ -33,7 +33,7 @@ test("the patcher's errors carry a code the page has words for, in every languag
     const text = readFileSync(file, "utf8");
     return [...text.matchAll(/(?:=> |error\(|Problem\()"([a-z-]+)"/g)].map((m) => m[1]);
   };
-  const used = [...codes("../crates/phoecord-android-web/src/lib.rs"), ...codes("src/lib/android.ts"), ...codes("src/lib/android-page.ts")];
+  const used = [...codes("../crates/phoecord-android-web/src/lib.rs"), ...codes("src/lib/android.ts"), ...codes("src/lib/android-page.ts"), ...codes("src/lib/android-key.ts")];
   assert.ok(used.length > 12, used.join());
   for (const lang of LANGS) {
     for (const code of used) assert.ok(code in ANDROID[lang].problems, `${lang}: ${code}`);

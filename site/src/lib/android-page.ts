@@ -2,7 +2,7 @@
 // them, hand out the APK. The words are in android-copy.ts, the markup in components/Android.astro.
 import { BUILT, densities, LIBRARY, MAX_KEY, Problem, proxySource, PROXY, trackerLink, versions, type Built, type Tell } from "./android";
 import { ANDROID } from "./android-copy";
-import { storedKey, storeKey } from "./android-key";
+import { Keys, openStore, willStay, type Bytes } from "./android-key";
 import type { Reply, Request, State } from "./android-worker";
 import type { Lang } from "../i18n";
 
@@ -130,30 +130,13 @@ async function run(work: () => Promise<void>) {
 
 // ---- The key ----
 
-let unkept: Uint8Array<ArrayBuffer> | null = null;
+const keys = new Keys(openStore, () => ask<Bytes>({ do: "newKey" }));
 
-/** The key of this browser, made without a question when there is none. */
-async function key(): Promise<Uint8Array<ArrayBuffer>> {
-  const old = unkept ?? (await storedKey().catch(() => null));
-  if (old) return old;
-  const made = await ask<Uint8Array<ArrayBuffer>>({ do: "newKey" });
-  await keep(made);
-  return made;
-}
-
-async function keep(bytes: Uint8Array<ArrayBuffer>) {
-  try {
-    await storeKey(bytes);
-    unkept = null;
-  } catch {
-    unkept = bytes;
-  }
-  at("a-key-lost").hidden = !unkept;
-}
-
-at("a-key-save").addEventListener("click", async () => {
-  await patcher().then(key).then(
+async function saveKey() {
+  say(null);
+  await patcher().then(() => keys.get()).then(
     (bytes) => {
+      at("a-key-lost").hidden = keys.kept;
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
       // The name the desktop installer gives the same file.
@@ -163,7 +146,8 @@ at("a-key-save").addEventListener("click", async () => {
     },
     (error) => say(toProblem(error)),
   );
-});
+}
+for (const button of ["a-key-save", "a-key-now"]) at(button).addEventListener("click", () => void saveKey());
 
 keyPicker.addEventListener("change", async () => {
   const file = keyPicker.files?.[0];
@@ -175,11 +159,14 @@ keyPicker.addEventListener("change", async () => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await patcher();
     await ask({ do: "checkKey", key: bytes });
-    const old = unkept ?? (await storedKey().catch(() => null));
+    const old = await keys.old();
     const same = old?.length === bytes.length && old.every((byte, i) => byte === bytes[i]);
     if (old && !same && !confirm(copy.key.replace)) return;
-    await keep(bytes);
+    await keys.replace(bytes);
+    at("a-key-lost").hidden = keys.kept;
     at("a-key-loaded").hidden = false;
+    // An APK made before has the other key.
+    if (!same) at("a-done").hidden = true;
   } catch (error) {
     say(toProblem(error));
   } finally {
@@ -206,7 +193,7 @@ async function build(built: Built) {
   const answer = await fetch(`${built.dir}libpcl.so`).catch(() => null);
   if (!answer?.ok) throw new Problem("patcher", `libpcl.so: HTTP ${answer?.status}`);
   const way = beside();
-  const apk = await ask<Blob>({ do: "build", loader: await answer.arrayBuffer(), key: await key(), beside: way }, line.share);
+  const apk = await ask<Blob>({ do: "build", loader: await answer.arrayBuffer(), key: await keys.get(), beside: way }, line.share);
   line.done();
 
   if (save.href) URL.revokeObjectURL(save.href);
@@ -214,6 +201,9 @@ async function build(built: Built) {
   save.download = `PhoeCord-${built.loader ?? "dev"}${way ? "" : "-discord"}.apk`;
   at("a-size").textContent = copy.done.size.replace("{n}", String(Math.round(apk.size / 1e6)));
   at("a-uninstall").hidden = way;
+  at("a-key-made").hidden = !keys.made;
+  at("a-key-keep").hidden = !keys.made && (await willStay());
+  at("a-key-lost").hidden = keys.kept;
   at("a-done").hidden = false;
   at("a-done").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -246,7 +236,10 @@ async function download() {
     ]);
     await ask({ do: "forget" });
     let state: State | null = null;
-    for (const got of files) if (got) state = await check(got.label, got.file);
+    for (const got of files) {
+      if (!got) continue;
+      state = await check(got.label, got.file);
+    }
     if (state?.lacks) throw new Problem(state.lacks);
     await build(await patcher());
   } finally {
