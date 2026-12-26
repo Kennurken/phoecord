@@ -22,8 +22,7 @@ runs:
   using: composite
   steps:
     # A missing libpcl.so would only leave the window without its Android page, so it is checked
-    # here, and every package is compared with it below. 644: it is data for the phone, and
-    # cargo-generate-rpm would look for the libraries an executable one needs.
+    # here, and every package is compared with it below. 644: it is data for the phone.
     - name: Check libpcl.so
       shell: bash
       run: |
@@ -74,7 +73,9 @@ runs:
         toml=crates/phoecord-installer-gui/Cargo.toml
         grep -q '^ *#android# ' "$toml"
         sed -i 's/^\( *\)#android# /\1/' "$toml"
-        cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/
+        # An own search for what the package needs: the phone's library is not a part of it.
+        cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/ \
+          --auto-req scripts/package/find-requires.sh
     - name: Check the loader is in the setup
       if: runner.os == 'Windows'
       shell: bash

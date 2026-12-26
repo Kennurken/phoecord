@@ -35,7 +35,7 @@ cargo packager --release -f app -f dmg      # macOS (or, from the repository roo
 cargo packager --release -f nsis            # Windows (downloads NSIS on first run)
 cargo packager --release -f deb             # Linux; then, from the repository root:
 #   cargo install cargo-generate-rpm --locked --version 0.21.1
-#   cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/
+#   cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/ --auto-req scripts/package/find-requires.sh
 cd ../.. && bash scripts/package/name-files.sh
 ```
 
