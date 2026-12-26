@@ -6,7 +6,7 @@ Does PhoeCord's code run inside Discord Phoenix on Android, and is it worth maki
 
 ## Status
 
-25.12.2026: **17 tasks, 9 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
+25.12.2026: **17 tasks, 10 closed.** 5.1.1 and 5.1.2 are answered; 5.1.3 (loader, patcher) and 5.2.1 (the shared code for Android) are built. 26.12.2026: **it works in an emulator.** Inside Phoenix 359.24 (Android 15, arm64, on an Apple Silicon Mac) the loader starts, the hooks are in, NoTrack answers `/science` and MessageLogger keeps deleted messages. What only a phone can tell is left of 5.1.4. **The trial ended with a yes**: stage 5.4 is the way to a version for users.
 
 ## Decisions
 
