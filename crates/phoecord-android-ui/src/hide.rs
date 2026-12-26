@@ -13,6 +13,9 @@
 //! **The same view may become something else** (a button that records with an empty box and sends
 //! with a full one): with its new id it comes back at once, at its place.
 //!
+//! **A box around it** would keep its room, as the one of the voice button does (seen live). It is
+//! left out of its own list too while all that is in it is hidden ([`Boxed`]).
+//!
 //! **When in doubt everything is shown**: a batch that cannot be read, or one with operation 12 on
 //! what we follow, gets the views back in front of it, and nothing is hidden any more.
 
@@ -46,7 +49,8 @@ pub struct Hidden {
     guests: HashMap<i64, Guest>,
     /// One whose handle is not known yet, as in [`crate::Screens`].
     early: Guest,
-    said: HashSet<&'static str>,
+    /// With `true` for the box around it.
+    said: HashSet<(&'static str, bool)>,
     log: Vec<String>,
 }
 
@@ -56,10 +60,22 @@ struct Guest {
     views: HashMap<i32, Option<Spot>>,
     /// Lists with such a view: where in Rust's list it stands, in order.
     lists: HashMap<i32, Vec<Child>>,
+    /// Boxes made around such a view.
+    boxes: HashMap<i32, Boxed>,
     /// Lists that draw a part of their rows: nothing is left out of them.
     partly: HashSet<i32>,
     /// What Java has is not known: nothing is hidden any more.
     off: bool,
+}
+
+/// A view without an id, made in the same batch as its list with a view of ours in it. Known from
+/// the start, so its whole list is known too.
+#[derive(Clone)]
+struct Boxed {
+    /// What Rust has in it; `None` when an edit did not fit.
+    kids: Option<Vec<i32>>,
+    /// It has got an id: it is more than a box.
+    named: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,13 +136,13 @@ impl Hidden {
     pub fn on_ops(&mut self, guest: Option<i64>, batch: &[u8], wanted: &[Spot]) -> Option<Vec<u8>> {
         let names = self.names?;
         let g = self.guest(guest);
-        if g.off || (wanted.is_empty() && g.lists.is_empty()) {
+        if g.off || (wanted.is_empty() && g.lists.is_empty() && g.boxes.is_empty()) {
             return None;
         }
         // Most batches end here, unread.
         let has = |text: &str| memmem::find(batch, text.as_bytes()).is_some();
         let new = wanted.iter().any(|spot| has(spot.id));
-        let known = (g.views.keys().chain(g.lists.keys()))
+        let known = (g.views.keys().chain(g.lists.keys()).chain(g.boxes.keys()))
             .any(|id| memmem::find(batch, &id.to_le_bytes()).is_some());
         if !new && !known && !g.differs(wanted) {
             return None;
@@ -154,9 +170,17 @@ impl Hidden {
             let mut spots = wanted.iter().copied();
             spots.find(|spot| spot.id == name && (settings || !spot.in_settings))
         };
+        let boxes = boxes(&ops, names, |id, new| match new {
+            Some(name) => spot(name).is_some_and(|spot| !spot.in_settings),
+            None => matches!(g.views.get(&id), Some(Some(spot)) if !spot.in_settings),
+        });
         for (range, op) in &ops {
             match op {
                 Op::Create { id, props, .. } => {
+                    g.boxes.remove(id);
+                    if boxes.contains(id) {
+                        g.boxes.insert(*id, Boxed::new());
+                    }
                     let name = ops::find(props, names.id).and_then(Value::str);
                     match name.and_then(spot) {
                         Some(spot) => g.views.insert(*id, Some(spot)),
@@ -167,9 +191,12 @@ impl Hidden {
                     }
                 }
                 Op::Update { id, props } => {
-                    let name = ops::find(props, names.id);
-                    if let (Some(name), Some(now)) = (name, g.views.get_mut(id)) {
-                        *now = name.str().and_then(spot);
+                    let Some(name) = ops::find(props, names.id).map(Value::str) else {
+                        continue;
+                    };
+                    let view = g.views.get_mut(id).map(|now| *now = name.and_then(spot));
+                    let around = (g.boxes.get_mut(id)).map(|it| it.named = name.is_some());
+                    if view.or(around).is_some() {
                         let ops = g.flips(wanted);
                         if !ops.is_empty() {
                             splice.put(range.end, range.end, &ops);
@@ -187,6 +214,10 @@ impl Hidden {
                         splice.put(range.start, range.end, &[Op::Children { id: *id, ids }]);
                     }
                     g.stands(*id, kids);
+                    let back = g.boxed(*id, wanted, |_| Some(ids.clone()));
+                    if !back.is_empty() {
+                        splice.put(range.end, range.end, &back);
+                    }
                 }
                 Op::ChildEdits { id, edits } => {
                     let old = g.lists.get(id).map_or(&[][..], Vec::as_slice);
@@ -200,12 +231,17 @@ impl Hidden {
                         splice.put(range.start, range.end, &[op]);
                     }
                     g.stands(*id, kids);
+                    let back = g.boxed(*id, wanted, |old| ops::edited(old, edits));
+                    if !back.is_empty() {
+                        splice.put(range.end, range.end, &back);
+                    }
                 }
                 // A deleted view may still be counted in a list until Rust changes that too.
                 Op::Delete { ids } => {
                     for id in ids {
                         g.views.remove(id);
                         g.lists.remove(id);
+                        g.boxes.remove(id);
                         g.partly.remove(id);
                     }
                 }
@@ -215,14 +251,25 @@ impl Hidden {
                     let why = "operation 12 on a list with a view we hide";
                     return self.give_up(guest, batch, &back, why);
                 }
-                Op::Named { .. } | Op::Other => {}
+                // What is in it is not known any more. It stands in its list now, and stays.
+                Op::Named { id, .. } => {
+                    g.boxes.remove(id);
+                }
+                Op::Other => {}
             }
         }
         let gone = (g.lists.values().flatten()).filter(|kid| kid.gone);
-        let spots: Vec<_> = gone.filter_map(|kid| *g.views.get(&kid.id)?).collect();
-        for spot in spots {
-            if self.said.insert(spot.id) {
-                self.log.push(format!("hide: {} is left out", spot.id));
+        let spots = gone.filter_map(|kid| match g.boxes.get(&kid.id) {
+            Some(around) => {
+                let first = around.kids.as_ref()?.first()?;
+                Some((g.views.get(first).copied()??.id, true))
+            }
+            None => Some((g.views.get(&kid.id).copied()??.id, false)),
+        });
+        for (id, around) in spots.collect::<Vec<_>>() {
+            if self.said.insert((id, around)) {
+                let what = if around { "the box around " } else { "" };
+                self.log.push(format!("hide: {what}{id} is left out"));
             }
         }
         splice.finish()
@@ -255,6 +302,43 @@ impl Hidden {
     }
 }
 
+impl Boxed {
+    fn new() -> Boxed {
+        Boxed {
+            kids: Some(Vec::new()),
+            named: false,
+        }
+    }
+}
+
+/// The views to be followed as a [`Boxed`]: made in this batch without an id, not to scroll, and
+/// given one of ours in it. `ours` gets a view and, if it is made here too, the id it has then.
+fn boxes(
+    ops: &[(std::ops::Range<usize>, Op<'_>)],
+    names: Names,
+    ours: impl Fn(i32, Option<&str>) -> bool,
+) -> HashSet<i32> {
+    let mut made = HashMap::new();
+    for (_, op) in ops {
+        if let Op::Create { id, props, .. } = op {
+            let name = ops::find(props, names.id).and_then(Value::str);
+            let plain = name.is_none() && ops::find(props, names.first).is_none();
+            made.insert(*id, (name.unwrap_or_default(), plain));
+        }
+    }
+    let ours = |id: &i32| ours(*id, made.get(id).map(|(name, _)| *name));
+    let around = |list: &i32| made.get(list).is_some_and(|(_, plain)| *plain);
+    let lists = ops.iter().filter_map(|(_, op)| match op {
+        Op::Children { id, ids } if around(id) => ids.iter().any(ours).then_some(*id),
+        Op::ChildEdits { id, edits } if around(id) => {
+            let mut new = edits.iter().flat_map(|edit| &edit.ins);
+            new.any(ours).then_some(*id)
+        }
+        _ => None,
+    });
+    lists.collect()
+}
+
 impl Guest {
     /// Whether `list` has one of our views in it, or one of `ids` is a view to be left out.
     fn follows(&self, list: i32, ids: &[i32], wanted: &[Spot]) -> bool {
@@ -262,6 +346,7 @@ impl Guest {
             let spot = self.views.get(id).copied().flatten();
             let gone = |kid: &Child| kid.gone && kid.id == *id;
             spot.is_some_and(|spot| wanted.contains(&spot))
+                || self.empty(*id, wanted)
                 || self.lists.values().flatten().any(gone)
         };
         self.lists.contains_key(&list) || ids.iter().any(hidden)
@@ -272,6 +357,7 @@ impl Guest {
         let mut copy = Guest {
             views: self.views.clone(),
             lists: self.lists.clone(),
+            boxes: self.boxes.clone(),
             partly: self.partly.clone(),
             off: self.off,
         };
@@ -280,9 +366,40 @@ impl Guest {
 
     /// Whether the view is to be hidden in `list`; `None` for one that is not there any more.
     fn hides(&self, list: i32, view: i32, wanted: &[Spot]) -> Option<bool> {
-        let spot = self.views.get(&view)?;
-        let asked = spot.is_some_and(|spot| wanted.contains(&spot));
+        let asked = if self.boxes.contains_key(&view) {
+            self.empty(view, wanted)
+        } else {
+            let spot = self.views.get(&view)?;
+            spot.is_some_and(|spot| wanted.contains(&spot))
+        };
         Some(asked && !self.partly.contains(&list))
+    }
+
+    /// Whether `view` is a box with something in it, all of which is hidden. One with nothing in
+    /// it stays: what comes into it is not known.
+    fn empty(&self, view: i32, wanted: &[Spot]) -> bool {
+        let Some(Boxed { kids, named: false }) = self.boxes.get(&view) else {
+            return false;
+        };
+        let hidden = |id: &i32| {
+            let spot = self.views.get(id).copied().flatten();
+            spot.is_some_and(|spot| !spot.in_settings && wanted.contains(&spot))
+        };
+        (kids.as_ref()).is_some_and(|kids| !kids.is_empty() && kids.iter().all(hidden))
+    }
+
+    /// Rust has changed the list `view`. If that is a box, it goes or comes back.
+    fn boxed(
+        &mut self,
+        view: i32,
+        wanted: &[Spot],
+        change: impl FnOnce(&[i32]) -> Option<Vec<i32>>,
+    ) -> Vec<Op<'static>> {
+        let Some(around) = self.boxes.get_mut(&view) else {
+            return Vec::new();
+        };
+        around.kids = around.kids.take().and_then(|old| change(&old));
+        self.flips(wanted)
     }
 
     /// The view as a child that comes into `list`, if it is one of ours.

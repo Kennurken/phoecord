@@ -363,6 +363,235 @@ fn without_the_names_nothing_is_hidden() {
     assert_eq!(h.on_ops(GUEST, &encode(&composer()), &[GIFT]), None);
 }
 
+/// The row the live app has: a box with the plus, one with the field, one with gift and emoji, one
+/// with the voice button, which `send` comes into.
+const ROW: i32 = 200;
+
+fn plain(id: i32) -> Op<'static> {
+    Op::Create {
+        id,
+        kind: "view",
+        props: Vec::new(),
+    }
+}
+
+fn boxed() -> Vec<Op<'static>> {
+    let mut ops = composer();
+    ops.truncate(4);
+    ops.push(view(5, "composer.expressions"));
+    for (id, kids) in [(11, &[1][..]), (12, &[3]), (13, &[2, 5]), (14, &[4])] {
+        ops.extend([plain(id), children(id, kids)]);
+    }
+    ops.extend([plain(ROW), children(ROW, &[11, 12, 13, 14])]);
+    ops
+}
+
+#[test]
+fn a_box_goes_with_all_that_is_in_it_and_comes_back_for_send() {
+    let both = [GIFT, VOICE];
+    let mut p = Pair::new();
+    p.send(&both, &boxed());
+    // That of the gift has the emoji in it too.
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13]);
+    assert_eq!(p.java.lists[&13], [5]);
+    let log = p.hidden.take_log();
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(log.contains(&"hide: the box around Record Voice Message is left out".into()));
+    // Another view comes into it.
+    p.send(&both, &[view(6, "send"), edits(14, &[edit(0, 1, &[6])])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+    assert_eq!(p.java.lists[&14], [6]);
+    // Away again, in two batches: with nothing in it the box stays.
+    p.send(&both, &[edits(14, &[edit(0, 1, &[])])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+    p.send(&both, &[edits(14, &[edit(0, 0, &[4])])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13]);
+    // Both in it for a while, as while one fades out.
+    p.send(&both, &[edits(14, &[edit(1, 0, &[6])])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+    p.send(&both, &[children(14, &[4])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13]);
+    // The same view under another id.
+    p.send(&both, &[named(4, "send")]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+    assert_eq!(p.java.lists[&14], [4]);
+    p.send(&both, &[named(4, "Record Voice Message")]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13]);
+    // Rust's places behind a hidden box.
+    p.send(&both, &[plain(15), edits(ROW, &[edit(4, 0, &[15])])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 15]);
+    // The user's switch, and all of it deleted.
+    p.send(&[GIFT], &[plain(16)]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14, 15]);
+    p.send(&both, &[plain(17)]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 15]);
+    let ids = p.rust.made.iter().copied().collect();
+    p.send(&both, &[Op::Delete { ids }]);
+    let g = &p.hidden.guests[&7];
+    assert!(g.views.is_empty() && g.lists.is_empty() && g.boxes.is_empty());
+}
+
+#[test]
+fn a_box_goes_whichever_list_comes_first() {
+    let mut p = Pair::new();
+    let makes = [view(4, "Record Voice Message"), plain(14), plain(ROW)];
+    let lists = [children(ROW, &[14]), edits(14, &[edit(0, 0, &[4])])];
+    p.send(&[VOICE], &[&makes[..], &lists].concat());
+    assert!(p.java.lists[&ROW].is_empty());
+    assert_eq!(p.rust.lists[&ROW], [14]);
+}
+
+#[test]
+fn only_a_plain_box_known_from_the_start_goes() {
+    let list = Op::Create {
+        id: 14,
+        kind: "scroll",
+        props: vec![(FIRST, Value::I32(0))],
+    };
+    let voice = view(4, "Record Voice Message");
+    let around = [children(14, &[4]), plain(ROW), children(ROW, &[14])];
+    for own in [view(14, "composer-voice"), list] {
+        let mut p = Pair::new();
+        let ops = [&[voice.clone(), own][..], &around].concat();
+        p.send(&[VOICE], &ops);
+        assert_eq!(p.java.lists[&ROW], [14]);
+    }
+    // An id it gets later.
+    let mut p = Pair::new();
+    p.send(&[VOICE], &boxed());
+    p.send(&[VOICE], &[named(14, "composer-voice")]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+    // One made before there was something to hide in it.
+    let mut p = Pair::new();
+    p.send(&[VOICE], &[plain(14), plain(ROW), children(ROW, &[14])]);
+    p.send(&[VOICE], &[voice, children(14, &[4])]);
+    assert_eq!(p.java.lists[&ROW], [14]);
+    assert!(p.java.lists[&14].is_empty());
+    // A row of Settings: what a group of them looks like without any is not known.
+    let mut p = Pair::new();
+    let ops = [view(4, "Shop"), plain(14), view(5, LOGOUT)];
+    p.send(&[SHOP], &[&ops[..], &around].concat());
+    assert_eq!(p.java.lists[&ROW], [14]);
+}
+
+#[test]
+fn a_hidden_box_comes_back_before_what_is_not_understood() {
+    let twelve = |id, ids: &[i32]| Op::Named {
+        id,
+        ids: ids.to_vec(),
+    };
+    let mut unread = encode(&[edits(ROW, &[edit(4, 0, &[])])]);
+    unread.push(99);
+    let on = [
+        unread,
+        encode(&[twelve(ROW, &[])]),
+        encode(&[twelve(14, &[])]),
+        encode(&[twelve(300, &[14])]),
+    ];
+    for batch in on {
+        let mut p = Pair::new();
+        p.send(&[VOICE], &boxed());
+        let new = p.hidden.on_ops(GUEST, &batch, &[VOICE]).unwrap();
+        assert!(new.ends_with(&batch[1..]));
+        p.java.draw(&new[..new.len() - batch.len() + 1]);
+        assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+        assert_eq!(p.java.lists[&14], [4]);
+    }
+    // On a box that stands there it only ends what is known of the box.
+    let mut p = Pair::new();
+    p.send(&[VOICE], &boxed());
+    p.send(&[VOICE], &[view(6, "send"), children(14, &[6])]);
+    assert!(!p.send(&[VOICE], &[twelve(14, &[6])]));
+    p.send(&[VOICE], &[children(14, &[4])]);
+    assert_eq!(p.java.lists[&ROW], [11, 12, 13, 14]);
+}
+
+/// Random boxes in a row, with random things in them: a box that has anything in it the user does
+/// not hide is there, and one with only hidden things is not.
+#[test]
+fn whatever_comes_into_a_box_is_seen() {
+    let names = ["composer.gift", "Record Voice Message", "send", "other"];
+    let mut hid = 0;
+    for seed in 1..=300 {
+        let mut dice = Dice(seed * 0x9e37_79b9);
+        let mut p = Pair::new();
+        let wanted = [GIFT, VOICE];
+        let mut now: HashMap<i32, &str> = HashMap::new();
+        // A view made under another id is not followed: it stays, whatever it is called later.
+        let mut ours = HashSet::new();
+        // Boxes that had something of ours in them from the start.
+        let mut known = HashSet::new();
+        let mut next = 1000;
+        p.send(&wanted, &[plain(ROW), children(ROW, &[])]);
+        for _ in 0..40 {
+            let mut ops = Vec::new();
+            let row = p.rust.lists[&ROW].clone();
+            let mut fresh = |ops: &mut Vec<Op<'static>>, dice: &mut Dice| {
+                next += 1;
+                let name = names[dice.below(4)];
+                ops.push(view(next, name));
+                now.insert(next, name);
+                if names[..2].contains(&name) {
+                    ours.insert(next);
+                }
+                next
+            };
+            let count = dice.below(3);
+            let kids: Vec<i32> = (0..count).map(|_| fresh(&mut ops, &mut dice)).collect();
+            if row.is_empty() || dice.below(3) == 0 {
+                let id = 10_000 + kids.first().copied().unwrap_or(next + 5000);
+                if p.rust.made.contains(&id) {
+                    continue;
+                }
+                if kids.iter().any(|id| names[..2].contains(&now[id])) {
+                    known.insert(id);
+                }
+                ops.push(plain(id));
+                let at = dice.below(row.len() + 1);
+                let mut lists = vec![children(id, &kids), edits(ROW, &[edit(at, 0, &[id])])];
+                if dice.below(2) == 0 {
+                    lists.reverse();
+                }
+                ops.extend(lists);
+            } else {
+                let at = dice.below(row.len());
+                let list = &p.rust.lists[&row[at]];
+                match dice.below(4) {
+                    0 => ops.push(edits(ROW, &[edit(at, 1, &[])])),
+                    1 => ops.push(children(row[at], &kids)),
+                    2 if !list.is_empty() => {
+                        let id = list[dice.below(list.len())];
+                        let name = names[dice.below(4)];
+                        ops.push(named(id, name));
+                        now.insert(id, name);
+                    }
+                    _ => {
+                        let keep = dice.below(list.len() + 1);
+                        let del = dice.below(list.len() - keep + 1);
+                        ops.push(edits(row[at], &[edit(keep, del, &kids)]));
+                    }
+                }
+            }
+            p.send(&wanted, &ops);
+            let hidden = |id: &i32| ours.contains(id) && names[..2].contains(&now[id]);
+            let mut expected = p.rust.lists[&ROW].clone();
+            expected.retain(|id| {
+                let kids = &p.rust.lists[id];
+                let all = !kids.is_empty() && kids.iter().all(hidden);
+                hid += usize::from(all && known.contains(id));
+                !(all && known.contains(id))
+            });
+            assert_eq!(p.java.lists[&ROW], expected, "seed {seed}");
+            for id in &expected {
+                let mut kids = p.rust.lists[id].clone();
+                kids.retain(|id| !hidden(id));
+                assert_eq!(p.java.lists[id], kids, "seed {seed}");
+            }
+        }
+    }
+    assert!(hid > 1000, "{hid}");
+}
+
 /// A generator of numbers that are the same at each run.
 struct Dice(u64);
 
