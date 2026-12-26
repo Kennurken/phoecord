@@ -1,4 +1,4 @@
-// The Android page of phoecord.dev reads Discord's own APKs through this Cloudflare Worker (5.4.4):
+// The Android page of phoecord.dev reads Discord's own APKs through this Cloudflare Worker (5.4.8):
 // the tracker leads to Google's servers, which do not let another site read their answer. Only the
 // two routes below, only for our page. Nothing is logged. The page checks Discord's signature.
 // How to deploy it: docs/phase-5/ai/android-web-patcher.md.
