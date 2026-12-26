@@ -85,6 +85,12 @@ export const SERVERS: Record<string, Help> = {
     ru: "Убирает два ожидания по три секунды в вопросах при входе на сервер. Настроек нет.",
     tr: "Sunucunun karşılama sorularındaki iki üç saniyelik bekleme kalkar. Ayarı yok.",
   },
+  ShowHiddenChannels: {
+    group: "servers",
+    en: "The channels you cannot open stand in the list as **No Access** with a lock, and voice channels show who is in them. Opening one shows its kind, category and creation date. Discord no longer sends their names, so no mod can show them. A setting lists only voice and stage channels. Restart Discord after switching it on.",
+    ru: "Каналы, которые вам не открыть, стоят в списке как **Нет доступа** с замком, а в голосовых видно, кто там сидит. Внутри написано, что это за канал, в какой он категории и когда создан. Их названий Discord больше не присылает, поэтому их не покажет ни один мод. Настройка оставляет только голосовые каналы и трибуны. После включения перезапустите Discord.",
+    tr: "Açamadığın kanallar listede kilitle birlikte **Erişim Yok** olarak durur, ses kanallarında kimlerin olduğu görünür. Birini açınca türü, kategorisi ve oluşturulma tarihi yazar. Discord artık adlarını göndermediği için hiçbir mod gösteremez. Bir ayar yalnızca ses ve sahne kanallarını listeler. Açtıktan sonra Discord'u yeniden başlat.",
+  },
   ShowHiddenThings: {
     group: "servers",
     en: "A ⏱ mark after people who are timed out in the member list, and a moderator section on profiles: when they joined, until when they are timed out, and more. `/phoecord hiddenthings` lists timeouts and paused invites of the server.",

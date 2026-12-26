@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Added
+
+- ShowHiddenChannels is back: the channels you cannot open stand in the list as "No Access" with a lock, and voice channels show who is in them. Discord no longer sends their names. Off by default, needs a restart of Discord.
+
 ## [1.6.2] - 2026-12-26
 
 ### Added

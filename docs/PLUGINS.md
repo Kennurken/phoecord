@@ -19,14 +19,14 @@ Visual plugins and panels are in scope, not only network ones: every 🎨 plugin
 
 | Layer | What it means | Count |
 |:---|:---|---:|
-| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | 40 |
+| 🌐 Network | Done fully in the proxy; works on today's Discord and on Phoenix | 41 |
 | 🌐 + 🎨 | The data part in the proxy, the on-screen part with UI hooks | 48 |
 | 🎨 UI | Needs hooks into the client's own code | 105 |
 | 🖌️ Theme | Done by the theme engine (palette, spacing) | 1 |
 | ♻️ Replaced | PhoeCord or Discord does it in another form | 8 |
 | ⛔ N/A | Web-only, DevTools-only, Vencord internals or out of scope | 17 |
 
-Total: 219 rows in the four tables below: 166 under "Vencord plugins" (a few of them are PhoeCord's own, marked "not a Vencord plugin"), 4 Vencord core modules, 10 userplugins and 39 other desktop plugins. They do not count the 15 plugins under "Removed" or the one under "Archived".
+Total: 220 rows in the four tables below: 167 under "Vencord plugins" (a few of them are PhoeCord's own, marked "not a Vencord plugin"), 4 Vencord core modules, 10 userplugins and 39 other desktop plugins. They do not count the 14 plugins under "Removed" or the one under "Archived".
 
 **Since** is the release a plugin came with (`1.0.0` for everything v1.0 had, "—" for what is not built, replaced or not applicable); a plugin that was removed and came back has the release it came back in.
 
@@ -157,6 +157,7 @@ Total: 219 rows in the four tables below: 166 under "Vencord plugins" (a few of 
 | ShikiCodeblocks | VS Code-style code blocks | 🎨 UI | 1.0.0 | done: 2.4.13: colours code blocks with a theme (`theme`, `useDevIcon`, `bgOpacity`, `tryDiscordHighlighter`), inside Discord's block or in a card under the message. It uses its own lexer for common languages; `customTheme` is not fetched, there are no language icons, and `bgOpacity` affects only the card |
 | ShowAllMessageButtons | Always show all message buttons | 🎨 UI | 1.0.0 | done: not on the Plugins page: set `[plugins.show_all_message_buttons] enabled = true` in `config.toml`, needs a restart: the hover bar shows the buttons you get with Shift held. Windows x64 and Linux x86-64 (Linux not seen live) |
 | ShowConnections | Connected accounts in popouts | 🎨 UI | 1.0.0 | done: connected accounts as icons on profiles (`iconSize`, default 20, and `iconSpacing`); a click opens the account or copies its name. Icons are built in, so loading them sends nothing out. Left out: Amazon Music, Xbox and unknown services, the tooltip and the light theme icon. The current icon layout has not been checked live |
+| ShowHiddenChannels | Show channels you cannot open | 🌐 Network | 1.6.3 | done (4.5.5, `show_hidden_channels`, off by default, needs a restart; not seen live yet): the channels Discord hides from you stand in the channel list as "No Access" with a lock, and voice channels show who is in them. Opening one shows its kind, category and creation date. Discord no longer sends their names or topics, so nobody can show them. Nothing is asked of Discord about such a channel: PhoeCord answers the client itself. `voiceOnly` (off) lists only voice and stage channels. Not ported: `showMode` |
 | ShowHiddenThings | Show hidden and moderator-only things | 🌐 + 🎨 | 1.0.0 | done: `/phoecord hiddenthings` shows timeouts and paused invites, and a timeout mark follows timed-out members in the member list (`showTimeouts`, not checked live). Not ported: the timeout icon in chat, the "invites paused" banner, Discord's mod view panel and the discovery filters |
 | ShowMeYourName | Usernames next to nicknames | 🎨 UI | 1.0.0 | ✅ 2.3.13 (`show_me_your_name`; `mode` 0 to 3, `displayNames`): shows the username next to the nickname in chat, mentions, replies, the member list and profiles. Your own name is not changed, and the added text is never saved to the server |
 | ShowTimeoutDuration | How long a timeout lasts | 🎨 UI | 1.0.0 | done: 2.4.13: the time left of the author's timeout counts down in red under the message (`displayStyle`: `ssalggnikool` always, `tooltip` on hover). It is not on Discord's timeout icon |
@@ -301,7 +302,6 @@ Plugins that were built and are gone (owner's rulings): no code, no settings, no
 
 | Plugin | What it did | Removed | Note |
 |:---|:---|:---|:---|
-| ShowHiddenChannels | Show channels you cannot open | 2026-11-26 | (owner's ruling, 2026-11-26): no longer works on any Discord client. It comes back in part, without names (4.5.5) |
 | FakeDeafenDetector | Flag members who speak while marked muted or deafened | 2026-11-30 | (owner's ruling, 2026-11-30): its data part `/phoecord flagged` is deleted |
 | FavoriteAnything | Favorite a channel, server or user from its menu | 2026-12-12 | (owner's ruling, 2026-12-12, "удали не нужно (уже есть от дса)"): Discord has favorites itself; the plugin and `/phoecord favorites` are deleted |
 | localDevBadges | Show staff and developer badges on your own profile, locally only | 2026-12-12 | (owner's ruling, 2026-12-12, "удали"): the plugin and its three settings are deleted |

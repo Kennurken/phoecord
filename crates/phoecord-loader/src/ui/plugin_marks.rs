@@ -71,6 +71,7 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("media_playback_speed", "1.6.0"),
     ("collapsible_ui", "1.6.0"),
     ("sticker_server_icons", "1.6.0"),
+    ("show_hidden_channels", "1.6.3"),
 ];
 
 /// The releases the "New" filter looks back over: the running one and the two before it.
