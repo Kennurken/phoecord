@@ -2,7 +2,7 @@
 
 How PhoeCord is built, why it is built this way, and what breaks when Discord ships an update.
 
-Checked against code: 2026-12-25, 1.5.11; what 1.6.0 changed, 1.6.0.
+Checked against code: 2026-12-25, 1.5.11; what 1.6.0 changed, 1.6.0; the crates and Android, 2026-12-26, 1.6.2.
 
 ---
 
@@ -52,7 +52,7 @@ So PhoeCord splits the work into two layers by one rule: **everything that can b
 | `phoecord-installer` | Client discovery, CA, DLL install/remove, Vencord import | Act without an explicit user action |
 | `phoecord-cli` | `phoecord …` commands | Hold logic that is not in a library |
 
-For the Android trial ([Phase 5](phase-5/README.md)), in no release: `phoecord-loader-android` (the loader inside Discord's app), `phoecord-android-bridge` (the bytes between Phoenix's Rust and its Java), `phoecord-android-patcher` (patches the user's own APK) and `phoecord-android-check` (tells from the APKs whether PhoeCord fits a build).
+For Android ([Phase 5](phase-5/README.md), in beta since 1.6.2; how it works: [Phoenix on Android](#phoenix-on-android-phase-5)): `phoecord-loader-android` (the loader inside Discord's app), `phoecord-android-bridge` (the bytes between Phoenix's Rust and its Java), `phoecord-android-ui` (reads and changes what Phoenix draws), `phoecord-android-patcher` (patches the user's own APK), `phoecord-android-check` (tells from the APKs whether PhoeCord fits a build), `phoecord-android-install` (puts it on a phone from the desktop) and `phoecord-android-web` (the patcher for the page `/android` of the site).
 
 Also: `phoecord-transport` (the boundary between a transport and the plugin chain), `phoecord-sigs` (structural locators), `phoecord-installer-gui` (the window), `phoecord-catalog` (plugin packages and the catalog), `phoecord-i18n`, `phoecord-bypass` and `phoecord-flow` (the experimental bypass, [`BYPASS.md`](BYPASS.md)).
 
@@ -280,6 +280,18 @@ macOS (Apple Silicon) is reached with `DYLD_INSERT_LIBRARIES` into a re-signed c
 
 `phoecord launch --channel phoenix` starts Discord's own early-access Phoenix (`~/Library/Application Support/discord/phoenix-<version>/Discord.app`, found by P.92) through LaunchServices; P.93 started that bundle in place, since P.89 (#884) it starts PhoeCord's re-signed copy of it (`phoecord_installer::mac_copy`, `<data>/phoenix-macos/Discord.app`, ad hoc, no hardened runtime), the same way: `open -W -n -a <bundle> --env HTTPS_PROXY=… --env HTTP_PROXY=… --env ALL_PROXY=… --env NO_PROXY=… --args --proxy-server=…` (`launch::client_command`). The client is then its own responsible process for TCC, which keeps Discord's folder and `libdiscord` its own; `-W` makes `open` return only when that Phoenix quits, so the launch's proxy stops with it, as on Windows and Linux. Discord's own bundle keeps the hardened runtime, which ignores `DYLD_INSERT_LIBRARIES`, so the loader (`libphoecord_loader.dylib`, `crates/phoecord-loader/src/macos/`, found in PhoeCord.app's `Contents/Frameworks`) goes only into the copy, and its loader and proxy variables are also baked into the copy's `LSEnvironment`, so Phoenix's own restart (Cmd+R) keeps PhoeCord. The plugins that work on traffic run, and on Apple Silicon so does the UI layer for the plugins whose locators are found on arm64 (PhoeCord's settings page and the plugins listed under P.89 in `docs/PLUGINS.md`); the others stay off. Without the loader (P.93 alone) an account Discord does not let into Phoenix got Discord's own "No Access" screen (checked on Stable 2.0.101321, 2026-12-13); the loader patches the access gate and `client_access::enforced` as on Windows (`[phoenix] access_gate = false` leaves them). Its TLS trusts the system's store, so the start stops before Discord runs when macOS does not trust PhoeCord's CA: `trust::is_trusted` asks `security verify-cert`, because `add-trusted-cert` can leave the certificate in the keychain with no trust setting.
 
+### Phoenix on Android (Phase 5)
+
+In beta since 1.6.2, arm64 only. Phoenix's logic in Rust is the desktop's, its interface is not GPUI but the system's own, drawn by Java. There is no proxy and no fixed address in Discord's library: everything passes a bridge between the two.
+
+- **Getting in.** The user's own APK is patched on the user's side. `libapp.so` (Phoenix) gets our `libpcl.so` as a library it needs, in place of `liblog.so`, whose one function `libpcl.so` passes on. All parts are signed again with a key that every user has for themselves. The installer window does it over USB or an ADB server, the page `/android` of the site in the phone's browser, as one APK, beside the normal Discord (`dev.phoecord.discord`) or instead of it.
+- **Network plugins.** Requests, answers and gateway events pass the bridge as bytes; `phoecord-android-bridge` decodes them and runs the same plugin chain as the desktop. What the client itself sends to the gateway is not seen, and plugins cannot send frames there yet (5.4.2).
+- **On screen.** Phoenix's Rust sends drawing operations to Java. `phoecord-android-ui` reads them and adds, hides or recolours views: PhoeCord's page in Discord's settings, entries in a message's menu, ClientTheme. A batch it cannot read goes on unchanged.
+- **When it breaks.** After two starts in a row that crashed the plugins go off. Discord has a guard of its own as well: it goes back to its old client, where PhoeCord does not run ([`RUNBOOK.md`](RUNBOOK.md), "Android").
+- **What it needs.** Discord Phoenix, and so Nitro for now (5.1.5).
+
+Details, with what is read and what was seen: [`phase-5/ai/`](phase-5/ai/).
+
 ### Loader ↔ proxy IPC
 
 A Windows named pipe per user, `\\.\pipe\phoecord-<user SID>`; on Linux a Unix socket per user, `$XDG_RUNTIME_DIR/phoecord/loader.sock` (or `/tmp/phoecord-<uid>/loader.sock`): its folder `0700` and owned by the user or the proxy refuses to bind, the socket `0600`, every peer's uid checked (`SO_PEERCRED`), the same API (`pipe_unix.rs`). The proxy (`phoecord run` / `launch`) is the server; the loader, in the main client process only, is the client. On macOS the socket is served too, and the loader connects to it since P.89.
@@ -386,7 +398,7 @@ Which entry points and UI features run is decided in one place, `phoecord_loader
 
 ## Localization
 
-The app ships in **English** first; **Russian** is the full translation (ROADMAP 1.7), **Polish** (1.0.8), **Spanish** (1.4.1) and **Turkish** are community translations that may be partial. Docs and code comments stay English-only.
+The app ships in **English** first; **Russian** is the full translation (ROADMAP 1.7), **Polish** (1.0.8), **Spanish** (1.4.1) and **Turkish** (1.5.6) are community translations that may be partial. Docs and code comments stay English-only.
 
 - Format: [Fluent](https://projectfluent.org/) (`fluent-bundle`), one `.ftl` file per crate and language: `crates/<crate>/i18n/{en,ru,pl,es,tr}/main.ftl`.
 - Language choice: `language` in `config.toml`, defaulting to the OS language, falling back to English for any missing key.
@@ -407,6 +419,7 @@ The app ships in **English** first; **Russian** is the full translation (ROADMAP
   - **Discord, for Phoenix builds**: `discord.com/api/updates/…/manifests/latest`, when the app's Install tab shows Phoenix and, on Windows, at a launch of a Phoenix that PhoeCord installed; a newer build comes from Discord's download hosts (2.4.31).
   - **GitHub, for PhoeCord's badges**: `badges.json` of `phoecord/phoecord-badges` from `raw.githubusercontent.com`, once an hour while GlobalBadges is on. The whole list is downloaded and matched on the computer.
   - **GitHub, for the plugin catalog**: `catalog/plugins.json` from `raw.githubusercontent.com`, only when the catalog is opened.
+  - **For PhoeCord on Android**: the page `phoecord.dev/android` loads Discord's own files through a worker of mine, from a tracker I do not run, and checks Discord's signature on each.
   - **For the experimental bypass** ([`BYPASS.md`](BYPASS.md)), only while it is on: Discord's own hosts to check them; when they all fail, `www.msftconnecttest.com`, `www.gstatic.com` and `discordstatus.com`; when a check fails or the network's DNS lies about Discord, a DNS-over-HTTPS resolver (Cloudflare, Google or AdGuard) for Discord's names.
 
   Each sees the user's IP address and nothing about the account.
