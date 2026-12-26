@@ -634,6 +634,83 @@ mod tests {
         blocker.join().unwrap();
     }
 
+    /// Blocks `sig` on the calling thread (and on those it starts from then on).
+    fn block(sig: libc::c_int) {
+        // SAFETY: a local signal set, blocking one signal on this thread only.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, sig);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        }
+    }
+
+    /// While threads end, the kernel may cut a list of `/proc/self/task` short, leaving out the
+    /// threads after the one that ended. A thread must still be held, or named as left running.
+    #[test]
+    fn threads_are_held_and_named_while_others_come_and_go() {
+        let _serial = crate::hook::serial();
+        let sig = signal().unwrap();
+        let done = AtomicBool::new(false);
+        let (mut unnamed, mut ran, mut failed) = (0, 0, Vec::new());
+        std::thread::scope(|s| {
+            // Helpers that block the signal, as drivers' do, forever starting short-lived ones.
+            for _ in 0..4 {
+                s.spawn(|| {
+                    block(sig);
+                    while !done.load(Ordering::Relaxed) {
+                        let short: Vec<_> = (0..8).map(|_| std::thread::spawn(|| ())).collect();
+                        short.into_iter().for_each(|t| t.join().unwrap());
+                    }
+                });
+            }
+            // Counted here, asserted after the scope: a panic would leave the helpers running.
+            for _ in 0..300 {
+                let (stop, ticks) = (AtomicBool::new(false), AtomicU64::new(0));
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::scope(|s| {
+                    // Both started after the helpers, so they come late in the list.
+                    s.spawn(|| {
+                        block(sig);
+                        tx.send(gettid()).unwrap();
+                        while !stop.load(Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    });
+                    s.spawn(|| {
+                        while !stop.load(Ordering::Relaxed) {
+                            ticks.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                    let blocker = rx.recv().unwrap();
+                    while ticks.load(Ordering::Relaxed) == 0 {
+                        std::thread::yield_now();
+                    }
+                    match hold() {
+                        Ok(held) => {
+                            let before = ticks.load(Ordering::Relaxed);
+                            std::thread::sleep(Duration::from_millis(2));
+                            let moved = ticks.load(Ordering::Relaxed) != before;
+                            drop(held);
+                            ran += usize::from(moved);
+                            let named = format!("{blocker} (");
+                            unnamed +=
+                                usize::from(!left_running().iter().any(|l| l.starts_with(&named)));
+                        }
+                        Err(e) => failed.push(e),
+                    }
+                    stop.store(true, Ordering::Relaxed);
+                });
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        assert!(
+            unnamed == 0 && ran == 0 && failed.is_empty(),
+            "of 300 rounds: blocker not named in {unnamed}, a thread ran while held in {ran}, \
+             failed: {failed:?}"
+        );
+    }
+
     #[test]
     fn the_raw_reads_say_what_the_files_do() {
         let mut tasks = Tasks::open().unwrap();
