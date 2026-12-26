@@ -1,8 +1,10 @@
 # phoecord-installer-gui
 
-The PhoeCord installer window (`phoecord-installer`, stage 1.4.3): terms of use, install / repair /
-uninstall per Discord client, and plugin packages, without a terminal. All changes to the machine go
-through `phoecord-installer`, the same code `phoecord setup` and `phoecord uninstall` run.
+The PhoeCord installer window (`phoecord-installer`, stage 1.4.3), without a terminal: the terms of
+use, then the tabs Install (install, repair and uninstall per Discord client), Plugins, Themes,
+Settings, Bypass, Android and About. All changes to the computer's Discord go through
+`phoecord-installer`, the same code `phoecord setup` and `phoecord uninstall` run; the Android tab
+goes through `phoecord-android-install`.
 
 The window starts the `phoecord` binary for autostart, shortcuts and "Open Discord", so ship both
 files in one folder (or point `PHOECORD_BIN` at it).
