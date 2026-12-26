@@ -26,7 +26,7 @@ const MAX_BYTES: u64 = 2 << 30;
 const MAX_APKS: usize = 256;
 const MAX_ENTRIES: usize = 4096;
 
-const BASE: &str = "base.apk";
+pub const BASE: &str = "base.apk";
 const DENSITIES: [&str; 7] = [
     "ldpi", "mdpi", "tvdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi",
 ];

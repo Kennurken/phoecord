@@ -43,6 +43,12 @@ pub enum Problem {
     ComputerSpace,
     /// `libpcl.so` is not where it should be.
     NoLoader(PathBuf),
+    /// This Discord lacks something PhoeCord needs (5.4.6): it would start without PhoeCord.
+    DoesNotFit {
+        version: String,
+        /// What it lacks, in words for us.
+        missing: Vec<String>,
+    },
     /// The patcher did not take these APKs or could not write its own.
     Patcher(String),
     /// The phone refused to install.

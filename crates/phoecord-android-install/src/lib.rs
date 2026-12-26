@@ -26,4 +26,4 @@ pub use answers::{Refusal, Version};
 pub use command::{ApkPath, Command, Session};
 pub use phone::{Cancel, Found, Phone, PhoneId, Phones};
 pub use problem::{BadFiles, Failure, Problem};
-pub use steps::{Discord, Installer, Look, Outcome, Picked, Put, Ready, Run, Step};
+pub use steps::{Discord, Fit, Installer, Look, Outcome, Picked, Put, Ready, Run, Step};

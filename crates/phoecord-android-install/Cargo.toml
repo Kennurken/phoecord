@@ -14,6 +14,7 @@ publish = false
 fixtures = []
 
 [dependencies]
+phoecord-android-check = { path = "../phoecord-android-check" }
 phoecord-android-patcher = { path = "../phoecord-android-patcher" }
 base64 = "0.23"
 getrandom = { version = "0.4", features = ["sys_rng"] }
@@ -34,6 +35,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 windows-sys = { version = "0.101", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Devices_Usb", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
 
 [dev-dependencies]
+phoecord-android-check = { path = "../phoecord-android-check", features = ["fixtures"] }
 phoecord-android-patcher = { path = "../phoecord-android-patcher", features = ["fixtures"] }
 
 [lints]

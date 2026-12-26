@@ -1,7 +1,9 @@
 //! The steps, in the order that loses nothing:
 //!
 //! 1. The originals: the copy kept on this computer, or else taken from the phone and kept.
-//! 2. They are patched and signed with the user's key.
+//! 2. They are looked through for what PhoeCord needs (`phoecord-android-check`, 5.4.6): a Discord
+//!    it does not fit stops here, before the phone gets anything. Then they are patched and signed
+//!    with the user's key.
 //! 3. The phone gets them and tries to install over the Discord it has. With PhoeCord's copy of
 //!    the same key that is the whole update. With Discord's own the phone refuses because of the
 //!    key, and only because of it: whatever else it may have against these APKs or this
@@ -29,6 +31,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use phoecord_android_check as check;
 use phoecord_android_patcher as patcher;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -86,6 +89,15 @@ pub enum Discord {
     Missing,
 }
 
+/// How well PhoeCord fits a Discord which it fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    /// It was seen working on this version (`signatures/android-tried.txt`).
+    pub tried: bool,
+    /// Its settings page is there. If not, plugins are switched with `/phoecord`.
+    pub page: bool,
+}
+
 /// What is being done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -95,6 +107,10 @@ pub enum Step {
     Reading,
     /// And looked at; APKs, not bytes.
     Checking { done: usize, total: usize },
+    /// Whether PhoeCord fits this Discord is being looked at.
+    Fitting,
+    /// It does. The work goes on.
+    Fits(Fit),
     /// APKs, not bytes.
     Patching { done: usize, total: usize },
     /// The patched APKs, or the originals, go to the phone; bytes.
@@ -765,6 +781,35 @@ impl Installer {
         }))
     }
 
+    /// The first half of step 2.
+    fn fits(&self, original: &Kept, run: &mut Run<'_>) -> Result<(), Problem> {
+        (run.report)(Step::Fitting);
+        let apks = original.apks();
+        let base = apks
+            .iter()
+            .find(|apk| apk.file_name().is_some_and(|name| name == files::BASE))
+            .ok_or_else(|| Problem::Patcher(format!("no {}", files::BASE)))?;
+        let found = check::check(base, &apks);
+        if run.cancel.is_cancelled() {
+            return Err(Problem::Cancelled);
+        }
+        let version = &original.version.name;
+        if !found.fits() {
+            return Err(Problem::DoesNotFit {
+                version: version.clone(),
+                missing: found
+                    .missing()
+                    .map(|why| answers::clean(why, 200))
+                    .collect(),
+            });
+        }
+        (run.report)(Step::Fits(Fit {
+            tried: check::was_tried(version),
+            page: found.has_page(),
+        }));
+        Ok(())
+    }
+
     /// Step 2.
     fn patch(
         &self,
@@ -772,6 +817,7 @@ impl Installer {
         loader: &[u8],
         run: &mut Run<'_>,
     ) -> Result<(TempDir, Vec<PathBuf>), Problem> {
+        self.fits(original, run)?;
         let dir = self.store().work_dir().map_err(|e| Problem::file(&e))?;
         let apks = original.apks();
         let job = patcher::Job {
