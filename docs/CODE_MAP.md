@@ -62,21 +62,21 @@ Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how the layers work; [`PL
 | Crate | Path | Kind | Depends on (ours) |
 |:---|:---|:---|:---|
 | `phoecord-core` | `crates/phoecord-core/` | lib | none |
-| `phoecord-transport` | `crates/phoecord-transport/` | lib | core, plugin-runtime, i18n |
-| `phoecord-proxy` | `crates/phoecord-proxy/` | lib | core, transport, plugin-runtime, loader (IPC types and pipe only, without the `dll` feature) |
-| `phoecord-plugin-runtime` | `crates/phoecord-plugin-runtime/` | lib | core |
+| `phoecord-transport` | `crates/phoecord-transport/` | lib | bypass, core, i18n, plugin-runtime |
+| `phoecord-proxy` | `crates/phoecord-proxy/` | lib | bypass, core, i18n, loader (IPC types and pipe only, without the `dll` feature), plugin-runtime, plugins, transport |
+| `phoecord-plugin-runtime` | `crates/phoecord-plugin-runtime/` | lib | core, i18n |
 | `phoecord-plugin-sdk` | `crates/phoecord-plugin-sdk/` | lib (guest side) | plugin-sdk-macros, `wit-bindgen`; no host crates, by design |
 | `phoecord-plugin-sdk-macros` | `crates/phoecord-plugin-sdk-macros/` | proc-macro (guest side) | none |
-| `phoecord-plugins` | `crates/phoecord-plugins/` | lib | core |
-| `phoecord-loader` | `crates/phoecord-loader/` | cdylib + rlib | none |
-| `phoecord-installer` | `crates/phoecord-installer/` | lib | core |
-| `phoecord-cli` | `crates/phoecord-cli/` | bin `phoecord` | catalog, core, proxy, transport, plugin-runtime, plugins |
+| `phoecord-plugins` | `crates/phoecord-plugins/` | lib | core, i18n |
+| `phoecord-loader` | `crates/phoecord-loader/` | cdylib + rlib | bypass, core, sigs, transport; with the `dll` feature also catalog, i18n, plugin-runtime, plugins |
+| `phoecord-installer` | `crates/phoecord-installer/` | lib | bypass, core, flow, loader (without `dll`), proxy |
+| `phoecord-cli` | `crates/phoecord-cli/` | bin `phoecord` | catalog, core, i18n, installer, loader (without `dll`), plugin-runtime, plugins, proxy, sigs, transport |
 | `phoecord-i18n` | `crates/phoecord-i18n/` | lib | none |
 | `phoecord-sigs` | `crates/phoecord-sigs/` | lib (no `unsafe`) | none |
-| `phoecord-bypass` | `crates/phoecord-bypass/` | lib | |
+| `phoecord-bypass` | `crates/phoecord-bypass/` | lib | none |
 | `phoecord-flow` | `crates/phoecord-flow/` | lib, bin `phoecord-flow` (Windows) | bypass |
 | `phoecord-catalog` | `crates/phoecord-catalog/` | lib | core, plugin-runtime, plugins, transport |
-| `phoecord-installer-gui` | `crates/phoecord-installer-gui/` | bin `phoecord-installer` | android-install, catalog, core, i18n, installer, loader (without `dll`), plugin-runtime, plugins, proxy |
+| `phoecord-installer-gui` | `crates/phoecord-installer-gui/` | bin `phoecord-installer` | android-install, bypass, catalog, core, i18n, installer, loader (without `dll`), plugin-runtime, plugins, proxy |
 | `phoecord-loader-android` | `crates/phoecord-loader-android/` | cdylib (`libpcl.so`, `aarch64-linux-android` only) | on Android `android-bridge`, `android-ui`, `core`, `plugin-runtime`, `plugins`, `transport`; elsewhere none |
 | `phoecord-android-bridge` | `crates/phoecord-android-bridge/` | lib | `core`, `transport` |
 | `phoecord-android-ui` | `crates/phoecord-android-ui/` | lib (no `unsafe`) | none |
