@@ -6,9 +6,9 @@ export const PAGE: TPage = {
   title: ["PhoeCord on Android", "PhoeCord на Android", "Android'de PhoeCord"],
   short: ["Android", "Android", "Android"],
   lead: [
-    "A very early beta. Where PhoeCord is inside Discord on a phone, how to switch its plugins, and what happens after crashes.",
-    "Очень ранняя бета. Где PhoeCord в Discord на телефоне, как переключать плагины и что происходит после падений.",
-    "Çok erken bir beta. PhoeCord telefondaki Discord'un neresinde, eklentiler nasıl açılıp kapanır ve çökmelerden sonra ne olur.",
+    "A beta. Where PhoeCord is inside Discord on a phone, how to switch its plugins, and what happens after crashes.",
+    "Бета. Где PhoeCord в Discord на телефоне, как переключать плагины и что происходит после падений.",
+    "Beta. PhoeCord telefondaki Discord'un neresinde, eklentiler nasıl açılıp kapanır ve çökmelerden sonra ne olur.",
   ],
   description: [
     "Using PhoeCord in Discord Phoenix on Android: the PhoeCord row in Settings, a plugin's own page, the chat commands, and the list of plugins.",
@@ -21,9 +21,9 @@ export const PAGE: TPage = {
       title: ["The PhoeCord row in Settings", "Строка PhoeCord в настройках", "Ayarlar'daki PhoeCord satırı"],
       blocks: [
         { note: [
-          "**Android support is a very early beta. It is raw, things will be missing or break, and it may not work on your phone at all.** Much of PhoeCord on a computer is not there, and most of what is new here has not been tried on Android.",
-          "**Поддержка Android это очень ранняя бета. Она сырая: чего-то будет не хватать, что-то будет ломаться, и на вашем телефоне она может вовсе не заработать.** Многого из того, что есть на компьютере, здесь нет, а большую часть нового на Android ещё не пробовали.",
-          "**Android desteği çok erken bir beta. Ham durumda: bazı şeyler eksik olacak veya bozulacak ve telefonunda hiç çalışmayabilir.** Bilgisayardaki PhoeCord'un çoğu burada yok ve buradaki yeniliklerin çoğu Android'de henüz denenmedi.",
+          "**Android support is in beta.** Much of PhoeCord on a computer is not there. It was tried with Discord in English only.",
+          "**Поддержка Android в бете.** Многого из того, что есть на компьютере, здесь нет. Проверяли только с Discord на английском.",
+          "**Android desteği beta aşamasında.** Bilgisayardaki PhoeCord'un çoğu burada yok. Yalnızca İngilizce Discord ile denendi.",
         ] },
         { note: [
           "PhoeCord works only in Phoenix, Discord's new client, and for now Phoenix on a phone needs an account with Nitro. Check this [before you install](/guides/phoecord-android). I am working on Phoenix without Nitro, there is no date yet.",
@@ -103,14 +103,14 @@ export const PAGE: TPage = {
       blocks: [
         { ul: [
           [
-            "**ClientTheme** colours Discord's Dark theme: a colour you choose or the colours of seven PhoeCord themes. Pick it on its page, or type `/phoecord clienttheme color:1b2a4a`. Then close Discord and open it again. It is off at first.",
-            "**ClientTheme** красит тёмную тему Discord: в любой ваш цвет или в цвета семи тем PhoeCord. Выберите на его странице или наберите `/phoecord clienttheme color:1b2a4a`. Затем закройте Discord и откройте снова. Сначала он выключен.",
-            "**ClientTheme**, Discord'un Koyu temasını boyar: seçtiğin bir renge ya da yedi PhoeCord temasının renklerine. Kendi sayfasından seç ya da `/phoecord clienttheme color:1b2a4a` yaz. Sonra Discord'u kapatıp yeniden aç. Başta kapalıdır.",
+            "**ClientTheme** colours Discord's Dark theme: a colour you choose or the colours of seven PhoeCord themes. Pick it on its page, or type `/phoecord clienttheme color:1b2a4a`. Then close Discord and open it again. It is off at first. Discord's Light, Ash and Onyx themes have not been tried.",
+            "**ClientTheme** красит тёмную тему Discord: в любой ваш цвет или в цвета семи тем PhoeCord. Выберите на его странице или наберите `/phoecord clienttheme color:1b2a4a`. Затем закройте Discord и откройте снова. Сначала он выключен. Темы Discord Light, Ash и Onyx не пробовали.",
+            "**ClientTheme**, Discord'un Koyu temasını boyar: seçtiğin bir renge ya da yedi PhoeCord temasının renklerine. Kendi sayfasından seç ya da `/phoecord clienttheme color:1b2a4a` yaz. Sonra Discord'u kapatıp yeniden aç. Başta kapalıdır. Discord'un Light, Ash ve Onyx temaları denenmedi.",
           ],
           [
-            "**The menu of a message** (hold it) gets entries from plugins: MessageLogger removes a deleted message or clears an edited message's history, and Translate and ViewRaw answer with a message only you see.",
-            "**В меню сообщения** (удерживайте его) появляются пункты плагинов: MessageLogger убирает удалённое сообщение или очищает историю изменённого, а Translate и ViewRaw отвечают сообщением, которое видите только вы.",
-            "**Bir mesajın menüsüne** (üzerine basılı tut) eklentilerin seçenekleri gelir: MessageLogger silinmiş bir mesajı kaldırır veya düzenlenmiş bir mesajın geçmişini temizler; Translate ve ViewRaw yalnızca senin gördüğün bir mesajla yanıt verir.",
+            "**The menu of a message** (hold it) gets entries from plugins: MessageLogger removes a deleted message or clears an edited message's history, and Translate and ViewRaw answer with a message only you see. After scrolling far up a chat, these entries can be missing until the chat gets a new message or Discord is restarted.",
+            "**В меню сообщения** (удерживайте его) появляются пункты плагинов: MessageLogger убирает удалённое сообщение или очищает историю изменённого, а Translate и ViewRaw отвечают сообщением, которое видите только вы. Если пролистать чат далеко вверх, этих пунктов может не быть, пока в чат не придёт новое сообщение или Discord не перезапустят.",
+            "**Bir mesajın menüsüne** (üzerine basılı tut) eklentilerin seçenekleri gelir: MessageLogger silinmiş bir mesajı kaldırır veya düzenlenmiş bir mesajın geçmişini temizler; Translate ve ViewRaw yalnızca senin gördüğün bir mesajla yanıt verir. Bir sohbette çok yukarı kaydırdıktan sonra bu seçenekler, sohbete yeni bir mesaj gelene veya Discord yeniden başlatılana kadar görünmeyebilir.",
           ],
           [
             "**HideComposerButtons** and **HideNitroClutter** leave out buttons beside the message box and Nitro rows in Discord's settings. Both are off at first.",
@@ -118,9 +118,9 @@ export const PAGE: TPage = {
             "**HideComposerButtons** ve **HideNitroClutter**, mesaj kutusunun yanındaki düğmeleri ve Discord ayarlarındaki Nitro satırlarını gizler. İkisi de başta kapalıdır.",
           ],
           [
-            "**PhoeCord's badges** show on profiles. They are on at first: PhoeCord reads the list of badges from GitHub, once an hour at most.",
-            "**Значки PhoeCord** видны в профилях. Они включены сразу: PhoeCord берёт список значков с GitHub не чаще раза в час.",
-            "**PhoeCord rozetleri** profillerde görünür. Baştan açıktır: PhoeCord rozet listesini GitHub'dan en fazla saatte bir okur.",
+            "**PhoeCord's badges** show on profiles. They are on at first: PhoeCord reads the list of badges from GitHub, once an hour at most. If you switch GlobalBadges on yourself, restart Discord.",
+            "**Значки PhoeCord** видны в профилях. Они включены сразу: PhoeCord берёт список значков с GitHub не чаще раза в час. Если вы включаете GlobalBadges сами, перезапустите Discord.",
+            "**PhoeCord rozetleri** profillerde görünür. Baştan açıktır: PhoeCord rozet listesini GitHub'dan en fazla saatte bir okur. GlobalBadges'i kendin açarsan Discord'u yeniden başlat.",
           ],
         ] },
       ],
@@ -154,9 +154,9 @@ export const PAGE: TPage = {
         ] },
         { p: "NoTrack, MessageLogger, GlobalBadges, AnonymiseFileNames, AnsiColors, BetterGifAltText, BetterSearch, BlockKeywords, ClearURLs, ClientTheme, CustomCommands, Dearrow, FakeProfileThemes, FixCodeblockGap, FixEmbeds, FixImagesQuality, FriendInvites, GifNames, HideComposerButtons, HideNitroClutter, iLoveSpam, ImageLink, KeywordNotify, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NormalizeMessageLinks, OnePingPerDM, RelationshipNotifier, SendTimestamps, SilentMessageToggle, SilentTyping, SpotifyShareCommands, StickerPaste, Translate, Unindent, ValidReply, ValidUser, ViewRaw, WriteUppercase." },
         { p: [
-          "Many of them have not been tried on Android yet, above all the newest ones. If one breaks something, switch it off.",
-          "Многие из них на Android ещё не пробовали, особенно самые новые. Если какой-то что-то ломает, выключите его.",
-          "Bunların çoğu, özellikle en yenileri, Android'de henüz denenmedi. Biri bir şeyi bozarsa onu kapat.",
+          "In the emulator all 41 were on together for 15 minutes without a crash. That does not show that each one does all it says. If one breaks something, switch it off.",
+          "В эмуляторе все 41 были включены вместе 15 минут без единого падения. Это не значит, что каждый делает всё, что обещает. Если какой-то что-то ломает, выключите его.",
+          "Emülatörde 41'inin tümü 15 dakika boyunca birlikte açıkken çökme olmadı. Bu, her birinin söylediği her şeyi yaptığını göstermez. Biri bir şeyi bozarsa onu kapat.",
         ] },
         { p: [
           "Not everything from the desktop is here, such as CopyFileContents, PlatformIndicators and PinDMs. The screens of Phoenix on phones are built differently, so most plugins that draw on screen have to be written anew. ShowConnections is not needed: Discord on Android shows connections itself. Some others need things PhoeCord on Android cannot do yet.",
@@ -175,9 +175,9 @@ export const PAGE: TPage = {
             "**NoTrack**, Discord'un kendi analitiğini engeller. Çökme raporları ile Google ve AppsFlyer kitaplıklarının istatistikleri yine gönderilir.",
           ],
           [
-            "**KeywordNotify** and **RelationshipNotifier** tell you with an Android notification. They see only what happens while Discord runs, and a server may be named by its number.",
-            "**KeywordNotify** и **RelationshipNotifier** сообщают уведомлением Android. Они видят только то, что происходит, пока Discord запущен, а сервер может быть назван по номеру.",
-            "**KeywordNotify** ve **RelationshipNotifier** Android bildirimiyle haber verir. Yalnızca Discord çalışırken olanları görürler ve bir sunucu numarasıyla anılabilir.",
+            "**KeywordNotify** and **RelationshipNotifier** tell you with an Android notification. They see only what happens while Discord runs, and a server may be named by its number. Such a notification has not been seen on the screen yet.",
+            "**KeywordNotify** и **RelationshipNotifier** сообщают уведомлением Android. Они видят только то, что происходит, пока Discord запущен, а сервер может быть назван по номеру. Самого такого уведомления на экране ещё не видели.",
+            "**KeywordNotify** ve **RelationshipNotifier** Android bildirimiyle haber verir. Yalnızca Discord çalışırken olanları görürler ve bir sunucu numarasıyla anılabilir. Böyle bir bildirim henüz ekranda görülmedi.",
           ],
           [
             "**OnePingPerDM** works while Discord is open. It does not change push notifications.",

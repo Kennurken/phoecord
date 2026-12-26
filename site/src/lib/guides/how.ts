@@ -559,24 +559,24 @@ const HOW: InThree<Guide>[] = [
       "Android telefondaki Discord'da PhoeCord, bilgisayarla veya bilgisayarsız: adımlar, neler silinir, güncelleme ve geri dönüş.",
     ],
     lead: [
-      "A very early beta. PhoeCord goes into Discord on the phone itself, or from a computer.",
-      "Очень ранняя бета. PhoeCord добавляется в Discord прямо на телефоне или с компьютера.",
-      "Çok erken bir beta. PhoeCord Discord'a telefonun kendisinde ya da bir bilgisayardan eklenir.",
+      "A beta. PhoeCord goes into Discord on the phone itself, or from a computer.",
+      "Бета. PhoeCord добавляется в Discord прямо на телефоне или с компьютера.",
+      "Beta. PhoeCord Discord'a telefonun kendisinde ya da bir bilgisayardan eklenir.",
     ],
     sections: [
       {
-        title: ["Read this first: a very early beta", "Сначала прочитайте: очень ранняя бета", "Önce bunu oku: çok erken bir beta"],
+        title: ["Read this first: a beta", "Сначала прочитайте: это бета", "Önce bunu oku: bu bir beta"],
         blocks: [
           { note: [
-            "**Android support is a very early beta. It is raw, things will be missing or break, and it may not work on your phone at all.**",
-            "**Поддержка Android это очень ранняя бета. Она сырая: чего-то будет не хватать, что-то будет ломаться, и на вашем телефоне она может вовсе не заработать.**",
-            "**Android desteği çok erken bir beta. Ham durumda: bazı şeyler eksik olacak veya bozulacak ve telefonunda hiç çalışmayabilir.**",
+            "**Android support is in beta.**",
+            "**Поддержка Android в бете.**",
+            "**Android desteği beta aşamasında.**",
           ] },
           { ul: [
             ["It needs Phoenix, and so Nitro for now (more below).", "Нужен Phoenix, а значит пока и Nitro (подробнее ниже).", "Phoenix gerekiyor, yani şimdilik Nitro da (ayrıntılar aşağıda)."],
             ["Installed beside the normal Discord, nothing is removed. The other ways remove Discord from the phone first. Either way you sign in again.", "При установке рядом с обычным Discord ничего не удаляется. Остальные способы сначала удаляют Discord с телефона. Войти заново придётся в любом случае.", "Normal Discord'un yanına kurulunca hiçbir şey silinmez. Diğer yollar önce Discord'u telefondan kaldırır. Her durumda yeniden giriş yaparsın."],
             ["Much of PhoeCord on a computer is not there: no Themes page, no profile menus, nothing in the lists of chats and servers.", "Многого из того, что есть на компьютере, здесь нет: ни страницы тем, ни меню профилей, ничего в списках чатов и серверов.", "Bilgisayardaki PhoeCord'un çoğu burada yok: Temalar sayfası, profil menüleri ve sohbet ile sunucu listelerinde hiçbir şey yok."],
-            ["It was tried on one real phone (install and update, Galaxy S24+, Android 17) and in one emulator (the plugins, Android 15).", "Проверено на одном настоящем телефоне (установка и обновление, Galaxy S24+, Android 17) и в одном эмуляторе (плагины, Android 15).", "Tek bir gerçek telefonda (kurulum ve güncelleme, Galaxy S24+, Android 17) ve tek bir emülatörde (eklentiler, Android 15) denendi."],
+            ["It was checked in an emulator (Android 15) with Discord 359.24. On phones the installer has been used (install and update, Galaxy S24+, Android 17); Phoenix with Nitro has not been run on a phone yet.", "Проверено в эмуляторе (Android 15) с Discord 359.24. На телефонах пользовались установщиком (установка и обновление, Galaxy S24+, Android 17); Phoenix с Nitro на телефоне ещё не запускали.", "Bir emülatörde (Android 15) Discord 359.24 ile denendi. Telefonlarda kurulum programı kullanıldı (kurulum ve güncelleme, Galaxy S24+, Android 17); Nitro'lu Phoenix henüz bir telefonda çalıştırılmadı."],
           ] },
           { note: [
             "**PhoeCord works only in Phoenix, Discord's new client. For now Phoenix on a phone needs an account with Nitro.** I have seen it start on an account with Nitro, and it did not start on an account without it.",
@@ -600,13 +600,13 @@ const HOW: InThree<Guide>[] = [
         howto: true,
         blocks: [
           { p: [
-            "Start with this way. A page takes Discord's own files, adds PhoeCord in the phone's browser and gives you one APK. Nothing is uploaded. It needs Android 9 or later on a 64-bit ARM phone, about 1 GB of free space and Nitro. This way is new and has not been tried on a phone yet.",
-            "Начните с этого способа. Страница берёт файлы самого Discord, добавляет PhoeCord прямо в браузере телефона и отдаёт один APK. Никуда ничего не загружается. Нужны Android 9 или новее, телефон с 64-битным ARM, около 1 ГБ свободного места и Nitro. Этот способ новый, на телефоне его ещё не проверяли.",
-            "Bu yolla başla. Bir sayfa Discord'un kendi dosyalarını alır, PhoeCord'u telefonun tarayıcısında ekler ve sana tek bir APK verir. Hiçbir şey yüklenmez. Android 9 veya üstü, 64 bit ARM bir telefon, yaklaşık 1 GB boş alan ve Nitro gerekir. Bu yol yeni ve henüz bir telefonda denenmedi.",
+            "Start with this way. A page takes Discord's own files, adds PhoeCord in the phone's browser and gives you one APK. Nothing is uploaded. It needs Android 9 or later on a 64-bit ARM phone, about 1 GB of free space and Nitro. In an emulator it was tried beside the normal Discord, up to the welcome screen. Not tried yet: **Instead of the normal Discord** on this page, and Android's questions about unknown apps and Play Protect.",
+            "Начните с этого способа. Страница берёт файлы самого Discord, добавляет PhoeCord прямо в браузере телефона и отдаёт один APK. Никуда ничего не загружается. Нужны Android 9 или новее, телефон с 64-битным ARM, около 1 ГБ свободного места и Nitro. В эмуляторе этот способ проверяли рядом с обычным Discord, до экрана приветствия. Ещё не пробовали: **Вместо обычного Discord** на этой странице, а также вопросы Android о неизвестных приложениях и Play Защиту.",
+            "Bu yolla başla. Bir sayfa Discord'un kendi dosyalarını alır, PhoeCord'u telefonun tarayıcısında ekler ve sana tek bir APK verir. Hiçbir şey yüklenmez. Android 9 veya üstü, 64 bit ARM bir telefon, yaklaşık 1 GB boş alan ve Nitro gerekir. Bir emülatörde normal Discord'un yanına, karşılama ekranına kadar denendi. Henüz denenmeyenler: bu sayfadaki **Normal Discord'un yerine** seçeneği ile Android'in bilinmeyen uygulamalar ve Play Protect soruları.",
           ] },
           { ol: [
-            ["On the phone, open **phoecord.dev/android**.", "Откройте на телефоне **phoecord.dev/android**.", "Telefonda **phoecord.dev/android** adresini aç."],
-            ["Under **Where should it go?** keep **Beside the normal Discord** (recommended): a second app named PhoeCord, and your normal Discord stays as it is. **Instead of the normal Discord** means uninstalling that first.", "Под заголовком **Куда поставить?** оставьте **Рядом с обычным Discord** (советую): это второе приложение с именем PhoeCord, а обычный Discord останется как был. Для варианта **Вместо обычного Discord** его придётся сначала удалить.", "**Nereye kurulsun?** altında **Normal Discord'un yanına** seçili kalsın (önerilen): PhoeCord adında ikinci bir uygulama olur, normal Discord olduğu gibi kalır. **Normal Discord'un yerine** seçeneği için önce onu kaldırman gerekir."],
+            ["On the phone, open [phoecord.dev/android](/android).", "Откройте на телефоне [phoecord.dev/android](/android).", "Telefonda [phoecord.dev/android](/android) adresini aç."],
+            ["Under **Where should it go?** keep **Beside the normal Discord** (recommended): a second app named PhoeCord (`dev.phoecord.discord`), and your normal Discord stays as it is. **Instead of the normal Discord** means uninstalling that first.", "Под заголовком **Куда поставить?** оставьте **Рядом с обычным Discord** (советую): это второе приложение с именем PhoeCord (`dev.phoecord.discord`), а обычный Discord останется как был. Для варианта **Вместо обычного Discord** его придётся сначала удалить.", "**Nereye kurulsun?** altında **Normal Discord'un yanına** seçili kalsın (önerilen): PhoeCord adında ikinci bir uygulama (`dev.phoecord.discord`) olur, normal Discord olduğu gibi kalır. **Normal Discord'un yerine** seçeneği için önce onu kaldırman gerekir."],
             ["Press **Make the APK** and keep the page open.", "Нажмите **Собрать APK** и не закрывайте страницу.", "**APK'yı hazırla** düğmesine bas ve sayfayı kapatma."],
             ["Press **Save the APK** and open the saved file from the notification or from Downloads.", "Нажмите **Сохранить APK** и откройте сохранённый файл из уведомления или из папки «Загрузки».", "**APK'yı kaydet** düğmesine bas ve kaydedilen dosyayı bildirimden veya İndirilenler'den aç."],
             ["Android asks whether this browser may install unknown apps: allow it. You can take that back afterwards. Play Protect may warn that it does not know the app, because it was signed on your phone.", "Android спросит, можно ли этому браузеру устанавливать неизвестные приложения: разрешите. Потом разрешение можно забрать. Play Защита может предупредить, что не знает это приложение: оно подписано на вашем телефоне.", "Android bu tarayıcının bilinmeyen uygulamalar yükleyip yükleyemeyeceğini sorar: izin ver. Sonra bu izni geri alabilirsin. Play Protect uygulamayı tanımadığını söyleyebilir, çünkü senin telefonunda imzalandı."],
