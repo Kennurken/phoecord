@@ -68,6 +68,10 @@ From Google's pages, as they stood on 2026-12-26:
   - ADB, which needs no verification (FAQ, September 11, 2025), so the desktop installer keeps working.
 - The page says nothing about it yet, because nothing of it stands in the way today. It gets a line when Google names a date for direct installs.
 
+## Later
+
+- **Does PhoeCord fit this build** (5.4.6, #1427): the desktop looks before it installs, the page does not. Its check reads files by their paths and stands on `phoecord-android-bridge`, which brings the plugin engine's crates with it. For the page the names and the dex reader have to move into a small crate that works on bytes; both sides then ask the same list. Until then the page offers the tried version first and marks others "not tried yet".
+
 ## The worker
 
 `site/worker/apk.js`, deployed at the address in `site/src/lib/android.ts` (`PROXY`). It passes on two routes of the tracker, only for `https://phoecord.dev` and `http://localhost:4321`. Files go through it and are kept in Cloudflare's cache for a while; they are Discord's untouched ones.
@@ -93,22 +97,85 @@ node scripts/android.mjs --made-up --loader <folder>/libpcl.so
 PUBLIC_MADE_UP=<certificate> npm run dev      # "Download the files myself", then choose the files
 ```
 
-With Discord's real files, on the Mac. First what needs no phone:
+### On the Mac, with Discord's real files
+
+**Emulators.** A is the one with a signed-in Discord: only "beside" goes there, and nothing is ever uninstalled or cleared in it. B is a fresh one from a "Google APIs" image (not "Google Play": `adb root` works only without Play), arm64, API 35. "Instead" and step 5 are for B alone. With both running, every `adb` gets `-s <serial>`.
+
+**1. Build.**
 
 ```sh
-cargo run --release -p phoecord-android-patcher -- --loader <libpcl.so> --out beside.apk --one-apk beside base.apk split_config.arm64_v8a.apk split_config.xxhdpi.apk split_config.en.apk
-apksigner verify --verbose --min-sdk-version 28 beside.apk     # "Verifies", v2 true
-zipalign -c -P 16 -v 4 beside.apk | tail -1                    # "Verification successful"
-aapt2 dump badging beside.apk | head -20                       # package dev.phoecord.discord, native-code arm64-v8a, a label, icons
-aapt2 dump xmltree --file AndroidManifest.xml beside.apk | grep -iE "split|authorities"   # no splits; every authority begins with dev.phoecord.discord
-aapt2 dump resources beside.apk | grep -c resource             # about base's number plus the splits'
+git fetch origin && git switch feat/android-web-patcher && git pull
+rustup target add aarch64-linux-android wasm32-unknown-unknown
+export ANDROID_HOME=~/Library/Android/sdk        # with an ndk/ in it
+cargo build --release --locked -p phoecord-loader-android --target aarch64-linux-android
+brew install llvm                                # Apple's clang can't make wasm
+export CC_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/clang" AR_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/llvm-ar"
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cd site && npm ci
+node scripts/android.mjs --loader ../target/aarch64-linux-android/release/libpcl.so
+cat public/android/files.json                    # "loader":"dev"
+npm run build
+npx astro preview --port 4321 --host 127.0.0.1   # leave it running; adb reverse needs 127.0.0.1
 ```
 
-The same with `--one-apk instead` (package `com.discord`). Then the emulator:
+**2. Without an emulator.** In the repository, with the files as they come from the Play Store:
 
-1. `adb install beside.apk` with the normal Discord installed: both are there.
-2. `adb logcat -c`, start PhoeCord, `adb logcat -s PhoeCord AndroidRuntime`. Pictures and texts have to be there: they come from the merged table.
-3. Sign in (Nitro), Settings → Phoenix → Switch to Phoenix, open PhoeCord's page in the settings, switch a plugin.
-4. Attach a picture to a message, open one, share one out of the app (providers). A `discord://` link. A notification with the app closed.
-5. `adb install -r` of a second APK with the same key: the sign-in stays.
-6. The page in the emulator's Chrome: `node scripts/android.mjs --loader <libpcl.so>`, `npm run build`, `npm run preview`, `adb reverse tcp:4321 tcp:4321`, then `http://localhost:4321/android/`. Time it, and look at `adb shell dumpsys meminfo com.android.chrome` while it works.
+```sh
+for way in beside instead; do
+  cargo run --release -p phoecord-android-patcher -- --loader target/aarch64-linux-android/release/libpcl.so \
+    --keystore /tmp/try.jks --one-apk $way --out /tmp/$way.apk base.apk split_config.arm64_v8a.apk split_config.xxhdpi.apk split_config.en.apk
+  apksigner verify --verbose /tmp/$way.apk                 # Verifies, v2 true
+  zipalign -c -P 16 4 /tmp/$way.apk && echo aligned
+  aapt2 dump badging /tmp/$way.apk | grep -E "^package|^application-label:|native-code|^launchable"
+  aapt2 dump xmltree --file AndroidManifest.xml /tmp/$way.apk | grep -iE "split|authorities"
+done
+```
+
+Expected: `dev.phoecord.discord`, label PhoeCord, and `com.discord`; `native-code: 'arm64-v8a'`; nothing about splits; beside, no authority that the normal Discord has too.
+
+**3. The page, in A.**
+
+```sh
+adb reverse tcp:4321 tcp:4321
+adb shell am start -a android.intent.action.VIEW -d http://localhost:4321/android/
+while sleep 1; do date +%T; adb shell ps -A -o RSS,NAME | grep -i chrome; done | tee /tmp/chrome-memory.txt   # KB; stop it at the end
+```
+
+Leave "Beside" and 359.24 chosen, press "Make the APK". This downloads about as much as Discord is large through my worker, once. Write down: the seconds from the press to "Your APK is ready", split into downloads and the rest; the largest RSS of a `sandboxed_process` and of `com.android.chrome` itself; whether the tab reloads by itself (then the memory was not enough). Then "Save the APK", open it from Downloads, and write down word for word what Android and Play Protect ask.
+
+Should the page fail, `adb install /tmp/beside.apk` goes on with the rest; one was signed with another key than the other, so uninstall `dev.phoecord.discord` (never `com.discord`) between the two.
+
+**4. Beside, signed out, in A.**
+
+```sh
+adb shell pm list packages | grep -iE "discord"          # com.discord and dev.phoecord.discord
+adb shell dumpsys package com.discord | grep -E "versionName|lastUpdateTime"   # as before: untouched
+adb logcat -c; adb shell monkey -p dev.phoecord.discord -c android.intent.category.LAUNCHER 1; sleep 20
+adb shell pidof dev.phoecord.discord
+adb logcat -d -b crash,main | grep -E "FATAL|AndroidRuntime|DEBUG  |Resources\$NotFound|UnsatisfiedLink|SecurityException|PhoeCord" | head -40
+adb exec-out screencap -p > /tmp/beside.png
+```
+
+Good: a process, no crash, the sign-in screen with pictures, fonts and texts in place (they come from the merged table), its own name in the launcher. Open the registration and password-reset pages, turn the phone, go Home and back. Start the normal Discord: still signed in. **No line of PhoeCord is expected here:** signed out, the old client runs, and it loads neither `libapp.so` nor `libpcl.so`.
+
+**5. The loader without signing in, in B.** Phoenix is chosen by a switch in a file; on an emulator with root it can be set by hand. Whether Phoenix starts signed out is not known, so a "no" here is an answer too.
+
+```sh
+adb root; P=dev.phoecord.discord; adb install /tmp/beside.apk
+adb shell monkey -p $P -c android.intent.category.LAUNCHER 1; sleep 15; adb shell am force-stop $P
+F=/data/data/$P/shared_prefs/discord_fat_client.xml
+adb shell cat $F                                         # keep what is there
+echo '<map><string name="launch_client">phoenix</string></map>' > /tmp/f.xml; adb push /tmp/f.xml $F
+adb shell "chown \$(stat -c %u:%g /data/data/$P) $F; chmod 660 $F; restorecon $F"
+adb logcat -c; adb shell monkey -p $P -c android.intent.category.LAUNCHER 1; sleep 20
+adb logcat -d -s PhoeCord                                # "alive, pid ...", then "engine ready, on the bridge"
+adb shell cat /data/data/$P/files/phoecord_loader.log    # the same lines: the log is in the app's own folder
+adb shell "grep -E 'libapp|libpcl' /proc/\$(pidof $P)/maps" | head -4
+adb shell cat $F                                         # did the old client set it back?
+```
+
+**6. An update, in B.** Make the APK a second time with the same `--keystore`, `adb install -r /tmp/beside.apk`: Success. With another keystore Android has to refuse it.
+
+**7. Instead, in B only.** `adb install /tmp/instead.apk`, then steps 4 and 5 with `P=com.discord`. With an untouched Discord there first (`adb install-multiple` of the four files), Android has to refuse it: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+
+**8. What needs the owner's sign-in, in A, later.** Sign in to the second app, Settings, Phoenix, "Switch to Phoenix"; the two lines of step 5 in logcat; PhoeCord's row in the settings; attach a picture, open one, share one out of the app (the renamed providers); a `discord://` link; a notification with the app closed; the normal Discord is still signed in.
