@@ -20,7 +20,7 @@ test("a screen gets its own density, or the next one up", () => {
 test("the version PhoeCord was tried on comes first", () => {
   const tried = triedVersions(readFileSync("../signatures/android-tried.txt", "utf8"));
   assert.ok(tried.includes(359024));
-  assert.deepEqual(triedVersions("# 1.1: not a line\n359.24\n\n360.7\n"), [360007, 359024]);
+  assert.deepEqual(triedVersions("# 1.1: not a line\n359.24 # seen by me\n\n360.7\n"), [360007, 359024]);
   const all = versions([359024], [361205, 360112, 359024]);
   assert.deepEqual(all.map((v) => [v.name, v.tried]), [["359.24 Stable", true], ["360.12 Beta", false], ["361.5 Alpha", false]]);
   assert.equal(versionName(360007), "360.7 Stable");

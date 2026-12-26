@@ -52,7 +52,7 @@ export function versionName(code: number): string {
 export function triedVersions(text: string): number[] {
   return text
     .split("\n")
-    .map((line) => /^(\d+)\.(\d+)$/.exec(line.trim()))
+    .map((line) => /^(\d+)\.(\d+)$/.exec(line.split("#")[0].trim()))
     .filter((m) => m !== null)
     .map((m) => Number(m[1]) * 1000 + Number(m[2]))
     .sort((a, b) => b - a);
