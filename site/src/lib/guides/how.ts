@@ -571,7 +571,7 @@ const HOW: InThree<Guide>[] = [
             ["A phone with Android 9 or later and a 64-bit ARM processor and system.", "Телефон с Android 9 или новее, с 64-битным процессором ARM и 64-битной системой.", "Android 9 veya üstü, 64 bit ARM işlemcili ve 64 bit sistemli bir telefon."],
             ["Discord from the Play Store on that phone, opened at least once.", "Discord из Play Маркета на этом телефоне, открытый хотя бы раз.", "O telefonda Play Store'dan kurulmuş ve en az bir kez açılmış Discord."],
             ["Discord Phoenix on the phone: PhoeCord works only inside it. Before you start, look for **Phoenix** in the settings of Discord on the phone.", "Discord Phoenix на телефоне: PhoeCord работает только в нём. До начала найдите пункт **Phoenix** в настройках Discord на телефоне.", "Telefonda Discord Phoenix: PhoeCord yalnızca onun içinde çalışır. Başlamadan önce telefondaki Discord'un ayarlarında **Phoenix** sayfasını ara."],
-            ["A computer with PhoeCord and about 1 GB of free disk space. Google's tools are not needed.", "Компьютер с PhoeCord и примерно 1 ГБ свободного места. Инструменты Google не нужны.", "PhoeCord kurulu ve yaklaşık 1 GB boş disk alanı olan bir bilgisayar. Google'ın araçları gerekmez."],
+            ["A computer with PhoeCord and about 1 GB of free disk space. You do not need Google's tools or Java.", "Компьютер с PhoeCord и примерно 1 ГБ свободного места. Инструменты Google и Java не нужны.", "PhoeCord kurulu ve yaklaşık 1 GB boş disk alanı olan bir bilgisayar. Google'ın araçları ve Java gerekmez."],
             ["A USB cable that carries data, not only power.", "USB-кабель, который передаёт данные, а не только заряжает.", "Yalnızca şarj etmeyen, veri de taşıyan bir USB kablosu."],
             ["Your Discord password and two-factor codes: the first install signs you out.", "Пароль Discord и коды двухфакторной аутентификации: при первой установке вы выйдете из аккаунта.", "Discord parolan ve iki aşamalı doğrulama kodların: ilk kurulumda oturumun kapanır."],
           ] },
@@ -648,9 +648,9 @@ const HOW: InThree<Guide>[] = [
             "PhoeCord, Discord kopyanı ilk kurulumda bilgisayarında oluşturulan bir anahtarla imzalar. Android bir güncellemeyi yalnızca aynı anahtarla imzalanmışsa kabul eder. Anahtar olmadan sonraki güncelleme, Discord'u kaldırıp yeniden giriş yapmak demektir.",
           ] },
           { p: [
-            "Keep a copy and do not give it to anyone. The **Android** tab shows where the file is. To update from another computer, first put the key there in the same place. That computer also needs the original Discord files: if they are missing, PhoeCord names the folder to copy them into.",
-            "Храните копию и никому её не давайте. Где лежит файл, видно на вкладке **Android**. Чтобы обновлять с другого компьютера, сначала положите ключ там в то же место. Тому компьютеру нужны и файлы обычного Discord: если их нет, PhoeCord назовёт папку, куда их скопировать.",
-            "Bir kopyasını sakla ve kimseye verme. Dosyanın yeri **Android** sekmesinde yazar. Başka bir bilgisayardan güncellemek için önce anahtarı orada aynı yere koy. O bilgisayara orijinal Discord dosyaları da gerekir: yoksa PhoeCord onları hangi klasöre kopyalayacağını söyler.",
+            "Keep a copy and do not give it to anyone. The **Android** tab shows where the file is. To update from another computer, first put the key there in the same place. That computer also needs the original Discord files: if they are missing, PhoeCord names the folder to copy them into. You can also press **Choose files…** and give it Discord's own APK files of the version on the phone or a newer one.",
+            "Храните копию и никому её не давайте. Где лежит файл, видно на вкладке **Android**. Чтобы обновлять с другого компьютера, сначала положите ключ там в то же место. Тому компьютеру нужны и файлы обычного Discord: если их нет, PhoeCord назовёт папку, куда их скопировать. Ещё можно нажать **Выбрать файлы…** и указать APK-файлы самого Discord той же версии, что на телефоне, или новее.",
+            "Bir kopyasını sakla ve kimseye verme. Dosyanın yeri **Android** sekmesinde yazar. Başka bir bilgisayardan güncellemek için önce anahtarı orada aynı yere koy. O bilgisayara orijinal Discord dosyaları da gerekir: yoksa PhoeCord onları hangi klasöre kopyalayacağını söyler. **Dosya seç…** düğmesine basıp telefondaki sürümün veya daha yenisinin, Discord'un kendi APK dosyalarını da verebilirsin.",
           ] },
         ],
       },
@@ -666,12 +666,22 @@ const HOW: InThree<Guide>[] = [
         ],
       },
       {
-        title: ["When Discord has a new version", "Когда у Discord выходит новая версия", "Discord'un yeni sürümü çıkınca"],
+        title: ["A newer Discord", "Discord поновее", "Daha yeni bir Discord"],
         blocks: [
           { p: [
-            "The Play Store can no longer update the Discord with PhoeCord. To get a newer version from it, uninstall Discord on the phone, install it from the Play Store, open it once and install PhoeCord again. You are signed out again, and what the app kept on the phone is deleted.",
-            "Play Маркет больше не может обновить Discord с PhoeCord. Чтобы получить из него новую версию, удалите Discord на телефоне, установите его из Play Маркета, откройте один раз и поставьте PhoeCord снова. Вы опять выйдете из аккаунта, а всё, что приложение хранило на телефоне, удалится.",
-            "Play Store, PhoeCord'lu Discord'u artık güncelleyemez. Oradan yeni sürümü almak için telefondaki Discord'u kaldır, Play Store'dan kur, bir kez aç ve PhoeCord'u yeniden kur. Oturumun yine kapanır ve uygulamanın telefonda tuttukları silinir.",
+            "The Play Store can no longer update the Discord with PhoeCord. There are two ways to get a newer version.",
+            "Play Маркет больше не может обновить Discord с PhoeCord. Получить новую версию можно двумя способами.",
+            "Play Store, PhoeCord'lu Discord'u artık güncelleyemez. Yeni sürümü almanın iki yolu var.",
+          ] },
+          { p: [
+            "**If you have the APK files of a newer Discord,** connect the phone, open the **Android** tab and press **Choose files…** under **A newer Discord**. Choose `base.apk` with all its splits, or one `.apks`, `.xapk` or `.apkm` archive. They have to be Discord's own files, unchanged. You stay signed in.",
+            "**Если у вас есть APK-файлы более новой версии,** подключите телефон, откройте вкладку **Android** и под заголовком **Discord поновее** нажмите **Выбрать файлы…**. Выберите `base.apk` со всеми его частями (split) или один архив `.apks`, `.xapk` или `.apkm`. Это должны быть файлы самого Discord, без изменений. Входить заново не нужно.",
+            "**Daha yeni bir sürümün APK dosyaları sende varsa** telefonu bağla, **Android** sekmesini aç ve **Daha yeni bir Discord** başlığının altındaki **Dosya seç…** düğmesine bas. `base.apk` dosyasını tüm parçalarıyla (split) ya da tek bir `.apks`, `.xapk` veya `.apkm` arşivini seç. Bunlar Discord'un kendi, değiştirilmemiş dosyaları olmalı. Oturumun açık kalır.",
+          ] },
+          { p: [
+            "**From the Play Store:** uninstall Discord on the phone, install it from the Play Store, open it once and install PhoeCord again. You are signed out again, and what the app kept on the phone is deleted.",
+            "**Из Play Маркета:** удалите Discord на телефоне, установите его из Play Маркета, откройте один раз и поставьте PhoeCord снова. Вы опять выйдете из аккаунта, а всё, что приложение хранило на телефоне, удалится.",
+            "**Play Store'dan:** telefondaki Discord'u kaldır, Play Store'dan kur, bir kez aç ve PhoeCord'u yeniden kur. Oturumun yine kapanır ve uygulamanın telefonda tuttukları silinir.",
           ] },
           { p: [
             "PhoeCord may not know a brand new version of Discord yet. Then Discord starts, but PhoeCord or parts of it are missing.",
@@ -681,18 +691,29 @@ const HOW: InThree<Guide>[] = [
         ],
       },
       {
-        title: ["Go back to the normal Discord", "Вернуться к обычному Discord", "Normal Discord'a dönmek"],
+        title: ["Discord without PhoeCord", "Discord без PhoeCord", "PhoeCord'suz Discord"],
         howto: true,
         blocks: [
+          { p: [
+            "PhoeCord can put the original Discord back. It uses the copy it kept on your computer.",
+            "PhoeCord может вернуть обычный Discord. Для этого он берёт копию, сохранённую на вашем компьютере.",
+            "PhoeCord orijinal Discord'u geri koyabilir. Bunun için bilgisayarında sakladığı kopyayı kullanır.",
+          ] },
           { ol: [
-            ["Uninstall Discord on the phone.", "Удалите Discord на телефоне.", "Telefondaki Discord'u kaldır."],
-            ["Install Discord from the Play Store.", "Установите Discord из Play Маркета.", "Discord'u Play Store'dan kur."],
-            ["Sign in again.", "Войдите заново.", "Yeniden giriş yap."],
+            ["Connect the phone and open the **Android** tab.", "Подключите телефон и откройте вкладку **Android**.", "Telefonu bağla ve **Android** sekmesini aç."],
+            ["Under **Discord without PhoeCord**, press **Put the original back…**.", "Под заголовком **Discord без PhoeCord** нажмите **Вернуть обычный Discord…**.", "**PhoeCord'suz Discord** başlığının altındaki **Orijinali geri koy…** düğmesine bas."],
+            ["PhoeCord asks before it uninstalls the copy with PhoeCord. Read what you lose and press **Uninstall and put the original back**. Confirm on the phone if it asks, and do not unplug it.", "Перед удалением копии с PhoeCord программа спросит вас. Прочитайте, что пропадёт, и нажмите **Удалить и вернуть обычный Discord**. Если телефон что-то спросит, подтвердите на нём, и не отключайте его.", "PhoeCord, PhoeCord'lu kopyayı kaldırmadan önce sorar. Neleri kaybedeceğini oku ve **Kaldır ve orijinali geri koy** düğmesine bas. Telefon sorarsa onayla ve bağlantıyı kesme."],
+            ["Open Discord on the phone and sign in again.", "Откройте Discord на телефоне и войдите заново.", "Telefonda Discord'u aç ve yeniden giriş yap."],
           ] },
           { p: [
-            "PhoeCord's switches and what its plugins saved on the phone are deleted with the app.",
-            "Переключатели PhoeCord и то, что его плагины сохранили на телефоне, удалятся вместе с приложением.",
-            "PhoeCord'un anahtarları ve eklentilerinin telefonda kaydettikleri uygulamayla birlikte silinir.",
+            "You are signed out, and everything the app kept on the phone is deleted: its settings and drafts, PhoeCord's switches and what its plugins saved. Discord in a work profile or a cloned app on this phone is removed as well. Your messages and servers are in your account and stay.",
+            "Вы выйдете из аккаунта, а всё, что приложение хранило на телефоне, удалится: настройки и черновики, переключатели PhoeCord и то, что сохранили его плагины. Discord в рабочем профиле или в клоне приложения на этом телефоне тоже удалится. Сообщения и серверы хранятся в аккаунте и останутся.",
+            "Oturumun kapanır ve uygulamanın telefonda tuttuğu her şey silinir: ayarları ve taslakları, PhoeCord'un anahtarları ve eklentilerinin kaydettikleri. Bu telefondaki iş profilinde veya klonlanmış uygulamada bulunan Discord da kaldırılır. Mesajların ve sunucuların hesabındadır ve kalır.",
+          ] },
+          { p: [
+            "You can also do it by hand: uninstall Discord on the phone, install it from the Play Store and sign in.",
+            "Можно сделать это и вручную: удалите Discord на телефоне, установите его из Play Маркета и войдите.",
+            "Bunu elle de yapabilirsin: telefondaki Discord'u kaldır, Play Store'dan kur ve giriş yap.",
           ] },
         ],
       },
