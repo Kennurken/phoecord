@@ -55,11 +55,24 @@ called and by whom, a real backtrace instead of guessing from static bytes alone
   look at its bytes under `phoecord sigs`-style structural reading first) before hooking it live
   again.
 
-**Not found yet:** the one comparison or flag that decides this screen, the thing a patch would
-change. Left for whoever picks this up next: catch the constructors in `linker64` itself instead of
-`dlopen`, or read a Stable build instead of this Alpha one (may inline less), or whether the
-decision even lives in `libapp.so` at all — a server answer at the gateway connection would be much
-harder, since there would be nothing local left to patch.
+`Stalker` tried next, as a safer alternative to hooking function entries directly (no trampoline
+written into the target's own code, so nothing it touches can crash from that): followed every
+thread for a 3-second window right as the process starts, to see whether the three quiet
+candidates run at all, with no function boundary needed to ask that. Following all ~39 threads at
+once was too much for this emulator: the app was gone (no crash seen, no logcat; it was just not
+running any more) before the window's own three seconds were up, a second crash from the tooling
+itself in this session, after the Interceptor one above. Not yet tried: stalking far fewer threads
+(the one the UI actually renders on, once which one that is is known some other way), or a shorter
+window.
+
+**Stopping here for now.** Two different live-instrumentation techniques have each cost a crash of
+the test account's session without landing on the deciding comparison; a third attempt wants a
+safer angle first, not another repeat of either. Left for whoever picks this up next: find the
+rendering thread by name (`Process.enumerateThreads()` + `thread.name` without stalking everything
+at once), catch the constructors in `linker64` itself instead of `dlopen`, read a Stable build
+instead of this Alpha one (may inline less), or settle first whether the decision even lives in
+`libapp.so` at all — a server answer at the gateway connection would be much harder, since there
+would be nothing local left to patch.
 
 
 The first-by-hand check: is the switch alone enough, does the old client set it back, is there a
