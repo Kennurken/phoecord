@@ -50,7 +50,9 @@ always answer `"phoenix"`, without reading the preference at all.
   would shift every offset after it.
 - The dex header's checksum (Adler-32) and signature (SHA-1) are rewritten to match; ART checks
   both at load.
-- Found structurally (one class, one method, one exact descriptor), not by address: optional
+- Found by what it does, not by address or name: the one method of `PhoenixLaunch` that takes a
+  `Context`, gives a `String` and loads `"launch_client"`. The obfuscator calls it `a` on 359024
+  and `b` on 361205. Optional
   everywhere it is used, `None` and not an error on a build that does not have it, the same as any
   other Discord update some locator of ours has not caught up with yet.
 
@@ -79,11 +81,19 @@ NoTrack answers `/science`. Stable across more cold restarts. No crash, no `FATA
 `AndroidRuntime` line in `logcat` on any start, checked again after the patcher's own rewrite onto
 bytes (#1441) and again after the fixes above.
 
-**Known not to generalise automatically:** on 361205 (an older, differently obfuscated alpha build)
-no `classes*.dex` defines a method matching this exact class and descriptor — `force_phoenix`
-answers `Ok(false)`, the native patch still installs, nothing breaks, but Phoenix on that build
-still needs the switch written another way. This is the same shape every native locator in this
-repository already has.
+**Checked on 361.5 Alpha (361205) too, 2026-12-27**, in the same emulator, with the app's data
+cleared, nobody signed in, nothing written by hand: four cold starts of four open
+`com.discord/.nativeapp.MainActivity`, the loader is up, NoTrack answers `/science`, no crash. The
+patcher before this change left the same APKs in the old client (`.main.MainDefault`). Two things
+are different from 359024:
+
+- `MainApplication.attachBaseContext` reads the preference itself, past the patched reader, and so
+  loads React Native's native libraries early. Discord logs that as an error on every start
+  (`FatClientStartup`: "SoLoader was initialized (started at attach: true)"); Phoenix starts all
+  the same.
+- Our settings page logs once per start, in some starts, that a batch of drawing operations cannot
+  be read ("operation 13 after Some(9)"). 359024 does not. Whether the page works on 361205 is not
+  known: it is behind the sign-in.
 
 **Not checked here: whether the site's own `/android` page still builds.** Linking
 `phoecord-android-web` for `wasm32-unknown-unknown` needs a `clang` whose own build knows that
@@ -101,5 +111,5 @@ check of the wasm build.
   run here went no further than the loader, NoTrack and the settings page.
 - A real phone, with and without root. The emulator's `adb root` (first check only) has no
   equivalent there, but the `classes.dex` patch itself needs none.
-- Other builds than 359024: see above.
+- Other builds than 359024 and 361205.
 - The site's own `/android` page, past CI (above).

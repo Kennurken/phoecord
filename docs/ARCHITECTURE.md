@@ -297,7 +297,7 @@ In beta since 1.6.2, arm64 only. Phoenix's logic in Rust is the desktop's, its i
 - **Network plugins.** Requests, answers and gateway events pass the bridge as bytes; `phoecord-android-bridge` decodes them and runs the same plugin chain as the desktop. What the client itself sends to the gateway is not seen, and plugins cannot send frames there yet (5.4.2).
 - **On screen.** Phoenix's Rust sends drawing operations to Java. `phoecord-android-ui` reads them and adds, hides or recolours views: PhoeCord's page in Discord's settings, entries in a message's menu, ReviewDB's section in a profile, hidden buttons, ClientTheme. A batch it cannot read goes on unchanged.
 - **When it breaks.** After two starts in a row that crashed the plugins go off. Discord has a guard of its own as well: it goes back to its old client, where PhoeCord does not run ([`RUNBOOK.md`](RUNBOOK.md), "Android").
-- **What it needs.** Discord Phoenix. The patcher makes the app choose it, without Nitro, where it finds `PhoenixLaunch.a` in `classes*.dex` (5.1.5, 359024 so far); on other builds the user switches to it, which needs Nitro.
+- **What it needs.** Discord Phoenix. The patcher makes the app choose it, without Nitro, where it finds `PhoenixLaunch`'s reader of `launch_client` in `classes*.dex` (5.1.5, 359024 and 361205 so far); on other builds the user switches to it, which needs Nitro.
 
 Details, with what is read and what was seen: [`phase-5/ai/`](phase-5/ai/).
 
