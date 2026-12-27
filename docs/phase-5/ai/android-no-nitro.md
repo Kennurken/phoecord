@@ -6,6 +6,51 @@ emulator, 2026-12-27): that part is still unsolved, Phoenix's own access check, 
 `client_access` crate the desktop loader already patches. "Switch Back" is fixed the same day: see
 "The reader respects an explicit choice" below. Everything else is about the patch itself.
 
+## The "No Access" screen itself (2026-12-27/28, open)
+
+A signed-in account without Nitro that lands in Phoenix sees a full-screen "No Access" takeover
+with only "Switch Back" on it (that part is fixed, see "The reader respects an explicit choice"
+below). Two days of static reverse-engineering on `libapp.so` 361205 (Ghidra, down to a specific
+try/fallback call and a generic Serde-style deserialiser) and then live tracing with `frida`
+(hooking the found chain, then a thread-filtered `Stalker.follow()` across the whole screen-build
+pass, 1922 call targets captured) both independently confirm the same thing: **that whole static
+chain is real code, correctly read, but not live on this path.** Desktop's own `client_access`
+locators also find nothing in this binary (0 matches, confirmed twice) — Nanda ruled that lead out
+2026-12-27.
+
+**Ruled out, don't re-chase:** the render function's own selector bit (a generic `OnceLock`-style
+cache read by 30+ unrelated functions, picks wording only); the vtable "table" the render chain
+traces back to (a 1887-entry linker-placed generic pool, not a meaningful enum); the two OnceCell
+wrapper functions and their memoization boilerplate (standard-library code shared by every
+`OnceCell` in the binary); all four of desktop's `client_access` string locators; an experiment-id
+compare near the render call (zero matches across 310 of this account's real assignments);
+anything reachable by hooking or call-graph-tracing the try/fallback function found in the "Phoenix
+proper vs No Access" dispatch — it fires zero times on an already-signed-in warm boot.
+
+**Open:** which exact field/bit decides eligibility. A `premium_type`-shaped `User` deserialiser
+was located (`0x3cb6544` in the Ghidra addressing, matches Discord's real `User` struct field order)
+but which struct offset its parsed byte lands in, and what reads that offset, was not resolved by
+hand. The account's own gateway session (confirmed via a passive bridge probe) establishes
+completely normally — nothing in the traffic correlates with the screen appearing, so this is a
+local decision made from data already delivered, not a live ask at render time.
+
+**Next, concretely:** stop hunting for a call to hook; watch *memory* instead — a live `Component`
+struct pointer with a plausible enum discriminant as its first word was already found during the
+trace above, armed early enough (before the gateway connection opens) a write-watch on its
+resolved field should beat more call-graph tracing. Separately, per Nanda's own third branch: drop
+RE on `libapp.so` and check the Kotlin↔Rust bridge or the gateway/`READY` processing side directly —
+desktop's own `fake_nitro.rs` does exactly this shape of trick already (rewrites
+`user.premium_type` in the gateway payload before any client code reads it,
+`crates/phoecord-plugins/src/fake_nitro.rs:404-422`); the Android answer is very likely the same
+trick, one level earlier than any UI-render patch can reach.
+
+Four separate live-instrumentation attempts crashed this build this week before a root cause was
+found (Frida's `Stalker` was instrumenting ART/JIT threads, not just native ones — fixed by
+attaching from inside a native-side hook instead of polling). Full addresses, byte offsets, Ghidra
+script names and the whole session-by-session trail are in the private
+[`phoecord-recon`](https://github.com/Nanda070/phoecord-recon) repo,
+[`android-no-access-2026-12-28.md`](https://github.com/Nanda070/phoecord-recon/blob/main/android-no-access-2026-12-28.md).
+
 The first-by-hand check: is the switch alone enough, does the old client set it back, is there a
 second check inside Phoenix or on the server. Done on 359.24 Stable, Android 15 arm64 emulator on
 an Apple Silicon Mac, `main`'s patcher and loader rebuilt for this check.
