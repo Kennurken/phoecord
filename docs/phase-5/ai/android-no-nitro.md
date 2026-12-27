@@ -6,6 +6,35 @@ emulator, 2026-12-27): that part is still unsolved, Phoenix's own access check, 
 `client_access` crate the desktop loader already patches. "Switch Back" is fixed the same day: see
 "The reader respects an explicit choice" below. Everything else is about the patch itself.
 
+## The "No Access" screen itself (2026-12-27, open)
+
+What was tried, on 361205's `libapp.so` (arm64): `phoecord-sigs`' own `Index` reads this file fine
+(`BinaryFile::parse` + `Index::new(image, Isa::Aarch64)`, bypassing `desktop_isa()`'s own gate,
+which only names Mach-O for arm64). `.eh_frame_hdr` is there and recovers 5069 real function
+bounds, so function-level locators are not out of reach here, unlike `android-361205.md`'s first
+reading, which had no such table to work from.
+
+- The screen's own two strings ("No Access", "This account does not have access to Phoenix") are
+  each loaded by exactly one function, `0x1122d74`, called from 7 places. Its own boundary (`end`)
+  from `.eh_frame_hdr` is almost certainly wrong (1.9 MB), likely two adjacent FDEs merged by our
+  own `Image::functions`; its `start` and its 7 callers look sane (found by scanning for direct
+  calls to that exact address, which needs no function boundary at all).
+- Desktop's own `client_access::enforced`/`access_gate` locators (string-based, `GATE_PAGE`) find
+  nothing here: neither `"desktop_access_gate_blocked"` nor `"access gate shown blocked"` is in
+  this library, so whatever decides this screen is not that exact code path, even though
+  `ClientAccessGate`/`client_access::enforced` (the crate, not these two strings) are both still in
+  the binary by name (`strings` on `libapp.so`).
+- Two addresses found near the 7 callers (`0x1123dec`, `0x1122614`) looked at first like a
+  state-reader and a dispatcher; disassembling them in full shows they are not — a size-keyed
+  allocator helper and Drop glue, called from all over the binary. A dead end, not a shortcut.
+
+**Not found yet:** the one comparison or flag that decides this screen, the thing a patch would
+change. Candidates not yet tried: walking further back from the 7 callers (not just the 0x300-byte
+window already read); whether the decision is made across the Kotlin/Rust bridge instead of inside
+`libapp.so` alone (a server answer at the gateway connection would be much harder: nothing local to
+patch); reading the callers on a Stable build instead of this Alpha one, which may inline less.
+
+
 The first-by-hand check: is the switch alone enough, does the old client set it back, is there a
 second check inside Phoenix or on the server. Done on 359.24 Stable, Android 15 arm64 emulator on
 an Apple Silicon Mac, `main`'s patcher and loader rebuilt for this check.
