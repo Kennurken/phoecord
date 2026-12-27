@@ -39,7 +39,6 @@ pub struct Gpui {
     pub str_into_any: Option<usize>,
     pub text_block: Option<usize>,
     pub switch_new: usize,
-    pub switch_into_div: usize,
     /// `Button::new`, its `on_click` and the settings page's action row: `None` where the pages
     /// build their buttons as nodes (Canary 2.0.102242). Nothing PhoeCord draws calls them.
     pub button_new: Option<usize>,
@@ -434,7 +433,6 @@ fn gpui_from_forms(ix: &Index<'_>) -> Found<Gpui> {
         str_into_any: string_into_any(ix, Some(push)),
         text_block: None,
         switch_new: row.new,
-        switch_into_div: row.into_div,
         button_new: None,
         action_row: None,
         alloc_or_oom: row.alloc_or_oom,
@@ -494,7 +492,6 @@ struct SwitchRowFns {
     label: usize,
     desc: usize,
     on_change: usize,
-    into_div: usize,
     alloc_or_oom: usize,
 }
 
@@ -528,7 +525,7 @@ fn switch_row(ix: &Index<'_>, row: &[u8]) -> Found<SwitchRowFns> {
         })
         .map(|&(_, callee)| callee)
         .collect::<Vec<usize>>();
-    let [label, desc, on_change, into_div, ..] = setters[..] else {
+    let [label, desc, on_change, ..] = setters[..] else {
         return Err(format!("{} switch row setters", setters.len()));
     };
     // A lone `ret` (the allocator shim's no-op) is skipped: since Canary 2.0.101441 `on_change`
@@ -544,7 +541,6 @@ fn switch_row(ix: &Index<'_>, row: &[u8]) -> Found<SwitchRowFns> {
         label,
         desc,
         on_change,
-        into_div,
         alloc_or_oom,
     })
 }
@@ -593,7 +589,6 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
         label: switch_label,
         desc: switch_desc,
         on_change: switch_on_change,
-        into_div: switch_into_div,
         alloc_or_oom,
     } = switch_row(ix, row)?;
 
@@ -739,7 +734,6 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
         str_into_any,
         text_block: Some(text_block),
         switch_new,
-        switch_into_div,
         button_new: Some(button_new),
         action_row: Some(action_row),
         alloc_or_oom,
