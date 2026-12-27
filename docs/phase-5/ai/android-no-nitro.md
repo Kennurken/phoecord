@@ -1,6 +1,10 @@
 # Phoenix without Nitro on Android (5.1.5)
 
-**Off since 1.6.5** (`FORCE_PHOENIX` in `src/lib.rs`). A signed-in account without Nitro gets "No Access" in Phoenix, and "Switch Back" does nothing: it writes `launch_client` = `legacy`, which the patched reader never looks at ([#1445](https://github.com/Nanda070/phoecord/issues/1445), 361205 in the emulator, 2026-12-27). Everything below is about the patch itself.
+**Off since 1.6.5** (`FORCE_PHOENIX` in `src/lib.rs`). A signed-in account without Nitro gets "No
+Access" in Phoenix ([#1445](https://github.com/Nanda070/phoecord/issues/1445), 361205 in the
+emulator, 2026-12-27): that part is still unsolved, Phoenix's own access check, likely the same
+`client_access` crate the desktop loader already patches. "Switch Back" is fixed the same day: see
+"The reader respects an explicit choice" below. Everything else is about the patch itself.
 
 The first-by-hand check: is the switch alone enough, does the old client set it back, is there a
 second check inside Phoenix or on the server. Done on 359.24 Stable, Android 15 arm64 emulator on
@@ -45,18 +49,22 @@ exist before the first launch) can seed the preference file on one.
 Nanda's yes (2026-12-26, in the PhoeCord Discord chat and `#1440`'s own comment, which first laid
 out the method and the cost) moved this to a `classes.dex` patch instead: `PhoenixLaunch.a(Context)`
 — the one reader everything that decides Phoenix goes through (above) — is patched in place to
-always answer `"phoenix"`, without reading the preference at all.
+default to `"phoenix"` where the preference was never set, without reading the preference at all.
 
-- The method's own `code_item` is overwritten with `const-string v0, "phoenix"` then
-  `return-object v0`, padded with `nop` up to its own `insns_size`: nothing resizes the file, which
-  would shift every offset after it.
+- `PhoenixLaunch.a` reads `discord_fat_client`'s `launch_client`, looks the text up among an
+  enum's own constants (`PHOENIX("phoenix")`, `LEGACY("legacy")`), and on anything it does not
+  recognise — almost always, nothing was ever written — falls back to a static field of that enum,
+  loaded by one `sget-object`. The patch changes that one instruction's field index from the
+  constant holding `"legacy"` to the one holding `"phoenix"`: two bytes, the rest of the method
+  (and its length) untouched.
 - The dex header's checksum (Adler-32) and signature (SHA-1) are rewritten to match; ART checks
   both at load.
-- Found by what it does, not by address or name: the one method of `PhoenixLaunch` that takes a
-  `Context`, gives a `String` and loads `"launch_client"`. The obfuscator calls it `a` on 359024
-  and `b` on 361205. Optional
-  everywhere it is used, `None` and not an error on a build that does not have it, the same as any
-  other Discord update some locator of ours has not caught up with yet.
+- The reader is found by what it does, not by address or name: the one method of `PhoenixLaunch`
+  that takes a `Context`, gives a `String` and loads `"launch_client"`. The obfuscator calls it `a`
+  on 359024 and `b` on 361205.
+- Which of the enum's two static fields holds `"phoenix"` is found the same way, not by name
+  (those are obfuscated too): the enum's own `<clinit>` builds its constants in declaration order,
+  so whichever of the two is set first by a `sput-object` is `PHOENIX` (ordinal 0 in the source).
 
 One copy, `phoecord-android-patcher::dex::force_phoenix`, called by both of the patcher's ways
 out: `files.rs` (CLI, desktop installer) and `one.rs` (a browser's in-memory merge, built as
@@ -64,17 +72,15 @@ WebAssembly for `phoecord-android-web`). Nothing in it depends on anything beyon
 a dependency for signing, so it needed no change to build for a browser.
 
 **Never stops an install it does not fit.** `force_phoenix` answers `Ok(false)`, never an error,
-for every reason this particular build might not fit the patch: no such class, no such method,
-more than one answer (ambiguous, left alone), the method too small for the two new instructions,
-a `try` block in it (a handler could lead into the `nop`s and off the end of the method once
-`const-string`'s real body is gone, which ART's verifier refuses — `PhoenixLaunch.a` has none on
-359024, checked structurally), or no `"phoenix"` string to point at. A caller always goes on with
-the APK's own, untouched copy of that `classes.dex` either way. `patch` and `merge` both have a
-test with a real, well-formed dex that still does not fit, confirming the whole job still
-succeeds and the entry passes through byte-for-byte unchanged — the first version of this patch
-let these cases raise an error that `?` carried all the way up, which a Discord update that moved
-this one method even slightly would have turned into nobody being able to install PhoeCord at
-all.
+for every reason this particular build might not fit the patch: no such class, no such reader (or
+more than one: ambiguous, left alone), no one `sget-object` of an enum's own static field in it,
+that enum not having exactly two such fields, or its `<clinit>` not setting them in a clear order.
+A caller always goes on with the APK's own, untouched copy of that `classes.dex` either way.
+`patch` and `merge` both have a test with a real, well-formed dex that still does not fit,
+confirming the whole job still succeeds and the entry passes through byte-for-byte unchanged — the
+first version of this patch let these cases raise an error that `?` carried all the way up, which
+a Discord update that moved this one method even slightly would have turned into nobody being able
+to install PhoeCord at all.
 
 **Checked on 359.24 Stable, fresh install, no account signed in, no `adb root`, nothing written by
 hand:** `com.discord/.main.MainActivity` resolves straight to `com.discord/.nativeapp.MainActivity`
@@ -103,6 +109,35 @@ target (`CC_wasm32_unknown_unknown=clang` in CI); the Mac this was written on on
 system `clang`, which does not, and the same link failure (missing `ring_core_0_17_14__*` symbols)
 reproduces identically on a clean `main` with none of this PR's changes. CI is the first real
 check of the wasm build.
+
+## The reader respects an explicit choice (2026-12-27, #1445)
+
+A signed-in account without Nitro found a second problem (361205, emulator, the first body the
+patch had): the reader did not read the preference's own value at all, so writing `launch_client`
+= `legacy` — what Phoenix's own "Switch Back" button does, and what the old client's JS would do on
+its own experiment check — changed nothing: the reader kept answering `"phoenix"` regardless, and
+an account stuck on "No Access" had no way out of it short of a clean install.
+
+The patch above is the fix: instead of overwriting the whole method with a constant, it changes
+only the one fallback used when the preference is unset or unrecognised. An explicit `legacy` (or
+`phoenix`) is read by the reader's own, untouched logic and honoured exactly as before.
+
+**Checked live**, same emulator, a real account signed in without Nitro:
+- A fresh install (no explicit preference) still opens Phoenix on every cold start, as before.
+- With `launch_client` explicitly `legacy` (written earlier by tapping "Switch Back" on the older,
+  broken patch): upgrading to the fixed patcher's build, without clearing the app's data, opens
+  `com.discord/.main.MainDefault` (the old client) on the first start after the upgrade and every
+  restart after that.
+- Erasing the explicit preference by hand (simulating an account that never chose) opens Phoenix
+  again, which still answers "No Access" — the engine's own access check, not this reader, and
+  still unsolved (see the box at the top). Tapping "Switch Back" there writes `legacy` and the next
+  start opens the old client, with no manual edit needed.
+
+Two bytes of one instruction change now, not a whole method, so a `try` block around it is no
+longer an obstacle (dropped from the test suite together with the "method too small" case, which
+no longer exists either: there is no new body to fit).
+
+## Not checked
 
 ## Not checked
 

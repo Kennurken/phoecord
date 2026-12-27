@@ -7,6 +7,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - Discord Canary 2.0.102242 on macOS: PhoeCord finds Discord's picture builders again, and with them the server folder grid, the element styles and the image parts of its plugins.
+- Android (still off by default, `FORCE_PHOENIX`): the switch patch no longer hardcodes "phoenix". It defaults to it only where the preference was never set; an explicit choice, Phoenix's own "Switch Back" button among them, is read and honoured as before. Checked with a real account without Nitro: the old client comes back after an upgrade, with no manual edit, and stays after a restart.
 
 ## [1.6.5] - 2026-12-27
 
