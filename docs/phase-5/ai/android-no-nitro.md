@@ -28,11 +28,38 @@ reading, which had no such table to work from.
   state-reader and a dispatcher; disassembling them in full shows they are not — a size-keyed
   allocator helper and Drop glue, called from all over the binary. A dead end, not a shortcut.
 
+**Tried live, with `frida` (2026-12-27):** attached to the running, signed-in process (arm64
+emulator) and hooked the four functions that load "No Access" to watch which one is actually
+called and by whom, a real backtrace instead of guessing from static bytes alone.
+
+- `frida` reads this process fine: `dlopen`'s own export is in `libdl.so`, not `libc.so` on this
+  Android (`Module.getGlobalExportByName` finds it either way); a hook on it catches `libapp.so`'s
+  own `dlopen` the instant it returns, before anything in it can run unobserved, confirmed by
+  reading the bytes at `0x1122d74` from the live process: `stp x29, x30, [sp, #-0x20]!`, a real
+  function start, at the address this doc already names.
+- One of the four, `0x2a1b7a8`, fires hundreds of times a second during start-up with a different
+  small integer in `x0` each time: a generic "resolve this numeric id's localised string" helper,
+  not specific to this screen. Left out of the next run as noise.
+- The other three (`0xd96d50`, `0x1122d74`, `0x354bbd8`) never fired at all, cold start through
+  "No Access" on screen, even hooked before `libapp.so` finished loading. Either they run as part
+  of `libapp.so`'s own `.init_array` (before `dlopen` itself returns, so before any hook placed in
+  its `onLeave` can see it — not tried: a hook placed in `dlopen`'s `onEnter` instead, which still
+  cannot name the function before the library is mapped, so finding the right moment needs
+  something else, the linker's own constructor-calling routine for one), or they are not reached
+  on this run's path at all and `literal()`'s guess at the right one of four was wrong.
+- Hooking all four together once crashed the app outright (killed by the time the screen next
+  checked, no crash seen in `logcat` since the process was gone before one could be read): Frida's
+  own trampoline needs room to write in the function it hooks, and one of the four may be too
+  short or oddly aligned for that. The app came back clean on a plain relaunch with no hooks, nothing
+  broken by this. Whichever address goes bad is not known: narrow the four down one at a time (or
+  look at its bytes under `phoecord sigs`-style structural reading first) before hooking it live
+  again.
+
 **Not found yet:** the one comparison or flag that decides this screen, the thing a patch would
-change. Candidates not yet tried: walking further back from the 7 callers (not just the 0x300-byte
-window already read); whether the decision is made across the Kotlin/Rust bridge instead of inside
-`libapp.so` alone (a server answer at the gateway connection would be much harder: nothing local to
-patch); reading the callers on a Stable build instead of this Alpha one, which may inline less.
+change. Left for whoever picks this up next: catch the constructors in `linker64` itself instead of
+`dlopen`, or read a Stable build instead of this Alpha one (may inline less), or whether the
+decision even lives in `libapp.so` at all — a server answer at the gateway connection would be much
+harder, since there would be nothing local left to patch.
 
 
 The first-by-hand check: is the switch alone enough, does the old client set it back, is there a
