@@ -133,6 +133,16 @@ only the one fallback used when the preference is unset or unrecognised. An expl
   still unsolved (see the box at the top). Tapping "Switch Back" there writes `legacy` and the next
   start opens the old client, with no manual edit needed.
 
+**One thing this does not fix: the old client that comes back may ask for a fresh sign-in.**
+Checked twice, same real account, signed in to Phoenix only (this build forces Phoenix from the
+first cold start, so the old client's own React Native session was never written): both the
+upgrade test above and tapping "Switch Back" live land on the old client's own "Welcome to
+Discord" screen, not an already signed-in one. `.main.MainDefault` is reached either way — the
+fix itself works — but the session is Phoenix's own, kept apart from whatever the old client keeps
+(seen already in `android-361205.md`'s reading of the two clients' storage). An account that used
+the old client before being forced into Phoenix should already have that session; this was not
+checked, since this trial force-starts Phoenix on every fresh install.
+
 Two bytes of one instruction change now, not a whole method, so a `try` block around it is no
 longer an obstacle (dropped from the test suite together with the "method too small" case, which
 no longer exists either: there is no new body to fit).
