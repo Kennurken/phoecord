@@ -367,7 +367,7 @@ fn phoenix_is_forced_on_the_builds_that_have_the_reader() {
                     started.elapsed()
                 );
             }
-            None => eprintln!("{name}: missed: no classes*.dex defines PhoenixLaunch.a"),
+            None => eprintln!("{name}: missed: no classes*.dex has the reader"),
         }
     }
 }

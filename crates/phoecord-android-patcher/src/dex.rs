@@ -1,5 +1,5 @@
-//! `classes*.dex`'s `PhoenixLaunch.a(Context)` patched in place (5.1.5), to answer `"phoenix"` on
-//! its own: `docs/phase-5/ai/android-no-nitro.md` has the reasoning and what was checked live.
+//! `classes*.dex`'s reader of `launch_client` in `PhoenixLaunch` patched in place (5.1.5), to
+//! answer `"phoenix"` on its own: `docs/phase-5/ai/android-no-nitro.md` has the reasoning and what was checked live.
 //!
 //! The one copy `files.rs` (CLI, desktop installer) and `one.rs` (a browser's in-memory merge)
 //! both call: nothing here depends on anything beyond `ring`, already a dependency for signing,
@@ -11,8 +11,10 @@ const CONST_STRING: u8 = 0x1a;
 const CONST_STRING_JUMBO: u8 = 0x1b;
 const RETURN_OBJECT: u8 = 0x11;
 
-/// `PhoenixLaunch.a(Context)`: the one reader `android-no-nitro.md` found, that decides whether
-/// Discord Phoenix starts. Patches it in place to always answer `"phoenix"`, without reading
+/// The one reader `android-no-nitro.md` found, that decides whether Discord Phoenix starts: the
+/// method of `PhoenixLaunch` that takes a `Context`, gives a `String` and loads the preference's
+/// name, `"launch_client"`. Its own name is the obfuscator's and changes (`a` on 359024, `b` on
+/// 361205), so it is not looked at. Patches it in place to always answer `"phoenix"`, without reading
 /// `discord_fat_client`'s `launch_client` at all: every other decision (the gate, the restart and
 /// push paths) only ever asks this reader, never the raw preference itself.
 ///
@@ -35,15 +37,26 @@ const RETURN_OBJECT: u8 = 0x11;
 pub(crate) fn force_phoenix(dex: &mut [u8]) -> Result<bool> {
     ensure!(dex.starts_with(b"dex\n"), "not a dex file");
     const CLASS: &str = "com.discord.phoenix_launch.PhoenixLaunch";
-    const DESCRIPTOR: &str = "a(Landroid/content/Context;)Ljava/lang/String;";
-
     let descriptor_class = format!("L{};", CLASS.replace('.', "/"));
-    let Some((code_off, insns_size, phoenix)) =
-        Dex(&dex[..]).phoenix_choice(&descriptor_class, DESCRIPTOR)
-    else {
+    let Some((code_off, insns)) = Dex(&dex[..]).phoenix_choice(&descriptor_class) else {
         return Ok(false); // not on this build
     };
 
+    let at = code_off + 16;
+    let Some(live) = dex.get_mut(at..at + insns.len()) else {
+        return Ok(false); // the method's own insns_size points outside the file
+    };
+    if live == insns {
+        return Ok(true); // already patched: the body already answers "phoenix"
+    }
+    live.copy_from_slice(&insns);
+    rehash(dex);
+    Ok(true)
+}
+
+/// The body that answers the string number `phoenix`, `units` code units long; `None` when it does
+/// not fit into them.
+fn answer(phoenix: u32, units: usize) -> Option<Vec<u8>> {
     const REG: u8 = 0;
     let mut insns = Vec::with_capacity(6);
     if phoenix <= u32::from(u16::MAX) {
@@ -54,22 +67,31 @@ pub(crate) fn force_phoenix(dex: &mut [u8]) -> Result<bool> {
         insns.extend_from_slice(&phoenix.to_le_bytes());
     }
     insns.extend_from_slice(&[RETURN_OBJECT, REG]);
-    let new_units = insns.len() / 2;
-    if new_units > insns_size {
-        return Ok(false); // too small for the patch: not on this build
+    if insns.len() / 2 > units {
+        return None;
     }
-    insns.resize(insns_size * 2, 0); // nop = 0x0000
+    insns.resize(units.checked_mul(2)?, 0); // nop = 0x0000
+    Some(insns)
+}
 
-    let at = code_off + 16;
-    let Some(live) = dex.get(at..at + insns.len()) else {
-        return Ok(false); // the method's own insns_size points outside the file
+/// Whether a method's instructions load the string number `string`.
+fn loads(insns: &[u8], string: u32) -> bool {
+    let (units, _) = insns.as_chunks::<2>();
+    let unit = |at: usize| {
+        units
+            .get(at)
+            .map(|unit| u32::from(u16::from_le_bytes(*unit)))
     };
-    if live == insns {
-        return Ok(true); // already patched: the body already answers "phoenix"
-    }
-    dex[at..at + insns.len()].copy_from_slice(&insns);
-    rehash(dex);
-    Ok(true)
+    units.iter().enumerate().any(|(at, &[opcode, _])| {
+        let number = match opcode {
+            CONST_STRING => unit(at + 1),
+            CONST_STRING_JUMBO => unit(at + 1)
+                .zip(unit(at + 2))
+                .map(|(low, high)| high << 16 | low),
+            _ => None,
+        };
+        number == Some(string)
+    })
 }
 
 /// Rewrites the dex header's checksum and SHA-1 signature to match the rest of the file, after a
@@ -150,15 +172,15 @@ impl<'a> Dex<'a> {
         self.string(u32::from_le_bytes(*types.get(number)?))
     }
 
-    /// `name(parameters)result` of a method by its number.
-    fn method(&self, number: usize) -> Option<String> {
+    /// `(parameters)result` of a method by its number.
+    fn prototype(&self, number: usize) -> Option<String> {
         let (methods, _) = self.section(0x58, 8)?.as_chunks::<8>();
-        let [_, _, p0, p1, name @ ..] = *methods.get(number)?;
+        let [_, _, p0, p1, ..] = *methods.get(number)?;
         let (protos, _) = self.section(0x48, 12)?.as_chunks::<12>();
         let proto = protos.get(usize::from(u16::from_le_bytes([p0, p1])))?;
         let word = |at: usize| Some(u32::from_le_bytes(*proto[at..].first_chunk()?) as usize);
 
-        let mut text = format!("{}(", self.string(u32::from_le_bytes(name))?);
+        let mut text = "(".to_owned();
         let list = word(8)?;
         if list != 0 {
             let size = self.offset(list)?.checked_mul(2)?;
@@ -173,7 +195,7 @@ impl<'a> Dex<'a> {
     }
 
     /// Every method of the class whose descriptor has the string number `name` that is `wanted`
-    /// (`name(parameters)result`), by its `code_off`: 0 (no code) is left out. The outer `None`:
+    /// (`(parameters)result`), by its `code_off`: 0 (no code) is left out. The outer `None`:
     /// a broken file; an empty `Vec` (not `None`): no such class, or the class has no such
     /// method.
     fn methods_matching(&self, name: u32, wanted: &str) -> Option<Vec<usize>> {
@@ -207,7 +229,7 @@ impl<'a> Dex<'a> {
                 number = number.checked_add(uleb(&mut data)? as usize)?;
                 uleb(&mut data)?; // access_flags, not needed to pick the method
                 let code_off = uleb(&mut data)? as usize;
-                if code_off != 0 && self.method(number)?.as_str() == wanted {
+                if code_off != 0 && self.prototype(number)? == wanted {
                     found.push(code_off);
                 }
             }
@@ -215,27 +237,34 @@ impl<'a> Dex<'a> {
         Some(found)
     }
 
-    /// `PhoenixLaunch.a(Context)`'s own place in this dex, for [`force_phoenix`]: its `code_off`,
-    /// its `insns_size`, and the string number of `"phoenix"`. `None` for everything that only
-    /// means this build does not fit the patch: no such class, no such method (or more than one:
-    /// ambiguous, left alone), a `try` block (a handler could run into the patch's `nop`s and off
-    /// the end of the method once there is no real body left, which the verifier refuses), or no
-    /// `"phoenix"` string to point the new `const-string` at. A broken file (one of
-    /// `methods_matching`'s reads failing outright) answers `None` too: a dex this patch cannot
-    /// even read is also a dex the patch does not fit.
-    fn phoenix_choice(&self, class: &str, descriptor: &str) -> Option<(usize, usize, u32)> {
+    /// The reader's own place in this dex, for [`force_phoenix`]: its `code_off` and the body to
+    /// write there. `None` for everything that only means this build does not fit the patch: no
+    /// such class, no reader (or more than one: ambiguous, left alone), a `try` block (a handler
+    /// could run into the patch's `nop`s and off the end of the method once there is no real body
+    /// left, which the verifier refuses), a method too small for the new body, or no `"phoenix"`
+    /// string to point the new `const-string` at. A broken file (one of `methods_matching`'s reads
+    /// failing outright) answers `None` too: a dex this patch cannot even read is also a dex the
+    /// patch does not fit.
+    fn phoenix_choice(&self, class: &str) -> Option<(usize, Vec<u8>)> {
+        const PROTOTYPE: &str = "(Landroid/content/Context;)Ljava/lang/String;";
         let class_str = self.number_of(class)?;
-        let found = self.methods_matching(class_str, descriptor)?;
-        let &[code_off] = found.as_slice() else {
-            return None;
-        };
-        let tries_size = self.u16(code_off + 6)?;
-        if tries_size != 0 {
+        let phoenix = self.number_of("phoenix")?;
+        let preference = self.number_of("launch_client")?;
+        let mut readers = Vec::new();
+        for code_off in self.methods_matching(class_str, PROTOTYPE)? {
+            let units = self.offset(code_off + 12)?;
+            let live = self.0.get(code_off + 16..)?.get(..units.checked_mul(2)?)?;
+            let body = answer(phoenix, units);
+            // Patched before, it no longer loads the preference's name.
+            if loads(live, preference) || body.as_deref() == Some(live) {
+                readers.push((code_off, body));
+            }
+        }
+        let (code_off, body) = readers.pop().filter(|_| readers.is_empty())?;
+        if self.u16(code_off + 6)? != 0 {
             return None;
         }
-        let insns_size = self.offset(code_off + 12)?;
-        let phoenix = self.number_of("phoenix")?;
-        Some((code_off, insns_size, phoenix))
+        Some((code_off, body?))
     }
 }
 
@@ -289,6 +318,11 @@ mod tests {
         out[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
 
+    /// The number of `"launch_client"` in [`phoenix_launch_dex`]'s strings.
+    const PREFERENCE: u16 = 4;
+    /// 8 code units that load the preference's name: `const-string v0, "launch_client"`, `nop`s.
+    const READER: [u16; 8] = [CONST_STRING as u16, PREFERENCE, 0, 0, 0, 0, 0, 0];
+
     /// A minimal, hand-built dex with one real class and `1 + extra_matches` real methods, all
     /// but the extra ones sharing the one real method's `code_item` (its own `class_data_item`
     /// entry carries it, unlike a method `each_method`-style structural scans would find it
@@ -296,6 +330,7 @@ mod tests {
     /// whether `"phoenix"` itself is in the pool, loaded by nothing either way, as
     /// `android-no-nitro.md` found it already is elsewhere in a real build.
     fn phoenix_launch_dex(
+        name: &str,
         code: &[u16],
         tries_size: u16,
         with_phoenix_string: bool,
@@ -305,7 +340,8 @@ mod tests {
         let s_class = intern(&mut strings, "Lcom/discord/phoenix_launch/PhoenixLaunch;");
         let s_param = intern(&mut strings, "Landroid/content/Context;");
         let s_ret = intern(&mut strings, "Ljava/lang/String;");
-        let s_name = intern(&mut strings, "a");
+        let s_name = intern(&mut strings, name);
+        assert_eq!(intern(&mut strings, "launch_client"), PREFERENCE.into());
         if with_phoenix_string {
             intern(&mut strings, "phoenix");
         }
@@ -408,9 +444,9 @@ mod tests {
         out
     }
 
-    /// 8 code units of filler (`nop`), no `try` block, the `"phoenix"` string present, one match.
+    /// No `try` block, the `"phoenix"` string present, one match.
     fn fits(code: &[u16]) -> Vec<u8> {
-        phoenix_launch_dex(code, 0, true, 0)
+        phoenix_launch_dex("a", code, 0, true, 0)
     }
 
     /// An empty but well-formed dex: no strings, no types, no classes.
@@ -422,7 +458,7 @@ mod tests {
 
     #[test]
     fn it_finds_and_patches_the_reader() {
-        let mut dex = fits(&[0; 8]);
+        let mut dex = fits(&READER);
         assert!(force_phoenix(&mut dex).unwrap());
 
         let ro = Dex(&dex[..]);
@@ -430,7 +466,7 @@ mod tests {
             .number_of("Lcom/discord/phoenix_launch/PhoenixLaunch;")
             .unwrap();
         let code_off = ro
-            .methods_matching(class_str, "a(Landroid/content/Context;)Ljava/lang/String;")
+            .methods_matching(class_str, "(Landroid/content/Context;)Ljava/lang/String;")
             .unwrap()[0];
 
         // const-string v0, "phoenix" (4 bytes) + return-object v0 (2 bytes) + 5 nop units.
@@ -452,7 +488,7 @@ mod tests {
 
     #[test]
     fn it_is_idempotent() {
-        let mut dex = fits(&[0; 8]);
+        let mut dex = fits(&READER);
         assert!(force_phoenix(&mut dex).unwrap());
         let patched = dex.clone();
         // Still Ok(true): the result already has the patch, so a caller still writes it (or
@@ -464,28 +500,52 @@ mod tests {
         );
     }
 
+    /// 361205 calls it `b`.
+    #[test]
+    fn the_readers_name_does_not_matter() {
+        let mut dex = phoenix_launch_dex("b", &READER, 0, true, 0);
+        assert!(force_phoenix(&mut dex).unwrap());
+        assert!(force_phoenix(&mut dex).unwrap(), "patched before");
+    }
+
+    #[test]
+    fn a_method_that_does_not_read_the_preference_is_left_alone() {
+        let mut dex = fits(&[0; 8]);
+        let before = dex.clone();
+        assert!(!force_phoenix(&mut dex).unwrap());
+        assert_eq!(dex, before);
+    }
+
+    #[test]
+    fn a_long_string_number_is_a_load_too() {
+        let jumbo = [CONST_STRING_JUMBO, 0, 0x34, 0x12, 0x01, 0];
+        assert!(loads(&jumbo, 0x1_1234));
+        assert!(!loads(&jumbo, 0x1234));
+        assert!(loads(&[CONST_STRING, 0, 7, 0], 7), "at the end of a method");
+    }
+
     #[test]
     fn a_method_too_small_for_the_patch_is_not_on_this_build() {
-        // Only 2 code units: const-string alone (2 units) fits, but not + return-object too.
-        let mut dex = fits(&[0; 2]);
+        // Only 2 code units after the name: the patch needs 3.
+        let mut dex = fits(&READER[..2]);
         assert!(!force_phoenix(&mut dex).unwrap());
     }
 
     #[test]
     fn a_try_block_is_not_on_this_build() {
-        let mut dex = phoenix_launch_dex(&[0; 8], 1, true, 0);
+        let mut dex = phoenix_launch_dex("a", &READER, 1, true, 0);
         assert!(!force_phoenix(&mut dex).unwrap());
     }
 
     #[test]
     fn no_phoenix_string_is_not_on_this_build() {
-        let mut dex = phoenix_launch_dex(&[0; 8], 0, false, 0);
+        let mut dex = phoenix_launch_dex("a", &READER, 0, false, 0);
         assert!(!force_phoenix(&mut dex).unwrap());
     }
 
     #[test]
     fn two_matching_methods_are_ambiguous_and_not_on_this_build() {
-        let mut dex = phoenix_launch_dex(&[0; 8], 0, true, 1);
+        let mut dex = phoenix_launch_dex("a", &READER, 0, true, 1);
         assert!(!force_phoenix(&mut dex).unwrap());
     }
 

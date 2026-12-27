@@ -23,7 +23,7 @@
 mod apk;
 mod arsc;
 mod bytes;
-/// `classes*.dex`'s `PhoenixLaunch.a(Context)` (5.1.5), the one copy `files.rs` and `one.rs` both
+/// `classes*.dex`'s reader of `launch_client` in `PhoenixLaunch` (5.1.5), the one copy `files.rs` and `one.rs` both
 /// use: no dependency beyond `ring`, already here for signing, so it builds for a browser too.
 mod dex;
 mod edit;

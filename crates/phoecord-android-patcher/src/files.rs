@@ -51,8 +51,8 @@ pub enum Progress<'a> {
         done: usize,
         total: usize,
     },
-    /// `force_phoenix_in_apk` (5.1.5): whether some `classes*.dex` of this build defines
-    /// `PhoenixLaunch.a(Context)` and was patched to answer `"phoenix"` on its own. `false`
+    /// `force_phoenix_in_apk` (5.1.5): whether some `classes*.dex` of this build has
+    /// `PhoenixLaunch`'s reader of `launch_client` and was patched to answer `"phoenix"` on its own. `false`
     /// never stops the job; the native patch installs either way.
     PhoenixForced { found: bool },
 }
@@ -88,7 +88,7 @@ fn target(apks: &[PathBuf]) -> anyhow::Result<(usize, Vec<u8>)> {
 /// No `classes*.dex` of a real build has been over 11 MB.
 const MAX_DEX: u64 = 128 << 20;
 
-/// Which APK's `classes*.dex` defines `PhoenixLaunch.a(Context)` (5.1.5): its index in `apks`,
+/// Which APK's `classes*.dex` has `PhoenixLaunch`'s reader of `launch_client` (5.1.5): its index in `apks`,
 /// the entry's name, and its patched bytes. `None`: no APK of this build has it, or none of its
 /// `classes*.dex` happens to be `dex::force_phoenix`'s to patch; the caller still installs the
 /// native patch, this never stops the job.
