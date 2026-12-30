@@ -453,8 +453,8 @@ impl Plugins for Arc<Always> {
     fn take_ask(&self, guest: i64) -> Option<ToJava> {
         self.bridge.take_ask(guest)
     }
-    fn ask_failed(&self, guest: i64, id: u32, rusts: bool) {
-        self.bridge.ask_failed(guest, id, rusts);
+    fn ask_failed(&self, guest: i64, id: u32, whose: Whose) {
+        self.bridge.ask_failed(guest, id, whose);
     }
     fn next_asking(&self) -> Option<Instant> {
         None

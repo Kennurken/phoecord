@@ -87,8 +87,8 @@ impl Plugins for Arc<Script> {
     fn take_ask(&self, _guest: i64) -> Option<ToJava> {
         lock(&self.asks).pop()
     }
-    fn ask_failed(&self, _guest: i64, id: u32, rusts: bool) {
-        assert!(rusts);
+    fn ask_failed(&self, _guest: i64, id: u32, whose: Whose) {
+        assert_eq!(whose, Whose::Client);
         let event = format!("{id} failed").into_bytes();
         lock(&self.ready).events.push(event);
     }
@@ -324,7 +324,7 @@ fn a_held_request_goes_to_java_or_rust_hears_that_it_failed() {
         lock(&s.script.asks).push(ToJava {
             id: 7,
             frame: REQUEST.to_vec(),
-            rusts: true,
+            whose: Whose::Client,
         });
         s.timer(1, b"event");
         s.fire();

@@ -4,6 +4,7 @@
 use super::asks::Asked;
 use super::plugins::call;
 use super::*;
+use crate::Whose;
 use crate::{ToJava, waits_here};
 use phoecord_core::{Event, EventKind, Host, Verdict};
 use phoecord_plugins as p;
@@ -424,12 +425,12 @@ fn a_request_goes_to_java_unchanged_when_its_time_is_up() {
     let sent = ToJava {
         id: 3,
         frame: search.clone(),
-        rusts: true,
+        whose: Whose::Client,
     };
     assert_eq!(test.bridge.take_ask(GUEST), Some(sent));
     test.is_done();
     // Java refuses it: Rust hears of a failed connection, once.
-    test.bridge.ask_failed(GUEST, 3, true);
+    test.bridge.ask_failed(GUEST, 3, Whose::Client);
     assert_eq!(test.bridge.fire_timers(Instant::now()), [GUEST]);
     let failed = test.bridge.take_ready(GUEST).events;
     assert_eq!(failed.len(), 1);

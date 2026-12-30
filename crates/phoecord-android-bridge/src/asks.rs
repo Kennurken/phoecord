@@ -9,7 +9,7 @@
 //! The lock of [`State`] is a leaf: no plugin, no Java and no other lock is called with it.
 
 use crate::wire::{self, Frame, HEADER, Reader, Rewrite};
-use crate::{Bridge, Names, request};
+use crate::{Bridge, Names, gateway, request};
 use phoecord_core::{FilePart, HostResponse, Val};
 use phoecord_transport::account::token_user_id;
 use phoecord_transport::host::Network;
@@ -132,13 +132,24 @@ struct Guest {
     released: VecDeque<(u32, Vec<u8>)>,
 }
 
-/// A request for Java.
+/// A call for Java.
 #[derive(Debug, PartialEq)]
 pub struct ToJava {
+    /// Of the request, or of the connection a message goes out on.
     pub id: u32,
     pub frame: Vec<u8>,
-    /// It is Rust's own, which waits for an answer; else a plugin's.
-    pub rusts: bool,
+    pub whose: Whose,
+}
+
+/// Whose call a [`ToJava`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// A plugin's request.
+    Plugin,
+    /// Rust's own request that was held; it waits for an answer.
+    Client,
+    /// A plugin's message to the gateway (`Host::emit_send`). Nobody waits for an answer.
+    Gateway,
 }
 
 /// What the client's requests of one account look like beside the parts we know.
@@ -478,8 +489,8 @@ impl Asks {
         let mut state = self.lock();
         let guest = state.guests.get_mut(&guest)?;
         if let Some((id, frame)) = guest.released.pop_front() {
-            let rusts = true;
-            return Some(ToJava { id, frame, rusts });
+            let whose = Whose::Client;
+            return Some(ToJava { id, frame, whose });
         }
         guest.asks.iter_mut().find_map(|ask| {
             let Step::Queued(frame) = &mut ask.step else {
@@ -490,7 +501,7 @@ impl Asks {
             Some(ToJava {
                 id: ask.id,
                 frame,
-                rusts: false,
+                whose: Whose::Plugin,
             })
         })
     }
@@ -746,22 +757,39 @@ impl Bridge {
 
     /// Whether [`Bridge::take_ask`] has something for `guest`.
     pub fn has_asks(&self, guest: i64) -> bool {
-        self.asks.has_queued(guest)
+        self.asks.has_queued(guest) || self.guests.has_frames(guest)
     }
 
-    /// A request of a plugin's, or one of the client's that was held, for `GuestHost.invoke` of
-    /// `guest`: on the thread Rust calls it on, and outside any call of Rust's.
+    /// A request of a plugin's, one of the client's that was held, or a plugin's message to the
+    /// gateway, for `GuestHost.invoke` of `guest`: on the thread Rust calls it on, and outside any call of Rust's.
     pub fn take_ask(&self, guest: i64) -> Option<ToJava> {
-        self.asks.take(guest)
+        self.asks.take(guest).or_else(|| self.take_frame(guest))
     }
 
-    /// Java did not take this request of [`Bridge::take_ask`]. If it is Rust's own, Rust hears of a
+    /// Frames go out in the order plugins queued them.
+    fn take_frame(&self, guest: i64) -> Option<ToJava> {
+        loop {
+            let (socket, payload) = self.guests.take_frame(guest)?;
+            let call = socket.and_then(|id| Some((id, gateway::text_call(self, id, &payload)?)));
+            if let Some((id, frame)) = call {
+                let whose = Whose::Gateway;
+                return Some(ToJava { id, frame, whose });
+            }
+            self.lose_frames(1);
+        }
+    }
+
+    /// Java did not take this call of [`Bridge::take_ask`]. If it is a request of Rust's own, Rust hears of a
     /// failed connection: [`Bridge::take_ready`] has the event.
-    pub fn ask_failed(&self, guest: i64, id: u32, rusts: bool) {
-        if !rusts {
-            self.asks.not_taken(guest, id);
-        } else if let Some(event) = request::failed(&self.names, id) {
-            self.later.failed(guest, event);
+    pub fn ask_failed(&self, guest: i64, id: u32, whose: Whose) {
+        match whose {
+            Whose::Plugin => self.asks.not_taken(guest, id),
+            Whose::Client => {
+                if let Some(event) = request::failed(&self.names, id) {
+                    self.later.failed(guest, event);
+                }
+            }
+            Whose::Gateway => self.lose_frames(1),
         }
     }
 

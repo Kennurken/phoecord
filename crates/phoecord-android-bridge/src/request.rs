@@ -399,7 +399,7 @@ pub fn on_answer(bridge: &Bridge, guest: i64, record: &[u8], frame: &Frame<'_>) 
         "goes as it is"
     };
     tell(known, what);
-    bridge.lose_frames(effects.frames.len());
+    bridge.queue_frames(Some(guest), effects.account, effects.frames);
     let locals = effects.locals.into_iter();
     Some(Edit {
         body: changed.then(|| encode(&body)).flatten(),
@@ -441,6 +441,7 @@ mod tests {
         headers: 423,
         status: 430,
         event: 443,
+        send_text: Some((63, 293)),
     };
     /// A field this crate does not read; `redirects` on 361205.
     const REDIRECTS: u16 = 425;

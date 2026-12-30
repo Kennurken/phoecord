@@ -12,6 +12,9 @@ const MAX_SOCKETS: usize = 8;
 const MAX_ACCOUNTS: usize = 32;
 /// The most payloads that wait for a guest, as on the desktop; the oldest go first.
 const MAX_QUEUED: usize = 1024;
+/// Frames for Discord that wait for one guest; the oldest go first. Discord closes a connection
+/// that gets more than 120 a minute.
+const MAX_FRAMES: usize = 64;
 /// Requests of one guest without an answer; the oldest go first. A cancelled one never gets one.
 const MAX_ASKED: usize = 256;
 
@@ -35,6 +38,10 @@ struct Guest {
     asked: VecDeque<(u32, Asked)>,
     /// For the client, each with the account whose event queued it.
     queue: VecDeque<(Option<u64>, Val)>,
+    /// The connections the client has signed in on, and as whom. Voice connections never are here.
+    signed_in: Vec<(u32, Option<u64>)>,
+    /// For Discord, each with the account it is to go out as.
+    frames: VecDeque<(Option<u64>, Val)>,
 }
 
 struct Socket {
@@ -78,6 +85,20 @@ impl Guest {
         let fits = |s: &&Socket| account.is_none() || s.account.is_none() || s.account == account;
         self.sockets.iter().rev().find(fits)
     }
+
+    /// The connection a frame of `account` goes out on. Stricter than [`Guest::socket`]: a frame
+    /// acts as the account whose connection it is on, so where that is not sure there is none.
+    /// Only one that has brought a dispatch counts: before that Discord takes no frames.
+    fn way_out(&self, account: Option<u64>) -> Option<u32> {
+        let own = |s: &&Socket| account.is_some() && s.account == account;
+        if let Some(socket) = self.sockets.iter().rev().find(own) {
+            return Some(socket.id);
+        }
+        match &self.sockets[..] {
+            [only] if account.is_none() || only.account.is_none() => Some(only.id),
+            _ => None,
+        }
+    }
 }
 
 impl Guests {
@@ -104,6 +125,10 @@ impl Guests {
             // A new session of an account: its last connection is dead, even if nothing said so.
             guest.sockets.retain(|s| s.account != ready);
             socket.account = ready;
+        } else if socket.account.is_none() {
+            // A resumed session has no `READY`, but the client said who it is.
+            let signed_in = guest.signed_in.iter().find(|(socket, _)| *socket == id);
+            socket.account = signed_in.and_then(|(_, account)| *account);
         }
         socket.args.clear();
         socket.args.extend_from_slice(args);
@@ -119,7 +144,62 @@ impl Guests {
     pub fn socket_gone(&self, guest: i64, id: u32) {
         if let Some(guest) = self.lock().guests.get_mut(&guest) {
             guest.sockets.retain(|s| s.id != id);
+            guest.signed_in.retain(|(socket, _)| *socket != id);
         }
+    }
+
+    /// The client signs in on connection `id` as `account`, or goes on with a session there.
+    pub fn signs_in(&self, guest: i64, id: u32, account: Option<u64>) {
+        let mut state = self.lock();
+        let guest = state.show(guest);
+        guest.know(account);
+        guest.signed_in.retain(|(socket, _)| *socket != id);
+        guest.signed_in.push((id, account));
+        if guest.signed_in.len() > MAX_SOCKETS {
+            guest.signed_in.remove(0);
+        }
+    }
+
+    /// The account of connection `id` to the main gateway. `None`: it is another one, such as a
+    /// call's, whose numbers mean other things.
+    pub fn gateway(&self, guest: i64, id: u32) -> Option<Option<u64>> {
+        let state = self.lock();
+        let guest = state.guests.get(&guest)?;
+        let known = guest.sockets.iter().find(|s| s.id == id);
+        let known = known.map(|s| s.account);
+        let signed_in = guest.signed_in.iter().find(|(socket, _)| *socket == id);
+        let signed_in = signed_in.map(|(_, account)| *account);
+        Some(known.or(signed_in)?.or(signed_in.flatten()))
+    }
+
+    /// `frame` waits for `guest`. Returns how many are lost by that, as [`Guests::queue`].
+    pub fn queue_frame(&self, guest: i64, account: Option<u64>, frame: Val) -> usize {
+        let mut state = self.lock();
+        let guest = state.guests.get_mut(&guest);
+        let Some(guest) = guest.filter(|g| g.way_out(account).is_some()) else {
+            return 1;
+        };
+        guest.frames.push_back((account, frame));
+        let over = guest.frames.len().saturating_sub(MAX_FRAMES);
+        guest.frames.drain(..over);
+        over
+    }
+
+    pub fn has_frames(&self, guest: i64) -> bool {
+        let state = self.lock();
+        state
+            .guests
+            .get(&guest)
+            .is_some_and(|g| !g.frames.is_empty())
+    }
+
+    /// The oldest frame that waits for `guest`, with the connection for it now. Without one it is
+    /// lost: what it says was meant for a session that is over. `None`: nothing waits.
+    pub fn take_frame(&self, guest: i64) -> Option<(Option<u32>, Val)> {
+        let mut state = self.lock();
+        let guest = state.guests.get_mut(&guest)?;
+        let (account, frame) = guest.frames.pop_front()?;
+        Some((guest.way_out(account), frame))
     }
 
     /// `guest` sends request `id` as `account`; `asked` if its answer is wanted.
@@ -182,7 +262,8 @@ impl Guests {
     /// The guests something waits for.
     pub fn waiting(&self) -> Vec<i64> {
         let state = self.lock();
-        let waiting = state.guests.iter().filter(|(_, g)| !g.queue.is_empty());
+        let waits = |g: &Guest| !g.queue.is_empty() || !g.frames.is_empty();
+        let waiting = state.guests.iter().filter(|(_, g)| waits(g));
         waiting.map(|(id, _)| *id).collect()
     }
 

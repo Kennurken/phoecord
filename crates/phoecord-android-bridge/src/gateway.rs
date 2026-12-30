@@ -1,10 +1,11 @@
 //! The gateway as `@ws` events: the engine sees each dispatch as it does on the desktop
 //! (`phoecord-loader/src/hooks/gateway.rs`), before Rust gets it.
 
-use crate::Bridge;
 use crate::dispatch::Edit;
 use crate::wire::{self, Frame, Reader};
+use crate::{Bridge, Invoke};
 use phoecord_core::Val;
+use phoecord_transport::identify_account;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -104,7 +105,7 @@ pub fn on_event(bridge: &Bridge, guest: i64, frame: &Frame<'_>) -> Option<Edit> 
         None
     };
     let queued = bridge.engine.chain_queued_as(account, result.sends);
-    bridge.lose_frames(queued.frames.len());
+    bridge.queue_frames(Some(guest), account, queued.frames);
     if !result.drop {
         bridge.later.note(guest, &result.payload);
     }
@@ -119,6 +120,88 @@ pub fn on_event(bridge: &Bridge, guest: i64, frame: &Frame<'_>) -> Option<Edit> 
         after: after.collect(),
         held: false,
     })
+}
+
+/// Only the kind of a message for Discord.
+#[derive(Deserialize)]
+struct Kind {
+    op: i64,
+}
+
+const HEARTBEAT: i64 = 1;
+const IDENTIFY: i64 = 2;
+const RESUME: i64 = 6;
+
+/// A `WebSocket.sendText` of the client's: the connection's number is all there is in the
+/// arguments, and the text is the body, as it goes out. `None`: pass it.
+///
+/// Calls and streams have connections of their own where the same numbers mean other things. Only
+/// the main gateway gets a token with op 2 or 6: that is how its connection is known.
+pub fn on_send(bridge: &Bridge, guest: Option<i64>, frame: &[u8]) -> Option<Invoke> {
+    let call = Frame::parse(frame)?;
+    let socket = socket_of(bridge, call.args)?;
+    if call.body.first() != Some(&b'{') {
+        return None;
+    }
+    let kind: Kind = serde_json::from_slice(call.body).ok()?;
+    if kind.op == HEARTBEAT {
+        return None;
+    }
+    let mut payload: Val = serde_json::from_slice(call.body).ok()?;
+    let signs_in =
+        [IDENTIFY, RESUME].contains(&kind.op) && payload.str_at(&["d", "token"]).is_some();
+    let account = if signs_in {
+        let account = identify_account(&payload);
+        if let Some(guest) = guest {
+            bridge.guests.signs_in(guest, socket, account);
+        }
+        account
+    } else {
+        bridge.guests.gateway(guest?, socket)?
+    };
+    let result = bridge.engine.on_send_as(account, &mut payload);
+    let mut effects = bridge.engine.chain_queued_as(account, result.sends);
+    effects.locals.splice(0..0, result.locals);
+    bridge.keep(guest, effects);
+    if result.drop {
+        return Some(Invoke::Dropped);
+    }
+    if !result.changed {
+        return None;
+    }
+    let body = serde_json::to_vec(&payload).ok()?;
+    let head = &frame[..frame.len() - call.body.len()];
+    Some(Invoke::Replace([head, &body].concat()))
+}
+
+fn socket_of(bridge: &Bridge, args: &[u8]) -> Option<u32> {
+    let mut id = None;
+    Reader(args).record(|field, value| {
+        if field == bridge.names.id {
+            id = Some(value.number_u32()?);
+        } else {
+            value.skip()?;
+        }
+        Some(())
+    })?;
+    id
+}
+
+/// A frame of a plugin's for Discord, `{"op":…,"d":…}`, as the client's own `WebSocket.sendText`
+/// on connection `socket`.
+pub fn text_call(bridge: &Bridge, socket: u32, payload: &Val) -> Option<Vec<u8>> {
+    let (module, method) = bridge.names.send_text?;
+    let args = wire::number_record(&[(bridge.names.id, socket.into())]);
+    let body = serde_json::to_vec(payload).ok()?;
+    Frame {
+        kind: wire::CALL,
+        module,
+        method,
+        call_id: 0,
+        args: &args,
+        body: &body,
+    }
+    .encode()
 }
 
 /// A payload a plugin made for the client, as an `@ws` event of the connection `args` are from.

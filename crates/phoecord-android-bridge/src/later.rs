@@ -110,7 +110,7 @@ enum Work {
 pub struct Ready {
     /// Host events for Rust, in order; none may be lost.
     pub events: Vec<Vec<u8>>,
-    /// Requests are there for [`Bridge::take_ask`].
+    /// Requests, or plugins' frames for Discord, are there for [`Bridge::take_ask`].
     pub requests: bool,
 }
 
@@ -445,12 +445,13 @@ impl Bridge {
             }
         }
         ready.events.append(&mut self.later.take_failed(guest));
+        ready.requests |= self.guests.has_frames(guest);
         ready
     }
 
     /// What plugins said while an item was held, as events.
     fn say(&self, guest: i64, effects: Effects, events: &mut Vec<Vec<u8>>) {
-        self.lose_frames(effects.frames.len());
+        self.queue_frames(Some(guest), effects.account, effects.frames);
         let locals = effects.locals.into_iter();
         events.extend(locals.filter_map(|local| self.event_for(guest, effects.account, local)));
     }

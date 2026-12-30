@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 mod asks;
 mod badges;
+mod frames;
 mod later;
 mod plugins;
 
@@ -29,6 +30,7 @@ const NAMES: Names = Names {
     headers: 423,
     status: 430,
     event: 443,
+    send_text: Some((63, 293)),
 };
 /// `rawLength` on 361205: a field this crate does not read.
 const RAW_LENGTH: u16 = 445;
@@ -369,12 +371,12 @@ fn a_dropped_dispatch_leaves_its_sequence_number() {
 }
 
 #[test]
-fn what_an_event_queues_follows_it_and_frames_for_discord_are_counted() {
+fn what_an_event_queues_follows_it() {
     let test = Test::new();
     let presence = event("PRESENCE_UPDATE", 8, json!({"user": {"id": "7"}}));
     let local = json!({"t": "LOCAL", "s": null, "op": 0, "d": {"a": 1}});
     assert_eq!(test.gateway(presence.clone()), [presence, local]);
-    assert_eq!(test.bridge.dropped().frames, 1);
+    assert_eq!(test.bridge.dropped(), crate::Dropped::default());
 }
 
 #[test]

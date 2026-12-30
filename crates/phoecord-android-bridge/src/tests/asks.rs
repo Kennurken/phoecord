@@ -2,6 +2,7 @@
 //! runs the timers of the plugins that ask.
 
 use super::*;
+use crate::Whose;
 use crate::{Due, ONLY_A_TIMER, waits_here};
 use phoecord_core::plugin::TIMER_EVENT;
 use phoecord_plugins as p;
@@ -144,7 +145,7 @@ impl Test {
         assert!(self.bridge.has_asks(guest));
         let ask = self.bridge.take_ask(guest).unwrap();
         assert!(self.bridge.take_ask(guest).is_none());
-        assert!(!ask.rusts);
+        assert_eq!(ask.whose, Whose::Plugin);
         Asked::read(guest, ask.id, &ask.frame)
     }
 
@@ -311,7 +312,7 @@ fn what_java_does_not_take_or_cannot_send_is_an_error() {
     let (test, said) = ready_to_ask(asks());
     test.while_asking(|turns| {
         let asked = test.asked(turns);
-        test.bridge.ask_failed(GUEST, asked.id, false);
+        test.bridge.ask_failed(GUEST, asked.id, Whose::Plugin);
     });
     let not_taken = Err("Discord did not take the request".to_string());
     assert_eq!(only(&said), not_taken);

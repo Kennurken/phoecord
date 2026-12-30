@@ -39,6 +39,10 @@
 //! A request goes to Java where drawing does, at the end of a `nativeDispatch`. Its answer is
 //! taken out of its batch first of all, before a lock is needed that a plugin may be under.
 //!
+//! **Frames for Discord** (`Host::emit_send`, 5.4.2). They wait in the bridge and go to Java where
+//! plugins' requests do, as `WebSocket.sendText` calls of ours. What the client itself sends there
+//! comes through `invoke`, where plugins see it first.
+//!
 //! **Held requests and pages** (5.4.2, `phoecord_android_bridge::Bridge::run_held`). Where a
 //! plugin has to ask Discord inside a request or an answer, that is held and the plugins run on it
 //! on `phoecord-asks`. A held request goes to Java where plugins' own do, a held page or an answer
@@ -60,7 +64,7 @@ use std::time::Instant;
 
 use anyhow::{Context as _, bail};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jlong, jmethodID, jobject, jvalue};
-use phoecord_android_bridge::{Bridge, Due, Invoke, Ready, ToJava, waits_here, with_events};
+use phoecord_android_bridge::{Bridge, Due, Invoke, Ready, ToJava, Whose, waits_here, with_events};
 use phoecord_android_ui::{
     Change, Chosen, Job, Menus, Offer, Opened, Paint, Plugin, Profiles, Rest, Screens, Section,
     Spot, Words,
@@ -115,7 +119,7 @@ pub trait Plugins: Send + Sync {
     fn take_ask(&self, _guest: i64) -> Option<ToJava> {
         None
     }
-    fn ask_failed(&self, _guest: i64, _id: u32, _rusts: bool) {}
+    fn ask_failed(&self, _guest: i64, _id: u32, _whose: Whose) {}
     fn next_asking(&self) -> Option<Instant> {
         None
     }
@@ -219,8 +223,8 @@ impl Plugins for Bridge {
     fn take_ask(&self, guest: i64) -> Option<ToJava> {
         Bridge::take_ask(self, guest)
     }
-    fn ask_failed(&self, guest: i64, id: u32, rusts: bool) {
-        Bridge::ask_failed(self, guest, id, rusts);
+    fn ask_failed(&self, guest: i64, id: u32, whose: Whose) {
+        Bridge::ask_failed(self, guest, id, whose);
     }
     fn may_hold(&self) {
         Bridge::may_hold(self);
@@ -611,6 +615,10 @@ impl Calls {
                     self.count("requests held for a plugin", 1);
                     Decision::Answered
                 }
+                Invoke::Dropped => {
+                    self.count("gateway messages held back by a plugin", 1);
+                    Decision::Answered
+                }
                 Invoke::Replace(bytes) => match env::new_bytes(env, &bytes) {
                     Ok(array) => Decision::Replace(array),
                     Err(_) => Decision::Pass,
@@ -884,7 +892,7 @@ impl Calls {
         }
     }
 
-    /// Gives Java the requests of plugins for `handle`, at the end of its `nativeDispatch`.
+    /// Gives Java the requests of plugins for `handle` and their frames for Discord, at the end of its `nativeDispatch`.
     /// `nested`: it ran inside another one.
     ///
     /// # Safety
@@ -903,25 +911,31 @@ impl Calls {
         // SAFETY: as above; the strong reference is deleted once, here.
         unsafe {
             let host = if later { None } else { self.host(env, handle) };
-            // Of plugins, and of Rust's that were held.
-            let (mut sent, mut lost) = ([0, 0], [0, 0]);
-            while let Some(ToJava { id, frame, rusts }) = self.plugins.take_ask(handle) {
+            // By `Whose`.
+            let (mut sent, mut lost) = ([0; 3], [0; 3]);
+            while let Some(ToJava { id, frame, whose }) = self.plugins.take_ask(handle) {
                 if host.is_some_and(|host| self.send(env, host, &frame)) {
-                    sent[usize::from(rusts)] += 1;
+                    sent[whose as usize] += 1;
                 } else {
-                    lost[usize::from(rusts)] += 1;
-                    self.plugins.ask_failed(handle, id, rusts);
+                    lost[whose as usize] += 1;
+                    self.plugins.ask_failed(handle, id, whose);
                 }
             }
             if let Some(host) = host {
                 jni!(env, DeleteLocalRef, host);
             }
-            self.count("plugin requests sent", sent[0]);
-            self.count("plugin requests Java did not take", lost[0]);
-            self.count("held requests sent", sent[1]);
-            self.count("held requests Java did not take", lost[1]);
+            for (whose, what) in [
+                (Whose::Plugin, "plugin requests"),
+                (Whose::Client, "held requests"),
+                (Whose::Gateway, "plugin gateway frames"),
+            ] {
+                self.count(&format!("{what} sent"), sent[whose as usize]);
+                self.count(&format!("{what} Java did not take"), lost[whose as usize]);
+            }
             // Rust has to hear that they failed.
-            if lost[1] > 0 && self.plugins(|plugins| self.collect(plugins, handle)) {
+            if lost[Whose::Client as usize] > 0
+                && self.plugins(|plugins| self.collect(plugins, handle))
+            {
                 self.ask_turn_of(env, handle);
             }
         }

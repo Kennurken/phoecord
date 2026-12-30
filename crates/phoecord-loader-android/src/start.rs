@@ -62,6 +62,9 @@ fn start() -> anyhow::Result<()> {
     log::line("start: application");
 
     let names = Names::from_apk(&app.base_apk).context("table of names")?;
+    if !names.has_send_text() {
+        log::line("the gateway's sendText is not in the table: plugins' frames are dropped");
+    }
     log::line("start: table of names");
 
     // SAFETY: `env` is this thread's, with no exception pending, and `app.object` live on it.

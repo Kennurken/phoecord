@@ -23,7 +23,13 @@ pub struct Names {
     pub(crate) headers: u16,
     pub(crate) status: u16,
     pub(crate) event: u16,
+    /// `WebSocket` and `WebSocket.sendText`: how the client writes to the gateway. The rest works
+    /// in a build without them.
+    pub(crate) send_text: Option<(u16, u16)>,
 }
+
+/// The two names of [`Names::send_text`].
+const SEND_TEXT: [&str; 2] = ["WebSocket", "WebSocket.sendText"];
 
 const WANTED: [&str; 10] = [
     "Networking",
@@ -76,6 +82,13 @@ impl Names {
         for (number, at) in numbers.iter_mut().zip(&found) {
             *number = u16::try_from(at[0]).context("the table of names is too long")?;
         }
+        // Each once, or it is not known which is meant.
+        let once = |wanted: &str| {
+            let mut at = table.split('\n').enumerate().filter(|(_, n)| *n == wanted);
+            let (line, _) = at.next()?;
+            at.next().is_none().then(|| u16::try_from(line).ok())?
+        };
+        let [socket, send] = SEND_TEXT.map(once);
         let [
             networking,
             request,
@@ -99,7 +112,13 @@ impl Names {
             headers,
             status,
             event,
+            send_text: socket.zip(send),
         })
+    }
+
+    /// Whether this build's way to write to the gateway is known.
+    pub fn has_send_text(&self) -> bool {
+        self.send_text.is_some()
     }
 }
 
@@ -171,6 +190,7 @@ mod tests {
         headers: 9,
         status: 11,
         event: 12,
+        send_text: None,
     };
 
     #[test]
@@ -195,6 +215,22 @@ mod tests {
         assert_eq!(
             error(&("\n".repeat(65536) + &whole)),
             "the table of names is too long"
+        );
+    }
+
+    #[test]
+    fn a_build_without_the_way_to_the_gateway_still_has_its_numbers() {
+        let whole = PARTS[2].to_string() + PARTS[3] + PARTS[1];
+        let send_text = |more: &str| {
+            Names::from_table(&(whole.clone() + more))
+                .unwrap()
+                .send_text
+        };
+        assert_eq!(send_text("\nWebSocket\nWebSocket.sendText"), Some((13, 14)));
+        assert_eq!(send_text("\nWebSocket"), None);
+        assert_eq!(
+            send_text("\nWebSocket\nWebSocket.sendText\nWebSocket"),
+            None
         );
     }
 

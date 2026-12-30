@@ -32,7 +32,7 @@ use phoecord_transport::{
     config::{self, Config},
 };
 
-pub use asks::{Asks, Call, Due, Fetch, Fetched, ONLY_A_TIMER, ToJava, Turn, waits_here};
+pub use asks::{Asks, Call, Due, Fetch, Fetched, ONLY_A_TIMER, ToJava, Turn, Whose, waits_here};
 pub use later::Ready;
 pub use names::{Names, class_methods, view_names};
 
@@ -50,6 +50,8 @@ pub enum Invoke {
     /// Do not call Java: a plugin has to wait for Discord first ([`Bridge::run_held`]). The
     /// request goes on through [`Bridge::take_ready`].
     Held,
+    /// Do not call Java: a plugin holds this message for Discord back, and Rust expects no answer.
+    Dropped,
 }
 
 /// How much of what plugins queued did not reach anybody.
@@ -57,7 +59,8 @@ pub enum Invoke {
 pub struct Dropped {
     /// Payloads for the client: no gateway connection was known, or too many waited.
     pub locals: u64,
-    /// Frames for Discord: this bridge has no way to send them yet.
+    /// Frames for Discord: no gateway connection of their account was known, too many waited, or
+    /// Java did not take them.
     pub frames: u64,
 }
 
@@ -105,14 +108,22 @@ impl Bridge {
     /// Whether [`Bridge::on_invoke`] looks at a frame with these first 16 bytes at all, so that
     /// a caller need not copy the others.
     pub fn wants(&self, header: &[u8]) -> bool {
-        wire::called(header) == Some((self.names.networking, self.names.request))
+        let called = wire::called(header);
+        called == Some((self.names.networking, self.names.request))
+            || (called.is_some() && called == self.names.send_text)
     }
 
     /// Rust to Java, from the guest (one running Phoenix, by its `nativeDispatch` handle) if it
     /// is known. Anything not understood passes unchanged. What plugins queued for Rust on the
     /// way is in [`Bridge::take_events`] afterwards.
     pub fn on_invoke(&self, guest: Option<i64>, frame: &[u8]) -> Invoke {
-        request::on_invoke(self, guest, frame).unwrap_or(Invoke::Pass)
+        let called = wire::called(frame);
+        let action = if called.is_some() && called == self.names.send_text {
+            gateway::on_send(self, guest, frame)
+        } else {
+            request::on_invoke(self, guest, frame)
+        };
+        action.unwrap_or(Invoke::Pass)
     }
 
     /// Java to Rust: a `nativeDispatch` batch, to be sent as the bytes returned instead, or as it
@@ -164,7 +175,10 @@ impl Bridge {
     /// Runs one timer and queues what it says.
     fn fire(&self, (account, plugin, tag): Due) {
         let effects = self.engine.fire_timer_as(account, &plugin, &tag);
-        self.lose_frames(effects.frames.len());
+        for frame in effects.frames {
+            let account = effects.account.or_else(|| self.account_of_frame(&frame));
+            self.queue_frames(self.guests.of(account), account, vec![frame]);
+        }
         for local in effects.locals {
             // A timer set by a gateway event has no account: the channel tells it.
             let account = effects.account.or_else(|| self.account_of(&local));
@@ -221,9 +235,23 @@ impl Bridge {
         self.engine.account_of_place(channel, guild)
     }
 
+    /// The account that surely has the channel or server a frame for Discord is about.
+    fn account_of_frame(&self, frame: &Val) -> Option<u64> {
+        let (channel, guild) = account::place_of("", frame.get("d")?);
+        self.engine.account_of_place(channel, guild)
+    }
+
+    /// Frames for Discord wait for a turn of `guest` ([`Bridge::take_ask`]), as `account`.
+    fn queue_frames(&self, guest: Option<i64>, account: Option<u64>, frames: Vec<Val>) {
+        for frame in frames {
+            let lost = guest.map_or(1, |g| self.guests.queue_frame(g, account, frame));
+            self.lose_frames(lost);
+        }
+    }
+
     /// What a request queued waits for the guest it came from.
     fn keep(&self, guest: Option<i64>, effects: Effects) {
-        self.lose_frames(effects.frames.len());
+        self.queue_frames(guest, effects.account, effects.frames);
         for local in effects.locals {
             let lost = guest.map_or(1, |g| self.guests.queue(g, effects.account, local));
             self.lose_locals(lost);
