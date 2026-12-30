@@ -8,8 +8,8 @@ Read from the code of each plugin on 26.12.2026. The tests cover made-up frames 
 
 | | Count |
 |:--|--:|
-| Works over the bridge | 32 |
-| Needs something first | 6 |
+| Works over the bridge | 33 |
+| Needs something first | 5 |
 | Makes no sense on a phone | 1 |
 
 ## What a plugin has here
@@ -25,8 +25,8 @@ Read from the code of each plugin on 26.12.2026. The tests cover made-up frames 
 | `rest` | from a timer of a plugin that asks, and in a request or page that is held for the plugin ("Answered later"); from any other event an error at once ("Requests of our own to Discord") |
 | `fetch`, `fetch_with` | from the same places, by the desktop's rules ("Other sites") |
 | `rest_files` | an error |
-| `emit_send` (frames for Discord) | dropped and counted |
-| `Event::Send`: what the client itself sends to the gateway | not seen. So the desktop's change of `IDENTIFY` is missing too, and `READY` leaves out the channels and roles of the servers in the client's cache (`phoecord_transport::full_ready`) |
+| `emit_send` (frames for Discord) | yes, at the next turn of Discord's thread ("Frames to the gateway") |
+| `Event::Send`: what the client itself sends to the gateway | yes, read, changed and held back. `IDENTIFY` asks for the full `READY`, as on the desktop (`phoecord_transport::full_ready`) |
 
 ## The table
 
@@ -56,16 +56,16 @@ Read from the code of each plugin on 26.12.2026. The tests cover made-up frames 
 | BlockKeywords | ans, gw | settings, `notify`; `rest` to fill up a page | works, **on** | Without words it does nothing. They cannot be typed on the settings page yet, so `/phoecord blockword action:add word:…` keeps the list; the desktop does not have this command. Push notifications still come |
 | TextReplace | req | settings, `log` | needs its options | Without rules it does nothing |
 | FixImagesQuality | ans, gw | settings | works, **on** | Does something only with its option `originalImagesInChat`, which its text says. The default mode of the desktop is a hook of the desktop's. Whether Android shows a picture from `cdn.discordapp.com` as it does one from the proxy has to be seen live |
-| KeywordNotify | req, gw | settings, `notify`, `kv`, `t` | works, **on** | Only while Discord runs and is connected. Keywords and servers cannot be typed on the settings page yet, so `/phoecord keyword` keeps them; the desktop does not list this command. Without the full `READY` the notice says "server 123" and leaves the channel out, until an event brings the names |
-| RelationshipNotifier | req, gw | `notify`, `t`, settings | works, **on** | Only while Discord runs and is connected: what happened while it was closed is not reported, on the desktop neither. Friends and groups have their names from `READY`, so `/phoecord toggle` asks to open Discord again. A server may be named by its number only |
+| KeywordNotify | req, gw | settings, `notify`, `kv`, `t` | works, **on** | Only while Discord runs and is connected. Keywords and servers cannot be typed on the settings page yet, so `/phoecord keyword` keeps them; the desktop does not list this command. The names of servers and channels come from the full `READY` |
+| RelationshipNotifier | req, gw | `notify`, `t`, settings | works, **on** | Only while Discord runs and is connected: what happened while it was closed is not reported, on the desktop neither. Friends and groups have their names from `READY`, so `/phoecord toggle` asks to open Discord again. The names of servers come from the full `READY` |
 | GifNames | req | `kv`, `t`, settings | works, **on** | `/phoecord gifname` keeps the list of names. With the plugin off the command only says so |
 | FavoriteEmojiFirst | req, ans, gw | `self_id`, `log` | needs its raised scores kept in a file | It raises the scores the client gets and lowers them when the client saves. What it raised is in memory only. Android closes apps often; if the client then saves from its own cache, the raised scores would go to the account. Nothing of the bridge is missing |
-| OverrideForumDefaults | ans, gw | settings | needs the full `READY` | It would change only the forums of servers the client has no cache of |
+| OverrideForumDefaults | ans, gw | settings | not tried yet | The full `READY` it needs is there since 30.12.2026 |
 | BetterSearch | req | `request_query`, `rest` | works, **on** | A search by tabs, which seems to be the only one of the app, is changed at once; a plain one is held until Discord has answered the better one ("Routes the app may not use"). The filters are typed; the search box does not offer them |
 | CustomCommands | req | `kv`, `t`, `rest` | works, **on** | `/phoecord tags` and `/phoecord tag` are held |
 | FriendInvites | req | `rest`, `t` | works, **on** | Its three commands are held. What the client itself sends to make an invite is not known, `{}` is assumed, as on the desktop |
 | NewGuildSettings | gw | `rest`, `kv`, timers, settings | works, **on** | Knows the servers you are in from `READY`: switched on, it starts to work after Discord is opened again, and `/phoecord toggle` says so. A request that fails is not repeated, as on the desktop. `/phoecord newguildsettings` is not there |
-| SpotifyShareCommands | req, gw, out | `rest`, `t` | works, **on** | Knows what you hear from `SESSIONS_REPLACE` only, not from what this client says itself: after a start it waits for the next one, at a change of the track |
+| SpotifyShareCommands | req, gw, out | `rest`, `t` | works, **on** | Knows what you hear from `SESSIONS_REPLACE` and from this client's own presence. Whether a phone ever names a track there is not known; without that it waits after a start for the next `SESSIONS_REPLACE`, at a change of the track |
 | ValidReply | ans, gw | `rest`, `emit_dispatch`, timers, settings | works, **on** | On a loaded page the replies are filled a moment after it is shown, three at most, as on the desktop |
 | ValidUser | ans, gw | `rest`, `emit_dispatch`, timers, settings | works, **on** | On a loaded page the names come a moment after it is shown |
 | Translate | the menu of a message | `fetch_with`, `rest`, `t`, settings | works, **on** (5.4.3) | Only its entry "Translate message"; the answer is a message only you see. Google gets the text. Translating what you send stays off: a request cannot wait for another site. The languages are changed in `config.toml` |
@@ -73,8 +73,8 @@ Read from the code of each plugin on 26.12.2026. The tests cover made-up frames 
 | CopyFileContents | the menu of a message | `rest`, `fetch_with`, the clipboard | needs a `set_copier` | `ClipboardManager.setPrimaryClip` is a public method of a service, as the notifications of `notices.rs` are; not built. Of several files it would take the first, there is no window to choose in |
 | petpet | req | `rest`, `rest_files`, `fetch`, `t` | needs `rest` with files | The rest is there now |
 | Dearrow | ans, gw | `fetch`, `emit_dispatch`, timers, settings | works, **on** | A page does not wait for it: the titles come a moment later. The site learns the ids of the videos and the phone's address |
-| MusicRichPresence | gw, out | `fetch_with`, `emit_send`, timers, settings | needs `emit_send`, `out` and a way to type its options | |
-| VoiceRejoin | gw, out | `emit_send`, timers, `kv`, settings | needs `emit_send` and `out` | |
+| MusicRichPresence | gw, out | `fetch_with`, `emit_send`, timers, settings | needs a way to type its options | |
+| VoiceRejoin | gw, out | `emit_send`, timers, `kv`, settings | works, **on** | Frames and `IDENTIFY` tried in the emulator, a call not yet. Android closing the app counts as a new start: opened again within `rejoinTimeout`, you are back in the call |
 | GameActivityToggle | out | nothing | makes no sense | It takes "Playing" out of the presence this client sends. The desktop client finds running games, the phone has nothing to hide; what a PC sends is hidden on the PC. That a phone sends no game is my understanding, not read in the code |
 
 KeepBluetoothQuality is for Android alone (1.6.25): it follows your voice state in the gateway, and `bluetooth.rs` in the loader sets the phone's audio back from `MODE_IN_COMMUNICATION` while none of your accounts is in a voice channel or a call. Tested on a desktop only; on a phone, `adb logcat -s PhoeCord` says `bluetooth: call mode while in no call, set back to normal` each time it does so.
@@ -88,15 +88,28 @@ MessageLogger and the command plugin are not network plugins by that table; both
 
 That Android asks for typing on this route is not seen yet: Phoenix's Rust is the desktop's, and there it is this one.
 
-## Frames to the gateway: not built
+## Frames to the gateway
 
-`Host::emit_send` still drops. The bridge could make the frame, but three things are missing, and one is not mine to change in this task:
+Since 30.12.2026 plugins see what the client sends to the gateway (`Event::Send`), and their own frames (`Host::emit_send`) go out.
 
-- the shape of `WebSocket.sendText`: which field holds the connection, and whether the text is in the arguments or in the body. It has to be read from the app's Java;
-- a call of `GuestHost.invoke` that we make ourselves, in `phoecord-loader-android/src/calls.rs`, outside the lock under which plugins run, and never from inside a call of Rust's;
-- whether Java takes such a call on another thread than `wasm-guest`: plugins queue frames from a timer too.
+**The call.** `WebSocket.sendText`, read in the Java of 361205 (`modules.pp`) and seen live there. The arguments are a record with the number of the connection (`id`) and nothing else; the text is the body, as it goes out, and Java returns nothing. 359024 has the same names with the same numbers; nothing was run on it. In a build whose table lacks the two names everything else works, frames are dropped, and the log says so at the start.
 
-Seeing what the client sends needs less: `Bridge::wants` and `on_invoke` get every call already, so with the first point known `IDENTIFY` and the presence can be read and changed there. That gives the full `READY` as well, so I would do it first: it opens OverrideForumDefaults and the names in KeywordNotify and RelationshipNotifier, and `emit_send` after it VoiceRejoin.
+**What the client sends.** `Bridge::on_invoke` gives each message but the heartbeat to the engine, as on the desktop: a changed one goes to Java in the place of the old one, one a plugin holds back does not go. A call or a stream has a connection of its own where the same numbers mean other things, so only a connection that has sent a token with op 2 or 6, or has brought a dispatch, is taken for the main gateway. The token also says whose it is, which a resumed session did not before.
+
+**`IDENTIFY`** asks for the full `READY` from now on, as on the desktop. With 10 servers, 361205: without it 0 of them had their channels in `READY` (80 KB), with it all 10 (377 KB, read in 17 to 49 ms). `full_ready = false` under `[phoenix]` in `config.toml` switches it off.
+
+**A plugin's frame:**
+
+1. It waits in the bridge with its account, 64 for one guest at most.
+2. A turn is asked for. At the end of a `nativeDispatch`, on Discord's thread and outside any call of Rust's, it goes to `GuestHost.invoke` as a request of a plugin does. So Java never gets it on another thread, also when a timer queued it.
+3. Only then its connection is looked up: the one its account has by now. A frame acts as the account it goes out on, so where that is not sure (two connections nobody has signed in on as far as we saw) or the connection is over, it is dropped and counted.
+4. Our own hook does not see it. The other plugins saw it before, in the engine.
+
+There is no limit on how many a plugin sends, as on the desktop; Discord closes a connection that gets more than 120 in a minute.
+
+The log counts `plugin gateway frames sent`, `plugin gateway frames Java did not take` and `gateway messages held back by a plugin`.
+
+**Seen in the emulator** (361205, signed in, 30.12.2026) with a plugin made for this and not in the repository: it asked for a member of a server (op 8) from `READY`, from a timer and after `RESUMED`, and Discord answered each with a `GUILD_MEMBERS_CHUNK` with our nonce. The account has no access to Phoenix, so all of it ran behind the "No Access" screen. **Not seen:** VoiceRejoin in a call, two accounts, a call's own connection, a real phone.
 
 ## Requests of our own to Discord
 
@@ -324,4 +337,5 @@ Android emulator on the Apple Silicon Mac, the patched Discord with Phoenix, a s
     - The same in a channel with slow mode: the countdown after a message is there as before.
     - SilentMessageToggle on, `/phoecord silent`, a message to the second account in a DM: no sound or push there, a crossed-out bell beside the message. The next message pings. Once more with a picture attached.
     - "Always send silently" on its page: every message has the bell. An edited message stays what it was.
-16. **All 42 on together.** Ten minutes of normal use: scrolling a busy server, sending, a call, the app in the background and back. No crash, no message that hangs grey, no visible slowdown. Then `adb shell am crash com.discord` twice right after a start: at the third start all are off, and `/phoecord toggle` brings one back.
+16. **VoiceRejoin.** Switch it on, join a voice channel with the second account in it, muted. `adb shell am force-stop com.discord`, open it again: after two seconds you are back, still muted, and the log says `plugin gateway frames sent`. Leave the call, do the same: you stay out.
+17. **All on together.** Ten minutes of normal use: scrolling a busy server, sending, a call, the app in the background and back. No crash, no message that hangs grey, no visible slowdown. Then `adb shell am crash com.discord` twice right after a start: at the third start all are off, and `/phoecord toggle` brings one back.
