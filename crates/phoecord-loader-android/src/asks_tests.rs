@@ -21,6 +21,8 @@ const URL: u16 = 7;
 const HEADERS: u16 = 8;
 const STATUS: u16 = 9;
 const EVENT: u16 = 10;
+const WEB_SOCKET: u16 = 11;
+const SEND_TEXT: u16 = 12;
 /// The accounts of the tests, 920 and on, as the first part of a token: the store of messages that
 /// wait is one for the process, and sets one timer for an account.
 const TOKENS: [&str; 8] = [
@@ -28,8 +30,7 @@ const TOKENS: [&str; 8] = [
 ];
 
 fn names() -> Names {
-    let table =
-        "\nNetworking\nNetworking.request\n@http\n@ws\nid\nmethod\nurl\nheaders\nstatus\nevent";
+    let table = "\nNetworking\nNetworking.request\n@http\n@ws\nid\nmethod\nurl\nheaders\nstatus\nevent\nWebSocket\nWebSocket.sendText";
     Names::from_table(table).unwrap()
 }
 
@@ -591,4 +592,66 @@ fn entries_of_a_message_wait_for_discord_and_for_another_site() {
                 .any(|(_, b)| holds(b, answer) && holds(b, r#""flags":64"#))
         });
     }
+}
+
+/// 5.4.2: VoiceRejoin through the calls. The call is one of the client's own `sendText`; after a
+/// new start the frame of the plugin goes out at the end of a turn, and never inside a call.
+#[test]
+fn a_frame_of_a_plugin_goes_to_the_gateway() {
+    let real = real(7);
+    let s = &real.setup;
+    s.calls.plugins.switch("voice_rejoin", true).unwrap();
+    // SAFETY: the fake's env serves every thread.
+    let (env, calls) = (s.vm.env() as usize, s.calls);
+    std::thread::spawn(move || unsafe { calls.run_timers(env as *mut JNIEnv) });
+    let host = s.signed_in(7, 1);
+    let says = |body: &str| {
+        let call = frame(1, WEB_SOCKET, SEND_TEXT, &[(ID, number(3))], body);
+        assert!(s.invoke(host, &call), "Java gets it");
+        s.vm.received().pop().unwrap()
+    };
+    let identify = |launch: &str| {
+        let token = TOKENS[7];
+        let properties = format!(r#"{{"client_launch_id":"{launch}"}}"#);
+        says(&format!(
+            r#"{{"op":2,"d":{{"token":"{token}","properties":{properties}}}}}"#
+        ));
+    };
+    let ready = |session: &str| {
+        let d = format!(
+            r#"{{"user":{{"id":"927"}},"session_id":"{session}","guilds":[{{"id":"60",
+            "channels":[{{"id":"61","type":2}}],
+            "voice_states":[{{"user_id":"7","channel_id":"61"}}]}}]}}"#
+        );
+        s.dispatch(1, &gateway("READY", &d));
+    };
+    identify("one");
+    ready("a");
+    says(r#"{"op":4,"d":{"guild_id":"60","channel_id":"61","self_mute":true,"self_deaf":false}}"#);
+
+    identify("two");
+    ready("b");
+    let end = Instant::now() + PATIENCE;
+    while s.vm.tasks(host) == 0 {
+        assert!(Instant::now() < end, "no turn is asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    calling(|| s.dispatch(1, &gateway("TYPING_START", "{}")));
+    assert!(s.vm.received().is_empty(), "Rust is in a call");
+    let mut sent = Vec::new();
+    s.run_until(host, 1, || {
+        sent.extend(s.vm.received());
+        !sent.is_empty()
+    });
+    assert_eq!(sent.len(), 1);
+    let args = frame(1, WEB_SOCKET, SEND_TEXT, &[(ID, number(3))], "");
+    assert!(
+        sent[0].starts_with(&args),
+        "on the connection it signed in on"
+    );
+    let body = std::str::from_utf8(&sent[0][args.len()..]).unwrap();
+    for part in [r#""op":4"#, r#""channel_id":"61""#, r#""self_mute":true"#] {
+        assert!(body.contains(part), "{body}");
+    }
+    assert_eq!(s.vm.references(), (1, 1));
 }

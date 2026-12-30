@@ -18,7 +18,7 @@ use phoecord_plugins::{
     keyword_notify, new_guild_settings, no_profile_themes, no_reply_mention,
     normalize_message_links, one_ping_per_dm, relationship_notifier, review_db, send_timestamps,
     silent_message_toggle, silent_typing, spotify_share_commands, sticker_paste, translate,
-    unindent, valid_reply, valid_user, view_raw, write_uppercase,
+    unindent, valid_reply, valid_user, view_raw, voice_rejoin, write_uppercase,
 };
 use phoecord_plugins::{hide_composer_buttons, hide_nitro_clutter, keep_bluetooth_quality};
 use phoecord_transport::Engine;
@@ -130,6 +130,7 @@ fn with_commands() -> (Vec<Box<dyn Plugin>>, OwnCommands) {
         Box::new(keyword_notify),
         Box::new(relationship_notifier::RelationshipNotifier::new()),
         Box::new(one_ping_per_dm::OnePingPerDm::new()),
+        Box::new(voice_rejoin::VoiceRejoin::new()),
         Box::new(better_gif_alt_text::BetterGifAltText::new()),
         Box::new(fix_codeblock_gap::FixCodeblockGap::new()),
         Box::new(image_link::ImageLink::new()),
